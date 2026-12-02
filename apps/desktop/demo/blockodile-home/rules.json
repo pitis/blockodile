@@ -1,0 +1,7 @@
+{
+  "commands": {
+    "block": ["rm -rf /", "git push --force"],
+    "ask": ["npm publish", "terraform apply"]
+  },
+  "protectedFiles": [".env*", "**/*.pem"]
+}

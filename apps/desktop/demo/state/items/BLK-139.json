@@ -1,0 +1,17 @@
+{
+  "id": "BLK-139",
+  "kind": "ticket",
+  "key": "BLK-139",
+  "title": "Gift card page",
+  "url": "https://blockodile.atlassian.net/browse/BLK-139",
+  "type": "Story",
+  "rank": 5,
+  "status": "blocked",
+  "queued": "2026-10-30T07:00:00Z",
+  "started": "2026-10-30T07:02:11Z",
+  "finished": "2026-10-30T07:31:40Z",
+  "session": "9f8e7d6c-5b4a-4321-8fed-cba987654321",
+  "cost": 1.84,
+  "note": "BLOCKED Should an expired gift card show its balance page or an error? The ticket doesn't say.",
+  "log": "logs/BLK-139-20261030-070211.jsonl"
+}

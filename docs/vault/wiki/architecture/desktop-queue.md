@@ -1,0 +1,129 @@
+---
+type: architecture
+project: blockodile
+tags: [desktop, queue, autopilot, tickets]
+created: 2026-11-11
+updated: 2026-12-03
+sources:
+  [
+    apps/desktop/src/queue_page.rs,
+    apps/desktop/src/project_page.rs,
+    apps/desktop/src/model.rs,
+    apps/desktop/src/main.rs,
+    apps/desktop/src/layouts.rs,
+  ]
+---
+
+# The Queue page
+
+Every ticket, review and fix round Blockodile holds, in every project, in place of the blocks (part
+of [[wiki/decisions/2026-11-11-ticket-first-window|the ticket-first window]]). The
+owner: "we can see a real queue of all the tasks". Before, they were spread over the sidebar, the
+Needs you and Queue blocks (added from ⌘K) and the menu bar panel.
+
+## Getting there
+
+- **The sidebar's first row**, "Queue", with how many wait on you ("7 need you", amber; "Nothing
+  needs you"), lit while the page shows (`queue_link`).
+- **The footer's left**, which says the same in words: "1 question, 4 pull requests to review, 2
+  stopped" (`model::footer_says`, tested). It took the place of "Herdr session autopilot".
+- **"Nothing needs you" is said only of a state that was read** (`model::nothing_waits`, tested):
+  "Loading…" before the first read, "Status unknown" when it failed, "Needs your approval" while
+  Autopilot's files wait for one, "Runs wait" while the engine holds every run. Both are dimmed
+  while the last read failed.
+- **"Runs wait: Blockodile isn't installed on this machine"** starts it, amber, while the engine
+  holds every run (`model::engine_wait`: the `wait` that autopilot.sh's `json` gives each queued item,
+  `policy_why`'s reason, cut to its first clause; `runs_wait`). "Needs your approval" stays beside it,
+  "Nothing needs you" never. Not the item's "Waiting: " note: only a start clears that one, and a
+  resumed item keeps its own. `json` asks the CLI again only while a wait was told (`once/policy-wait`),
+  and clears the notes once runs may start (`policy_tell`). Tested in `model.rs` (the reasons read
+  from `policy_why` itself) and `test/run.sh` "# the policy". Why: on 2026-11-15 two tickets sat
+  as "Queued" for hours while the reason was only in their records.
+- **"· starting by itself is off"** ends the footer's sentence while the switch is off: the title
+  bar said "Autopilot · Stopped" at all times, and a queue that never moves would otherwise look
+  quiet.
+- **⌘K's Open queue.**
+- It is `Page::Queue`, the second page beside [[wiki/architecture/desktop-project-page|a project's]]:
+  the grid's chords do nothing under it, the Board tab of the grid it hides takes no key, Escape
+  leaves it, and picking any row of the sidebar or the page shows the selection again. Opened from a project's page, that page is left first, so its board
+  goes back to the selection's.
+
+## Its groups
+
+`model::queue_groups`, tested: every item `autopilot.sh json` lists is in exactly one
+(`model::queue_group`), and a group with nothing in it isn't drawn.
+
+| Group                   | Holds                                                                    | In the order                |
+| ----------------------- | ------------------------------------------------------------------------ | --------------------------- |
+| Waiting for your answer | blocked runs, and sessions whose agent asks in its terminal              | as listed                   |
+| Ready for your review   | finished tickets whose pull request is open (`ready_for_you`)            | as listed                   |
+| Stopped                 | failed, behind main, flagged, and a status the window doesn't know       | as listed                   |
+| Running                 | running                                                                  | as listed                   |
+| Up next                 | queued, then paused                                                      | Autopilot starts them in    |
+| Done                    | done (not ready for you), skipped, cancelled, with "Today · n done · $"  | newest first, the last 30   |
+
+- **Done is not on the card**, which names five groups and asks that every item be in one: the
+  finished ones go there, with what the Queue block's Done tab had.
+- **A status the window doesn't know is Stopped**, with its word as its line: seen, not filed away.
+- **Flagged is Stopped too**, and counted as stopped: it never ran, and waits for you to read it.
+- **Done draws its newest 30** (`model::DONE_SHOWN`, a shortcut: Autopilot never deletes an item,
+  and the page is drawn at every frame a terminal prints); "N earlier aren't listed" says the rest.
+- **With Autopilot unreadable** the page says why in place, and still lists the sessions asking in
+  their terminals.
+- **What waits on you** is the first three groups' count (`Desktop::waiting`): the sidebar's number
+  and the footer's sentence.
+- **A ticket taken off the list** (Remove from list, [[wiki/architecture/desktop-menus|the menus]]) is in
+  no group and no count until it has news for you.
+
+## A row
+
+Its mark (`row_mark`), its project (its repository's name when no open project has it), its name as
+the sidebar has it (`row_name`), one line saying why it is there (`model::queue_says`, tested), and
+its buttons.
+
+- **The line:** a blocked run's question as it asked it; what was flagged, in the screen's words;
+  why a queued one waits (`model::held`: first the engine's own wait, `engine_wait`, then an approval
+  waiting, its lane's at-once limit, or "starting by itself is off"); a finished one's time, its cost when it has one, and what it said
+  it did; else the sidebar row's (`row_says`). A review also says whose pull request it is.
+- **The buttons** (`model::queue_buttons`, tested): Reply, Review or Read it first, which opens
+  the ticket as its sidebar row does (its page has the reply box, the pull request, what was
+  flagged), then its actions, the one list (`model::item_actions`, ⌘K's): Continue, Retry, Skip,
+  Start now, Unpause, Pause, Take over. Each runs `Desktop::act`, once while it is in flight
+  (`action_button`).
+- **A flagged row has no Approve.** One click would approve it unread, and an approved text is
+  never screened again: Approve is on its page, under all that was flagged.
+- **The left of a row opens it** (`select`). A session asking in its terminal has Open.
+- No ticket link in the browser from a row: its page and its chips have it.
+
+## Its top
+
+What the title bar held, in plain words (`queue_controls`):
+
+- **"Start my assigned tickets by itself"**, the title bar's Autopilot switch (`start_switch`:
+  `autopilot.sh pause` and `resume`), with "On · next check 12:05" or "Off: a ticket runs only when
+  you start it".
+- **Tickets at once / Reviews at once**, Off to 3, and ▶ Run now, as the Queue block's tabs had them
+  (`at_once_row`, unchanged: [[wiki/architecture/desktop-menu-bar|the window's controls]]). The card
+  draws one "At once"; there are two limits, one per lane.
+- **▶ Start copied ticket** (the header, `start_copied`) and **Check GitHub** (`autopilot.sh
+  refresh`). The card calls the first "Paste a ticket link"; it kept its name, since a click starts
+  a run and waits for no paste.
+- The Queue block's Log button is ⌘K's "Open Autopilot's log".
+
+## What left
+
+- **The Needs you and Queue blocks**, their ⌘K rows (Add Needs you, Add Queue) and the built-in
+  layout Terminal + Autopilot. A saved layout that held them opens without them
+  ([[wiki/architecture/desktop-layouts|layouts]], `version: 4`).
+- **The title bar's Autopilot state, its switch and ▶ Start copied ticket**
+  ([[wiki/architecture/desktop-title-bar|the title bar]] keeps search and Settings).
+- **The menu bar panel is unchanged** (`bar_panel.rs`): its own lists and controls.
+
+## Not built
+
+The mockup's keys (↑↓ to pick a row, ↵ to open it, R to reply or review): rows are clicked. A row
+has no right-click menu: its ticket's sidebar row has ([[wiki/architecture/desktop-menus|the
+menus]]), once its run started. One that never ran has its Board card's menu (no Remove from
+list: ⌘K's, with it selected), and a review that never ran none.
+
+**Unverified:** on screen. No window was opened for this change.

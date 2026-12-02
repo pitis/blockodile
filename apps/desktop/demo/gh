@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Stands in for gh in the demo window: its branch has PR #95, open, its checks passed. Anything else is refused.
+if [ "${1:-}" = pr ] && [ "${2:-}" = view ]; then
+  # The board's Open PR asks for the link alone (`--json url -q .url`).
+  case " $* " in *" -q "*) echo https://github.com/pitis/blockodile/pull/95; exit 0 ;; esac
+  printf '%s\n' '{"number":95,"url":"https://github.com/pitis/blockodile/pull/95","state":"OPEN","isDraft":false,"statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS"}]}'
+  exit 0
+fi
+echo "gh (demo): only \`gh pr view\` answers here" >&2
+exit 1

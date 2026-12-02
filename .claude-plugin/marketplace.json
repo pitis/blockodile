@@ -1,0 +1,11 @@
+{
+  "name": "blockodile",
+  "owner": { "name": "Blockodile" },
+  "plugins": [
+    {
+      "name": "autopilot",
+      "source": "./mods/autopilot",
+      "description": "Queue your GitHub issues in a pane and have them worked into pull requests, one background agent per issue, each in its own worktree."
+    }
+  ]
+}

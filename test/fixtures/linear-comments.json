@@ -1,0 +1,7 @@
+{"data": {"issue": {"comments": {"nodes": [
+  {"body": "before", "createdAt": "2026-11-14T08:59:00.000Z", "editedAt": null, "user": {"isMe": true}},
+  {"body": "use a semicolon", "createdAt": "2026-11-14T10:05:00.000Z", "editedAt": null, "user": {"isMe": true}},
+  {"body": "not mine", "createdAt": "2026-11-14T10:06:00.000Z", "editedAt": null, "user": {"isMe": false}},
+  {"body": "a bot's", "createdAt": "2026-11-14T10:06:30.000Z", "editedAt": null, "user": null},
+  {"body": "edited later", "createdAt": "2026-11-14T10:07:00.000Z", "editedAt": "2026-11-14T10:09:00.000Z", "user": {"isMe": true}}
+]}}}}

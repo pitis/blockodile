@@ -1,0 +1,18 @@
+{
+  "id": "BLK-128",
+  "kind": "ticket",
+  "key": "BLK-128",
+  "title": "Orders list: cursor pagination",
+  "url": "https://blockodile.atlassian.net/browse/BLK-128",
+  "type": "Story",
+  "rank": 7,
+  "status": "done",
+  "queued": "2026-10-29T15:00:00Z",
+  "started": "2026-10-29T15:02:00Z",
+  "finished": "2026-10-29T15:44:30Z",
+  "session": "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e",
+  "cost": 3.12,
+  "note": "DONE https://github.com/acme/shop/pull/57 cursor pagination on the orders list, tests green",
+  "prs": ["https://github.com/acme/shop/pull/57"],
+  "log": "logs/BLK-128-20261029-150200.jsonl"
+}

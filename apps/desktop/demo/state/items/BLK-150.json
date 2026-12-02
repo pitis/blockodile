@@ -1,0 +1,14 @@
+{
+  "id": "BLK-150",
+  "kind": "ticket",
+  "key": "BLK-150",
+  "title": "Rate-limit the checkout endpoint",
+  "url": "https://blockodile.atlassian.net/browse/BLK-150",
+  "type": "Bug",
+  "rank": 4,
+  "status": "paused",
+  "queued": "2026-10-30T08:10:00Z",
+  "started": "2026-10-30T08:12:30Z",
+  "session": "5e2d1c0b-9a8f-4e7d-8c6b-1a2b3c4d5e6f",
+  "resumeMsg": "You were paused and are now resumed. Check where you are (git status, any PR), then continue the workflow to the end. End with the AUTOPILOT line."
+}

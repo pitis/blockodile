@@ -1,0 +1,663 @@
+/*
+ * Blockodile's desktop window, 1196 x 700 design pixels (460 x 706 on a
+ * phone). `--u` is one design pixel, so everything scales with the frame.
+ * The palette is the window's own (docs/vault/wiki/architecture/desktop.md):
+ * near-black greys, one lime accent, amber for waiting, red for failure.
+ */
+.desk {
+  --u: calc(100cqw / 1196);
+  --window: #0a0a0a;
+  --chrome: #121212;
+  --block: #0e0e0e;
+  --line: #232323;
+  --text: #d0d0d0;
+  --dim: #808080;
+  --dim-on: #a8a8a8;
+  --lime: #b4ee35;
+  --olive: #34440f;
+  --amber: #e6b450;
+  --red: #f28b82;
+  position: relative;
+  aspect-ratio: 1196 / 700;
+  font-family: var(--font-system);
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.desk[data-compact] {
+  --u: calc(100cqw / 460);
+  aspect-ratio: 460 / 706;
+}
+
+.desk svg {
+  flex: none;
+  width: calc(var(--u) * 15);
+  height: calc(var(--u) * 15);
+}
+
+/* The window: one plate, a hairline, a deep shadow on the page. */
+.ide {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: calc(var(--u) * 12);
+  background: var(--window);
+  box-shadow:
+    0 calc(var(--u) * 40) calc(var(--u) * 90) rgb(0 0 0 / 0.55),
+    0 0 0 0.5px rgb(255 255 255 / 0.14),
+    inset 0 0.5px 0 rgb(255 255 255 / 0.1);
+  color: var(--text);
+  font-size: calc(var(--u) * 13);
+}
+
+.titlebar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: calc(var(--u) * 18);
+  height: calc(var(--u) * 50);
+  padding-inline: calc(var(--u) * 14);
+  border-bottom: 1px solid var(--line);
+  background: var(--chrome);
+}
+
+.lights {
+  display: flex;
+  gap: calc(var(--u) * 8);
+}
+
+.lights i {
+  width: calc(var(--u) * 12);
+  height: calc(var(--u) * 12);
+  border-radius: 50%;
+  background: #ff5f57;
+}
+
+.lights i:nth-child(2) {
+  background: #febc2e;
+}
+
+.lights i:nth-child(3) {
+  background: #28c840;
+}
+
+.titleLogo {
+  width: calc(var(--u) * 30) !important;
+  height: calc(var(--u) * 30) !important;
+  margin-left: calc(var(--u) * -6);
+  border-radius: calc(var(--u) * 7);
+}
+
+.chip {
+  display: grid;
+  gap: calc(var(--u) * 1);
+  white-space: nowrap;
+}
+
+.chip small {
+  color: var(--dim);
+  font-size: calc(var(--u) * 10.5);
+}
+
+.chip > span {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 5);
+  font-size: calc(var(--u) * 13.5);
+}
+
+.chip svg {
+  width: calc(var(--u) * 13);
+  height: calc(var(--u) * 13);
+  color: var(--dim);
+}
+
+.wide {
+  display: flex;
+  gap: calc(var(--u) * 18);
+}
+
+.titleEnd {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 14);
+  margin-left: auto;
+  color: var(--dim-on);
+}
+
+/* The sidebar, the blocks, the Rules panel (closed until the hook is applied) and the rail. */
+.body {
+  display: grid;
+  flex: 1;
+  /* The sidebar as wide as the window's (`SIDEBAR`, 280). */
+  grid-template-columns: calc(var(--u) * 280) minmax(0, 1fr) 0 calc(var(--u) * 40);
+  min-height: 0;
+  transition: grid-template-columns 800ms var(--ease-emphasized);
+}
+
+.ide[data-rules] .body {
+  grid-template-columns: calc(var(--u) * 280) minmax(0, 1fr) calc(var(--u) * 280) calc(
+      var(--u) * 40
+    );
+}
+
+.sidebar {
+  display: grid;
+  align-content: start;
+  gap: calc(var(--u) * 1);
+  padding: calc(var(--u) * 6) calc(var(--u) * 8);
+  overflow: hidden;
+  border-right: 1px solid var(--line);
+  background: var(--chrome);
+}
+
+.sideHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: calc(var(--u) * 8) calc(var(--u) * 8) calc(var(--u) * 6);
+  font-size: calc(var(--u) * 14);
+  font-weight: 500;
+}
+
+.project {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 8);
+  padding: calc(var(--u) * 6) calc(var(--u) * 8);
+  font-size: calc(var(--u) * 14);
+}
+
+.project > svg {
+  width: calc(var(--u) * 12);
+  height: calc(var(--u) * 12);
+  color: var(--dim);
+}
+
+.project b {
+  font-weight: 500;
+}
+
+.folder svg {
+  color: var(--lime);
+  fill: var(--lime);
+}
+
+/* A row: its state's mark, its agent's icon, its name over its detail. */
+.session {
+  display: grid;
+  grid-template-columns: calc(var(--u) * 14) calc(var(--u) * 16) minmax(0, 1fr);
+  align-items: start;
+  gap: calc(var(--u) * 8);
+  padding: calc(var(--u) * 5) calc(var(--u) * 8);
+  border-radius: calc(var(--u) * 6);
+  font-size: calc(var(--u) * 13.5);
+}
+
+.session > span:last-child {
+  grid-column: 3;
+  min-width: 0;
+}
+
+.session small {
+  display: block;
+  overflow: hidden;
+  color: var(--dim);
+  font-size: calc(var(--u) * 11.5);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session svg {
+  margin-top: calc(var(--u) * 2);
+  color: var(--dim-on);
+}
+
+/* A ticket's row (the window's #146): its mark, its name and what it needs from you, over what it's
+   doing (as wide as the row: the chip sits on the name's line). */
+.ticket {
+  grid-template-columns: calc(var(--u) * 14) calc(var(--u) * 16) minmax(0, 1fr) auto;
+  row-gap: 0;
+}
+
+.ticket > span:nth-child(3) {
+  grid-column: 3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ticket > span.needs {
+  grid-column: 4;
+}
+
+.ticket > small {
+  grid-column: 3 / 5;
+}
+
+.ticket .state svg {
+  width: calc(var(--u) * 13);
+  height: calc(var(--u) * 13);
+  margin-top: 0;
+  color: var(--lime);
+}
+
+/* The Queue's row over the projects (the window's `queue_link`): what waits on you, in amber. */
+.queue {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 8);
+  margin: 0 calc(var(--u) * -8) calc(var(--u) * 2);
+  padding: calc(var(--u) * 4) calc(var(--u) * 16) calc(var(--u) * 10);
+  border-bottom: 1px solid var(--line);
+  font-size: calc(var(--u) * 13.5);
+}
+
+.queue svg {
+  width: calc(var(--u) * 14);
+  height: calc(var(--u) * 14);
+}
+
+.queue small {
+  margin-left: auto;
+  color: var(--amber);
+  font-size: calc(var(--u) * 11);
+}
+
+/* Ahead of its upstream: the window's Remote chip says it in amber. */
+.ahead {
+  color: var(--amber);
+}
+
+/* The chip at its end: Reply amber, Review lime, as the window's `needs_chip`. */
+.needs {
+  align-self: center;
+  padding: calc(var(--u) * 1) calc(var(--u) * 7);
+  border: 1px solid color-mix(in srgb, var(--amber) 40%, transparent);
+  border-radius: 999px;
+  color: var(--amber);
+  font-size: calc(var(--u) * 11);
+}
+
+.needs[data-needs='Review'] {
+  border-color: color-mix(in srgb, var(--lime) 40%, transparent);
+  color: var(--lime);
+}
+
+.session[data-on] {
+  background: var(--line);
+  color: var(--lime);
+}
+
+.session[data-on] small {
+  color: var(--dim-on);
+}
+
+.mark {
+  fill: currentColor;
+}
+
+.state {
+  color: var(--dim);
+  font-size: calc(var(--u) * 12);
+  text-align: center;
+}
+
+.state[data-state='running'] {
+  color: var(--lime);
+}
+
+.state[data-state='waiting'] {
+  color: var(--amber);
+  font-weight: 700;
+}
+
+/* The selected agent's Chat over the shell in its folder. */
+.blocks {
+  display: grid;
+  grid-template-rows: 1.3fr 1fr;
+  gap: calc(var(--u) * 8);
+  min-width: 0;
+  min-height: 0;
+  padding: calc(var(--u) * 8);
+}
+
+.block {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: calc(var(--u) * 8);
+  background: var(--block);
+}
+
+.block[data-focused] {
+  border-color: rgb(180 238 53 / 0.44);
+}
+
+.blockHead {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: calc(var(--u) * 8);
+  height: calc(var(--u) * 34);
+  padding-inline: calc(var(--u) * 12);
+  border-bottom: 1px solid var(--line);
+  background: var(--chrome);
+  color: var(--dim-on);
+  white-space: nowrap;
+}
+
+.blockHead b {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.blockHead small {
+  margin-left: auto;
+  color: var(--dim);
+  font-family: var(--font-mono);
+  font-size: calc(var(--u) * 11);
+}
+
+.live {
+  padding: calc(var(--u) * 1) calc(var(--u) * 6);
+  border-radius: calc(var(--u) * 4);
+  background: var(--olive);
+  color: var(--lime);
+  font-size: calc(var(--u) * 10.5);
+  font-weight: 600;
+}
+
+/* The conversation prints at the bottom, over the message line. */
+.chat {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: calc(var(--u) * 7);
+  min-height: 0;
+  padding: calc(var(--u) * 12) calc(var(--u) * 16);
+  overflow: hidden;
+}
+
+.empty {
+  display: none;
+  color: var(--dim);
+}
+
+.empty[data-on] {
+  display: block;
+  margin-block: auto;
+  text-align: center;
+}
+
+.message {
+  flex: none;
+  margin: 0 calc(var(--u) * 12) calc(var(--u) * 12);
+  padding: calc(var(--u) * 10) calc(var(--u) * 14);
+  border: 1px solid #2c2c2c;
+  border-radius: calc(var(--u) * 8);
+  color: var(--dim);
+}
+
+.line {
+  display: none;
+  overflow-wrap: anywhere;
+}
+
+.line[data-on] {
+  display: block;
+  animation: print 360ms var(--ease-out);
+}
+
+@keyframes print {
+  from {
+    opacity: 0;
+    transform: translateY(calc(var(--u) * 6));
+  }
+}
+
+.line[data-kind='you'] {
+  align-self: flex-end;
+  max-width: 80%;
+  padding: calc(var(--u) * 7) calc(var(--u) * 12);
+  border-radius: calc(var(--u) * 8);
+  background: var(--line);
+  color: #fff;
+}
+
+.line[data-kind='tool'] b {
+  margin-right: calc(var(--u) * 6);
+  color: var(--lime);
+  font-weight: 400;
+}
+
+.line[data-kind='tool'] code {
+  margin-left: calc(var(--u) * 8);
+  color: var(--dim-on);
+  font-family: var(--font-mono);
+  font-size: calc(var(--u) * 12);
+}
+
+.line[data-kind='blocked'],
+.line[data-kind='asks'] {
+  gap: calc(var(--u) * 8);
+  padding-left: calc(var(--u) * 18);
+  font-family: var(--font-mono);
+  font-size: calc(var(--u) * 12);
+}
+
+.line[data-kind='blocked'][data-on],
+.line[data-kind='asks'][data-on] {
+  display: flex;
+}
+
+.line[data-kind='blocked'] {
+  color: var(--red);
+}
+
+.line[data-kind='asks'] {
+  color: var(--amber);
+}
+
+.croc {
+  width: calc(var(--u) * 18) !important;
+  height: calc(var(--u) * 18) !important;
+  border-radius: calc(var(--u) * 4);
+}
+
+.choice {
+  display: block;
+  margin-top: calc(var(--u) * 5);
+  color: var(--text);
+}
+
+.choice b {
+  margin-inline: calc(var(--u) * 8) calc(var(--u) * 14);
+  color: #fff;
+  font-weight: 600;
+}
+
+/* The shell: monospace, printed from the top. */
+.screen {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: calc(var(--u) * 3);
+  min-height: 0;
+  padding: calc(var(--u) * 10) calc(var(--u) * 14);
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: calc(var(--u) * 12.5);
+  line-height: 1.5;
+}
+
+.ps {
+  color: var(--lime);
+}
+
+.line[data-kind='out'] {
+  color: var(--dim);
+}
+
+/* The Rules panel: the default's rules and yours as the hook reads them, then its decisions. */
+.rules {
+  min-width: 0;
+  overflow: hidden;
+  border-left: 1px solid var(--line);
+  background: var(--block);
+  font-size: calc(var(--u) * 12.5);
+}
+
+.rules > * {
+  width: calc(var(--u) * 280);
+}
+
+.panelHead {
+  display: flex;
+  align-items: center;
+  height: calc(var(--u) * 34);
+  padding-inline: calc(var(--u) * 14);
+  border-bottom: 1px solid var(--line);
+  background: var(--chrome);
+  font-weight: 500;
+}
+
+.rules section {
+  padding: calc(var(--u) * 12) calc(var(--u) * 14);
+  border-bottom: 1px solid var(--line);
+}
+
+.rules h4 {
+  margin-bottom: calc(var(--u) * 8);
+  color: var(--dim-on);
+  font-size: calc(var(--u) * 12);
+  font-weight: 500;
+}
+
+.rules dt {
+  margin-top: calc(var(--u) * 7);
+  color: var(--dim);
+  font-size: calc(var(--u) * 11.5);
+}
+
+.rules dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 4);
+  margin-top: calc(var(--u) * 3);
+}
+
+.rules dd code,
+.decisionRow code {
+  font-family: var(--font-mono);
+  font-size: calc(var(--u) * 11);
+}
+
+.rules dd code {
+  padding: calc(var(--u) * 1) calc(var(--u) * 5);
+  border: 1px solid var(--line);
+  border-radius: calc(var(--u) * 4);
+  background: #161616;
+}
+
+.decisionRow {
+  display: none;
+  grid-template-columns: calc(var(--u) * 34) auto minmax(0, 1fr);
+  align-items: center;
+  gap: calc(var(--u) * 2) calc(var(--u) * 7);
+  padding-block: calc(var(--u) * 7);
+  border-top: 1px solid #1c1c1c;
+}
+
+.decisionRow[data-on] {
+  display: grid;
+  animation: print 360ms var(--ease-out);
+}
+
+.decisionRow > span:first-child {
+  color: var(--dim);
+  font-size: calc(var(--u) * 11.5);
+}
+
+.decisionRow code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.decisionRow small {
+  grid-column: 3;
+  color: var(--dim);
+  font-size: calc(var(--u) * 11);
+}
+
+.decision {
+  display: inline-block;
+  padding: calc(var(--u) * 1) calc(var(--u) * 7);
+  border-radius: 999px;
+  font-size: calc(var(--u) * 11);
+  font-weight: 600;
+}
+
+.decision[data-decision='block'] {
+  background: rgb(242 139 130 / 0.14);
+  color: var(--red);
+}
+
+.decision[data-decision='ask'],
+.decision[data-decision='warn'] {
+  background: rgb(230 180 80 / 0.14);
+  color: var(--amber);
+}
+
+.rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(var(--u) * 16);
+  padding-top: calc(var(--u) * 14);
+  border-left: 1px solid var(--line);
+  background: var(--chrome);
+  color: var(--dim);
+}
+
+.rail svg {
+  width: calc(var(--u) * 18);
+  height: calc(var(--u) * 18);
+}
+
+.rail [data-on] {
+  color: var(--lime);
+}
+
+.footer {
+  display: flex;
+  flex: none;
+  justify-content: space-between;
+  align-items: center;
+  height: calc(var(--u) * 26);
+  padding-inline: calc(var(--u) * 12);
+  border-top: 1px solid var(--line);
+  background: var(--chrome);
+  color: var(--dim);
+  font-size: calc(var(--u) * 11.5);
+}
+
+/* On a phone: the agent's chat over its shell, and the title bar's project. */
+.desk[data-compact] :is(.sidebar, .rules, .rail, .wide, .titleEnd, .footer) {
+  display: none;
+}
+
+.desk[data-compact] .body,
+.desk[data-compact] .ide[data-rules] .body {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.desk[data-compact] .chat {
+  font-size: calc(var(--u) * 12.5);
+}

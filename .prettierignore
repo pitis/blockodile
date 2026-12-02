@@ -1,0 +1,32 @@
+node_modules
+dist
+.output
+.nuxt
+.next
+apps/web/out
+.wrangler
+apps/web/next-env.d.ts
+.astro
+.wxt
+.turbo
+.env
+.env.*
+worktrees
+test-results
+playwright-report
+.superpowers
+docs/vault
+pnpm-lock.yaml
+# Design docs and plans, kept verbatim like the vault.
+docs/superpowers
+# Autopilot (the shell engine): its prompts and fixtures are kept byte for byte.
+README.md
+prompts
+providers
+test
+hooks
+# ...which the lines above, unanchored, would also skip in the Claude Code mod.
+!mods/autopilot/README.md
+!mods/autopilot/hooks
+# The files example, built: CodeMirror minified into one page (examples/src/files/build.mjs).
+apps/desktop/examples/files/index.html

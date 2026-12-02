@@ -1,0 +1,15 @@
+{
+  "id": "pr-acme-storefront-61",
+  "kind": "review",
+  "repo": "acme/storefront",
+  "number": 61,
+  "url": "https://github.com/acme/storefront/pull/61",
+  "title": "Orders table sorting",
+  "author": "ana",
+  "sha": "61aa0c3f",
+  "prs": ["https://github.com/acme/storefront/pull/61"],
+  "status": "flagged",
+  "queued": "2026-10-30T09:05:00Z",
+  "finished": "2026-10-30T09:05:20Z",
+  "note": "Needs approval: a pull request contains: --no-verify"
+}

@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Test stand-in for Herdr 0.9.5: logs each call with the session it reached ("socket" when an inherited
+# HERDR_SOCKET_PATH would have outranked it). Its server is up while $FAKE_HERDR/up exists (`herdr server`
+# makes it). Workspace w0 "Other" has a tab labelled ABC-1; the Autopilot workspace w1 exists while
+# $FAKE_HERDR/tabs does, with a tab per line ("<tab id> <label>"); `tab create` adds w1:t5 there.
+echo "herdr [${HERDR_SESSION:-}${HERDR_SOCKET_PATH:+ socket}] $*" >> "$FAKE_LOG"
+if [ "${1:-}" = server ]; then
+  [ "$(ps -o pgid= -p $$ | tr -d ' ')" = $$ ] && echo "herdr server leads its own process group" >> "$FAKE_LOG"
+  touch "$FAKE_HERDR/up"; exit 0
+fi
+[ -f "$FAKE_HERDR/up" ] || { echo '{"error":{"code":"server_not_running","message":"server not running"}}' >&2; exit 1; }
+[ "$1 ${2:-}" = "${FAKE_HERDR_FAIL:-}" ] && { echo '{"error":{"code":"failed","message":"failed"}}' >&2; exit 1; }
+case "$1 ${2:-}" in
+  "api snapshot")
+    jq -nc --rawfile t "$FAKE_HERDR/tabs" '{result: {snapshot: {
+      workspaces: [{workspace_id: "w0", label: "Other"}, {workspace_id: "w1", label: "Autopilot"}],
+      tabs: ([{tab_id: "w0:t1", workspace_id: "w0", label: "ABC-1"}] + [$t | split("\n")[] | select(. != "")
+        | split(" ") | {tab_id: .[0], workspace_id: "w1", label: .[1]}])}}}' 2>/dev/null \
+    || echo '{"result":{"snapshot":{"workspaces":[{"workspace_id":"w0","label":"Other"}],"tabs":[{"tab_id":"w0:t1","workspace_id":"w0","label":"ABC-1"}]}}}' ;;
+  "tab create")
+    l=""; while [ $# -gt 0 ]; do [ "$1" = --label ] && l="$2"; shift; done
+    [ -f "$FAKE_HERDR/tabs" ] && echo "w1:t5 $l" >> "$FAKE_HERDR/tabs"
+    echo '{"result":{"tab":{"tab_id":"w1:t5"},"root_pane":{"pane_id":"w1:p5"}}}' ;;
+  "workspace create") echo '{"result":{"workspace":{"workspace_id":"w2"},"tab":{"tab_id":"w2:t1"},"root_pane":{"pane_id":"w2:p1"}}}' ;;
+  "pane process-info") jq -nc --argjson p "${FAKE_HERDR_PID:-999999}" '{result: {process_info: {shell_pid: $p}}}' ;;
+  "pane run") ;;  # herdr answers nothing when it works
+  *) echo '{"result":{"type":"ok"}}' ;;
+esac

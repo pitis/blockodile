@@ -1,0 +1,801 @@
+import {
+  BUILT_IN_PROTECTED,
+  evaluateCommandSegments,
+  evaluateFile,
+  evaluateMcp,
+  evaluateModel,
+  evaluateSecrets,
+  isRuleAsk,
+  isRunTimeWord,
+  redact,
+  type AuditKind,
+  type Decision,
+  type Policy,
+  type Verdict,
+} from '@blockodile/core';
+import { lstatSync, readdirSync, realpathSync, statSync, type Dirent } from 'node:fs';
+import { basename, isAbsolute, join, matchesGlob, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { Normalised, Outcome } from './agents/types.js';
+import { parseCommand } from './shell.js';
+
+/** `uncertain`: an ask the hook raised because it can't be sure, not one a rule asked for. */
+type Check = Verdict & { kind: AuditKind; target: string; why?: string; uncertain?: boolean };
+
+export const RANK: Record<Decision, number> = { allow: 0, warn: 1, ask: 2, block: 3 };
+const VERB = { block: 'blocked by', ask: 'confirmation needed for', warn: 'warning from' } as const;
+const RUN_TIME = /[$`]/;
+const GLOB = /[*?[]/;
+const MAX_WORDS = 1000;
+// Brace alternatives per word: `{a,b}` ×9 is 512 words, and a glob matcher expands them again.
+const MAX_BRACES = 256;
+// Entries of a protected folder (at any depth) a slash-less Grep glob is tested against.
+const MAX_FOLDER_ENTRIES = 200;
+// Folders above a path that isn't there yet, tried for the nearest one that is (PATH_MAX allows ~512).
+const MAX_MISSING_LEVELS = 512;
+// A single-dash word: bundled short options, any of which may take the rest as its value (`-4d@.env`).
+const SHORT_OPTIONS = /^-[^-]/;
+// Its option letters: up to the first that is no letter, digit, `#` or `:` (`-fno-…` is `fno`).
+const CLUSTER = /^-([A-Za-z0-9#:]*)/;
+// Positions a value may start at are checked one by one; a longer cluster asks.
+const MAX_CLUSTER = 16;
+// A value inside the word may also start after one of these (`-Wl,@.env`, `-i!.env`, `-Fa=<.env`).
+const VALUE_START = /[,=:!-]/g;
+// Past this many such starts the word asks: each is a check, and a 1 MB word would outlast the watchdog.
+const MAX_VALUES = 2048;
+// Folders a command's words may be read from: its cwd and every `cd` target before them.
+const MAX_BASES = 32;
+const HOME_PREFIX = /^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/;
+const MAX_GLOB_VISITS = 10_000;
+const SKIPPED_DIRS = new Set(['node_modules', '.git']);
+/** A name against a glob part under Gemini's rules: dotfiles match `*` and `?`, case is ignored. */
+const matchesDot = (name: string, part: string) => {
+  const [n, g] = [name.toLowerCase(), part.toLowerCase()];
+  return matchesGlob(n, g) || matchesGlob(n.replace(/^\./, 'x'), g);
+};
+// No path is longer (PATH_MAX is 1024 on macOS, 4096 on Linux); expanding a longer word is quadratic.
+const MAX_EXPAND_LENGTH = 4096;
+
+/** A cap the checks hit: what they found so far stands, and the rest is an ask. Any other throw is a bug. */
+class Limit extends Error {}
+const tooMany = () => new Limit('too many words');
+
+/** A glob word read as a folder (a path, never a pattern) and the pattern to walk under it. */
+type Reading = { head: string; rest: string };
+
+/** `{a..e}`, `{1..9..2}`, `{01..10}`; `null` when `body` is no sequence (bash leaves it literal). */
+function sequence(body: string): string[] | null {
+  const m = /^(?:(-?\d+)\.\.(-?\d+)|([A-Za-z])\.\.([A-Za-z]))(?:\.\.(-?\d+))?$/.exec(body);
+  if (!m) return null;
+  const [, a, b, x, y, inc] = m;
+  const from = x ? x.charCodeAt(0) : Number(a);
+  const to = y ? y.charCodeAt(0) : Number(b);
+  const step = Math.abs(Number(inc ?? 1)) || 1;
+  if (Math.abs(to - from) / step >= MAX_BRACES) throw tooMany();
+  const width =
+    /^-?0\d/.test(a ?? '') || /^-?0\d/.test(b ?? '') ? Math.max(a!.length, b!.length) : 0;
+  const out: string[] = [];
+  for (let v = from; from <= to ? v <= to : v >= to; v += from <= to ? step : -step)
+    out.push(x ? String.fromCharCode(v) : String(v).padStart(width, '0'));
+  return out;
+}
+
+/**
+ * Bash brace expansion, nested; a brace with no comma and no sequence stays literal, and so does a
+ * `\`-escaped one (the parser escapes quoted ones). Throws past 256 words.
+ */
+export function expandBraces(word: string): string[] {
+  const out: string[] = [];
+  const walk = (s: string, from: number): void => {
+    for (let i = from; i < s.length; i++) {
+      if (s[i] === '\\') {
+        i++;
+        continue;
+      }
+      if (s[i] !== '{') continue;
+      const commas: number[] = [];
+      let depth = 0;
+      let j = i;
+      for (; j < s.length; j++) {
+        if (s[j] === '\\') j++;
+        else if (s[j] === '{') depth++;
+        else if (s[j] === '}' && --depth === 0) break;
+        else if (s[j] === ',' && depth === 1) commas.push(j);
+      }
+      if (j >= s.length) continue; // unclosed: literal
+      const alts = commas.length
+        ? [i, ...commas].map((at, k) => s.slice(at + 1, commas[k] ?? j))
+        : sequence(s.slice(i + 1, j));
+      if (!alts) continue;
+      for (const alt of alts) walk(s.slice(0, i) + alt + s.slice(j + 1), i);
+      return;
+    }
+    if (out.push(s) > MAX_BRACES) throw tooMany();
+  };
+  walk(word, 0);
+  return out;
+}
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&');
+
+/**
+ * Where the `[` class at `i` ends, the bash way: inside one path part, a leading `]` (`[]a]`,
+ * `[!]a]`) and a `\` escape literal, and `[:…:]`, `[=…=]` and `[.….]` one element each. -1: not
+ * closed in its part (the `[` is literal, as bash reads `[^/]`); -2: such an element never closes,
+ * or only past a `/`, and how a shell reads it can't be told.
+ */
+function classEnd(part: string, i: number): number {
+  let j = i + 1;
+  if (part[j] === '!' || part[j] === '^') j++;
+  if (part[j] === ']') j++;
+  for (; j < part.length && part[j] !== '/'; j++) {
+    if (part[j] === ']') return j;
+    if (part[j] === '\\') j++;
+    else if (part[j] === '[' && /[:=.]/.test(part[j + 1] ?? '')) {
+      const close = part.indexOf(`${part[j + 1]}]`, j + 2);
+      if (close < 0 || part.slice(j, close).includes('/')) return -2;
+      j = close + 1;
+    }
+  }
+  return -1;
+}
+
+/**
+ * `path` with each class the matchers here could read differently from a shell turned into `?`
+ * (any one character, a superset): a negated one (lowercased, `[!S]` would miss the `s` of `.ssh`)
+ * and one holding `[:…:]`, `[=…=]` or `[.….]`. `null` when such a class can't be read.
+ */
+function widenClasses(path: string): string | null {
+  let out = '';
+  for (let i = 0; i < path.length; i++) {
+    const end = path[i] === '[' ? classEnd(path, i) : -1;
+    if (end === -2) return null;
+    if (path[i] === '\\') out += path[i] + (path[++i] ?? '');
+    else if (end < 0) out += path[i];
+    else {
+      const body = path.slice(i + 1, end);
+      out += /^[!^]|\[[:=.]/.test(body) ? '?' : path.slice(i, end + 1);
+      i = end;
+    }
+  }
+  return out;
+}
+
+/**
+ * A glob part as a name test: `*`, `?`, `[…]` and `\` escapes. A superset of what a shell matches:
+ * case is ignored, and a wildcard matches a leading dot (shell options can turn that on in more
+ * ways than a text check keeps up with).
+ */
+function compile(part: string): (name: string) => boolean {
+  const slow = (name: string) => matchesDot(name, part);
+  if (/\[[:=.]/.test(part)) return slow; // POSIX classes: Node's matcher knows them
+  let re = '';
+  for (let i = 0; i < part.length; i++) {
+    const c = part[i]!;
+    const end = c === '[' ? classEnd(part, i) : -1;
+    if (c === '\\' && i + 1 < part.length) re += escapeRe(part[++i]!);
+    else if (c === '*') re += '.*';
+    else if (c === '?') re += '.';
+    else if (end > 0) {
+      const body = part.slice(i + 1, end);
+      const neg = body[0] === '!' || body[0] === '^';
+      re += `[${neg ? '^' : ''}${body.slice(neg ? 1 : 0).replace(/[\\\]^[]/g, '\\$&')}]`;
+      i = end;
+    } else re += escapeRe(c);
+  }
+  try {
+    const r = new RegExp(`^${re}$`, 'is');
+    return (name) => r.test(name);
+  } catch {
+    return slow; // a class no RegExp takes (`[z-a]`)
+  }
+}
+
+const compiled = new Map<string, (name: string) => boolean>();
+/** `compile`, once per part: matching a long part against every entry of a big folder is what the walk does. */
+function matcher(part: string): (name: string) => boolean {
+  let m = compiled.get(part);
+  if (!m) {
+    if (compiled.size > 1000) compiled.clear();
+    compiled.set(part, (m = compile(part)));
+  }
+  return m;
+}
+
+/**
+ * The paths a shell would expand a command word to: itself, its brace alternatives, and what
+ * their globs match, part by part under each reading's head. As the shell does, a link to a
+ * folder that a wildcard part matches is followed (Node's glob does not, so `k*` missed the key
+ * behind `keys -> ~/.ssh`), `**` walks real folders only but is also read as `*` (bash without
+ * globstar), and zsh's `***` follows links at every depth. Names are matched as a superset
+ * (`compile`): `*` finds `.env` too, and `**` enters dot folders. `capped`: the walk hit a cap;
+ * what it found before stands.
+ * `dot`: the other engine's rules (Gemini's glob): the folders its default excludes skip
+ * (`node_modules`, `.git`) are not walked, and `**` is only `**`.
+ */
+function expansions(
+  path: string,
+  cwd: string,
+  roots: string[],
+  dot = false,
+): { paths: string[]; capped: boolean } {
+  if (!path.includes('{') && !GLOB.test(path)) return { paths: [path], capped: false };
+  const out = new Set([path]);
+  // Every step and every entry read counts: a deep `**`, or many parts, would outlast the watchdog.
+  let visits = 0;
+  const visit = (n: number) => {
+    if ((visits += n) > MAX_GLOB_VISITS) throw tooMany();
+  };
+  const read = (dir: string): Dirent[] => {
+    let entries: Dirent[] = [];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      // not a folder, or unreadable: nothing matches in it
+    }
+    visit(entries.length);
+    return entries;
+  };
+  // A path that can't be stat'ed (missing, a file as a folder, a link loop) holds nothing to open.
+  const stat = (p: string, follow: boolean) => {
+    try {
+      return follow ? statSync(p) : lstatSync(p);
+    } catch {
+      return undefined;
+    }
+  };
+  const isDir = (p: string) => stat(p, true)?.isDirectory() ?? false;
+  const step = (dir: string, parts: string[]): void => {
+    visit(1);
+    const [part, ...more] = parts;
+    if (part === undefined) {
+      if (out.add(dir).size > MAX_WORDS + 1) throw tooMany();
+    } else if (/^\*\*+$/.test(part)) {
+      const links = !dot && part.length > 2;
+      step(dir, more.length ? more : ['*']);
+      if (!dot && more.length) step(dir, ['*', ...more]);
+      for (const e of read(dir))
+        if (
+          (e.isDirectory() || (links && e.isSymbolicLink() && isDir(join(dir, e.name)))) &&
+          (!dot || !SKIPPED_DIRS.has(e.name))
+        )
+          step(join(dir, e.name), parts);
+    } else if (!GLOB.test(part)) {
+      const next = join(dir, part);
+      if (more.length ? isDir(next) : stat(next, false)) step(next, more);
+    } else {
+      const match = matcher(part);
+      for (const e of read(dir))
+        if (match(e.name) && (!more.length || isDir(join(dir, e.name))))
+          step(join(dir, e.name), more);
+    }
+  };
+  try {
+    if (path.length > MAX_EXPAND_LENGTH) throw tooMany();
+    const alts = [...new Set(expandBraces(path))];
+    for (const alt of alts) out.add(alt);
+    for (const alt of alts)
+      if (GLOB.test(alt))
+        for (const { head, rest } of globReadings(alt, cwd, roots))
+          step(head, rest.split('/').filter(Boolean));
+  } catch (e) {
+    if (!(e instanceof Limit)) throw e;
+    return { paths: [...out], capped: true };
+  }
+  return { paths: [...out], capped: false };
+}
+
+/**
+ * A glob word's readings: its literal start read every way the kernel may (`candidates`: `r/../x`
+ * with `r -> /` is `/x`), then the rest as written. A start that is one of `roots` (a home or cwd
+ * holding a glob character: `~`, `$HOME` and `$PWD` expand to plain text) is read as a folder too.
+ * Throws for a `..` after a wildcard: the walk would collapse `?/..` by the text, whatever `?` is.
+ */
+function globReadings(alt: string, cwd: string, roots: string[]): Reading[] {
+  const at = (head: string, rest: string) => candidates(head, cwd).map((h) => ({ head: h, rest }));
+  const parts = alt.split('/');
+  const wild = parts.findIndex((p) => GLOB.test(p));
+  if (wild === -1) return [];
+  if (parts.slice(wild).includes('..')) throw new Limit('.. after a wildcard');
+  const head = parts.slice(0, wild).join('/') || (isAbsolute(alt) ? '/' : '.');
+  return [
+    ...at(head, parts.slice(wild).join('/')),
+    ...roots.filter((r) => alt.startsWith(`${r}/`)).flatMap((r) => at(r, alt.slice(r.length + 1))),
+  ];
+}
+
+/** `~` at the start, and `$HOME`/`${HOME}` and `$PWD`/`${PWD}` anywhere: the values the hook knows. */
+function expandKnown(word: string, home: string, cwd: string): string {
+  return word
+    .replace(/^~(?=\/|$)/, home)
+    .replace(/\$(?:HOME\b|\{HOME\})/g, home)
+    .replace(/\$(?:PWD\b|\{PWD\})/g, cwd);
+}
+
+/** The command's first two words, as written. */
+const head = (words: string[]) =>
+  words
+    .slice(0, 2)
+    .map((w) => (isRunTimeWord(w) ? w.slice(1) : w))
+    .join(' ');
+
+/**
+ * A run-time word's last path part when it can be read from the text: cut at the last `/` outside
+ * every `${…}`. `null` for a word with `$(…)` or a backtick, or an unclosed `${`. The parser has
+ * already removed quotes, so a quoted `}` inside `${…}` ends it early; the tail is then only an
+ * extra literal check, since a run-time path is the spec's accepted gap either way.
+ */
+function literalTail(word: string): string | null {
+  if (word.includes('$(') || word.includes('`')) return null;
+  let open = 0;
+  let cut = 0;
+  for (let i = 0; i < word.length; i++) {
+    if (word.startsWith('${', i)) {
+      open++;
+      i++;
+    } else if (open && word[i] === '}') open--;
+    else if (!open && word[i] === '/') cut = i + 1;
+  }
+  return open ? null : word.slice(cut);
+}
+
+/**
+ * The paths a command word may name, to match against protected files. A flag names none; an
+ * option value is checked too: `--file=.env`, `if=.env`, curl's `@.env` and `<.env`, and in a
+ * single-dash word the rest after each option letter (`-sd@.env`, `-#T.env`, `-xzf.env.tgz`; junk
+ * suffixes match nothing) and after each `,` `=` `:` `!` `-` (`-Wl,@.env`, `-i!.env`), as
+ * `suffixes`: `null` when there are too many to check. `~` at the start, and `$HOME` and `$PWD`
+ * anywhere, are expanded. For a word with another run-time part only its literal last part can be
+ * judged (`$DIR/.env` is still `.env`).
+ * shortcut: a run-time last part (`"$FILE"`) or a word with `$(…)` is not checked (native deny rules are the backstop; Cursor has none); upgrade when Cursor needs it.
+ */
+function wordPaths(
+  word: string,
+  home: string,
+  cwd: string,
+): { full: string[]; suffixes: string[] | null } {
+  const clean = (w: string): string[] => {
+    let p: string | null = expandKnown(w.replace(/^[@<]/, ''), home, cwd);
+    if (RUN_TIME.test(p)) p = literalTail(p);
+    // A flag names no file; a `-` word with a `/` may (`-/../.env`, with a folder named `-`).
+    return p && !/^-[^/]*$/.test(p) && !RUN_TIME.test(p) ? [p] : [];
+  };
+  const short = SHORT_OPTIONS.test(word);
+  const letters = short ? CLUSTER.exec(word)![1]!.length : 0;
+  const suffixes = Array.from({ length: Math.min(letters, word.length - 2) }, (_, i) =>
+    word.slice(i + 2),
+  );
+  const values = short ? [...word.matchAll(VALUE_START)].map((m) => word.slice(m.index + 1)) : [];
+  return {
+    full: [...new Set([word, word.replace(/^[^=]*=/, '')])].flatMap(clean),
+    suffixes:
+      letters > MAX_CLUSTER || values.length > MAX_VALUES
+        ? null
+        : [...new Set([...suffixes, ...values])].flatMap(clean),
+  };
+}
+
+/**
+ * Protected patterns a glob could select, judged on names alone: each pattern's name, wildcards
+ * filled in. Braces are expanded here, capped, before any matcher sees them (a matcher expands
+ * them without a limit). Throws past the cap.
+ */
+function globSelects(patterns: string[], glob: string, dot = false): string | undefined {
+  // `dot`: the tool's own glob engine matches dotfiles with `*` and `?` and ignores case (Gemini's
+  // `include`): each name is also tried with its leading dots turned to `x`, both sides lowercased.
+  const lower = (s: string) => (dot ? s.toLowerCase() : s);
+  const dotless = (s: string) => s.replace(/(^|\/)\./g, '$1x');
+  const alts = expandBraces(glob).map((alt) => [
+    lower(alt),
+    lower(alt.slice(alt.lastIndexOf('/') + 1)),
+  ]);
+  return patterns.find((pattern) => {
+    const parts = pattern.replace(/\/$/, '/**').split('/');
+    // A folder pattern (`~/.ssh/**`) selects names inside it: `.ssh/x`.
+    const folder = parts.length > 1 && /^\*+$/.test(parts.at(-1)!);
+    const name = parts
+      .slice(folder ? -2 : -1)
+      .join('/')
+      .replace(/\*\*|[*?]/g, 'x');
+    const names = dot ? [lower(name), lower(dotless(name))] : [name];
+    const hit = alts.some(([alt, last]) =>
+      names.some((n) => matchesGlob(n, alt!) || (!folder && matchesGlob(n, last!))),
+    );
+    if (hit || !dot || !folder) return hit;
+    // A glob naming a file inside a protected folder: any of its folder parts may be the folder.
+    const dir = lower(dotless(parts.at(-2)!));
+    return alts.some(([alt]) =>
+      alt!
+        .split('/')
+        .slice(0, -1)
+        .some((seg) => matchesGlob(dir, seg)),
+    );
+  });
+}
+
+/**
+ * Every path the kernel may open for `path`: the text resolved, and the real path of the text as
+ * written (`r/../x` with `r -> /` is `/x`, which `resolve` would make `./x`). For a path not there
+ * yet, the real path of its nearest folder that is, plus the rest. `realpathSync.native`: the JS
+ * one resolves `..` by the text first.
+ */
+function candidates(path: string, cwd: string): string[] {
+  const raw = isAbsolute(path) ? path : `${cwd}/${path}`;
+  const out = new Set([resolve(cwd, path)]);
+  const parts = raw.split('/');
+  for (let i = parts.length; i > 0 && i >= parts.length - MAX_MISSING_LEVELS; i--) {
+    const real = realpath(parts.slice(0, i).join('/') || '/');
+    if (real === null) continue; // not there: try its folder
+    out.add(join(real, ...parts.slice(i)));
+    break;
+  }
+  return [...out];
+}
+
+// Real paths within one decision (`decide` clears it): the words of a command share their folders.
+const reals = new Map<string, string | null>();
+function realpath(p: string): string | null {
+  let real = reals.get(p);
+  if (real === undefined) {
+    try {
+      real = realpathSync.native(p);
+    } catch {
+      real = null;
+    }
+    reals.set(p, real);
+  }
+  return real;
+}
+
+/** The folder (or file) a pattern names before its first wildcard, when it names one: `~/.ssh/**` → `<home>/.ssh`. */
+function literalPrefix(pattern: string, home: string): string | null {
+  const full = pattern.startsWith('~/')
+    ? `${home.replace(/\/+$/, '')}/${pattern.slice(2)}`
+    : pattern;
+  if (!full.startsWith('/')) return null; // a name (`.env`) is in no one folder
+  const parts = full.split('/');
+  const wild = parts.findIndex((p) => /[*?]/.test(p));
+  return (wild === -1 ? parts : parts.slice(0, wild)).join('/').replace(/\/+$/, '') || '/';
+}
+
+/**
+ * Does a search of `root` (which holds the protected `folder`) stay out of it through `glob`? Only
+ * a glob anchored to a subpath (a `/` beyond a leading `**\/`) whose literal start is not in or
+ * above the folder, or a slash-less glob that picks no ordinary name (`x`), not the folder's own,
+ * and none of the names in it (`entries`, `null` when there are too many to know). An exclusion
+ * (`!…`) or a `\` (ripgrep unescapes it) narrows nothing. Throws past the brace cap.
+ */
+function narrows(glob: string, root: string, folder: string, entries: string[] | null): boolean {
+  if (glob.startsWith('!') || glob.includes('\\')) return false;
+  return expandBraces(glob).every((alt) => {
+    const rel = alt.replace(/^\/+/, '');
+    if (!rel.includes('/'))
+      return (
+        entries !== null &&
+        ![...entries, 'x', basename(folder)].some((name) => matchesGlob(name, rel))
+      );
+    if (!rel.replace(/^(?:\*\*\/)+/, '').includes('/')) return false;
+    const parts = rel.split('/');
+    const wild = parts.findIndex((p) => GLOB.test(p));
+    const start = resolve(root, (wild === -1 ? parts : parts.slice(0, wild)).join('/'));
+    return !within(folder, start) && !within(start, folder);
+  });
+}
+
+/** The names anywhere in `folder` (links not followed); `null` past the cap, `[]` when it can't be read. */
+function folderEntries(folder: string): string[] | null {
+  const names: string[] = [];
+  const todo = [folder];
+  while (todo.length) {
+    let entries;
+    const dir = todo.shift()!;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const e of entries) {
+      if (names.push(e.name) > MAX_FOLDER_ENTRIES) return null;
+      if (e.isDirectory()) todo.push(join(dir, e.name));
+    }
+  }
+  return names;
+}
+
+/** Is `path` the folder `root` or inside it? Case-insensitive, as core matches. */
+function within(path: string, root: string): boolean {
+  const [p, r] = [path.toLowerCase(), root.toLowerCase()];
+  return p === r || p.startsWith(r.endsWith('/') ? r : `${r}/`);
+}
+
+/**
+ * The folders a command's words may be read from: `cwd`, then every literal `cd` or `pushd` target
+ * (a relative one from every folder before it; no target is home, read with each of `homes`). A
+ * target known only at run time leaves the name checks. Over-matching is the safe side. `null`
+ * past the cap.
+ */
+function cdBases(segments: string[][], homes: string[], cwd: string): string[] | null {
+  const bases = [cwd];
+  for (const seg of segments)
+    for (let k = 0; k < seg.length; k++) {
+      if (!/^(?:cd|pushd)$/.test(basename(seg[k]!))) continue;
+      const args = seg.slice(k + 1).map((w) => (isRunTimeWord(w) ? w.slice(1) : w));
+      let i = 0;
+      for (; args[i]?.startsWith('-') && args[i] !== '-'; i++)
+        if (args[i] === '--') {
+          i++;
+          break;
+        }
+      for (const home of homes) {
+        const target = args[i] === undefined ? home : expandKnown(args[i]!, home, cwd);
+        if (RUN_TIME.test(target) || GLOB.test(target) || /^[-+]|\{/.test(target)) continue;
+        for (const b of isAbsolute(target) ? [''] : [...bases]) {
+          const dir = b ? `${b}/${target}` : target;
+          if (!bases.includes(dir) && bases.push(dir) > MAX_BASES) return null;
+        }
+      }
+    }
+  return bases;
+}
+
+/**
+ * Every action and every check gives a verdict; the strictest wins, the first on a tie. An ask
+ * nobody can answer (an unattended run, or `canAsk` false: the agent has no ask here) is decided
+ * here: the hook's own uncertainty blocks, and a rule's ask follows `unattended.ask` when
+ * unattended, else blocks.
+ */
+export function decide(
+  policy: Policy,
+  n: Normalised,
+  ctx: {
+    home: string;
+    shellHome?: string | null;
+    run: string | null;
+    canAsk?: boolean;
+    /** `local`: `policy` has this Mac's rules added, as its message says. */
+    whose?: 'local';
+  },
+): Outcome {
+  reals.clear();
+  const checks: Check[] = [];
+  const cwd = resolve(n.cwd);
+  // `~` and `$HOME` in what the agent runs may mean its shell's HOME, which env can move: each is
+  // read both ways. Protected patterns' own `~/` is the real user's home.
+  const homes = [...new Set([ctx.home, ctx.shellHome || ctx.home])];
+  const patterns = [BUILT_IN_PROTECTED, ...policy.agents.protectedFiles];
+  const block = (pattern: string, target: string) =>
+    checks.push({ decision: 'block', rule: `files:${pattern}`, kind: 'file', target });
+  const askGlob = (target: string) =>
+    checks.push({ decision: 'ask', rule: 'files:glob', kind: 'file', target, uncertain: true });
+  /** A cap's ask, for `Limit` only: any other throw is a bug, and the hook fails closed on it. */
+  const capped = (e: unknown, target: string) => {
+    if (!(e instanceof Limit)) throw e;
+    askGlob(target);
+  };
+  // shortcut: a folder holding a protected one (`tar -czf - ~`, `git add .`) is allowed, or every command over a repo with a .env would block; upgrade when a policy needs folder-level checks.
+  const file = (path: string, base = cwd) => {
+    for (const abs of candidates(path, base))
+      checks.push({ ...evaluateFile(policy, abs, ctx.home), kind: 'file', target: abs });
+  };
+  // Only a command word is expanded on disk; an agent's file and search tools are judged as given.
+  const prefixes = patterns.flatMap((pattern) => {
+    const prefix = literalPrefix(pattern, ctx.home);
+    return prefix === null ? [] : [{ pattern, prefix }];
+  });
+  // A home or cwd holding a glob character, read as a folder too.
+  const rootsOf = (base: string) => [...homes, base].filter((r) => GLOB.test(r));
+  // Can a reading name the folder itself on the way down? A leading part of its rest matches the
+  // folder's path below its head, in the word's own case or lowercased: core is case-insensitive,
+  // and a class like `[S]` is not. (A head in the folder is caught by the file checks.)
+  const reaches = ({ head, rest }: Reading, prefix: string) => {
+    if (!within(prefix, head)) return false;
+    const below = prefix.slice(head.replace(/\/+$/, '').length + 1);
+    const parts = rest.split('/');
+    return parts.some((_, i) => {
+      const lead = parts.slice(0, i + 1).join('/');
+      return matchesGlob(below, lead) || matchesGlob(below.toLowerCase(), lead.toLowerCase());
+    });
+  };
+  /** Every way a server may read a `file:` URI: its text, its path without the host, decoded. */
+  const uri = (u: string) => {
+    file(u.replace(/^file:\/*/i, '/'));
+    const pathname = URL.parse(u)?.pathname;
+    let decoded: string | undefined;
+    if (pathname !== undefined) {
+      file(pathname);
+      try {
+        decoded = decodeURIComponent(pathname);
+      } catch (e) {
+        if (!(e instanceof URIError)) throw e;
+      }
+    }
+    if (decoded === undefined) askGlob(u);
+    else file(decoded);
+    let local: string | undefined;
+    try {
+      local = fileURLToPath(u);
+    } catch {
+      // a host or an encoded `/`: the readings above
+    }
+    if (local !== undefined) file(local);
+  };
+  const word = (raw: string, base: string) => {
+    const widened = widenClasses(raw);
+    if (widened === null) askGlob(raw);
+    const path = widened ?? raw;
+    if (path !== raw) file(raw, base);
+    // The text checks read zsh's `***` as `**`; the walk follows its links.
+    const text = path.replace(/\*{3,}/g, '**');
+    // A glob that can name a protected folder (or file) itself on the way down: `~/**/.ss?/id_rsa`
+    // is `~/.ssh/id_rsa` in zsh, a folder pattern's literal start matched by a leading part of the
+    // word. `~/**` alone matches no dot folder, so a parent stays allowed.
+    if (GLOB.test(text) || text.includes('{'))
+      try {
+        for (const alt of new Set(expandBraces(text))) {
+          // bash 3.2 matches `..` with `.*` and `.?`: a part like that with more after it can't be judged.
+          if (/(?:^|\/)\.[*?[][^/]*\/[^/]/.test(alt)) askGlob(raw);
+          for (const reading of globReadings(alt, base, rootsOf(base)))
+            for (const { pattern, prefix } of prefixes)
+              if (reaches(reading, prefix)) block(pattern, raw);
+        }
+      } catch (e) {
+        capped(e, raw);
+      }
+    // zsh's `**/` (Claude Code's Bash runs zsh) matches any folders, and Node's glob finds no
+    // dotfile through `**`: judge a `**` word by its text too, wildcards filled in minimally
+    // (`~/**/.ssh/id_rsa` is `~/.ssh/id_rsa`) and against protected names, before any walk.
+    if (text.includes('**'))
+      try {
+        for (const alt of new Set(expandBraces(text)))
+          file(alt.replace(/\*\*\//g, '').replace(/\*\*|[*?]/g, 'x'), base);
+        const hit = globSelects(patterns, text);
+        if (hit !== undefined) block(hit, raw);
+      } catch (e) {
+        capped(e, raw);
+      }
+    const found = expansions(path, base, rootsOf(base));
+    for (const p of found.paths) file(p, base);
+    if (found.capped) askGlob(raw);
+  };
+  // A search of a protected folder, or of one above it with no glob, a `**` glob or a glob naming
+  // it, is blocked. Claude Code's native `Read(<pattern>)` deny rules govern Grep and Glob too.
+  // shortcut: a folder search is allowed past the protected names it may meet inside, or every search in a repo with a .env would block; upgrade when an agent without native file rules needs it.
+  const search = (
+    path: string | undefined,
+    globs: string[],
+    { dot = false, rooted = false, deep = false } = {},
+    home = ctx.home,
+  ) => {
+    const root = path === undefined ? cwd : path.replace(HOME_PREFIX, home);
+    file(root);
+    const readings = candidates(root, cwd);
+    for (const g of globs) {
+      // Gemini's and ripgrep's engines read `\` as an escape, and Gemini's `@(…)` groups: the matchers here can't.
+      if (/\\|[@!+*?]\(/.test(g)) askGlob(g);
+      // An absolute or `~/` glob is its own root. Its literal start is checked, and (dot mode) what it matches.
+      const abs = resolve(cwd, root, g.replace(HOME_PREFIX, home));
+      file(abs);
+      const lead = abs.split('/');
+      const wild = lead.findIndex((p) => /[*?[{]/.test(p));
+      const start = wild === -1 ? abs : lead.slice(0, wild).join('/') || '/';
+      if (wild > 0) file(start);
+      // The agent's own tool reads only under its root: a home- or root-anchored folder beside it
+      // is judged by the walk alone (by name, `**/*.ts` would select `~/.blockodile/x`); one in it
+      // or holding it (`~/**/id_rsa`) by name too. An MCP server's root is its own: every pattern.
+      const named = rooted
+        ? patterns.filter((pattern) => {
+            const prefix = literalPrefix(pattern, ctx.home);
+            return (
+              prefix === null ||
+              [...readings, start].some((r) => within(prefix, r) || within(r, prefix))
+            );
+          })
+        : patterns;
+      // `deep`: ripgrep and grep match an include against file names at every depth, and git grep
+      // lets `*` cross `/`: `sub/*.local` is walked as `sub/**/*.local`.
+      const cut = abs.lastIndexOf('/');
+      const walk = deep ? `${abs.slice(0, cut)}/**${abs.slice(cut)}` : abs;
+      if (dot && (wild >= 0 || walk !== abs)) {
+        const found = expansions(walk, cwd, rootsOf(cwd), true);
+        for (const p of found.paths) file(p);
+        if (found.capped) askGlob(g);
+      }
+      try {
+        const hit = globSelects(named, g, dot);
+        if (hit !== undefined) block(hit, g);
+      } catch (e) {
+        capped(e, g);
+      }
+    }
+    for (const { pattern, prefix } of prefixes) {
+      // Every reading of the root above the folder: `~/r/..` with `r -> /` is `~` and `/`.
+      const above = readings.filter((r) => within(prefix, r));
+      if (!above.length) continue;
+      const entries = globs.length ? folderEntries(prefix) : [];
+      try {
+        const narrowed = (r: string) => globs.every((g) => narrows(g, r, prefix, entries));
+        if (!globs.length || !above.every(narrowed)) block(pattern, above[0]!);
+      } catch (e) {
+        capped(e, globs.join(' '));
+      }
+    }
+  };
+
+  for (const a of n.actions) {
+    if (a.kind === 'command') {
+      const parsed = parseCommand(a.command);
+      if ('unparsable' in parsed) {
+        checks.push({
+          decision: 'ask',
+          rule: 'shell:unparsable',
+          kind: 'command',
+          target: head(a.command.trim().split(/\s+/)),
+          why: `blockodile: this command can't be read with certainty (${parsed.unparsable})`,
+          uncertain: true,
+        });
+        continue;
+      }
+      const verdict = evaluateCommandSegments(policy, parsed.segments);
+      checks.push({
+        ...verdict,
+        kind: 'command',
+        target: head(parsed.segments[0] ?? []),
+        uncertain: verdict.decision === 'ask' && !isRuleAsk(policy, parsed.segments),
+      });
+      // Words the shell expands: the parser marks one with an unquoted glob or brace (or `$X`).
+      const expanded = new Set(
+        parsed.segments.flat().flatMap((w) => (isRunTimeWord(w) ? [w.slice(1)] : [])),
+      );
+      const bases = cdBases(parsed.segments, homes, cwd);
+      if (bases === null) askGlob('cd');
+      for (const base of bases ?? [cwd])
+        for (const w of parsed.words)
+          for (const home of homes) {
+            const { full, suffixes } = wordPaths(w, home, base);
+            for (const p of full) word(p, base);
+            if (suffixes === null) askGlob(w);
+            // A quoted value is read as written (a long JSON body is one check), through real paths.
+            else
+              for (const p of suffixes)
+                if (expanded.has(w)) word(p, base);
+                else file(p, base);
+          }
+    } else if (a.kind === 'file') for (const h of homes) file(a.path.replace(HOME_PREFIX, h));
+    else if (a.kind === 'search') for (const h of homes) search(a.path, a.globs, a, h);
+    else if (a.kind === 'uri') uri(a.uri);
+    else if (a.kind === 'unreadable')
+      checks.push({ decision: 'block', rule: a.rule, kind: 'file', target: a.target, why: a.why });
+    else if (a.kind === 'mcp')
+      checks.push({ ...evaluateMcp(policy, a.server), kind: 'mcp', target: a.server });
+  }
+  const secrets = evaluateSecrets(policy, n.input);
+  checks.push({ ...secrets, kind: 'secret', target: secrets.types[0] ?? '' });
+  if (n.model !== undefined)
+    checks.push({ ...evaluateModel(policy, n.model), kind: 'model', target: n.model });
+
+  const unattended = ctx.run !== null || n.headless;
+  const final = (c: Check): Decision =>
+    c.decision !== 'ask'
+      ? c.decision
+      : unattended
+        ? c.uncertain
+          ? 'block'
+          : policy.agents.unattended.ask
+        : ctx.canAsk === false
+          ? 'block'
+          : 'ask';
+  const win = checks.reduce((a, b) => (RANK[final(b)] > RANK[final(a)] ? b : a));
+  const decision = final(win);
+  const target = redact(win.target);
+  let message = '';
+  if (decision !== 'allow') {
+    const whose = ctx.whose ? `${ctx.whose} ` : '';
+    message = win.why ?? `blockodile: ${VERB[decision]} ${whose}rule "${win.rule}"`;
+    if (win.kind !== 'command' && win.kind !== 'secret' && !win.why) message += `: ${target}`;
+    if (win.decision === 'ask' && decision !== 'ask')
+      message += unattended
+        ? ` (an ask, ${decision === 'block' ? 'blocked' : 'let through'} in an unattended run)`
+        : " (an ask; this agent can't ask for approval)";
+  }
+  return { decision, rule: win.rule, kind: win.kind, target, snippet: redact(n.input), message };
+}

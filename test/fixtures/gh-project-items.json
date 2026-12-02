@@ -1,0 +1,5 @@
+{"items": [
+  {"id": "PVTI_1", "status": "Todo", "assignees": ["me"], "labels": ["bug"], "content": {"type": "Issue", "number": 4, "repository": "acme/web", "title": "Dark mode", "url": "https://github.com/acme/web/issues/4"}},
+  {"id": "PVTI_2", "status": "Todo", "assignees": ["someone"], "content": {"type": "Issue", "number": 5, "repository": "acme/web", "title": "Not mine", "url": "https://github.com/acme/web/issues/5"}},
+  {"id": "PVTI_3", "status": "Done", "assignees": ["me"], "content": {"type": "Issue", "number": 6, "repository": "acme/web", "title": "Finished", "url": "https://github.com/acme/web/issues/6"}},
+  {"id": "PVTI_4", "status": "Todo", "assignees": ["me"], "content": {"type": "DraftIssue", "title": "Just a note"}}]}

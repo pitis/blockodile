@@ -1,0 +1,2 @@
+[{"iid": 7, "references": {"full": "group/sub/app!7"}, "web_url": "https://gitlab.example.com/group/sub/app/-/merge_requests/7", "title": "Faster build", "author": {"username": "dev3"}, "sha": "abc777", "draft": false},
+ {"iid": 8, "references": {"full": "group/app2!8"}, "web_url": "https://gitlab.example.com/group/app2/-/merge_requests/8", "title": "Draft: later", "author": {"username": "dev3"}, "sha": "abc888", "draft": true}]

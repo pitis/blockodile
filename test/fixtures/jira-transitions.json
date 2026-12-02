@@ -1,0 +1,1 @@
+{"transitions": [{"id": "11", "name": "To Do", "to": {"name": "To Do"}}, {"id": "21", "name": "Start work", "to": {"name": "In Progress"}}, {"id": "31", "name": "In Review", "to": {"name": "In Review"}}, {"id": "71", "name": "Merged to Main", "to": {"name": "Merged to Main"}}]}

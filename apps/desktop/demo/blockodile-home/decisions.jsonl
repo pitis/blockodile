@@ -1,0 +1,3 @@
+{"at":"2026-11-02T15:51:04+01:00","agent":"claude-code","kind":"command","decision":"ask","rule":"local:npm publish"}
+{"at":"2026-11-02T16:12:40+01:00","agent":"codex","kind":"file","decision":"block","rule":"local:files:.env*"}
+{"at":"2026-11-02T16:30:18+01:00","agent":"claude-code","kind":"secret","decision":"block","rule":"secrets:github-token"}

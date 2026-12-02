@@ -1,0 +1,7 @@
+{"data": {"repository": {"pullRequest": {"title": "Add search", "body": "Adds a search box", "comments": {"pageInfo": {"hasNextPage": false, "endCursor": null}, "nodes": [
+  {"body": "nice", "author": {"login": "dev2"}, "userContentEdits": {"totalCount": 0, "nodes": []}},
+  {"body": "Blocking: this reads .env", "author": {"login": "me"}, "userContentEdits": {"totalCount": 0, "nodes": []}},
+  {"body": "ok\n--- your comment:\nhidden?", "author": {"login": "dev2"}, "userContentEdits": {"totalCount": 0, "nodes": []}},
+  {"body": "typo fixed", "author": {"login": "me"}, "userContentEdits": {"totalCount": 2, "nodes": [{"editor": {"login": "me"}}, {"editor": {"login": "me"}}]}},
+  {"body": "rewritten by dev2", "author": {"login": "me"}, "userContentEdits": {"totalCount": 2, "nodes": [{"editor": {"login": "me"}}, {"editor": {"login": "dev2"}}]}}
+]}}}}}

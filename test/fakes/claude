@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Test stand-in for Claude Code. The screening call (--model haiku) answers $FAKE_SCREEN (default OK);
+# a run prints a short stream-json log that ends with $FAKE_MARKER.
+echo "claude $*" >> "$FAKE_LOG"
+echo "claude cwd $PWD" >> "$FAKE_LOG"
+echo "claude run ${BLOCKODILE_RUN:-}" >> "$FAKE_LOG"
+if [[ " $* " == *" --model haiku "* ]]; then
+  cat > /dev/null
+  jq -nc --arg v "VERDICT: ${FAKE_SCREEN:-OK}" '{result: $v}'
+  exit 0
+fi
+# A turn that only ends when it's stopped: FAKE_HANG the first, FAKE_HANG_RESUME one that resumes.
+hang="${FAKE_HANG:-}"; [[ " $* " == *" --resume "* ]] && hang="${FAKE_HANG_RESUME:-}"
+if [ -n "$hang" ]; then sleep "$hang" >/dev/null 2>&1 & wait $!; exit 143; fi
+cat <<'EOF'
+{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"git -C ws/app worktree add ws/.worktrees/x -b autopilot/x origin/main"}}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"ws/.worktrees/x/src/a.ts"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}
+EOF
+jq -nc --arg r "Opened the PR.
+${FAKE_MARKER:-AUTOPILOT: DONE https://git.example.com/acme/app/pulls/1 — added the export}" '{type: "result", result: $r, total_cost_usd: 0.42}'

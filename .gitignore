@@ -1,0 +1,23 @@
+node_modules/
+dist/
+.output/
+.nuxt/
+.astro/
+.wxt/
+.turbo/
+.env
+.env.*
+!.env.schema
+worktrees/
+test-results/
+playwright-report/
+# The SDD controller's working files.
+.superpowers/
+.DS_Store
+
+# Autopilot
+config.env
+.state/
+
+# The desktop window (Cargo)
+apps/desktop/target/

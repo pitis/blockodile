@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Test stand-in for the blockodile CLI: `status --json` answers $FAKE_BLOCKODILE_STATUS (default: the policy hook is
+# applied and there's nothing to say); FAKE_BLOCKODILE_FAIL=1 fails as the installed wrapper does without its runtime.
+echo "blockodile $*" >> "${FAKE_LOG:-/dev/null}"
+[ -n "${BLOCKODILE_HOME:-}${BLOCKODILE_ROOT:-}" ] && echo "blockodile saw a test root or home" >> "${FAKE_LOG:-/dev/null}"
+[ -n "${FAKE_BLOCKODILE_FAIL:-}" ] && { echo 'blockodile: runtime missing. Run "sudo blockodile apply".' >&2; exit 2; }
+applied='{"applied":true,"hooksLocked":false,"localRulesError":null}'
+echo "${FAKE_BLOCKODILE_STATUS:-$applied}"

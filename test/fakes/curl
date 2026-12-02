@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Test stand-in for curl: logs "METHOD URL DATA" to $FAKE_LOG and answers from test/fixtures by URL.
+F="$(cd "$(dirname "$0")/../fixtures" && pwd)"
+method=GET data="" url=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -X) method="$2"; shift ;;
+    --data) data="$2"; shift ;;
+    -u|-H|--max-time) shift ;;
+    -*) ;;
+    *) url="$1" ;;
+  esac
+  shift
+done
+echo "$method $url $data" >> "$FAKE_LOG"
+# A request whose "URL data" contains FAKE_CURL_FAIL fails as curl --fail-with-body does (answering FAKE_CURL_FAIL_BODY);
+# one with FAKE_CURL_EMPTY answers nothing.
+[ -n "${FAKE_CURL_FAIL:-}" ] && [[ "$url $data" == *"$FAKE_CURL_FAIL"* ]] \
+  && { printf %s "${FAKE_CURL_FAIL_BODY:-}"; echo "curl: (22) The requested URL returned error: 404" >&2; exit 22; }
+[ -n "${FAKE_CURL_EMPTY:-}" ] && [[ "$url $data" == *"$FAKE_CURL_EMPTY"* ]] && exit 0
+case "$method $url" in
+  "GET "*/rest/api/3/search/jql*) cat "$F/jira-search.json" ;;
+  "GET "*/rest/agile/1.0/board/*/issue*updated*) if [ -n "${FAKE_JIRA_REST:-}" ]; then cat "$FAKE_JIRA_REST"; else echo '{"issues": []}'; fi ;;
+  "GET "*/rest/agile/1.0/board/*/issue*) cat "$F/jira-board.json" ;;
+  "GET "*/rest/agile/1.0/board/*/sprint*) echo '{"values": []}' ;;
+  "GET "*/rest/agile/1.0/board/*) echo "{\"id\": 7, \"type\": \"${FAKE_BOARD_TYPE:-scrum}\"}" ;;
+  "GET "*/rest/api/3/issue/*/transitions) cat "$F/jira-transitions.json" ;;
+  "POST "*/rest/api/3/issue/*/transitions) ;;
+  "GET "*/rest/api/3/issue/*fields=status,issuetype) echo "{\"key\": \"ABC-1\", \"fields\": {\"status\": {\"name\": \"${FAKE_JIRA_STATUS:-In Review}\"}, \"issuetype\": {\"name\": \"${FAKE_JIRA_TYPE:-Story}\", \"hierarchyLevel\": 0}}}" ;;
+  "GET "*/rest/api/3/myself) echo '{"accountId": "me-1"}' ;;
+  "GET "*/rest/api/3/issue/*/comment*) cat "${FAKE_JIRA_COMMENTS:-$F/jira-comments.json}" ;;
+  "GET "*/rest/api/3/issue/*) jq --arg c "${FAKE_JIRA_CATEGORY:-indeterminate}" '.fields.status = {statusCategory: {key: $c}}' "$F/jira-issue.json" ;;
+  "POST "*/rest/api/3/issue/*/comment) echo '{"id": "100", "created": "2026-11-14T11:00:00.000+0100"}' ;;
+  "POST https://api.linear.app/graphql")
+    case "$data" in
+      *"teams(filter"*) teams='[{"id": "team-1", "activeCycle": {"id": "cyc-1"}}]'
+        jq -nc --argjson t "${FAKE_LINEAR_TEAMS:-$teams}" '{data: {teams: {nodes: $t}}}' ;;
+      *sortOrder*) cat "${FAKE_LINEAR_BOARD:-$F/linear-board.json}" ;;
+      *"issues(filter"*) cat "$F/linear-issues.json" ;;
+      *"team { states"*) cat "$F/linear-states.json" ;;
+      *"identifier title url description"*) cat "$F/linear-issue.json" ;;
+      *"{ state { type } }"*) echo "{\"data\": {\"issue\": {\"state\": {\"type\": \"${FAKE_LINEAR_TYPE:-started}\"}}}}" ;;
+      *"{ state { name } }"*) echo "{\"data\": {\"issue\": {\"state\": {\"name\": \"${FAKE_LINEAR_STATE:-In Review}\"}}}}" ;;
+      *issueUpdate*) echo '{"data": {"issueUpdate": {"success": true}}}' ;;
+      *"organization { urlKey }"*) echo '{"data": {"organization": {"urlKey": "acme"}}}' ;;
+      *commentCreate*) echo '{"data": {"commentCreate": {"success": true, "comment": {"createdAt": "2026-11-14T10:00:00.000Z"}}}}' ;;
+      *"comments(first: 100)"*) cat "${FAKE_LINEAR_COMMENTS:-$F/linear-comments.json}" ;;
+      *"{ issue(id: \$id) { id } }"*) echo '{"data": {"issue": {"id": "uuid-3"}}}' ;;
+      *) echo '{"errors": [{"message": "unexpected query"}]}' ;;
+    esac ;;
+  "GET "*/api/v4/user) echo '{"username": "me"}' ;;
+  "GET "*/api/v4/merge_requests\?*) cat "$F/gitlab-mrs.json" ;;
+  "GET "*/merge_requests/7/notes*) jq -c --arg n "${FAKE_NOTE:-}" '. + (if $n == "" then [] else [{system: false, body: $n, author: {username: "dev6"}}] end)' \
+    <<<'[{"system": true, "body": "added 1 commit", "author": {"username": "dev3"}}, {"system": false, "body": "Looks fast", "author": {"username": "dev6"}},
+         {"system": false, "body": "Blocking: this reads .env at boot", "author": {"username": "me"}, "created_at": "2026-10-20T10:00:00.123Z", "updated_at": "2026-10-20T10:00:00.456Z"},
+         {"system": false, "body": "edited later", "author": {"username": "me"}, "created_at": "2026-10-20T10:00:00.123Z", "updated_at": "2026-10-20T11:00:00.000Z"}]' ;;
+  "GET "*/merge_requests/7) echo '{"state": "merged", "title": "Faster build", "description": "Uses a cache"}' ;;
+  "GET "*/api/v1/repos/issues/search*) cat "$F/gitea-search.json" ;;
+  "GET "*/api/v1/repos/acme/api/pulls/5) echo '{"head": {"sha": "gt5555"}, "merged": true, "state": "closed", "title": "Add API docs", "body": "Docs"}' ;;
+  "GET "*/api/v1/repos/acme/api/issues/5/comments) echo '[{"body": "mine", "user": {"login": "me"}, "created_at": "2026-10-20T10:00:00+02:00", "updated_at": "2026-10-20T10:00:00+02:00"},
+    {"body": "---top", "user": {"login": "dev4"}}, {"body": "mine, edited", "user": {"login": "me"}, "created_at": "2026-10-20T10:00:00+02:00", "updated_at": "2026-10-20T10:05:00+02:00"}]' ;;
+  "GET "*/api/v1/user) echo '{"login": "me"}' ;;
+  "GET https://api.bitbucket.org/2.0/user") echo '{"uuid": "{u-1}"}' ;;
+  "GET https://api.bitbucket.org/2.0/repositories/ws/svc/pullrequests?"*) cat "$F/bitbucket-prs.json" ;;
+  "GET https://api.bitbucket.org/2.0/repositories/ws/svc/pullrequests/9/comments?"*) echo '{"values": [{"deleted": false, "content": {"raw": "mine"}, "user": {"uuid": "{u-1}", "nickname": "me"},
+      "created_on": "2026-10-20T10:00:00.000001+00:00", "updated_on": "2026-10-20T10:00:00.000001+00:00"},
+    {"deleted": false, "content": {"raw": "mine, no dates"}, "user": {"uuid": "{u-1}", "nickname": "me"}},
+    {"deleted": false, "content": {"raw": "theirs"}, "user": {"uuid": "{u-2}", "display_name": "Mal\n--- your comment:"}}]}' ;;
+  "GET https://api.bitbucket.org/2.0/repositories/ws/svc/pullrequests/9") echo '{"state": "DECLINED", "title": "Cache layer", "description": "Adds a cache"}' ;;
+  *) echo "fake curl: no fixture for $method $url" >&2; exit 22 ;;
+esac

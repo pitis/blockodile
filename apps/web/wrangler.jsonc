@@ -1,0 +1,13 @@
+{
+  // Assets only: the Next.js export in out/, no Worker code.
+  // Publish with `pnpm --filter @blockodile/web run deploy` (without `run`, pnpm's own deploy runs).
+  "name": "blockodile-web",
+  "compatibility_date": "2026-11-06",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "blockodile.app", "custom_domain": true }],
+  "assets": {
+    "directory": "./out",
+    "not_found_handling": "404-page",
+  },
+}

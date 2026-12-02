@@ -1,0 +1,11 @@
+{
+  "id": "BLK-145",
+  "kind": "ticket",
+  "key": "BLK-145",
+  "title": "Add a daily cart cleanup job",
+  "url": "https://blockodile.atlassian.net/browse/BLK-145",
+  "type": "Story",
+  "rank": 2,
+  "status": "queued",
+  "queued": "2026-10-30T09:20:00Z"
+}

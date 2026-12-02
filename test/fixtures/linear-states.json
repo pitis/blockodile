@@ -1,0 +1,1 @@
+{"data": {"issue": {"id": "uuid-3", "team": {"states": {"nodes": [{"id": "s-todo", "name": "Todo"}, {"id": "s-prog", "name": "In Progress"}, {"id": "s-rev", "name": "In Review"}, {"id": "s-merged", "name": "Merged"}]}}}}}

@@ -1,0 +1,8 @@
+packages:
+  - apps/*
+  - packages/*
+
+# pnpm 12 fails the install on any build script not listed here. A new dependency with a
+# build script gets a line, with the reason.
+allowBuilds:
+  esbuild: true

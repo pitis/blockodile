@@ -1,0 +1,82 @@
+---
+type: architecture
+project: blockodile
+tags: [autopilot, settings, guards, security]
+created: 2026-11-01
+updated: 2026-12-03
+sources:
+  [
+    autopilot.sh,
+    providers/common.sh,
+    hooks/protect-autopilot.sh,
+    test/run.sh,
+    README.md,
+    config.example.env,
+    apps/desktop/src/settings_view.rs,
+  ]
+---
+
+# Autopilot's settings in settings.json
+
+The owner's choice (2026-11-01): Autopilot reads its own settings from the window's
+`~/.config/blockodile/settings.json` (`BLOCKODILE_SETTINGS`), the `"autopilot"` object, on top of
+config.env, which keeps the tokens and the URLs and logins they are sent with. A run can write that file, so the
+object is a guard: `jq -cS .autopilot` (read once: what is hashed is what is applied) has a
+`<sha>  <path>#autopilot` line in `.state/guards.sha256`, and a new, changed, broken or removed one
+stops commands (as an untrusted config.env does) until `trust-guards`; the window's keys around it
+(chords, `overlayModifier`) change freely. Values are assignments `jq` writes with `@sh` for a fixed list of keys, each checked for its kind first
+(whole numbers, `tickEvery` at least 60; `screenWithClaude` true/false or 0/1; `workspace` absolute or
+`~/`, expanded; `runEffortByKind` a string of `kind=effort` pairs, each a known kind and one of Claude Code's
+five efforts, as it reaches claude's command line ([[wiki/decisions/2026-12-02-run-effort-and-turbo-cache|a kind's effort]]);
+other keys strings or arrays of them; the tool lists arrays), `null` keeping the default; anything
+else fails the whole read and stops commands. Found in review: without the checks a trusted string
+`tickEvery` reached bash arithmetic, which runs a subscript as a command, `2.0` slipped past the
+`maxTickets` cap, `null` turned off the injection screen, and `~/` was a relative directory. Untrusted,
+Cancel, Pause, Skip, Focus and Tail still work (both gates), so a run that edits the section can't keep
+the owner from stopping one. The menu bar's `limits.env` still wins over the limits. `hooks/protect-autopilot.sh` refuses writes to it (reads are fine: no tokens). Tested in test/run.sh
+(`# settings.json`, and the hook's cases). Editing autopilot.sh and the hook trips the guards:
+`trust-guards` after pulling.
+
+Keys: `tickets`, `codeHost`, `workspace`, `repos`, `reviewAuthors`, `reviewers`, `branchPrefix`,
+`maxTickets`, `maxReviews`, `tickEvery`, `runModel`, `runEffort`, `runEffortByKind`, `runMinutes`, `runMinutesByRepo`, `prScreenshots`, `reviewRules`, `reviewRulesByRepo`, `permissionMode`,
+`contextWindowTokens`, `screenWithClaude` (a boolean becomes 1 or 0, an array space-joined words),
+the lists `extraAllowedTools` and `extraDeniedTools` (bash arrays), and the trackers' (words):
+`jiraJql`, `jiraBoard`, `jiraStartStatus`, `jiraReviewStatus`, `jiraMergedStatus`, `linearFilter` (its JSON as a
+string), `linearTeam`, `linearStartStatus`, `linearReviewStatus`, `linearMergedStatus`, `githubIssuesQuery`,
+`githubProject`, `githubProjectStatus`, `githubStartStatus`, `githubReviewStatus`, `githubMergedStatus`,
+`githubStartLabel`, `githubReviewLabel`, `githubOwner`. Not here: tokens with the URLs and logins
+they are sent with (`JIRA_URL`, `JIRA_EMAIL`, `GITLAB_URL`, `GITEA_URL`, `BITBUCKET_USER`: where a
+token goes stays beside it), and `HERDR_SESSION`, which the window also reads from config.env.
+
+**Providers get them too:** a provider is its own script and sources config.env itself, so on its
+own it would never see a `repos` set here (GitHub issue links and Bitbucket's review list would use
+config.env's `REPOS`). `provider` passes the trusted assignments (`SETTINGS_SH`,
+emptied when the read fails) as `AUTOPILOT_SETTINGS`, and `providers/common.sh` evals them after
+config.env. They are `settings_shell`'s quoted assignments, never a value as code, and whoever can
+set a provider's environment could already set `BASH_ENV`. Tested: a `jiraBoard` here reaches
+`board`, a `jiraJql` reaches the list, and one holding `$(…)` is a string there.
+
+**The window's Settings pages Tracker, Runs, Reviews and Safety** ([[wiki/architecture/desktop-settings|Settings]];
+`settings_view.rs`): each key with what it
+does (config.example.env's words), its id, and its value in the file or "config.env's" when unset.
+↵ edits it in its row (↵ writes, Esc leaves it, empty writes `null`: config.env's applies); a flag
+is a switch that cycles on, off, config.env's; a key with a few choices has a chip for each. What is typed is checked as
+`settings_shell` checks it (`autopilot_value`: whole numbers below 1e9, `tickEvery` at least 60, a
+path absolute or `~/`, lists comma-separated into an array, no control or bidi character), so a
+value the window writes never stops Autopilot's read; a test holds the tab's keys and kinds to
+`settings_shell`'s table in autopilot.sh, and the shapes it writes were run through that jq
+program (accepted, `null` skipped). Each write says Autopilot stops until you approve the change,
+which the window then asks for at its top ([[wiki/decisions/2026-11-07-approval-in-the-window|the
+approval in the window]]). Found in review: a click on another row mid-edit left the typing on it,
+so ↵ wrote it into that row (a flag got a string, which stops Autopilot's whole read): any other
+pick ends the typing (`Page::pick`, tested) and a flag is never typed. Also: the file is
+read again before each pick (a hand edit counts), the same value again isn't written (it would
+only change the hash and stop Autopilot), a list holding an item with a comma is refused (it
+would come back as two), and the picked row shows its whole value, wrapped, since a cut end could
+hide an item from the owner about to trust it. `tickEvery` reaches launchd or cron only at
+`autopilot.sh install`, and the menu bar's `limits.env` wins over `maxTickets`/`maxReviews`: their
+rows say so.
+
+`talk` is a word like `tickets`. The engine treats anything but `terminal` or `comments` as the terminal,
+and `doctor` warns. The window offers the two as chips on its Runs page.
+[[wiki/architecture/steering-by-comments|Steering by comments]] has what it does.

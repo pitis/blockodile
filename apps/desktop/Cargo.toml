@@ -1,0 +1,24 @@
+[package]
+name = "blockodile-desktop"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "blockodile"
+path = "src/main.rs"
+
+[dependencies]
+alacritty_terminal = "=0.26.0"
+# runtime_shaders: compiles the Metal shaders at launch, so a build needs no Xcode Metal toolchain.
+gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
+base64 = "=0.22.1"
+libc = "=0.2.191"
+# The menu bar (web::menu_bar): a web module's text fields take ⌘C, ⌘V, ⌘Z… from AppKit's Edit menu;
+# and Autopilot's item in it, and the window, which closing only orders out (status_bar.rs).
+objc2 = "=0.6.5"
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSApplication", "NSButton", "NSColor", "NSControl", "NSImage", "NSMenu", "NSMenuItem", "NSResponder", "NSScreen", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSArray", "NSData", "NSNotification", "NSString"] }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+wry = { version = "=0.57.1", default-features = false }

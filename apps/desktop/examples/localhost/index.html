@@ -1,0 +1,223 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Localhost</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--fg);
+        font:
+          12px/1.6 var(--font),
+          monospace;
+      }
+      header {
+        display: flex;
+        justify-content: space-between;
+        padding: 6px 10px;
+        border-bottom: 1px solid var(--line);
+        color: var(--dim);
+      }
+      button {
+        font: inherit;
+        color: var(--dim);
+        background: none;
+        border: 0;
+        cursor: pointer;
+        padding: 0 4px;
+      }
+      button:hover {
+        color: var(--accent);
+      }
+      .row {
+        display: flex;
+        gap: 10px;
+        padding: 2px 10px;
+      }
+      .row:hover {
+        background: var(--panel);
+      }
+      .port {
+        width: 6ch;
+        color: var(--bright);
+      }
+      .port.http {
+        color: var(--accent);
+        cursor: pointer;
+        text-decoration: underline;
+      }
+      .what {
+        flex: 1;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+      .stop.sure {
+        color: var(--red);
+      }
+      .note {
+        padding: 6px 10px;
+        color: var(--dim);
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <span id="count">Reading listeners…</span><button id="refresh" title="Read again">↻</button>
+    </header>
+    <div id="ports"></div>
+    <div class="note" id="note"></div>
+    <script>
+      // blockodile.dev's localhost example: the TCP listeners on this Mac (lsof), an http one opens
+      // in the browser on a click, and any one's process can be stopped (stop, then sure?).
+
+      /** `lsof -nP -iTCP -sTCP:LISTEN` as one row a port and process: {port, command, pid, addresses}. */
+      function parseLsof(text) {
+        const rows = new Map();
+        for (const line of text.split('\n').slice(1)) {
+          const t = line.trim().split(/\s+/);
+          if (t.length < 10 || t[t.length - 1] !== '(LISTEN)') continue;
+          const name = t[t.length - 2];
+          const at = name.lastIndexOf(':');
+          const port = Number(name.slice(at + 1));
+          if (!Number.isInteger(port) || port <= 0) continue;
+          // lsof writes a space in a command as \x20.
+          const command = t[0].replace(/\\x20/g, ' ');
+          const pid = Number(t[1]);
+          const key = `${port}/${pid}`;
+          const row = rows.get(key) ?? { port, command, pid, addresses: [] };
+          const address = name.slice(0, at);
+          if (!row.addresses.includes(address)) row.addresses.push(address);
+          rows.set(key, row);
+        }
+        return [...rows.values()].sort((a, b) => a.port - b.port || a.pid - b.pid);
+      }
+
+      /** What `curl -w '%{http_code}'; echo " $?"` printed for a port: true when it answered HTTP
+       * (a code but 000), false when it can't (refused, not HTTP), null when it timed out (exit 28: a
+       * dev server compiling its first page) and should be asked again. */
+      function probed(out) {
+        const [code, exit] = out.trim().split(/\s+/);
+        if (exit === '28') return null;
+        return /^[1-5]\d\d$/.test(code ?? '');
+      }
+
+      /** Why an lsof run failed, or null: it exits 1 with nothing to say when nothing listens. */
+      function lsofError(r) {
+        if (r.code === 0 || (r.code === 1 && !r.stdout.trim() && !r.stderr.trim())) return null;
+        return r.stderr.trim() || `lsof exited ${r.code}`;
+      }
+
+      /** `cmd` run by /bin/sh whatever the login shell is: shell.run is `$SHELL -lc`, and fish has no
+       * `$?`. Base64 and a pipe mean the same in every shell. */
+      function viaSh(cmd) {
+        const bytes = new TextEncoder().encode(cmd);
+        const b64 = btoa(String.fromCharCode(...bytes));
+        return `printf %s ${b64} | base64 --decode | /bin/sh`;
+      }
+
+      async function start() {
+        const sdk = window.blockodile;
+        for (const [k, v] of Object.entries(sdk.theme))
+          document.documentElement.style.setProperty(`--${k}`, v);
+        const sh = (command) => sdk.call('shell.run', { command: viaSh(command) });
+        // "port/pid" → whether it answered HTTP: asked once each, again only after a timeout. No
+        // proxy: a login shell's http_proxy would turn every local probe away.
+        const http = new Map();
+        let sure = null; // The pid whose stop was pressed once, for a few seconds…
+        let unsure; // …and the timer that forgets it.
+        let busy = false; // One read at a time: an older answer can't bring a stopped process back.
+        let last = [];
+        let drawn = '';
+        const $ = (id) => document.getElementById(id);
+        const note = (text) => ($('note').textContent = text);
+
+        async function probe(row) {
+          const key = `${row.port}/${row.pid}`;
+          if (http.has(key)) return;
+          http.set(key, false);
+          const url = `http://localhost:${row.port}/`;
+          const r = await sh(
+            `curl --noproxy '*' -s -o /dev/null -m 2 -w '%{http_code}' ${url}; echo " $?"`,
+          );
+          const answered = probed(r.stdout);
+          if (answered === null) http.delete(key);
+          else http.set(key, answered);
+          draw(last);
+        }
+
+        function draw(rows) {
+          last = rows;
+          // Rebuilt only on a change: a rebuild every read would eat a click and the hover.
+          const now = JSON.stringify([rows, [...http], sure]);
+          if (now === drawn) return;
+          drawn = now;
+          $('count').textContent = rows.length === 1 ? '1 listener' : `${rows.length} listeners`;
+          $('ports').replaceChildren(
+            ...rows.map((row) => {
+              const el = document.createElement('div');
+              el.className = 'row';
+              const isHttp = http.get(`${row.port}/${row.pid}`);
+              const port = document.createElement(isHttp ? 'button' : 'span');
+              port.className = isHttp ? 'port http' : 'port';
+              port.textContent = row.port;
+              if (isHttp) {
+                port.title = `Open http://localhost:${row.port}`;
+                port.onclick = () => sh(`open http://localhost:${row.port}`);
+              }
+              const what = document.createElement('span');
+              what.className = 'what';
+              what.textContent = `${row.command} ${row.pid} · ${row.addresses.join(' ')}`;
+              const stop = document.createElement('button');
+              stop.className = sure === row.pid ? 'stop sure' : 'stop';
+              stop.textContent = sure === row.pid ? 'sure?' : 'stop';
+              stop.title = `Stop ${row.command} (kill ${row.pid})`;
+              stop.onclick = async (e) => {
+                // A double click's second press would land on the "sure?" it just drew.
+                if (e.detail > 1) return;
+                if (sure !== row.pid) {
+                  sure = row.pid;
+                  clearTimeout(unsure);
+                  unsure = setTimeout(() => ((sure = null), draw(last)), 3000);
+                  return draw(last);
+                }
+                ((sure = null), clearTimeout(unsure));
+                const r = await sh(`kill ${row.pid}`);
+                // A refusal stays until the next read; a stop shows at once.
+                if (r.code !== 0)
+                  return (note(r.stderr.trim() || `kill exited ${r.code}`), draw(last));
+                read();
+              };
+              el.append(port, what, stop);
+              return el;
+            }),
+          );
+        }
+
+        async function read() {
+          if (busy) return;
+          busy = true;
+          try {
+            const r = await sh('/usr/sbin/lsof -nP -iTCP -sTCP:LISTEN');
+            note(lsofError(r) ?? '');
+            const rows = parseLsof(r.stdout);
+            draw(rows);
+            rows.forEach((row) => probe(row).catch((e) => note(e.message)));
+          } catch (e) {
+            note(e.message);
+          } finally {
+            busy = false;
+          }
+        }
+
+        $('refresh').onclick = read;
+        read();
+        setInterval(read, 5000);
+      }
+
+      if (window.blockodile) start();
+    </script>
+  </body>
+</html>

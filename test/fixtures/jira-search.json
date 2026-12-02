@@ -1,0 +1,4 @@
+{"issues": [
+  {"key": "ABC-1", "fields": {"summary": "Export contacts as CSV", "issuetype": {"name": "Story"}}},
+  {"key": "ABC-2", "fields": {"summary": "Fix login redirect", "issuetype": {"name": "Bug"}}}
+]}

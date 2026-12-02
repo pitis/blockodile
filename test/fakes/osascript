@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Test stand-in for the notifiers autopilot.sh's notify uses (osascript, terminal-notifier, notify-send:
+# the other two link here), so no test puts a notification or a dialog on the owner's screen. Logs the call instead.
+echo "${0##*/} $*" >> "${FAKE_LOG:-/dev/null}" 2>/dev/null
+# An approval's dialog (autopilot.sh confirm_approval): Approve unless FAKE_DIALOG says otherwise; Cancel is an error.
+if [[ " $* " == *"display dialog"* ]]; then
+  [ -n "${FAKE_DIALOG_FAIL:-}" ] && { echo "execution error: User canceled. (-128)" >&2; exit 1; }
+  echo "${FAKE_DIALOG-button returned:Approve, gave up:false}"
+fi
+exit 0

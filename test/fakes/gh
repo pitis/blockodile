@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Test stand-in for the gh CLI: logs its arguments to $FAKE_LOG, answers from test/fixtures, and applies
+# -q/--jq like gh does.
+F="$(cd "$(dirname "$0")/../fixtures" && pwd)"
+echo "gh $*" >> "$FAKE_LOG"
+[ -n "${FAKE_GH_FAIL:-}" ] && [[ "$*" == *"$FAKE_GH_FAIL"* ]] && { echo "fake gh: failing" >&2; exit 1; }
+# Like the real gh: everything after `--` is the search query, so a flag there would be searched for.
+[[ " $* " =~ \ --\ .*\ --(json|limit|jq)\  ]] && { echo "fake gh: flag after --" >&2; exit 1; }
+filter=""
+args=()
+while [ $# -gt 0 ]; do
+  case "$1" in -q|--jq) filter="$2"; shift ;; *) args+=("$1") ;; esac
+  shift
+done
+set -- "${args[@]}"
+out() { if [ -n "$filter" ]; then jq -r "$filter"; else cat; fi; }
+case "$1 $2" in
+  "search prs") case "$*" in *--merged-at*) cat "${FAKE_GH_MERGED:-$F/gh-merged.json}" ;; *) cat "$F/gh-prs.json" ;; esac ;;
+  "search issues") cat "$F/gh-issues.json" ;;
+  "pr view")
+    case "$*" in
+      *headRefOid*) echo '{"headRefOid": "sha12"}' | out ;;
+      *state*) echo "{\"state\": \"${FAKE_GH_STATE:-OPEN}\"}" | out ;;
+      *) echo "fake gh: unexpected $*" >&2; exit 1 ;;
+    esac ;;
+  "api graphql") case "$*" in *author:@me*) cat "${FAKE_GH_MINE:-$F/gh-mine.json}" ;; *ReviewText*) cat "${FAKE_GH_REVIEWS:-$F/gh-review-text.json}" ;; *) cat "$F/gh-pr-text.json" ;; esac ;;
+  "issue view") jq --arg s "${FAKE_ISSUE_STATE:-OPEN}" '. + {state: $s}' "$F/gh-issue.json" | out ;;
+  "issue list") out < "${FAKE_ISSUES:-$F/gh-issue-list.json}" ;;
+  "issue comment"|"issue edit"|"project item-edit") ;;
+  "api user") echo '{"login": "me"}' | out ;;
+  "api search/issues"*) out < "${FAKE_GH_SEARCH:-$F/gh-mention-search.json}" ;;
+  "api repos/"*/reviews*) echo "${FAKE_GH_REVIEWS_REST:-[]}" | out ;;
+  "api repos/"*/comments*) case "$*" in *" -f body="*) echo "{\"created_at\": \"${FAKE_GH_COMMENT_AT:-2026-11-14T10:00:00Z}\"}" | out ;;
+      *) case "$2" in */pulls/*) echo '[]' | out ;; *) out < "${FAKE_GH_COMMENTS:-$F/gh-mention-comments.json}" ;; esac ;; esac ;;
+  "project item-list") one="FAKE_PROJECT_ITEMS_$3"; cat "${!one:-${FAKE_PROJECT_ITEMS:-$F/gh-project-items.json}}" ;;
+  "project view") echo "{\"id\": \"PVT_$3\"}" | out ;;
+  "project field-list") cat "$F/gh-project-fields.json" ;;
+  *) echo "fake gh: unexpected $*" >&2; exit 1 ;;
+esac

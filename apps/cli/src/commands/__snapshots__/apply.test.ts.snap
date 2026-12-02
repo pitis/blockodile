@@ -1,0 +1,66 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`writes Claude Code's managed settings for a policy that sets every knob 1`] = `
+{
+  "allowManagedHooksOnly": true,
+  "allowManagedMcpServersOnly": true,
+  "allowedMcpServers": [
+    {
+      "serverName": "github",
+    },
+  ],
+  "availableModels": [
+    "sonnet",
+  ],
+  "deniedMcpServers": [
+    {
+      "serverName": "evil",
+    },
+  ],
+  "hooks": {
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "'<dir>/bin/blockodile' hook claude-code PreToolUse",
+            "timeout": 10,
+            "type": "command",
+          },
+        ],
+        "matcher": "*",
+      },
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "command": "'<dir>/bin/blockodile' hook claude-code UserPromptSubmit",
+            "timeout": 10,
+            "type": "command",
+          },
+        ],
+      },
+    ],
+  },
+  "permissions": {
+    "ask": [
+      "Bash(git push:*)",
+    ],
+    "deny": [
+      "Bash(rm -rf:*)",
+      "Bash(git push --force:*)",
+      "Read(**/.env)",
+      "Edit(**/.env)",
+      "Read(~/.ssh/id_rsa)",
+      "Edit(~/.ssh/id_rsa)",
+      "Read(//etc/secrets)",
+      "Edit(//etc/secrets)",
+      "Read(**/config/prod.yml)",
+      "Edit(**/config/prod.yml)",
+      "Read(~/.blockodile/**)",
+      "Edit(~/.blockodile/**)",
+    ],
+    "disableBypassPermissionsMode": "disable",
+  },
+}
+`;

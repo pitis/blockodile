@@ -1,0 +1,226 @@
+/*
+ * One bar across the top. Over the opening (the scene sets data-opening on the
+ * root while it is under the bar) it is clear and its text white; over the page
+ * it is vibrancy: the page blurred beneath a dark tint, and a hairline.
+ */
+.nav {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 50;
+}
+
+.bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  max-width: calc(var(--content) + var(--gutter) * 2);
+  height: var(--nav-height);
+  margin-inline: auto;
+  padding-inline: var(--gutter);
+  color: var(--color-text);
+}
+
+.nav::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--nav-height);
+  z-index: -1;
+  background: rgb(12 12 14 / 0.72);
+  box-shadow: inset 0 -0.5px 0 rgb(255 255 255 / 0.1);
+  -webkit-backdrop-filter: blur(20px) saturate(1.8);
+  backdrop-filter: blur(20px) saturate(1.8);
+  transition: opacity 400ms var(--ease-out);
+}
+
+:global(:root[data-opening]) .nav::before {
+  opacity: 0;
+}
+
+:global(:root[data-opening]) .bar {
+  color: #fff;
+}
+
+.home {
+  cursor: pointer;
+  flex: none;
+  border-radius: var(--radius-inset);
+}
+
+.links {
+  display: none;
+  flex: 1;
+  justify-content: center;
+  gap: 4px;
+}
+
+@media (min-width: 980px) {
+  .links {
+    display: flex;
+  }
+}
+
+.link {
+  padding: 6px 12px;
+  border-radius: var(--radius-capsule);
+  color: rgb(244 244 246 / 0.68);
+  font-size: 14px;
+  font-weight: 450;
+  letter-spacing: -0.006em;
+  cursor: pointer;
+  transition:
+    color 160ms var(--ease-out),
+    background-color 160ms var(--ease-out);
+}
+
+/* Hover is a soft pill, so it shows over the opening as well as over the page. */
+.link:hover {
+  background: rgb(255 255 255 / 0.08);
+  color: #fff;
+}
+
+:global(:root[data-opening]) .link:hover {
+  background: rgb(255 255 255 / 0.16);
+}
+
+:global(:root[data-opening]) .link {
+  color: rgb(255 255 255 / 0.85);
+}
+
+.actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+@media (min-width: 980px) {
+  .actions {
+    margin-left: 0;
+  }
+}
+
+/* Get it on GitHub: the one lit capsule in the bar. */
+.cta {
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  padding-inline: 15px;
+  border-radius: var(--radius-capsule);
+  background: var(--color-lit);
+  color: var(--color-on-lit);
+  font-size: 14px;
+  font-weight: 550;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  transition: background-color 160ms var(--ease-out);
+}
+
+.cta:hover {
+  background: #fff;
+}
+
+.menu {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-capsule);
+  color: rgb(244 244 246 / 0.72);
+  transition: color 160ms var(--ease-out);
+}
+
+.menu:hover {
+  color: #fff;
+}
+
+:global(:root[data-opening]) .menu {
+  color: #fff;
+}
+
+.menu {
+  cursor: pointer;
+}
+
+@media (min-width: 980px) {
+  .menu {
+    display: none;
+  }
+}
+
+/* The menu on small screens: the same vibrancy, dropped under the bar. */
+.sheet {
+  position: absolute;
+  top: calc(var(--nav-height) + 4px);
+  left: var(--gutter);
+  right: var(--gutter);
+  display: grid;
+  padding: 8px;
+  border-radius: 20px;
+  background: rgb(18 18 22 / 0.86);
+  box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.12);
+  -webkit-backdrop-filter: blur(24px) saturate(1.8);
+  backdrop-filter: blur(24px) saturate(1.8);
+  opacity: 0;
+  transform: translateY(-6px);
+  visibility: hidden;
+  transition:
+    opacity 200ms var(--ease-out),
+    transform 300ms var(--ease-emphasized),
+    visibility 0s 300ms;
+}
+
+.nav[data-open] .sheet {
+  opacity: 1;
+  transform: none;
+  visibility: visible;
+  transition:
+    opacity 200ms var(--ease-out),
+    transform 300ms var(--ease-emphasized);
+}
+
+.sheet a {
+  padding: 12px 14px;
+  border-radius: 14px;
+  font-size: 17px;
+  font-weight: 500;
+  letter-spacing: -0.015em;
+}
+
+.sheet a:active {
+  background: rgb(255 255 255 / 0.08);
+}
+
+.sheet {
+  max-height: calc(100svh - var(--nav-height) - 12px);
+  overflow-y: auto;
+}
+
+/* The call to action, set apart from the pages by a hairline. */
+.access {
+  display: grid;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 0.5px solid rgb(255 255 255 / 0.12);
+}
+
+.access a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  font-size: 16px;
+}
+
+.access svg {
+  flex: none;
+}
+
+@media (min-width: 980px) {
+  .sheet {
+    display: none;
+  }
+}

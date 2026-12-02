@@ -1,0 +1,513 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Files</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: var(--bg);
+        color: var(--fg);
+        font:
+          12px/1.5 var(--font),
+          monospace;
+      }
+      body {
+        display: flex;
+        flex-direction: column;
+      }
+      header {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        padding: 4px 8px;
+        border-bottom: 1px solid var(--line);
+      }
+      input {
+        flex: 1;
+        font: inherit;
+        color: var(--bright);
+        background: var(--panel);
+        border: 1px solid var(--line);
+        padding: 2px 6px;
+        outline: none;
+      }
+      input:focus {
+        border-color: var(--accent);
+      }
+      button {
+        font: inherit;
+        color: var(--dim);
+        background: none;
+        border: 0;
+        cursor: pointer;
+        padding: 0 4px;
+      }
+      button:hover {
+        color: var(--accent);
+      }
+      #name {
+        color: var(--dim);
+        max-width: 45%;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        direction: rtl;
+      }
+      #name.dirty::after {
+        content: ' ●';
+        color: var(--amber);
+      }
+      #results {
+        display: none;
+        max-height: 60%;
+        overflow-y: auto;
+        border-bottom: 1px solid var(--line);
+      }
+      #results.on {
+        display: block;
+      }
+      .hit {
+        padding: 1px 10px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        cursor: pointer;
+      }
+      .hit.picked {
+        background: var(--panel);
+        color: var(--accent);
+      }
+      .hit.new {
+        color: var(--dim);
+      }
+      #editor {
+        flex: 1;
+        min-height: 0;
+      }
+      #editor .cm-editor {
+        height: 100%;
+      }
+      .note {
+        padding: 4px 10px;
+        color: var(--dim);
+        border-top: 1px solid var(--line);
+      }
+      .note:empty {
+        display: none;
+      }
+      .note button {
+        color: var(--accent);
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <input
+        id="find"
+        placeholder="Find a file (↵ opens it; a new path makes it)"
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <span id="name"></span>
+      <button id="save" title="Save (⌘S)">Save</button>
+    </header>
+    <div id="results"></div>
+    <div id="editor"></div>
+    <div class="note" id="note"></div>
+    <script>
+      /*CODEMIRROR*/
+    </script>
+    <script>
+      // blockodile.dev's files example: a fuzzy file finder and a CodeMirror editor, new-file
+      // creation, and fs.write to save. Agents edit the same files: an unedited file shows a change
+      // made on disk, and a save never goes over one without being told to, for that change.
+
+      /** A string as one POSIX shell word. */
+      function q(s) {
+        return `'${s.replace(/'/g, `'\\''`)}'`;
+      }
+
+      /** `cmd` run by /bin/sh whatever the login shell is (shell.run is `$SHELL -lc`; fish quotes
+       * differently): base64 and a pipe mean the same in every shell. */
+      function viaSh(cmd) {
+        const bytes = new TextEncoder().encode(cmd);
+        const b64 = btoa(String.fromCharCode(...bytes));
+        return `printf %s ${b64} | base64 --decode | /bin/sh`;
+      }
+
+      /** The session folder's files: git's (tracked and untracked, ignored ones out), else plain
+       * files six levels down, hidden folders not entered, at most 4 MB of names. The home folder
+       * isn't listed (exit 3): a walk of it reads every app's data. */
+      const LIST = [
+        // Physical paths: a symlinked home (or temp folder) is still the home folder.
+        '[ "$(pwd -P)" = "$(cd "$HOME" 2>/dev/null && pwd -P)" ] && exit 3',
+        'git ls-files -co --exclude-standard --deduplicate -z 2>/dev/null && exit 0',
+        "find . -mindepth 1 -maxdepth 6 -name '.*' -prune -o -type f -print0 2>/dev/null | head -c 4000000",
+      ].join('\n');
+
+      /** LIST's output as paths, without find's `./`, at most `max` of them. */
+      function parseList(out, max = 50000) {
+        return out
+          .split('\0')
+          .filter(Boolean)
+          .map((p) => p.replace(/^\.\//, ''))
+          .slice(0, max);
+      }
+
+      /** How well `query` matches `path`, or null: its letters in order, better after a `/`, `.`,
+       * `-` or `_`, in a row, and in the file's own name. */
+      function score(query, path) {
+        const qs = query.toLowerCase().replace(/\s+/g, '');
+        const p = path.toLowerCase();
+        const name = p.lastIndexOf('/') + 1;
+        let at = 0;
+        let s = 0;
+        let last = -2;
+        for (const c of qs) {
+          const i = p.indexOf(c, at);
+          if (i < 0) return null;
+          s += 1;
+          if (i === last + 1) s += 3;
+          if (i === 0 || '/.-_'.includes(p[i - 1])) s += 2;
+          if (i >= name) s += 1;
+          ((last = i), (at = i + 1));
+        }
+        return s - path.length / 100;
+      }
+
+      /** The best `n` paths for `query`. */
+      function find(query, paths, n = 50) {
+        if (!query.trim()) return [];
+        return paths
+          .map((p) => [score(query, p), p])
+          .filter(([s]) => s !== null)
+          .sort((a, b) => b[0] - a[0])
+          .slice(0, n)
+          .map(([, p]) => p);
+      }
+
+      /** A file's language: [the `cm.languages` one, its options], or null. */
+      function languageFor(path) {
+        const ext = path.toLowerCase().split('.').pop();
+        const ts = { typescript: true };
+        const js = {
+          js: {},
+          mjs: {},
+          cjs: {},
+          jsx: { jsx: true },
+          ts,
+          mts: ts,
+          cts: ts,
+          tsx: { ...ts, jsx: true },
+        };
+        if (ext in js) return ['javascript', js[ext]];
+        const plain = {
+          json: 'json',
+          jsonc: 'json',
+          md: 'markdown',
+          css: 'css',
+          html: 'html',
+          htm: 'html',
+          vue: 'html',
+          py: 'python',
+          rs: 'rust',
+        };
+        return ext in plain ? [plain[ext], {}] : null;
+      }
+
+      /** Whether a save may write now. `file.base` is the text the file had on disk when last read
+       * (`made`: it wasn't there), `disk` what it has now (null: not there, deleted being a change
+       * too), `allowed` the disk text the user chose to save over (Save over it), else undefined. */
+      function maySave(file, disk, allowed) {
+        const changed = file.made ? disk !== null : disk !== file.base;
+        return !changed || (allowed !== undefined && disk === allowed);
+      }
+
+      /** `rel` under `cwd` (`~/…` under `home`), so a save goes where the file was opened whatever
+       * session is shown. */
+      function absolute(cwd, rel, home) {
+        if (rel.startsWith('/')) return rel;
+        if (rel.startsWith('~/') && home) return `${home}${rel.slice(1)}`;
+        return `${cwd.replace(/\/$/, '')}/${rel}`;
+      }
+
+      /** Past this an open file would cross the bridge every 3 s: it's refused. */
+      const TOO_BIG = 2_000_000;
+
+      function start() {
+        const sdk = window.blockodile;
+        const t = sdk.theme;
+        for (const [k, v] of Object.entries(t))
+          document.documentElement.style.setProperty(`--${k}`, v);
+        const {
+          EditorView,
+          EditorState,
+          Transaction,
+          basicSetup,
+          keymap,
+          indentWithTab,
+          HighlightStyle,
+          syntaxHighlighting,
+          tags,
+          languages,
+        } = window.cm;
+        const $ = (id) => document.getElementById(id);
+        const fs = {
+          read: (path) => sdk.call('fs.read', { path }),
+          write: (path, content) => sdk.call('fs.write', { path, content }),
+        };
+        // What a read of the disk found: its text, or null when the file isn't there.
+        const onDisk = async (path) => {
+          try {
+            return { text: await fs.read(path) };
+          } catch (e) {
+            return /no such file|not found|os error 2\b/i.test(e.message)
+              ? { text: null }
+              : { error: e.message };
+          }
+        };
+        let ctx = { cwd: '/', home: '' };
+        let paths = [];
+        let hits = [];
+        let picked = 0;
+        let listing = 0; // Bumped each listing: an older one answered last is dropped.
+        // The file open: {path (absolute), base (its text on disk when last read), made (not on
+        // disk yet)}. `allowed`: the disk text Save over it was pressed for.
+        let file = null;
+        let allowed;
+        let saving = false;
+
+        const look = EditorView.theme(
+          {
+            '&': { color: t.fg, backgroundColor: t.bg, height: '100%' },
+            '.cm-content': { caretColor: t.accent, fontFamily: t.font },
+            '.cm-scroller': { fontFamily: t.font },
+            '.cm-gutters': { backgroundColor: t.bg, color: t.dim, border: 'none' },
+            '.cm-activeLine, .cm-activeLineGutter': { backgroundColor: t.panel },
+            '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection': {
+              backgroundColor: `${t.accent}33`,
+            },
+            '.cm-cursor': { borderLeftColor: t.accent },
+          },
+          { dark: true },
+        );
+        const colours = syntaxHighlighting(
+          HighlightStyle.define([
+            { tag: [tags.keyword, tags.operatorKeyword, tags.modifier], color: t.accent },
+            { tag: [tags.string, tags.special(tags.string)], color: t.amber },
+            { tag: [tags.number, tags.bool, tags.null, tags.atom], color: t.blue },
+            { tag: [tags.comment, tags.meta], color: t.dim, fontStyle: 'italic' },
+            {
+              tag: [tags.function(tags.variableName), tags.typeName, tags.className],
+              color: t.bright,
+            },
+            { tag: tags.invalid, color: t.red },
+          ]),
+        );
+        const dirty = () => file !== null && view.state.doc.toString() !== file.base;
+        const view = new EditorView({ parent: $('editor') });
+
+        function say(text, ...buttons) {
+          const n = $('note');
+          n.replaceChildren(
+            text,
+            ...buttons.map(([label, f]) =>
+              Object.assign(document.createElement('button'), {
+                textContent: ` ${label}`,
+                onclick: f,
+              }),
+            ),
+          );
+        }
+
+        // A change on disk the user hasn't chosen to save over: the two ways out.
+        function ask(text, disk) {
+          say(
+            text,
+            ['Reload (drop yours)', () => reload(file)],
+            ['Save over it', () => ((allowed = disk), save())],
+          );
+        }
+
+        function title() {
+          const name = $('name');
+          // In a <bdi>: the box is right-to-left (its ellipsis on the left), the path isn't.
+          const shown = !file
+            ? ''
+            : ctx.home && file.path.startsWith(`${ctx.home}/`)
+              ? `~${file.path.slice(ctx.home.length)}`
+              : file.path;
+          name.replaceChildren(
+            Object.assign(document.createElement('bdi'), { textContent: shown }),
+          );
+          name.classList.toggle('dirty', dirty());
+        }
+
+        function show(text) {
+          const lang = languageFor(file.path);
+          const extensions = [
+            basicSetup,
+            keymap.of([{ key: 'Mod-s', run: () => (save(), true) }, indentWithTab]),
+            look,
+            colours,
+            EditorView.updateListener.of((u) => u.docChanged && title()),
+          ];
+          if (lang) extensions.push(languages[lang[0]](lang[1]));
+          view.setState(EditorState.create({ doc: text, extensions }));
+        }
+
+        // `asNew`: picked as "New file", so a path that isn't there may be made.
+        async function open(rel, asNew) {
+          if (dirty()) return say(`${file.path} has unsaved edits: save it first.`);
+          const path = absolute(ctx.cwd, rel, ctx.home);
+          const d = await onDisk(path);
+          if (d.error) return say(d.error);
+          if (d.text === null && !asNew) return say(`${rel} isn't there.`);
+          if (d.text !== null && d.text.length > TOO_BIG)
+            return say(`${rel} is too big for this editor.`);
+          ((file = { path, base: d.text ?? '', made: d.text === null }), (allowed = undefined));
+          show(file.base);
+          (close(), say(file.made ? `New file: saving makes ${rel}.` : ''), title(), view.focus());
+        }
+
+        async function save() {
+          const f = file;
+          if (!f || saving) return;
+          saving = true;
+          try {
+            const text = view.state.doc.toString();
+            const d = await onDisk(f.path);
+            if (d.error) return say(d.error);
+            if (!maySave(f, d.text, allowed))
+              return ask(
+                d.text === null
+                  ? 'Gone from disk since it was opened.'
+                  : 'Changed on disk since it was opened.',
+                d.text,
+              );
+            if (d.text === null) {
+              const dir = f.path.slice(0, f.path.lastIndexOf('/'));
+              const r = await sdk.call('shell.run', { command: viaSh(`mkdir -p ${q(dir)}`) });
+              if (r.code !== 0)
+                return say(r.stderr.trim().split('\n')[0] || `mkdir exited ${r.code}`);
+            }
+            await fs.write(f.path, text);
+            Object.assign(f, { base: text, made: false });
+            allowed = undefined;
+            if (f === file) (say(''), title());
+          } catch (e) {
+            say(e.message);
+          } finally {
+            saving = false;
+          }
+        }
+
+        // The file's text from disk, as if it had just been opened: not an edit, so undo can't
+        // bring the old text back. `auto` (the watcher): only while there's still nothing unsaved.
+        async function reload(f, auto) {
+          if (!f) return;
+          const d = await onDisk(f.path);
+          if (f !== file || d.error || d.text === null) return d.error && say(d.error);
+          if (auto && (dirty() || saving)) return;
+          const at = Math.min(view.state.selection.main.head, d.text.length);
+          view.dispatch({
+            changes: { from: 0, to: view.state.doc.length, insert: d.text },
+            selection: { anchor: at },
+            annotations: Transaction.addToHistory.of(false),
+          });
+          Object.assign(f, { base: d.text, made: false });
+          allowed = undefined;
+          (say(''), title());
+        }
+
+        // Every 3 s: the open file as it is on disk now.
+        async function watch() {
+          const f = file;
+          if (!f || f.made || saving || document.hidden) return;
+          const base = f.base;
+          const d = await onDisk(f.path);
+          // Another file, a save or a reload since the read: this answer is old.
+          if (f !== file || f.base !== base || saving) return;
+          if (d.error) return say(`Can't read it now: ${d.error}`);
+          if (d.text === null) return say('Gone from disk: saving makes it again.');
+          if (d.text === base) return;
+          if (!dirty()) return reload(f, true);
+          if (d.text !== allowed) ask('Changed on disk, and you have unsaved edits.', d.text);
+        }
+
+        function close() {
+          $('results').classList.remove('on');
+          $('find').value = '';
+        }
+
+        function list() {
+          const box = $('results');
+          const query = $('find').value.trim();
+          hits = find(query, paths);
+          const made = query && !paths.includes(query) ? [query] : [];
+          picked = Math.min(picked, Math.max(0, hits.length + made.length - 1));
+          box.classList.toggle('on', query !== '');
+          box.replaceChildren(
+            ...[...hits, ...made].map((p, i) => {
+              const el = document.createElement('div');
+              const isNew = i >= hits.length;
+              el.className = `hit${i === picked ? ' picked' : ''}${isNew ? ' new' : ''}`;
+              el.textContent = isNew ? `New file: ${p}` : p;
+              el.onmousedown = (e) => (e.preventDefault(), open(p, isNew));
+              return el;
+            }),
+          );
+        }
+
+        async function read() {
+          const n = ++listing;
+          let r;
+          try {
+            r = await sdk.call('shell.run', { command: viaSh(LIST) });
+          } catch (e) {
+            return n === listing && say(e.message);
+          }
+          if (n !== listing) return;
+          paths = parseList(r.stdout);
+          if (r.code === 3) say('The home folder isn’t listed: pick a session in a project.');
+          else if (!paths.length && r.code !== 0)
+            say(r.stderr.trim().split('\n')[0] || `listing exited ${r.code}`);
+          list();
+        }
+
+        $('find').oninput = () => ((picked = 0), list());
+        // Read again on each visit: files made since (by an agent, or saved here) show.
+        $('find').onfocus = read;
+        $('find').onkeydown = (e) => {
+          const all = $('results').children.length;
+          if (e.key === 'ArrowDown')
+            ((picked = Math.min(picked + 1, all - 1)), list(), e.preventDefault());
+          else if (e.key === 'ArrowUp')
+            ((picked = Math.max(picked - 1, 0)), list(), e.preventDefault());
+          else if (e.key === 'Escape') (close(), view.focus());
+          else if (e.key === 'Enter' && all) {
+            // Not typed on into the editor it focuses.
+            e.preventDefault();
+            const query = $('find').value.trim();
+            const isNew = picked >= hits.length;
+            open(isNew ? query : hits[picked], isNew);
+          }
+        };
+        $('find').onblur = () => setTimeout(() => $('results').classList.remove('on'), 100);
+        $('save').onclick = save;
+        // The finder lists the session shown; the open file stays where it was opened.
+        sdk.onContext((c) => {
+          if (c.cwd !== ctx.cwd) ((ctx = { ...ctx, ...c }), read());
+        });
+        sdk.call('ctx').then((c) => ((ctx = c), read()));
+        setInterval(watch, 3000);
+        title();
+      }
+
+      if (window.blockodile) start();
+    </script>
+  </body>
+</html>

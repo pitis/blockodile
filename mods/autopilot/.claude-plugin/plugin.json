@@ -1,0 +1,7 @@
+{
+  "name": "autopilot",
+  "version": "0.1.1",
+  "author": { "name": "Blockodile" },
+  "description": "Queue your GitHub issues in a pane and have them worked into pull requests, one background agent per issue, each in its own worktree.",
+  "types": "./types/index.d.ts"
+}

@@ -1,0 +1,2 @@
+[{"number": 5, "title": "Add API docs", "html_url": "https://git.example.com/acme/api/pulls/5", "repository": {"full_name": "acme/api"}, "user": {"login": "dev4"}, "pull_request": {}},
+ {"number": 6, "title": "WIP: experiment", "html_url": "https://git.example.com/acme/api/pulls/6", "repository": {"full_name": "acme/api"}, "user": {"login": "dev4"}, "pull_request": {}}]

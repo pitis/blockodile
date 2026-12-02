@@ -1,0 +1,15 @@
+{
+  "id": "BLK-120",
+  "kind": "ticket",
+  "key": "BLK-120",
+  "title": "Move the cron jobs to the worker",
+  "url": "https://blockodile.atlassian.net/browse/BLK-120",
+  "type": "Task",
+  "rank": 8,
+  "status": "cancelled",
+  "queued": "2026-10-29T10:00:00Z",
+  "started": "2026-10-29T10:01:00Z",
+  "finished": "2026-10-29T10:20:00Z",
+  "session": "3c4d5e6f-7a8b-4c9d-8e0f-2a3b4c5d6e7f",
+  "cost": 0.41
+}

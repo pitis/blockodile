@@ -1,0 +1,55 @@
+import { parseArgs } from 'node:util';
+import { AGENT_COMMANDS, agentCommand, agentSetup } from './commands/agent.js';
+import { applyCommand } from './commands/apply.js';
+import { hookCommand } from './commands/hook.js';
+import { statusCommand } from './commands/status.js';
+
+const COMMANDS: Record<string, string> = {
+  apply: "Write the policy into each agent's managed settings (run with sudo)",
+  hook: "Run as a coding agent's pre-action hook",
+  status: "Show the policy, this Mac's rules and the agent",
+  start: 'Start a ticket now (its link) or a queued item (its id)',
+  approve: 'Approve an item held for you (asks in a dialog)',
+  reply: 'Answer what an item asked (your words on stdin)',
+  continue: 'Let an item go on where it stopped',
+  retry: 'Run an item again from the start',
+  skip: 'Leave an item out',
+  cancel: 'Stop an item',
+  pause: 'Pause an item, or the agent with no id',
+  resume: 'Turn the agent back on',
+  tail: "Follow an item's run",
+  agent: 'Set the agent up: install [--from <folder>], uninstall, doctor, trust',
+};
+
+const HELP = `Usage: blockodile <command> [options]
+
+Commands:
+${Object.entries(COMMANDS)
+  .map(([name, about]) => `  ${name.padEnd(8)}${about}`)
+  .join('\n')}
+`;
+
+export async function main(argv: string[]): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    options: { help: { type: 'boolean', short: 'h' } },
+    allowPositionals: true,
+    strict: false, // each command parses its own options
+  });
+  const command = positionals[0];
+  if (values.help) {
+    process.stdout.write(HELP);
+    return 0;
+  }
+  if (command === undefined || !Object.hasOwn(COMMANDS, command)) {
+    const unknown = command === undefined ? '' : `blockodile: unknown command "${command}"\n\n`;
+    process.stderr.write(unknown + HELP);
+    return 1;
+  }
+  const rest = argv.slice(argv.indexOf(command) + 1);
+  if (command === 'apply') return applyCommand(rest);
+  if (command === 'status') return statusCommand(rest);
+  if (command === 'agent') return agentSetup(rest);
+  if (Object.hasOwn(AGENT_COMMANDS, command)) return agentCommand(command, rest);
+  return hookCommand(rest);
+}

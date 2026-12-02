@@ -1,0 +1,16 @@
+{
+  "_source": "docs",
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "transcript_path": "/Users/dev/.gemini/tmp/project/chats/session.json",
+  "cwd": "/Users/dev/project",
+  "timestamp": "2026-10-30T10:00:00.000Z",
+  "hook_event_name": "BeforeTool",
+  "tool_name": "mcp_github_create_issue",
+  "tool_input": {
+    "title": "x"
+  },
+  "mcp_context": {
+    "server_name": "github",
+    "tool_name": "create_issue"
+  }
+}

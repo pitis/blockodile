@@ -1,0 +1,182 @@
+{
+  "id": "cli:api:snapshot",
+  "result": {
+    "snapshot": {
+      "agents": [
+        {
+          "agent": "claude",
+          "agent_status": "working",
+          "cwd": "/private/demo/blockodile",
+          "focused": true,
+          "foreground_cwd": "/private/demo/blockodile",
+          "pane_id": "w1:p1",
+          "revision": 3,
+          "state_change_seq": 1,
+          "tab_id": "w1:t1",
+          "terminal_id": "term_65f134ae3af451",
+          "terminal_title": "me@mac:/private/demo/blockodile",
+          "terminal_title_stripped": "me@mac:/private/demo/blockodile",
+          "workspace_id": "w1"
+        },
+        {
+          "agent": "codex",
+          "agent_status": "blocked",
+          "cwd": "/private/demo/blockodile",
+          "focused": false,
+          "foreground_cwd": "/private/demo/blockodile",
+          "pane_id": "w1:p2",
+          "revision": 3,
+          "state_change_seq": 2,
+          "tab_id": "w1:t2",
+          "terminal_id": "term_65f134ae3e1082",
+          "terminal_title": "me@mac:/private/demo/blockodile",
+          "terminal_title_stripped": "me@mac:/private/demo/blockodile",
+          "workspace_id": "w1"
+        }
+      ],
+      "focused_pane_id": "w1:p1",
+      "focused_tab_id": "w1:t1",
+      "focused_workspace_id": "w1",
+      "layouts": [],
+      "panes": [
+        {
+          "agent": "claude",
+          "agent_status": "working",
+          "cwd": "/private/demo/blockodile",
+          "focused": true,
+          "foreground_cwd": "/private/demo/blockodile",
+          "pane_id": "w1:p1",
+          "revision": 3,
+          "scroll": {
+            "max_offset_from_bottom": 0,
+            "offset_from_bottom": 0,
+            "viewport_rows": 40
+          },
+          "tab_id": "w1:t1",
+          "terminal_id": "term_65f134ae3af451",
+          "terminal_title": "me@mac:/private/demo/blockodile",
+          "terminal_title_stripped": "me@mac:/private/demo/blockodile",
+          "workspace_id": "w1"
+        },
+        {
+          "agent": "codex",
+          "agent_status": "blocked",
+          "cwd": "/private/demo/blockodile",
+          "focused": false,
+          "foreground_cwd": "/private/demo/blockodile",
+          "pane_id": "w1:p2",
+          "revision": 3,
+          "scroll": {
+            "max_offset_from_bottom": 0,
+            "offset_from_bottom": 0,
+            "viewport_rows": 40
+          },
+          "tab_id": "w1:t2",
+          "terminal_id": "term_65f134ae3e1082",
+          "terminal_title": "me@mac:/private/demo/blockodile",
+          "terminal_title_stripped": "me@mac:/private/demo/blockodile",
+          "workspace_id": "w1"
+        },
+        {
+          "agent_status": "unknown",
+          "cwd": "/private/demo/blockodile",
+          "focused": false,
+          "foreground_cwd": "/private/demo/blockodile",
+          "pane_id": "w1:p3",
+          "revision": 3,
+          "scroll": {
+            "max_offset_from_bottom": 0,
+            "offset_from_bottom": 0,
+            "viewport_rows": 40
+          },
+          "tab_id": "w1:t3",
+          "terminal_id": "term_65f134ae40c563",
+          "terminal_title": "me@mac:/private/demo/blockodile",
+          "terminal_title_stripped": "me@mac:/private/demo/blockodile",
+          "workspace_id": "w1"
+        },
+        {
+          "agent_status": "unknown",
+          "cwd": "/private/demo/blockodile",
+          "focused": false,
+          "foreground_cwd": "/private/demo/blockodile",
+          "pane_id": "w2:p1",
+          "revision": 1,
+          "scroll": {
+            "max_offset_from_bottom": 0,
+            "offset_from_bottom": 0,
+            "viewport_rows": 40
+          },
+          "tab_id": "w2:t1",
+          "terminal_id": "term_65f134bb7904b4",
+          "terminal_title": "me@mac:/private/demo/blockodile",
+          "terminal_title_stripped": "me@mac:/private/demo/blockodile",
+          "workspace_id": "w2"
+        }
+      ],
+      "protocol": 22,
+      "tabs": [
+        {
+          "agent_status": "working",
+          "focused": true,
+          "label": "1",
+          "number": 1,
+          "pane_count": 1,
+          "tab_id": "w1:t1",
+          "workspace_id": "w1"
+        },
+        {
+          "agent_status": "blocked",
+          "focused": false,
+          "label": "2",
+          "number": 2,
+          "pane_count": 1,
+          "tab_id": "w1:t2",
+          "workspace_id": "w1"
+        },
+        {
+          "agent_status": "unknown",
+          "focused": false,
+          "label": "3",
+          "number": 3,
+          "pane_count": 1,
+          "tab_id": "w1:t3",
+          "workspace_id": "w1"
+        },
+        {
+          "agent_status": "unknown",
+          "focused": false,
+          "label": "BLK-142",
+          "number": 1,
+          "pane_count": 1,
+          "tab_id": "w2:t1",
+          "workspace_id": "w2"
+        }
+      ],
+      "version": "0.9.5",
+      "workspaces": [
+        {
+          "active_tab_id": "w1:t1",
+          "agent_status": "blocked",
+          "focused": true,
+          "label": "blockodile",
+          "number": 1,
+          "pane_count": 3,
+          "tab_count": 3,
+          "workspace_id": "w1"
+        },
+        {
+          "active_tab_id": "w2:t1",
+          "agent_status": "unknown",
+          "focused": false,
+          "label": "Autopilot",
+          "number": 2,
+          "pane_count": 1,
+          "tab_count": 1,
+          "workspace_id": "w2"
+        }
+      ]
+    },
+    "type": "session_snapshot"
+  }
+}

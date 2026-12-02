@@ -1,0 +1,4 @@
+[
+  {"number": 31, "title": "A plain issue", "url": "https://github.com/acme/loose/issues/31", "labels": [{"name": "bug"}], "assignees": [{"login": "me"}]},
+  {"number": 32, "title": "Nobody's yet", "url": "https://github.com/acme/loose/issues/32", "labels": [], "assignees": []}
+]

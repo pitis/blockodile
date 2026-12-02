@@ -1,0 +1,8 @@
+{
+  "id": "clock",
+  "name": "Clock",
+  "kind": "command",
+  "command": "while true; do clear; date; echo \"$BLOCKODILE_FOLDER\"; sleep 1; done",
+  "w": 4,
+  "h": 2
+}

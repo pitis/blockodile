@@ -1,0 +1,61 @@
+[
+  {
+    "repo": "acme/shop",
+    "number": 64,
+    "url": "https://github.com/acme/shop/pull/64",
+    "title": "BLK-139: Rate-limit checkout",
+    "isDraft": false,
+    "updatedAt": "2026-10-29T14:40:00Z",
+    "decision": "CHANGES_REQUESTED",
+    "ci": "FAILURE",
+    "mergeable": "MERGEABLE",
+    "requested": ["theo"],
+    "reviewers": [{ "login": "mira", "state": "CHANGES_REQUESTED" }],
+    "commented": 1
+  },
+  {
+    "repo": "acme/storefront",
+    "number": 66,
+    "url": "https://github.com/acme/storefront/pull/66",
+    "title": "BLK-131: Customer form lists saved addresses",
+    "isDraft": false,
+    "updatedAt": "2026-10-29T13:05:00Z",
+    "decision": "REVIEW_REQUIRED",
+    "ci": "PENDING",
+    "mergeable": "MERGEABLE",
+    "requested": ["mira"],
+    "reviewers": [],
+    "commented": 0
+  },
+  {
+    "repo": "acme/shop",
+    "number": 57,
+    "url": "https://github.com/acme/shop/pull/57",
+    "title": "BLK-128: Export orders as CSV",
+    "isDraft": false,
+    "updatedAt": "2026-10-29T11:20:00Z",
+    "decision": "APPROVED",
+    "ci": "SUCCESS",
+    "mergeable": "MERGEABLE",
+    "requested": [],
+    "reviewers": [
+      { "login": "mira", "state": "APPROVED" },
+      { "login": "theo", "state": "APPROVED" }
+    ],
+    "commented": 0
+  },
+  {
+    "repo": "acme/storefront",
+    "number": 59,
+    "url": "https://github.com/acme/storefront/pull/59",
+    "title": "Dark mode tokens",
+    "isDraft": true,
+    "updatedAt": "2026-10-28T17:00:00Z",
+    "decision": "",
+    "ci": "",
+    "mergeable": "UNKNOWN",
+    "requested": [],
+    "reviewers": [],
+    "commented": 0
+  }
+]

@@ -1,0 +1,18 @@
+{
+  "id": "pr-acme-shop-55",
+  "kind": "review",
+  "repo": "acme/shop",
+  "number": 55,
+  "url": "https://github.com/acme/shop/pull/55",
+  "title": "Order events: redact card numbers",
+  "author": "mihai",
+  "sha": "55cc2e51",
+  "prs": ["https://github.com/acme/shop/pull/55"],
+  "status": "done",
+  "queued": "2026-10-29T16:00:00Z",
+  "started": "2026-10-29T16:01:00Z",
+  "finished": "2026-10-29T16:12:40Z",
+  "session": "4d5e6f7a-8b9c-4d0e-9f1a-3b4c5d6e7f8a",
+  "cost": 0.66,
+  "note": "DONE posted 2 comments: a missing test for an empty snippet, and a typo in the redaction message"
+}

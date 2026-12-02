@@ -1,0 +1,6 @@
+[{"number": 21, "repository": {"nameWithOwner": "acme/web"}, "url": "https://github.com/acme/web/pull/21", "title": "ABC-1: Export contacts"},
+ {"number": 22, "repository": {"nameWithOwner": "acme/web"}, "url": "https://github.com/acme/web/pull/22", "title": "[ABC-2] Fix the login"},
+ {"number": 23, "repository": {"nameWithOwner": "acme/api"}, "url": "https://github.com/acme/api/pull/23", "title": "ABC-9: Bulk import, part one"},
+ {"number": 24, "repository": {"nameWithOwner": "acme/api"}, "url": "https://github.com/acme/api/pull/24", "title": "Fix: a typo"},
+ {"number": 25, "repository": {"nameWithOwner": "acme/other"}, "url": "https://github.com/acme/other/pull/25", "title": "ABC-5: Not in REPOS"},
+ {"number": 26, "repository": {"nameWithOwner": "acme/web"}, "url": "https://github.com/acme/web/pull/26", "title": "acme/web#4: A GitHub issue's PR"}]

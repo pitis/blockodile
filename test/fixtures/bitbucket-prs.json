@@ -1,0 +1,2 @@
+{"values": [{"id": 9, "title": "Cache layer", "links": {"html": {"href": "https://bitbucket.org/ws/svc/pull-requests/9"}}, "author": {"nickname": "dev5"}, "source": {"commit": {"hash": "bb9999"}}, "draft": false},
+            {"id": 10, "title": "Draft PR", "links": {"html": {"href": "https://bitbucket.org/ws/svc/pull-requests/10"}}, "author": {"nickname": "dev5"}, "source": {"commit": {"hash": "bb1010"}}, "draft": true}]}

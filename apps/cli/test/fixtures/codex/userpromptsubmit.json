@@ -1,0 +1,11 @@
+{
+  "_source": "docs",
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "transcript_path": "/Users/dev/.codex/sessions/rollout.jsonl",
+  "cwd": "/Users/dev/project",
+  "model": "gpt-5-codex",
+  "permission_mode": "default",
+  "turn_id": "turn-1",
+  "hook_event_name": "UserPromptSubmit",
+  "prompt": "Run git status and say done."
+}

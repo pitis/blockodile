@@ -1,0 +1,269 @@
+{
+ "data": {
+  "viewer": {
+   "login": "me"
+  },
+  "search": {
+   "nodes": [
+    {
+     "number": 91,
+     "url": "https://github.com/acme/api/pull/91",
+     "title": "ABC-9: Bulk import",
+     "isDraft": false,
+     "updatedAt": "2026-11-04T10:00:00Z",
+     "repository": {
+      "nameWithOwner": "acme/api"
+     },
+     "reviewDecision": "CHANGES_REQUESTED",
+     "mergeable": "MERGEABLE",
+     "reviewRequests": {
+      "nodes": [
+       {
+        "requestedReviewer": {
+         "login": "dev3"
+        }
+       },
+       {
+        "requestedReviewer": {}
+       }
+      ]
+     },
+     "reviews": {
+      "nodes": [
+       {
+        "author": {
+         "login": "dev2"
+        },
+        "authorAssociation": "MEMBER",
+        "state": "CHANGES_REQUESTED",
+        "body": "Please split it",
+        "submittedAt": "2026-11-04T09:00:00Z",
+        "comments": {
+         "nodes": [
+          {
+           "body": "split here",
+           "replyTo": null
+          }
+         ]
+        }
+       },
+       {
+        "author": {
+         "login": "dev2"
+        },
+        "authorAssociation": "MEMBER",
+        "state": "COMMENTED",
+        "body": "",
+        "submittedAt": "2026-11-04T09:30:00Z",
+        "comments": {
+         "nodes": [
+          {
+           "body": "thanks",
+           "replyTo": {
+            "id": "c1"
+           }
+          }
+         ]
+        }
+       },
+       {
+        "author": {
+         "login": "dev1"
+        },
+        "authorAssociation": "NONE",
+        "state": "COMMENTED",
+        "body": "",
+        "submittedAt": "2026-11-04T08:00:00Z",
+        "comments": {
+         "nodes": []
+        }
+       },
+       {
+        "author": {
+         "login": "me"
+        },
+        "authorAssociation": "OWNER",
+        "state": "COMMENTED",
+        "body": "done",
+        "submittedAt": "2026-11-04T09:40:00Z",
+        "comments": {
+         "nodes": []
+        }
+       },
+       {
+        "author": {
+         "login": "dev4"
+        },
+        "authorAssociation": "MEMBER",
+        "state": "PENDING",
+        "body": "",
+        "submittedAt": null,
+        "comments": {
+         "nodes": []
+        }
+       },
+       {
+        "author": null,
+        "authorAssociation": "NONE",
+        "state": "APPROVED",
+        "body": "",
+        "submittedAt": "2026-11-04T07:00:00Z",
+        "comments": {
+         "nodes": []
+        }
+       }
+      ]
+     },
+     "commits": {
+      "nodes": [
+       {
+        "commit": {
+         "statusCheckRollup": {
+          "state": "FAILURE"
+         }
+        }
+       }
+      ]
+     },
+     "headRefName": "abc-9-bulk-import"
+    },
+    {
+     "number": 88,
+     "url": "https://github.com/acme/web/pull/88",
+     "title": "Retry on 502",
+     "isDraft": false,
+     "updatedAt": "2026-11-03T09:00:00Z",
+     "repository": {
+      "nameWithOwner": "acme/web"
+     },
+     "reviewDecision": "APPROVED",
+     "mergeable": "MERGEABLE",
+     "reviewRequests": {
+      "nodes": []
+     },
+     "reviews": {
+      "nodes": [
+       {
+        "author": {
+         "login": "dev1"
+        },
+        "authorAssociation": "MEMBER",
+        "state": "APPROVED",
+        "body": "",
+        "submittedAt": "2026-11-03T07:00:00Z",
+        "comments": {
+         "nodes": []
+        }
+       },
+       {
+        "author": {
+         "login": "dev5"
+        },
+        "authorAssociation": "MEMBER",
+        "state": "CHANGES_REQUESTED",
+        "body": "fix",
+        "submittedAt": "2026-11-03T08:00:00Z",
+        "comments": {
+         "nodes": []
+        }
+       },
+       {
+        "author": {
+         "login": "dev5"
+        },
+        "authorAssociation": "MEMBER",
+        "state": "APPROVED",
+        "body": "",
+        "submittedAt": "2026-11-03T08:30:00Z",
+        "comments": {
+         "nodes": []
+        }
+       },
+       {
+        "author": {
+         "login": "dev6"
+        },
+        "authorAssociation": "COLLABORATOR",
+        "state": "APPROVED",
+        "body": "",
+        "submittedAt": "2026-11-03T08:40:00Z",
+        "comments": {
+         "nodes": []
+        }
+       },
+       {
+        "author": {
+         "login": "dev6"
+        },
+        "authorAssociation": "COLLABORATOR",
+        "state": "COMMENTED",
+        "body": "one more thing",
+        "submittedAt": "2026-11-03T08:45:00Z",
+        "comments": {
+         "nodes": []
+        }
+       },
+       {
+        "author": {
+         "login": "dev8"
+        },
+        "authorAssociation": "NONE",
+        "state": "COMMENTED",
+        "body": "Could you rename this?",
+        "submittedAt": "2026-11-03T08:50:00Z",
+        "comments": {
+         "nodes": []
+        }
+       },
+       {
+        "author": {
+         "login": "dev7"
+        },
+        "authorAssociation": "MEMBER",
+        "state": "DISMISSED",
+        "body": "",
+        "submittedAt": "2026-11-03T08:55:00Z",
+        "comments": {
+         "nodes": []
+        }
+       }
+      ]
+     },
+     "commits": {
+      "nodes": [
+       {
+        "commit": {
+         "statusCheckRollup": null
+        }
+       }
+      ]
+     },
+     "headRefName": "retry-502"
+    },
+    {
+     "number": 5,
+     "url": "https://github.com/other/x/pull/5",
+     "title": "Elsewhere",
+     "isDraft": true,
+     "updatedAt": "2026-11-02T09:00:00Z",
+     "repository": {
+      "nameWithOwner": "other/x"
+     },
+     "reviewDecision": null,
+     "mergeable": "UNKNOWN",
+     "reviewRequests": {
+      "nodes": []
+     },
+     "reviews": {
+      "nodes": []
+     },
+     "commits": {
+      "nodes": []
+     },
+     "headRefName": "elsewhere"
+    },
+    {}
+   ]
+  }
+ }
+}

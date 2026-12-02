@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# GitHub (github.com or Enterprise through GH_HOST), via the gh CLI (gh auth login).
+# Config: GITHUB_OWNER (only review requests and my PRs in this org's or user's repos, optional).
+. "$(dirname "$0")/../common.sh"
+command -v gh >/dev/null || die "needs the gh CLI"
+
+case "${1:-}" in
+  review-requests)
+    gh search prs --review-requested=@me --state=open ${GITHUB_OWNER:+--owner "$GITHUB_OWNER"} \
+      --json number,repository,isDraft,author,url,title --limit 50 \
+      | jq -c '.[] | select(.isDraft | not) | {repo: .repository.nameWithOwner, number, url, title, author: .author.login}' \
+      | while read -r pr; do
+          sha="$(gh pr view "$(jq -r .number <<<"$pr")" --repo "$(jq -r .repo <<<"$pr")" --json headRefOid -q .headRefOid)" || continue
+          jq -c --arg sha "$sha" '. + {sha: $sha}' <<<"$pr"
+        done ;;
+  pr-state) safe_repo "$2" "$3"; gh pr view "$3" --repo "$2" --json state -q .state ;;
+  pr-text)  # A PR's, or an issue's (a mention's thread): its title, its text and its comments.
+    safe_repo "$2" "$3"
+    me="$(gh api user -q .login 2>/dev/null)"
+    # GraphQL for each comment's edit history: yours only while every edit was yours too.
+    gh api graphql --paginate -f o="${2%%/*}" -f r="${2#*/}" -F n="$3" -f query='query($o: String!, $r: String!, $n: Int!, $endCursor: String) {
+      repository(owner: $o, name: $r) { issueOrPullRequest(number: $n) {
+        ... on PullRequest { title body comments(first: 100, after: $endCursor) { ...C } }
+        ... on Issue { title body comments(first: 100, after: $endCursor) { ...C } } } } }
+      fragment C on IssueCommentConnection {
+        pageInfo { hasNextPage endCursor } nodes { body author { login } userContentEdits(first: 20) { totalCount nodes { editor { login } } } } }' \
+      | jq -rs --arg me "$me" "$PR_TEXT_JQ"'map(.data.repository | .issueOrPullRequest // .pullRequest) | .[0] as $p
+        | "# " + ($p.title | line) + "\n\n" + ($p.body // "" | esc) + ([.[].comments.nodes[] | comment(.author.login; .body;
+            .author.login == $me and .userContentEdits.totalCount <= 20 and all(.userContentEdits.nodes[]; .editor.login == $me))] | join(""))' ;;
+  mine)
+    # asks: what a fix round answers (#117, as the old fork did): change requests, and comments that open a thread or
+    # hold a question, a "must fix", "important" or "blocking"; a reply in a thread ("thanks") alone isn't one.
+    # Whether the asker is on the team (owner, member, collaborator) decides if the round waits for you.
+    # shortcut: my 100 most recently updated open PRs (GITHUB_OWNER's, as review-requests' --owner: user:),
+    # each with its last 40 reviews; page both if someone has more.
+    gh api graphql -f q="is:pr is:open author:@me sort:updated-desc${GITHUB_OWNER:+ user:$GITHUB_OWNER}" \
+      -f query='query($q: String!) { viewer { login } search(query: $q, type: ISSUE, first: 100) {
+      nodes { ... on PullRequest { number url title isDraft updatedAt headRefName headRefOid repository { nameWithOwner } reviewDecision mergeable
+        reviewRequests(first: 10) { nodes { requestedReviewer { ... on User { login } } } }
+        reviews(last: 40) { nodes { author { login } authorAssociation state body submittedAt
+          comments(first: 30) { nodes { body replyTo { id } } } } }
+        commits(last: 1) { nodes { commit { statusCheckRollup { state
+          contexts(first: 100) { nodes { ... on CheckRun { conclusion checkSuite { app { slug } } } } } } } } } } } } }' \
+      | jq -c '.data.viewer.login as $me | .data.search.nodes[] | select(.number)
+        | [.reviews.nodes[] | select(.author.login != null and .author.login != $me)] as $others
+        | {repo: .repository.nameWithOwner, number, url, title, isDraft, updatedAt, branch: .headRefName, sha: (.headRefOid // ""),
+           decision: (.reviewDecision // ""),
+           ci: (.commits.nodes[0].commit.statusCheckRollup.state // ""), mergeable: (.mergeable // ""),
+           # A failed GitHub Actions job starts a CI round (#118); an external gate (SonarCloud) does not.
+           ciRed: any(.commits.nodes[0].commit.statusCheckRollup.contexts.nodes[]?; .checkSuite.app.slug == "github-actions"
+             and (.conclusion | IN("FAILURE", "TIMED_OUT", "STARTUP_FAILURE"))),
+           requested: [.reviewRequests.nodes[].requestedReviewer.login // empty],
+           # Each reviewer by their latest review, an empty comment (a reply in a thread) not overriding a verdict.
+           reviewers: ($others | map(select(.state != "PENDING" and .state != "DISMISSED")) | group_by(.author.login)
+             | map((map(select(.state != "COMMENTED" or (.body // "") != "")) | last) // last | {login: .author.login, state})),
+           commented: ($others | map(select(.state == "COMMENTED")) | length),
+           asks: [$others[] | select(.state == "CHANGES_REQUESTED" or (.state == "COMMENTED"
+               and (any(.comments.nodes[]?; .replyTo == null) or any(.body, .comments.nodes[]?.body;
+                 (. // "") | test("should[- ]fix|important|blocking|must[- ]fix|\\?"; "i")))))
+             | {at: .submittedAt, by: .author.login, trusted: ((.authorAssociation // "") | IN("OWNER", "MEMBER", "COLLABORATOR"))}]}' ;;
+  merged)  # My PRs merged since the day $2 (YYYY-MM-DD), GITHUB_OWNER's as review-requests' are: what moves their tickets on.
+    # shortcut: the first 100; a check runs every few minutes, so only a week's catch-up on the first one could have more.
+    [[ "${2:-}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || die "usage: merged <YYYY-MM-DD>"
+    gh search prs --author=@me --merged-at ">=$2" ${GITHUB_OWNER:+--owner "$GITHUB_OWNER"} \
+      --json number,repository,url,title --limit 100 \
+      | jq -c '.[] | {repo: .repository.nameWithOwner, number, url, title}' ;;
+  review-text)
+    safe_repo "$2" "$3"
+    # The team's reviews that ask or say something, with their inline comments: what a fix round answers. Only the
+    # repository's owner, members and collaborators, and the outsiders you approved ($4, comma separated): another
+    # outsider's text can't ride along in a round a member started.
+    gh api graphql -f o="${2%%/*}" -f r="${2#*/}" -F n="$3" -f query='query ReviewText($o: String!, $r: String!, $n: Int!) {
+      viewer { login } repository(owner: $o, name: $r) { pullRequest(number: $n) { reviews(last: 40) {
+        nodes { author { login } authorAssociation state body comments(first: 50) { nodes { path line originalLine body } } } } } } }' \
+      | jq -r --arg also "${4:-}" "$PR_TEXT_JQ"'.data.viewer.login as $me | ($also | split(",")) as $also
+        | [.data.repository.pullRequest.reviews.nodes[]
+          | select(.author.login != null and .author.login != $me and (.state == "CHANGES_REQUESTED" or .state == "COMMENTED")
+              and (((.authorAssociation // "") | IN("OWNER", "MEMBER", "COLLABORATOR")) or (.author.login | IN($also[])))
+              and ((.body // "") != "" or (.comments.nodes | length) > 0))
+          | (.author.login | line) as $who
+          | "\n--- review by " + $who + " (" + (.state | ascii_downcase | gsub("_"; " ")) + "):\n" + (.body // "" | esc)
+            + ([.comments.nodes[] | "\n--- " + $who + " on " + (.path | line) + ":" + ((.line // .originalLine // "") | tostring)
+                + ":\n" + (.body // "" | esc)] | join(""))] | join("")' ;;
+  # Comments by others that @-mention me, made after $2 (an ISO time), on the PRs and issues search finds: one line each.
+  mentions)  # Comments, and new threads' own text, by others that @-mention me, made after $2, in REPOS only (elsewhere
+    # anyone can be an OWNER). Each with the thread's outsiders: anyone not an owner, member or collaborator who wrote in
+    # it, whose text the run would read. On a PR of mine the inline comments are the fix rounds' (they answer each one).
+    # A failed read fails it all: the engine reads again from the same time. A quoted line ("> @me …") isn't a mention.
+    [[ "${2:-}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] || die "mentions needs an ISO time"
+    [ -n "${REPOS:-}" ] || exit 0
+    me="$(gh api user -q .login)" || exit 1
+    q="mentions:$me updated:>=$2"; for r in $REPOS; do q+=" repo:$r"; done
+    hits="$(gh api "search/issues?q=$(urlenc "$q")&per_page=50&sort=updated" | jq -c '.items[] | {repo: (.repository_url | split("/") | .[-2:] | join("/")),
+      number, url: .html_url, title, pr: (.pull_request != null), by: .user.login, assoc: (.author_association // ""), at: .created_at,
+      body: (.body // "")}')" || exit 1
+    trusted='IN("OWNER", "MEMBER", "COLLABORATOR")'
+    while read -r hit; do
+      [ -n "$hit" ] || continue
+      repo="$(jq -r .repo <<<"$hit")"; n="$(jq -r .number <<<"$hit")"; safe_repo "$repo" "$n"
+      comments="$({ gh api "repos/$repo/issues/$n/comments?per_page=100" --paginate || exit 1
+        if [ "$(jq -r .pr <<<"$hit")" = true ] && [ "$(jq -r .by <<<"$hit")" != "$me" ]; then
+          gh api "repos/$repo/pulls/$n/comments?per_page=100" --paginate || exit 1
+        fi; } | jq -cs '[.[][]]')" || exit 1
+      jq -c --argjson h "$hit" --arg me "$me" '
+        ([$h | select(.by != null and .by != $me and (.assoc | '"$trusted"' | not)) | .by] + [.[] | select(.user.login != $me
+          and ((.author_association // "") | '"$trusted"' | not)) | .user.login] | unique) as $out
+        | ([$h | {by, assoc, at, link: .url, body}] + [.[] | {by: .user.login, assoc: (.author_association // ""), at: .created_at,
+          link: .html_url, body: (.body // "")}])[]
+        | {repo: $h.repo, number: $h.number, url: $h.url, title: $h.title, by, trusted: (.assoc | '"$trusted"'), at, link, body,
+          threadOutsiders: $out}' <<<"$comments" || exit 1
+    done <<<"$hits" | jq -c --arg me "$me" --arg s "$2" 'select(.by != $me and .at > $s
+      and (.body | gsub("(?m)^>.*$"; "") | test("@" + $me + "(?![A-Za-z0-9-])"; "i")))' ;;
+  # yes when I commented on or reviewed $2#$3 after $4 (an ISO time), else no.
+  replied)  # When I commented on or reviewed it after $4: one time a line. Autopilot's runs post as me too: the engine
+    # sorts them out by when they ran.
+    safe_repo "$2" "$3"; [[ "${4:-}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] || die "replied needs an ISO time"
+    me="$(gh api user -q .login)" || exit 1
+    { gh api "repos/$2/issues/$3/comments?since=$4&per_page=100" --paginate --jq '.[] | {by: .user.login, at: .created_at}' || exit 1
+      # An issue has no reviews (404): its comments alone answer.
+      gh api "repos/$2/pulls/$3/reviews?per_page=100" --paginate --jq '.[] | {by: .user.login, at: .submitted_at}' 2>/dev/null || true; } \
+      | jq -r --arg me "$me" --arg s "$4" 'select(.by == $me and (.at // "") > $s) | .at' ;;
+  comment) safe_repo "$2" "$3"; gh_comment "$2" "$3" "$4" ;;  # on the PR's conversation; prints its time
+  replies) safe_repo "$2" "$3"; since_ok "${4:-}"; gh_replies "$2" "$3" "$4" ;;  # my comments there after $4
+  clone-url) echo "https://${GH_HOST:-github.com}/$2.git" ;;
+  *) die "usage: review-requests | pr-state <repo> <n> | pr-text <repo> <n> | mine | merged <since> | review-text <repo> <n> [<logins>] | mentions <since> | replied <repo> <n> <since> | comment <repo> <n> <text> | replies <repo> <n> <since> | clone-url <repo>" ;;
+esac

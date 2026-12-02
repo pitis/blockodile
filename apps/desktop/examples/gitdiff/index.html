@@ -1,0 +1,422 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Git diff</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--fg);
+        font:
+          12px/1.5 var(--font),
+          monospace;
+      }
+      nav {
+        display: flex;
+        gap: 2px;
+        padding: 4px 6px;
+        border-bottom: 1px solid var(--line);
+        align-items: center;
+      }
+      button {
+        font: inherit;
+        color: var(--dim);
+        background: none;
+        border: 0;
+        cursor: pointer;
+        padding: 1px 6px;
+      }
+      button:hover,
+      button.on {
+        color: var(--accent);
+      }
+      .grow {
+        flex: 1;
+      }
+      details {
+        border-bottom: 1px solid var(--line);
+      }
+      summary {
+        display: flex;
+        gap: 8px;
+        padding: 2px 10px;
+        cursor: pointer;
+        list-style: none;
+      }
+      summary:hover {
+        background: var(--panel);
+      }
+      .path {
+        flex: 1;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        color: var(--bright);
+      }
+      .add {
+        color: var(--accent);
+      }
+      .del {
+        color: var(--red);
+      }
+      .meta {
+        color: var(--dim);
+      }
+      details details summary {
+        padding-left: 24px;
+      }
+      pre {
+        margin: 0;
+        padding: 2px 10px 6px;
+        overflow-x: auto;
+        white-space: pre;
+      }
+      .note {
+        padding: 6px 10px;
+        color: var(--dim);
+      }
+    </style>
+  </head>
+  <body>
+    <nav id="modes"></nav>
+    <div id="list"></div>
+    <div class="note" id="note"></div>
+    <script>
+      // blockodile.dev's gitdiff example: one collapsible block per changed file with +n/-n, in the
+      // modes Unstaged / Staged / Last commit / History, plus This turn: the files the agent touched
+      // since it last started working. A file's diff is read when its block opens.
+
+      /** A string as one POSIX shell word: git's paths are anyone's (a repo can hold `$(…)`). */
+      function q(s) {
+        return `'${s.replace(/'/g, `'\\''`)}'`;
+      }
+
+      /** `cmd` run by /bin/sh whatever the login shell is: shell.run is `$SHELL -lc`, and fish reads
+       * a quoted `\'` as an escape. Base64 and a pipe mean the same in every shell. */
+      function viaSh(cmd) {
+        const bytes = new TextEncoder().encode(cmd);
+        const b64 = btoa(String.fromCharCode(...bytes));
+        return `printf %s ${b64} | base64 --decode | /bin/sh`;
+      }
+
+      /** The working tree as a git tree, untracked files in (ignored ones out), through a copy of the
+       * index: the real index and its lock are never touched, and a repo with no commits works. It
+       * writes the files' contents as objects, as `git add` would. */
+      const SNAPSHOT = [
+        'i=$(mktemp) || exit 1',
+        'cp "$(git rev-parse --git-path index)" "$i" 2>/dev/null || rm -f "$i"',
+        'GIT_INDEX_FILE="$i" git add -A && GIT_INDEX_FILE="$i" git write-tree',
+        's=$?; rm -f "$i"; exit $s',
+      ].join('\n');
+
+      /** Without a user's diff.external or color.ui changing what's read. */
+      const D = '--no-ext-diff --no-color --no-renames';
+
+      /** `git … --numstat -z` as [{path, add, del}], once a path (a conflicted one comes twice); a
+       * binary file has null counts. */
+      function parseNumstat(out) {
+        const files = new Map();
+        for (const rec of out.split('\0').filter(Boolean)) {
+          const [add, del, ...path] = rec.split('\t');
+          const n = (v) => (v === '-' ? null : Number(v));
+          const p = path.join('\t');
+          if (p) files.set(p, { path: p, add: n(add), del: n(del) });
+        }
+        return [...files.values()];
+      }
+
+      /** `git ls-files -o --exclude-standard -z` as paths. */
+      function parseFiles(out) {
+        return out.split('\0').filter(Boolean);
+      }
+
+      /** `git log --format=%H%x1f%h%x1f%s%x1f%an%x1f%ar%x1e` as [{hash, short, subject, author, when}]. */
+      function parseLog(out) {
+        return out
+          .split('\x1e')
+          .map((r) => r.replace(/^\n/, ''))
+          .filter(Boolean)
+          .map((r) => {
+            const [hash, short, subject, author, when] = r.split('\x1f');
+            return { hash, short, subject, author, when };
+          })
+          .filter((c) => /^[0-9a-f]{7,64}$/.test(c.hash));
+      }
+
+      /** A diff's lines, each with the class it's drawn in; past `max` lines, how many more there are. */
+      function patchLines(text, max = 2000) {
+        const lines = text.replace(/\n$/, '').split('\n');
+        const meta = /^(\+\+\+|---|diff |index |@@)/;
+        const kind = (l) =>
+          meta.test(l) ? 'meta' : l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : '';
+        const shown = lines.slice(0, max).map((l) => [kind(l), l]);
+        return { shown, more: Math.max(0, lines.length - max) };
+      }
+
+      /** A failed command's reason: its first line (git outside a repo prints its whole usage). */
+      function firstLine(r, what) {
+        return (r.stderr.trim().split('\n')[0] || `${what} exited ${r.code}`).trim();
+      }
+
+      /** Whether a status change starts a turn: into working, but not back from a permission prompt
+       * (blocked is a wait inside the turn). */
+      function turnStarts(was, now) {
+        return now === 'working' && was !== 'working' && was !== 'blocked';
+      }
+
+      const MODES = [
+        ['unstaged', 'Unstaged'],
+        ['staged', 'Staged'],
+        ['last', 'Last commit'],
+        ['history', 'History'],
+        ['turn', 'This turn'],
+      ];
+      const hex = (s) => /^[0-9a-f]{40,64}$/.test(s);
+
+      function start() {
+        const sdk = window.blockodile;
+        for (const [k, v] of Object.entries(sdk.theme))
+          document.documentElement.style.setProperty(`--${k}`, v);
+        const $ = (id) => document.getElementById(id);
+        const run = (cmd) => sdk.call('shell.run', { command: viaSh(cmd) });
+        const git = async (args) => {
+          const r = await run(`git ${args}`);
+          if (r.code !== 0) throw new Error(firstLine(r, 'git'));
+          return r.stdout;
+        };
+        const tree = async () => {
+          const r = await run(SNAPSHOT);
+          const t = r.stdout.trim();
+          if (r.code !== 0 || !hex(t)) throw new Error(firstLine(r, 'the snapshot'));
+          return t;
+        };
+        let mode = 'unstaged';
+        let pane = null;
+        let cwd = null;
+        let status = null;
+        // A turn a session: {base} (the tree when its agent last went to work) or {why} it has none.
+        const turns = new Map();
+        let now = null; // This turn's tree as last read: its files' diffs are against it.
+        // Bumped whenever what's shown changes (mode, session, turn): an answer to an older read is dropped.
+        let gen = 0;
+        let busy = false;
+        let again = false;
+        let rows = [];
+        let why = '';
+        let drawn = '';
+        const open = new Set(); // The blocks open, by key; their diffs, by key.
+        const patches = new Map();
+        const reset = () => ((gen += 1), (rows = []), (why = ''), open.clear(), patches.clear());
+
+        const fresh = (paths) => paths.map((path) => ({ path, add: null, del: null, fresh: true }));
+        const lists = {
+          unstaged: async () => {
+            const [files, extra] = await Promise.all([
+              git(`diff --numstat -z ${D}`),
+              git('ls-files -o --exclude-standard -z'),
+            ]);
+            return [...parseNumstat(files), ...fresh(parseFiles(extra))];
+          },
+          staged: () => git(`diff --cached --numstat -z ${D}`).then(parseNumstat),
+          last: () => git(`show --numstat -z ${D} --format= HEAD`).then(parseNumstat),
+          history: () => git('log -n 30 --format=%H%x1f%h%x1f%s%x1f%an%x1f%ar%x1e').then(parseLog),
+          turn: async () => {
+            const t = turns.get(pane);
+            if (!t) return [];
+            if (t.why) throw new Error(t.why);
+            now = await tree();
+            return parseNumstat(await git(`diff --numstat -z ${D} ${t.base} ${now}`));
+          },
+        };
+        const diff = async (m, f, commit) => {
+          const p = `-- ${q(f.path)}`;
+          if (f.fresh) {
+            // --no-index exits 1 when the files differ, as a new one does.
+            const r = await run(`git diff --no-index ${D} -- /dev/null ${q(f.path)}`);
+            if (r.code > 1) throw new Error(firstLine(r, 'git'));
+            return r.stdout;
+          }
+          if (commit) return git(`show ${D} --format= ${commit} ${p}`);
+          if (m === 'staged') return git(`diff --cached ${D} ${p}`);
+          if (m === 'last') return git(`show ${D} --format= HEAD ${p}`);
+          if (m === 'turn') return git(`diff ${D} ${turns.get(pane).base} ${now} ${p}`);
+          return git(`diff ${D} ${p}`);
+        };
+
+        async function fetchPatch(key, read) {
+          const g = gen;
+          let text;
+          try {
+            text = await read();
+          } catch (e) {
+            text = e.message;
+          }
+          // Redrawn only when it changed: a redraw every read would drop a selection in the diff.
+          if (g !== gen || patches.get(key) === text) return;
+          patches.set(key, text);
+          draw(true);
+        }
+
+        const span = (className, textContent) =>
+          Object.assign(document.createElement('span'), { className, textContent });
+        function counts(f) {
+          if (f.fresh) return [span('meta', 'new')];
+          if (f.add === null) return [span('meta', 'binary')];
+          return [span('add', `+${f.add}`), span('del', `-${f.del}`)];
+        }
+
+        function patchView(key) {
+          const pre = document.createElement('pre');
+          const p = patches.get(key);
+          if (p === undefined) pre.textContent = 'Reading…';
+          else {
+            const { shown, more } = patchLines(p);
+            const line = (c, l) =>
+              Object.assign(document.createElement('div'), { className: c, textContent: l || ' ' });
+            pre.append(...shown.map(([c, l]) => line(c, l)));
+            if (more) pre.append(line('meta', `… ${more} more lines`));
+          }
+          return pre;
+        }
+
+        /** A collapsible block: `summary`'s items, and when open, what `body` draws. */
+        function block(key, summary, body, fetch) {
+          const d = document.createElement('details');
+          d.open = open.has(key);
+          const s = document.createElement('summary');
+          s.append(...summary);
+          d.append(s);
+          if (d.open) d.append(...body());
+          d.ontoggle = () => {
+            if (d.open === open.has(key)) return;
+            d.open ? open.add(key) : open.delete(key);
+            if (d.open && !patches.has(key)) fetchPatch(key, fetch);
+            draw(true);
+          };
+          return d;
+        }
+
+        function fileBlock(f, key, commit) {
+          const summary = [span('path', f.path), ...counts(f)];
+          return block(
+            key,
+            summary,
+            () => [patchView(key)],
+            () => diff(mode, f, commit),
+          );
+        }
+
+        function draw(force) {
+          const shown = JSON.stringify([mode, rows, [...open], why, turns.get(pane)]);
+          if (shown === drawn && !force) return;
+          drawn = shown;
+          $('modes').replaceChildren(
+            ...MODES.map(([m, label]) => {
+              const b = Object.assign(document.createElement('button'), {
+                textContent: label,
+                className: m === mode ? 'on' : '',
+              });
+              b.onclick = () => ((mode = m), reset(), draw(true), read());
+              return b;
+            }),
+            span('grow', ''),
+            Object.assign(document.createElement('button'), {
+              textContent: '↻',
+              title: 'Read again',
+              onclick: read,
+            }),
+          );
+          $('list').replaceChildren(
+            ...rows.map((r) =>
+              mode !== 'history'
+                ? fileBlock(r, r.path)
+                : block(
+                    r.hash,
+                    [
+                      span('meta', r.short),
+                      span('path', r.subject),
+                      span('meta', `${r.author} · ${r.when}`),
+                    ],
+                    () => {
+                      const files = patches.get(r.hash);
+                      if (files === undefined) return [patchView(r.hash)];
+                      if (typeof files === 'string') return [patchView(r.hash)];
+                      return files.map((f) => fileBlock(f, `${r.hash}:${f.path}`, r.hash));
+                    },
+                    () => git(`show --numstat -z ${D} --format= ${r.hash}`).then(parseNumstat),
+                  ),
+            ),
+          );
+          const waiting =
+            status === 'working'
+              ? 'The agent was already working when this opened: This turn starts with its next one.'
+              : 'Waiting for the agent to start working.';
+          $('note').textContent =
+            why ||
+            (mode === 'turn' && !turns.has(pane)
+              ? waiting
+              : rows.length === 0
+                ? 'No changes.'
+                : '');
+        }
+
+        async function read() {
+          if (busy) return void (again = true);
+          ((busy = true), (again = false));
+          const g = gen;
+          let next = [];
+          let failed = '';
+          try {
+            next = await lists[mode]();
+          } catch (e) {
+            failed = e.message;
+          }
+          busy = false;
+          if (g === gen) {
+            ((rows = next), (why = failed));
+            // The open files' diffs are read again each time (a commit's never change).
+            if (mode !== 'history')
+              for (const f of rows) if (open.has(f.path)) fetchPatch(f.path, () => diff(mode, f));
+            draw();
+          }
+          if (again || g !== gen) read();
+        }
+
+        // A turn begins: the session's tree then. Stored for that session even if another is shown
+        // by the time it's taken (the command ran in its folder).
+        async function turnBegins() {
+          const p = pane;
+          try {
+            turns.set(p, { base: await tree() });
+          } catch (e) {
+            turns.set(p, { why: `No snapshot of this turn: ${e.message}` });
+          }
+          if (p === pane && mode === 'turn') ((gen += 1), read());
+        }
+
+        function context(c) {
+          if (c.paneId !== pane || c.cwd !== cwd) {
+            // Another session (its turn, if any, is kept), or this one in another folder.
+            if (c.paneId === pane) turns.delete(pane);
+            ((pane = c.paneId), (cwd = c.cwd), (status = c.agentStatus));
+            reset();
+          } else {
+            const was = status;
+            status = c.agentStatus;
+            if (turnStarts(was, status)) turnBegins();
+          }
+          read();
+        }
+
+        sdk.onContext(context);
+        sdk.call('ctx').then(context);
+        setInterval(() => mode !== 'history' && !document.hidden && read(), 4000);
+        draw(true);
+      }
+
+      if (window.blockodile) start();
+    </script>
+  </body>
+</html>

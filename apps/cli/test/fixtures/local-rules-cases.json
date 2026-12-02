@@ -1,0 +1,33 @@
+{
+  "_": "rules.json texts both the CLI (apps/cli/src/local-rules.test.ts) and the desktop window (apps/desktop/src/rules.rs) must accept or refuse alike: the window says the hook blocks every agent action exactly when the hook refuses the file.",
+  "accept": [
+    "{}",
+    "{\"commands\": {}}",
+    "{\"commands\": {\"block\": []}}",
+    "{\"protectedFiles\": []}",
+    "{\"commands\": {\"block\": [\"curl\"], \"ask\": [\"npm\"]}, \"mcp\": {\"block\": [\"x\"]}, \"protectedFiles\": [\"~/.aws/**\"]}",
+    "{\"commands\": {\"block\": [\"  rm   -rf \", \"\"]}}"
+  ],
+  "refuse": [
+    "",
+    "   ",
+    "{",
+    "[]",
+    "null",
+    "\"curl\"",
+    "{\"commands\": []}",
+    "{\"commands\": null}",
+    "{\"commands\": {\"block\": \"curl\"}}",
+    "{\"commands\": {\"block\": [1]}}",
+    "{\"commands\": {\"block\": null}}",
+    "{\"commands\": {\"warn\": [\"x\"]}}",
+    "{\"mcp\": {\"allow\": [\"x\"]}}",
+    "{\"mcp\": {\"block\": null}}",
+    "{\"protectedFiles\": null}",
+    "{\"protectedFiles\": \"~/.ssh\"}",
+    "{\"comands\": {}}",
+    "{\"models\": [\"x\"]}",
+    "{\"__proto__\": {}}",
+    "﻿{\"protectedFiles\": [\"~/.ssh/**\"]}"
+  ]
+}

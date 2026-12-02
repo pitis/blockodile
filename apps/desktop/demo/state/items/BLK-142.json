@@ -1,0 +1,14 @@
+{
+  "id": "BLK-142",
+  "kind": "ticket",
+  "key": "BLK-142",
+  "title": "Export orders as CSV",
+  "url": "https://blockodile.atlassian.net/browse/BLK-142",
+  "type": "Story",
+  "rank": 1,
+  "status": "running",
+  "queued": "2026-10-30T09:20:00Z",
+  "started": "2026-10-30T09:41:02Z",
+  "session": "0b9c6f3e-1d2a-4c5b-9e8f-7a6b5c4d3e21",
+  "log": "logs/BLK-142-20261030-094102.jsonl"
+}

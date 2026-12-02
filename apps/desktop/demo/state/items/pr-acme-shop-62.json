@@ -1,0 +1,13 @@
+{
+  "id": "pr-acme-shop-62",
+  "kind": "review",
+  "repo": "acme/shop",
+  "number": 62,
+  "url": "https://github.com/acme/shop/pull/62",
+  "title": "Checkout rate limit",
+  "author": "mihai",
+  "sha": "62bb1d40",
+  "prs": ["https://github.com/acme/shop/pull/62"],
+  "status": "queued",
+  "queued": "2026-10-30T09:30:00Z"
+}

@@ -1,0 +1,59 @@
+---
+type: index
+project: blockodile
+tags: [index]
+created: 2026-10-29
+updated: 2026-12-03
+sources: []
+---
+
+# Index
+
+## Architecture
+
+- [[wiki/architecture/ai-governance|AI governance]]: the policy format, the evaluators, secret types and protected files; the default policy plus this Mac's rules; the decision log; traps.
+- [[wiki/architecture/cli|CLI and agent hooks]]: the default policy plus this Mac's rules, how a hook call flows, where files live, per-agent support (Claude Code dogfooded, others docs-only), traps and accepted limits.
+- [[wiki/architecture/website|Website]]: blockodile.app's one page (a Next.js static export in `apps/web`), where its words come from, and how it's published.
+- [[wiki/architecture/desktop|Desktop window]]: the Rust + GPUI window over Autopilot and Herdr, how it drives both, how Autopilot runs in Herdr, the terminal stream, demo, traps.
+- [[wiki/architecture/autopilot-settings|Autopilot's settings]]: its own settings in the window's settings.json under "autopilot", guarded by their hash like config.env.
+- [[wiki/architecture/autopilot-mod|Autopilot as a Claude Code mod]]: the experiment in `mods/autopilot/`: a pane of your issues, a queue, background runs in worktrees under a guard; opened with `/blockodile` (Claude Code reserves `/autopilot`) and other traps.
+- [[wiki/architecture/desktop-sidebar|The sidebar]]: each project with its Board first, then the chats of its tickets, reviews and fix rounds whose runs started, above its sessions (by its folder's repository), what a ticket's row says and needs from you, "Other tickets".
+- [[wiki/architecture/desktop-queue|The Queue page]]: every ticket Blockodile holds, in every project, grouped by what it needs from you; the switch, the at-once limits and the copied ticket.
+- [[wiki/architecture/desktop-welcome|The welcome guide]]: the first run's page: Herdr installed, a project added, Autopilot set up, each ticked or with its button; ⌘K Welcome guide shows it again.
+- [[wiki/architecture/desktop-project-page|A project's page]]: what a project's +, its name and its Board row show in place of the blocks: its board, ▶ Start that takes you to the ticket's run, and a box where Claude adds or changes the project's GitHub tickets.
+- [[wiki/architecture/desktop-grid|The window's grid]]: its blocks on a 12×6 grid, keys (split, focus, swap, resize, fullscreen, close), the ⌘K palette, motion.
+- [[wiki/architecture/desktop-layouts|The window's layouts]]: layout templates (Pane's Terminal + shell by default, Chat + terminal, Chat + shell), the Board · Claude · Chat tabs, the folded shell, a grid per session, saved layouts.
+- [[wiki/architecture/desktop-terminal|The terminal block]]: Herdr's `terminal session control` stream, keys and ⌘V paste, and what Herdr's stream leaves out.
+- [[wiki/architecture/desktop-run-page|A run's page]]: an Autopilot item's page: its actions, why it stopped and what to do, its worktrees and branches, what it did with times.
+- [[wiki/architecture/desktop-projects|The window's projects]]: New project, each project's folder (`projects.json`), the projects herdr dropped kept in the sidebar, Show in folder and Copy path.
+- [[wiki/architecture/desktop-modules|The window's modules]]: command and web modules (found, added, shown), the web SDK and its guards, the Edit menu.
+- [[wiki/architecture/desktop-ticket-board|The ticket board]]: the chat block's Board tab: the selected project's tickets in the tracker's columns, ▶ Start, details, drag to move, for GitHub, Jira and Linear.
+- [[wiki/architecture/desktop-board|The task board]]: the docs' kanban of agent tasks: tasks.json, columns by agent status, Start in a worktree and branch of its own, PR and merge from the window, feedback, Done.
+- [[wiki/architecture/desktop-chat|The chat block]]: the selected session's Claude Code conversation from its transcript (herdr's `agent_session`), and a line that types into that same agent, or starts one in a plain shell.
+- [[wiki/architecture/desktop-dock|The dock: Specs, Files, TODO, Review]]: ThinkRail's rail and right-hand panels; Specs lists the project's `SPEC.md` files or shows the picked ticket (with what its run asked before it started), either edited there (Edit); Files shows the tree, git's marks and diffs; Review sends comments on picked lines to the agent; Rules shows The default, Yours and the hook's latest decisions from `~/.blockodile`; the TODO list sends queued tasks to the session's agent one at a time, kept by herdr's `terminal_id`.
+- [[wiki/architecture/desktop-specs|The Specs panel]]: the project's `SPEC.md` files, a picked ticket as its own spec, what its run asked before it started, and editing either in the window (Edit, Save to GitHub or Save file).
+- [[wiki/architecture/desktop-title-bar|The title bar's session chips]]: ThinkRail's Project › Workspace › Branch › Remote › PR for the selected session, each a click (or ⌘K row) from its next step: push, pull, publish, fetch, open or create the PR.
+- [[wiki/architecture/desktop-menu-bar|The menu bar icon and panel]]: Blockodile's menu bar icon and its panel in the window's style; closing the window keeps it running; the Queue's at-once limits (limits.env), Run now, Done's times and today's cost, and the log; Settings → General can open it at login.
+- [[wiki/architecture/my-prs|My PRs, fix rounds, and red CI and conflicts]]: My open PRs per repo in the Reviews tab, Check GitHub; fix rounds on my PRs (fix-pr, Fix, automatic on change requests); rounds on red CI and conflicts of Autopilot's own PRs.
+- [[wiki/architecture/mentions|@mentions]]: off until switched on; someone's @mention of you on a PR or issue in REPOS becomes a mention item whose run answers on the thread, posts nothing for a cc, or ends BLOCKED (Needs you); the whole thread screened, an outsider in it or a 4th round waits for approval; closing by itself on your own reply (not a run's) or a merged PR.
+- [[wiki/architecture/desktop-changes|The Changes tab]]: a ticket's or a review's pull request read in the window with gh (its line, its files, one file's diff), what a read costs of GitHub's budget, Approve, Request changes and Merge (off with why unless GitHub says it can), and what Review opens.
+- [[wiki/architecture/desktop-cost|What a pull request cost]]: its AI usage at API prices from Claude Code's transcripts, Autopilot's runs by their sessions (they record `gitBranch` HEAD), the price table and its sources, and its check against `total_cost_usd`.
+- [[wiki/architecture/desktop-settings|Settings]]: its pages in a list on the left, grouped by what a setting applies to, each saying its scope; the keys on the list and in a page; General's Shortcut key, Open at login and Health; Keyboard's search and recording; Autopilot's settings as Tracker, Runs, Reviews and Safety, with chips and switches; a page for each project (its tickets, time limit and review rules).
+- [[wiki/architecture/desktop-menus|Right-click menus]]: a session's, project's, kept project's, ticket's, board card's or block's menu holds ⌘K's own rows for it, in three groups with the removing ones red; a pick runs as a click on that row in ⌘K (risky ones asked first); Remove from list and what brings a ticket back; Remove project on a project with sessions.
+- [[wiki/architecture/steering-by-comments|Steering by comments]]: under `talk: comments` a held item of yours gets a note on its ticket or PR, and your next reply there resumes it; flagged items, others' PRs and mentions never get one.
+
+## Decisions
+
+- [[wiki/decisions/2026-11-02-local-rules-and-decision-log|This Mac's rules and the hook's decision log]]: local rules enforced, stricter only, a broken file blocks; the log keeps asks, warns and blocks without text, the last 1,000; the modules library skipped.
+- [[wiki/decisions/2026-11-07-run-limit|A run's time limit, and Blockodile building itself]]: 30 minutes by default, a project's own, what happens at the limit, how much a run checks, and what a run on this repo needs.
+- [[wiki/decisions/2026-11-07-main-moved|When main moves under a ticket]]: Autopilot merges it and tests again; a ticket a person started stops and asks, with Continue in Needs you.
+- [[wiki/decisions/2026-11-07-approval-in-the-window|Autopilot's approval in the window]]: Approve in the window for its changed files and settings, and what it's bound to.
+- [[wiki/decisions/2026-11-11-ticket-first-window|The window is built around the ticket]]: why the window felt cumbersome, the twelve cards of the redesign and what is open for the owner.
+- [[wiki/decisions/2026-11-11-merged-moves-ticket|A merged PR moves its ticket on]]: to the tracker's merged status, only from start or review, only REPOS' PRs, by the PR (a ticket sent back moves on again), a failure tried again and told once.
+- [[wiki/decisions/2026-11-13-blockodile-agent|Blockodile becomes the agent]]: Autopilot's engine under the `blockodile` command, under the default policy plus this Mac's rules; the window an optional viewer; a run starts only where the policy hook is applied.
+- [[wiki/decisions/2026-12-02-run-effort-and-turbo-cache|A kind of run's own effort]]: `runEffortByKind` (`fix=high`; `bug` a ticket typed or labelled Bug), checked strictly as it reaches claude's command line; a shared `TURBO_CACHE_DIR` was dropped, since Turbo 2.8+ already shares a clone's cache with its worktrees.
+- [[wiki/decisions/2026-12-02-mit-license|Blockodile is MIT-licensed]]: the owner's choice for when the repo goes public, over Apache-2.0 and GPL-3.0.
+
+## Artifacts
+
+- [[artifacts|Published artifacts]]

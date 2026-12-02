@@ -1,0 +1,31 @@
+{
+  "name": "@blockodile/cli",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "blockodile": "dist/blockodile.mjs"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run --testTimeout=30000"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "tsdown": "^0.23.3",
+    "vitest": "^5.0.5",
+    "luxon": "^3.7.2",
+    "@types/luxon": "^3.7.6",
+    "zod": "^4.6.7"
+  },
+  "dependencies": {
+    "@blockodile/core": "workspace:*"
+  }
+}

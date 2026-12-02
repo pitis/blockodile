@@ -1,0 +1,4 @@
+{"data": {"issues": {"nodes": [
+  {"identifier": "ENG-7", "title": "No priority", "url": "https://linear.app/x/issue/ENG-7", "priority": 0, "labels": {"nodes": []}},
+  {"identifier": "ENG-3", "title": "Urgent one", "url": "https://linear.app/x/issue/ENG-3", "priority": 1, "labels": {"nodes": [{"name": "Bug"}]}},
+  {"identifier": "ENG-5", "title": "Low one", "url": "https://linear.app/x/issue/ENG-5", "priority": 4, "labels": {"nodes": []}}]}}}

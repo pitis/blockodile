@@ -1,0 +1,17 @@
+{
+  "id": "BLK-131",
+  "kind": "ticket",
+  "key": "BLK-131",
+  "title": "Customers page pagination",
+  "url": "https://blockodile.atlassian.net/browse/BLK-131",
+  "type": "Story",
+  "rank": 6,
+  "status": "failed",
+  "queued": "2026-10-30T06:00:00Z",
+  "started": "2026-10-30T06:01:05Z",
+  "finished": "2026-10-30T06:48:12Z",
+  "session": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+  "cost": 2.37,
+  "note": "FAILED make test-int: migration 20261029_customers_cursor is missing from the test database",
+  "log": "logs/BLK-131-20261030-060105.jsonl"
+}

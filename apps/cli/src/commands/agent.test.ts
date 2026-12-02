@@ -1,0 +1,180 @@
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { main } from '../main.js';
+import { agentCommand, agentSetup } from './agent.js';
+import { engineDir } from './apply.js';
+
+let root: string;
+let log: string;
+const saved = { home: process.env.HOME };
+
+/** A stand-in for the installed autopilot.sh: logs its argv, answers `status`, exits $FAKE_RC. */
+function installEngine() {
+  mkdirSync(engineDir(), { recursive: true });
+  const engine = join(engineDir(), 'autopilot.sh');
+  writeFileSync(
+    engine,
+    '#!/bin/sh\necho "$*" >> "$FAKE_ENGINE_LOG"\nprintf "%s\\n" "$@" > "$FAKE_ENGINE_LOG.argv"\n[ "$1" = status ] && echo "autopilot: on, next check 10:00"\nexit "${FAKE_RC:-0}"\n',
+  );
+  chmodSync(engine, 0o755);
+}
+const calls = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []);
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'blockodile-agent-'));
+  process.env.BLOCKODILE_ROOT = join(root, 'root');
+  process.env.HOME = join(root, 'home');
+  mkdirSync(process.env.HOME);
+  log = join(root, 'engine.log');
+  process.env.FAKE_ENGINE_LOG = log;
+  vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+});
+afterEach(() => {
+  rmSync(root, { recursive: true, force: true });
+  delete process.env.BLOCKODILE_ROOT;
+  delete process.env.FAKE_ENGINE_LOG;
+  delete process.env.FAKE_RC;
+  process.env.HOME = saved.home;
+  vi.restoreAllMocks();
+});
+
+it("runs the installed engine's own command, by argv", () => {
+  installEngine();
+  expect(agentCommand('start', ['ABC-1'])).toBe(0);
+  expect(agentCommand('approve', ['ABC-1'])).toBe(0);
+  expect(agentCommand('reply', ['ABC-1'])).toBe(0);
+  expect(calls()).toEqual(['run ABC-1', 'approve ABC-1', 'reply ABC-1']);
+});
+
+it("passes the engine's exit code through", () => {
+  installEngine();
+  process.env.FAKE_RC = '3';
+  expect(agentCommand('cancel', ['ABC-1'])).toBe(3);
+});
+
+it("says the agent isn't installed when there's no engine", () => {
+  const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+  expect(agentCommand('start', ['ABC-1'])).toBe(1);
+  expect(err).toHaveBeenCalledWith(
+    expect.stringContaining("the agent isn't installed: run sudo blockodile apply"),
+  );
+});
+
+it("installs: copies an existing Autopilot's config and state, trusts the guards, then the tick", () => {
+  installEngine();
+  const old = join(root, 'old');
+  mkdirSync(join(old, '.state/items'), { recursive: true });
+  writeFileSync(join(old, 'config.env'), 'TICKETS=github\n');
+  writeFileSync(join(old, '.state/items/A.json'), '{"id":"A"}\n');
+  const out: string[] = [];
+  expect(agentSetup(['install', '--from', old], { write: (s) => void out.push(s) })).toBe(0);
+  const home = process.env.HOME!;
+  expect(readFileSync(join(home, '.config/blockodile/config.env'), 'utf8')).toBe(
+    'TICKETS=github\n',
+  );
+  expect(readFileSync(join(home, '.local/state/blockodile/items/A.json'), 'utf8')).toBe(
+    '{"id":"A"}\n',
+  );
+  expect(calls()).toEqual(['trust-guards', 'install']);
+
+  // Never over what's there: a second install keeps your new config.
+  writeFileSync(join(old, 'config.env'), 'TICKETS=jira\n');
+  out.length = 0;
+  expect(agentSetup(['install', '--from', old], { write: (s) => void out.push(s) })).toBe(0);
+  expect(readFileSync(join(home, '.config/blockodile/config.env'), 'utf8')).toBe(
+    'TICKETS=github\n',
+  );
+  expect(out.join('')).toContain('kept');
+});
+
+it('runs doctor, trust and uninstall on the engine', () => {
+  installEngine();
+  expect(agentSetup(['doctor'])).toBe(0);
+  expect(agentSetup(['trust'])).toBe(0);
+  expect(agentSetup(['uninstall'])).toBe(0);
+  expect(calls()).toEqual(['doctor', 'trust-guards', 'uninstall']);
+});
+
+it.each([
+  ['start', 'run'],
+  ['approve', 'approve'],
+  ['reply', 'reply'],
+  ['continue', 'continue'],
+  ['retry', 'retry'],
+  ['skip', 'skip'],
+  ['cancel', 'cancel'],
+  ['pause', 'pause'],
+  ['resume', 'resume'],
+  ['tail', 'tail'],
+])('blockodile %s reaches the engine as %s', async (cli, eng) => {
+  installEngine();
+  expect(await main([cli, 'ABC-1'])).toBe(0);
+  expect(calls()).toEqual([`${eng} ABC-1`]);
+});
+
+it('blockodile agent reaches the setup', async () => {
+  installEngine();
+  expect(await main(['agent', 'doctor'])).toBe(0);
+  expect(calls()).toEqual(['doctor']);
+});
+
+it('passes each argument as it is: a link with ? and &, words with a space', () => {
+  installEngine();
+  expect(agentCommand('start', ['https://x.co/i/1?a=1&b=2', 'two words'])).toBe(0);
+  expect(readFileSync(`${log}.argv`, 'utf8')).toBe('run\nhttps://x.co/i/1?a=1&b=2\ntwo words\n');
+});
+
+it("moves the old state in even after an engine run made its empty folders, keeping what's there", () => {
+  installEngine();
+  const old = join(root, 'old');
+  mkdirSync(join(old, '.state/items'), { recursive: true });
+  writeFileSync(join(old, '.state/items/A.json'), '{"id":"A"}\n');
+  writeFileSync(join(old, '.state/items/B.json'), '{"id":"B"}\n');
+  const state = join(process.env.HOME!, '.local/state/blockodile');
+  mkdirSync(join(state, 'items'), { recursive: true });
+  writeFileSync(join(state, 'items/B.json'), '{"id":"B","mine":true}\n');
+  expect(agentSetup(['install', '--from', old], { write: () => {} })).toBe(0);
+  expect(readFileSync(join(state, 'items/A.json'), 'utf8')).toBe('{"id":"A"}\n');
+  expect(readFileSync(join(state, 'items/B.json'), 'utf8')).toBe('{"id":"B","mine":true}\n');
+});
+
+it('the copied config is readable only by you', () => {
+  installEngine();
+  const old = join(root, 'old');
+  mkdirSync(old);
+  writeFileSync(join(old, 'config.env'), 'JIRA_TOKEN=t\n', { mode: 0o644 });
+  expect(agentSetup(['install', '--from', old], { write: () => {} })).toBe(0);
+  expect(statSync(join(process.env.HOME!, '.config/blockodile/config.env')).mode & 0o777).toBe(
+    0o600,
+  );
+});
+
+it('refuses a folder with nothing to move in', () => {
+  installEngine();
+  mkdirSync(join(root, 'empty'));
+  const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+  expect(agentSetup(['install', '--from', join(root, 'empty')], { write: () => {} })).toBe(1);
+  expect(err).toHaveBeenCalledWith(expect.stringContaining('nothing to move in from'));
+  expect(calls()).toEqual([]);
+});
+
+it('refuses to run as root: your files would end up owned by root', () => {
+  installEngine();
+  vi.spyOn(process, 'getuid').mockReturnValue(0);
+  const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+  expect(agentCommand('start', ['ABC-1'])).toBe(1);
+  expect(agentSetup(['install'])).toBe(1);
+  expect(err).toHaveBeenCalledWith(expect.stringContaining('run it as yourself, without sudo'));
+  expect(calls()).toEqual([]);
+});

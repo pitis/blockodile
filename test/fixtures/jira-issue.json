@@ -1,0 +1,5 @@
+{"key": "ABC-1", "fields": {"summary": "Export contacts as CSV", "issuetype": {"name": "Story"},
+  "description": {"type": "doc", "version": 1, "content": [
+    {"type": "paragraph", "content": [{"type": "text", "text": "Add a CSV export"}, {"type": "hardBreak"}, {"type": "text", "text": "to the contacts page."}]},
+    {"type": "bulletList", "content": [{"type": "listItem", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "name and email columns"}]}]}]}]},
+  "comment": {"comments": [{"author": {"displayName": "Ana"}, "body": {"type": "doc", "version": 1, "content": [{"type": "paragraph", "content": [{"type": "text", "text": "UTF-8 please"}]}]}}]}}}
