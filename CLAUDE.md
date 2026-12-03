@@ -12,9 +12,9 @@ developer's Mac.** **The default policy** (core's
 `~/.blockodile/rules.json` (stricter only) governs it and every other coding agent, enforced
 locally by the hook, which logs its asks, warns and blocks on the Mac. Built: shared logic in
 `@blockodile/core` (policy evaluators, secret scanning), the `blockodile` CLI (hooks, `apply`, and
-the agent's commands), steering by comments (`talk`) and the desktop window. **Next**
-(`docs/superpowers/specs/2026-12-02-local-agentic-ide-design.md`): installing without `sudo`, a
-browser extension that is the menu bar panel plus a guard on AI sites, and a Homebrew cask.
+the agent's commands), steering by comments (`talk`), the desktop window and the browser
+extension. **Next** (`docs/superpowers/specs/2026-12-02-local-agentic-ide-design.md`): installing
+without `sudo`, and a Homebrew cask.
 
 **This repo is `pitis/blockodile`, the product's home.**
 Blockodile builds itself: a ticket here can be ▶ Started in the window like any other, in a clone
@@ -39,6 +39,15 @@ itself), and the window drives it when it's there. The window is an optional vie
   Cloudflare (Workers static assets; Cloudflare also runs the domain's DNS);
   `pnpm --filter @blockodile/web run deploy` publishes it by hand.
   Details: `docs/vault/wiki/architecture/website.md`.
+- **The browser extension** (`apps/extension`, WXT + Vue + heroui-vue, Chrome MV3): the menu bar
+  panel in the toolbar (badge and popup) and a guard that blocks secrets and protected files pasted
+  or uploaded on core's `KNOWN_AI_HOSTS`, each block a `browser` line in the decision log. Its only
+  channel is Chrome's native messaging to `blockodile` (one message per process, a reply under
+  1 MiB), whose host `sudo blockodile apply` registers in
+  `/Library/Google/Chrome/NativeMessagingHosts/`. Permissions exactly `nativeMessaging`, `storage`,
+  `alarms`: widening them disables the installed extension until it's approved again. Loaded
+  unpacked from the folder Settings → Browser extension shows; the app bundle carries the build.
+  The ID is pinned; its key stays outside the repo. Details: `docs/vault/wiki/architecture/extension.md`.
 - **Enforcement points**: each agent has a blocking pre-action hook,
   and `apply` also writes native managed settings where they exist. Claude Code is recorded and
   dogfooded; Codex, Gemini CLI (best effort: env vars and users can disable hooks) and Cursor
@@ -136,6 +145,7 @@ git merge origin/main`. Same for `commit --amend` or `reset --hard` on pushed co
 | Dates           | **Luxon only**, everywhere, tests included                                                           |
 | Website         | Next.js 16 static export (`apps/web`), React 19; linted by the root config                           |
 | Window          | Rust + GPUI (`apps/desktop`)                                                                         |
+| Extension       | WXT + Vue 3 + heroui-vue (`apps/extension`), Chrome MV3                                              |
 | Styling         | Tailwind 4                                                                                           |
 | Tests           | Vitest; the engine's `test/run.sh`; the window's `cargo test`                                        |
 | Quality         | ESLint flat config, Prettier, husky hooks                                                            |

@@ -26,8 +26,8 @@ The owner, 2026-11-11: Settings is "very hard to navigate and understand if they
 selected project". blockodile.dev's docs have tabs across the top (General, Keyboard,
 Connections, Launchers). **The list is a deliberate difference from the docs.**
 
-- **The list on the left** (`TABS`, `Tab::group`): **This Mac** holds General, Keyboard, Agents and
-  Other machines; **Tickets and runs** holds Tracker, Runs, Reviews and Safety. Agents is the docs' Launchers and Other machines the docs' Connections, under
+- **The list on the left** (`TABS`, `Tab::group`): **This Mac** holds General, Keyboard, Agents,
+  Other machines and Browser extension; **Tickets and runs** holds Tracker, Runs, Reviews and Safety. Agents is the docs' Launchers and Other machines the docs' Connections, under
   plainer names (`Tab::Launchers` and `Tab::Connections` in the code, as their files are
   `launchers.json` and, one day, `connections.json`). **Projects** holds a page for each project in
   the window (below).
@@ -110,6 +110,10 @@ The table's commands, each with its id and chord or "unbound" (`Keys::catalog`, 
   ([[wiki/architecture/desktop-terminal|the terminal block]]). The file's path shows only while
   the file has a problem, which is said as "launchers.json: …".
 - **Other machines**: this Mac only; sessions on another machine over SSH aren't built.
+- **Browser extension**: the folder Chrome loads it from (`install::extension_dir`: the app
+  bundle's `Resources/extension`, else this checkout's build), whose one row copies it; whether
+  it's built and whether `apply` registered Chrome's host (its manifest exists); the three steps
+  to load it. [[wiki/architecture/extension|The browser extension]].
 
 ## Tracker, Runs, Reviews, Safety
 

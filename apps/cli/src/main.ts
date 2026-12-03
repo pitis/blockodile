@@ -1,8 +1,10 @@
+import { EXTENSION_ORIGIN } from '@blockodile/core';
 import { parseArgs } from 'node:util';
 import { AGENT_COMMANDS, agentCommand, agentSetup } from './commands/agent.js';
 import { applyCommand } from './commands/apply.js';
 import { hookCommand } from './commands/hook.js';
 import { statusCommand } from './commands/status.js';
+import { nativeHost } from './native-host.js';
 
 const COMMANDS: Record<string, string> = {
   apply: "Write the policy into each agent's managed settings (run with sudo)",
@@ -30,6 +32,12 @@ ${Object.entries(COMMANDS)
 `;
 
 export async function main(argv: string[]): Promise<number> {
+  // Chrome starts the native host with the caller's origin as its first argument.
+  if (argv[0]?.startsWith('chrome-extension://')) {
+    if (argv[0] === EXTENSION_ORIGIN) return nativeHost(argv[0]);
+    process.stderr.write('blockodile: unknown caller\n');
+    return 1;
+  }
   const { values, positionals } = parseArgs({
     args: argv,
     options: { help: { type: 'boolean', short: 'h' } },

@@ -1,6 +1,6 @@
 # Blockodile, a local agentic IDE: what comes next — design
 
-2026-12-02. Status: draft for the owner's approval.
+2026-12-02. Status: draft for the owner's approval. Part 2 built (2026-12-03).
 
 ## Intent
 
@@ -143,7 +143,13 @@ repository's issues, and an issue would start a second run of the same work.
     switch off. The window's Claude Code launcher passes the same `--settings` layer. Other launchers
     and other agents can't.
 
-### Part 2: The extension, the menu bar in the browser
+### Part 2: The extension, the menu bar in the browser (built)
+
+Built 2026-12-03 (`apps/extension`; `docs/vault/wiki/architecture/extension.md`). As built, Chrome
+starts `blockodile` itself with the extension's origin as its first argument (no `native-host`
+command), `act` takes the window's item actions (approve, continue, retry, skip, run, unpause,
+pause) plus the switch, Check GitHub and Open (Cancel isn't offered, as the window's panel doesn't
+offer it either), and the manifest sits in Chrome's system folder (see Calls made by the designer).
 
 A new Chrome extension in the monorepo, built on what the window and core already have.
 
@@ -207,6 +213,14 @@ From the builder check, 2026-12-02:
   still runs the CLI and the engine on Linux. The engine lives in the app bundle.
 - **Nested unguarded sessions:** text refusals in the hook plus the Lock, and the limit is written
   down (Part 1).
+- **The extension's host manifest sits in Chrome's system folder**,
+  `/Library/Google/Chrome/NativeMessagingHosts/app.blockodile.host.json`, not the user folder Part 2
+  names (2026-12-03): `apply` runs as root today, so the manifest is root-owned and recorded like
+  everything else it writes. That doesn't stop it being shadowed: Chrome reads the user folder
+  first, so anything running as the person can point the extension at another host there. So the
+  guard never applies a policy weaker than the default: secrets stay blocked, and the protected
+  files are the defaults plus the stored ones. Part 1 moves the manifest to the user folder with the
+  rest.
 
 ## Open questions for the owner
 

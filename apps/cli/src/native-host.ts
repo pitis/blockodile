@@ -1,0 +1,252 @@
+import {
+  DEFAULT_POLICY,
+  EXTENSION_ORIGIN,
+  hostRequestSchema,
+  type HostReply,
+  type PanelItem,
+  type PanelState,
+  type PolicyReply,
+} from '@blockodile/core';
+import { DateTime } from 'luxon';
+import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { engineDir } from './commands/apply.js';
+import { logDecision } from './decision-log.js';
+import { readLocalRules, withLocal } from './local-rules.js';
+
+/** What the extension may send: a request is a few hundred bytes. */
+const MAX_IN = 64 * 1024;
+/** Chrome drops a native host's message over 1 MiB. */
+const MAX_OUT = 1024 * 1024;
+const STATE_TIMEOUT = 15_000;
+const ACT_TIMEOUT = 30_000;
+/** `approve` and `retry` on a flagged item wait on a dialog that gives up after 120 s. */
+const DIALOG_TIMEOUT = 130_000;
+/** `resume` hands off to Herdr and returns, but `refresh` reads the tracker and code host before it detaches the rest: the window waits for both with no limit. */
+const SLOW_TIMEOUT = 300_000;
+const KEEP_FINISHED = 50;
+const MAX_FINISHED = 200;
+const MAX_NOTE = 500;
+const TOO_LARGE = "Autopilot's state is too large to show here";
+
+/** Chrome's framing: a 4-byte little-endian length, then that many bytes of UTF-8 JSON. */
+export async function readMessage(input: NodeJS.ReadableStream, max = MAX_IN): Promise<unknown> {
+  let buf = Buffer.alloc(0);
+  let length = -1;
+  for await (const chunk of input) {
+    buf = Buffer.concat([buf, chunk as Buffer]);
+    if (length < 0 && buf.length >= 4) {
+      length = buf.readUInt32LE(0);
+      if (length > max) throw new RangeError(`Message of ${length} bytes is over ${max}`);
+    }
+    if (length >= 0 && buf.length >= 4 + length) {
+      return JSON.parse(buf.subarray(4, 4 + length).toString('utf8'));
+    }
+  }
+  throw new Error('The message ended early');
+}
+
+export function encodeMessage(value: unknown): Buffer {
+  const body = Buffer.from(JSON.stringify(value), 'utf8');
+  if (body.length > MAX_OUT) throw new RangeError(`Message of ${body.length} bytes is over 1 MiB`);
+  const head = Buffer.alloc(4);
+  head.writeUInt32LE(body.length);
+  return Buffer.concat([head, body]);
+}
+
+export type Engine = (
+  argv: string[],
+  timeoutMs: number,
+) => Promise<{ code: number; stdout: string; stderr: string }>;
+
+export type HostDeps = {
+  engine: Engine | null;
+  openWindow: () => Promise<void>;
+  policy: () => PolicyReply;
+  log: (d: { kind: 'secret' | 'file'; decision: 'block' | 'warn'; rule: string }) => void;
+};
+
+const ITEM_KEYS = [
+  'id',
+  'kind',
+  'status',
+  'key',
+  'title',
+  'url',
+  'note',
+  'wait',
+  'queued',
+  'manual',
+  'finished',
+  'repo',
+  'number',
+  'rank',
+  'prs',
+  'session',
+  'cost',
+  'doing',
+  'steps',
+  'step',
+  'started',
+] as const satisfies readonly (keyof PanelItem)[];
+
+const FINISHED = new Set(['done', 'cancelled', 'skipped']);
+
+const finishedAt = (i: PanelItem): DateTime => DateTime.fromISO(i.finished ?? '');
+
+/**
+ * What the panel needs from the engine's snapshot, small enough for one message: every unfinished
+ * item, and of the finished ones (newest first) every one finished today plus the 50 newest, 200 at most.
+ */
+export function slimState(snapshot: unknown, today: string): PanelState {
+  const s = snapshot as Record<string, unknown> | null;
+  if (typeof s !== 'object' || s === null || !Array.isArray(s.items)) {
+    throw new Error('Not a snapshot');
+  }
+  const items = s.items as PanelItem[];
+  const ms = (i: PanelItem) => (finishedAt(i).isValid ? finishedAt(i).toMillis() : 0);
+  const finished = items.filter((i) => FINISHED.has(i.status)).sort((a, b) => ms(b) - ms(a));
+  const isToday = (i: PanelItem) =>
+    finishedAt(i).isValid && finishedAt(i).toFormat('yyyy-MM-dd') === today;
+  const kept = new Set(
+    [
+      ...finished.filter(isToday),
+      ...finished.filter((i) => !isToday(i)).slice(0, KEEP_FINISHED),
+    ].slice(0, MAX_FINISHED),
+  );
+  const guards = (s.guards ?? {}) as { fresh?: boolean; changed?: string[] };
+  return {
+    paused: s.paused === true,
+    nextTick: String(s.nextTick ?? ''),
+    items: items
+      .filter((i) => !FINISHED.has(i.status) || kept.has(i))
+      .map((i) => {
+        const out: Record<string, unknown> = {};
+        for (const k of ITEM_KEYS) if (i[k] !== undefined) out[k] = i[k];
+        if (typeof i.note === 'string') out.note = i.note.slice(0, MAX_NOTE);
+        return out as PanelItem;
+      }),
+    mine: (s.mine ?? []) as PanelState['mine'],
+    mineAt: String(s.mineAt ?? ''),
+    mineFailed: String(s.mineFailed ?? ''),
+    guardsWaiting: guards.fresh === true || (guards.changed?.length ?? 0) > 0,
+  };
+}
+
+const firstLine = (s: string) => s.split('\n')[0]!.trim().slice(0, 200);
+/** The engine's reason: it prints a refusal on stdout or stderr. */
+const reason = (o: { stdout: string; stderr: string }) =>
+  firstLine(o.stdout) || firstLine(o.stderr);
+const refused = { ok: false, error: 'refused' } as const;
+
+const ENGINE_COMMANDS = { stop: 'pause', start: 'resume', refresh: 'refresh' } as const;
+
+export async function handle(
+  raw: unknown,
+  deps: HostDeps,
+): Promise<HostReply<PanelState | PolicyReply | null>> {
+  const parsed = hostRequestSchema.safeParse(raw);
+  if (!parsed.success) return refused;
+  const req = parsed.data;
+  if (req.type === 'policy') return { ok: true, data: deps.policy() };
+  if (req.type === 'log') {
+    deps.log({ kind: req.kind, decision: req.decision, rule: req.rule });
+    return { ok: true, data: null };
+  }
+  if (req.type === 'act' && req.action === 'window') {
+    try {
+      await deps.openWindow();
+      return { ok: true, data: null };
+    } catch {
+      return { ok: false, error: "Couldn't open Blockodile" };
+    }
+  }
+  if (!deps.engine) return { ok: false, error: 'not-installed' };
+  let argv: string[];
+  let timeout = ACT_TIMEOUT;
+  if (req.type === 'state') {
+    argv = ['json'];
+    timeout = STATE_TIMEOUT;
+  } else if ('id' in req) {
+    argv = [req.action, req.id];
+    if (req.action === 'approve' || req.action === 'retry') timeout = DIALOG_TIMEOUT;
+  } else {
+    argv = [ENGINE_COMMANDS[req.action as keyof typeof ENGINE_COMMANDS]];
+    if (req.action !== 'stop') timeout = SLOW_TIMEOUT;
+  }
+  let out: Awaited<ReturnType<Engine>>;
+  try {
+    out = await deps.engine(argv, timeout);
+  } catch (e) {
+    return (e as { killed?: boolean }).killed
+      ? { ok: false, error: `Autopilot didn't answer in ${timeout / 1000} s` }
+      : {
+          ok: false,
+          error: `Autopilot didn't answer: ${firstLine(String((e as Error).message ?? e))}`,
+        };
+  }
+  if (req.type !== 'state') {
+    return out.code === 0
+      ? { ok: true, data: null }
+      : { ok: false, error: reason(out) || `Autopilot refused (exit ${out.code})` };
+  }
+  try {
+    if (out.code !== 0) throw new Error('exit');
+    const data = slimState(JSON.parse(out.stdout), DateTime.now().toFormat('yyyy-MM-dd'));
+    encodeMessage({ ok: true, data }); // too large to send is an answer, not a failure
+    return { ok: true, data };
+  } catch (e) {
+    if (e instanceof RangeError) return { ok: false, error: TOO_LARGE };
+    const why = reason(out);
+    return {
+      ok: false,
+      error: why ? `Autopilot didn't answer: ${why}` : `Autopilot didn't answer (exit ${out.code})`,
+    };
+  }
+}
+
+const realEngine =
+  (file: string): Engine =>
+  (argv, timeout) =>
+    new Promise((resolve, reject) => {
+      execFile(file, argv, { timeout, maxBuffer: 32 * 1024 * 1024 }, (err, stdout, stderr) => {
+        // A timeout or a spawn failure rejects; an exit code is the engine's answer.
+        if (err && (err.killed || typeof err.code !== 'number')) reject(err);
+        else resolve({ code: err ? (err.code as number) : 0, stdout, stderr });
+      });
+    });
+
+export function hostDeps(): HostDeps {
+  const autopilot = join(engineDir(), 'autopilot.sh');
+  return {
+    engine: existsSync(autopilot) ? realEngine(autopilot) : null,
+    openWindow: () =>
+      new Promise((resolve, reject) =>
+        execFile('/usr/bin/open', ['-a', 'Blockodile'], (err) => (err ? reject(err) : resolve())),
+      ),
+    policy: () => {
+      try {
+        const rules = readLocalRules();
+        return { policy: rules ? withLocal(DEFAULT_POLICY, rules) : DEFAULT_POLICY };
+      } catch (e) {
+        // A broken rules file still leaves the default policy: secrets stay blocked.
+        return { policy: DEFAULT_POLICY, error: (e as Error).message };
+      }
+    },
+    log: (d) => logDecision({ agent: 'browser', ...d }),
+  };
+}
+
+/** Chrome's one request in, one reply out. Another origin runs nothing. */
+export async function nativeHost(origin: string): Promise<number> {
+  if (origin !== EXTENSION_ORIGIN) return 1;
+  let reply: HostReply<PanelState | PolicyReply | null>;
+  try {
+    reply = await handle(await readMessage(process.stdin), hostDeps());
+  } catch {
+    reply = refused;
+  }
+  await new Promise<void>((resolve) => process.stdout.write(encodeMessage(reply), () => resolve()));
+  return 0;
+}

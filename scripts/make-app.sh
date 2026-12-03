@@ -29,6 +29,10 @@ iconutil -c icns "$S/Blockodile.iconset" -o "$APP/Contents/Resources/Blockodile.
 
 cp "$BIN" "$APP/Contents/MacOS/blockodile"
 
+# Chrome loads the extension unpacked from here (Settings → Browser extension): one path across updates, picked up at Reload on chrome://extensions or a Chrome restart.
+pnpm --filter @blockodile/extension build
+ditto apps/extension/.output/chrome-mv3 "$APP/Contents/Resources/extension"
+
 # What the login item keeps (login.rs), read from the interactive login shell the way login_path does:
 # a window opened from Finder has launchd's PATH, with no Homebrew or cargo folder.
 out="$(perl -e 'alarm 20; exec @ARGV' "${SHELL:-/bin/zsh}" -ilc \

@@ -13,6 +13,7 @@ sources: []
 
 - [[wiki/architecture/ai-governance|AI governance]]: the policy format, the evaluators, secret types and protected files; the default policy plus this Mac's rules; the decision log; traps.
 - [[wiki/architecture/cli|CLI and agent hooks]]: the default policy plus this Mac's rules, how a hook call flows, where files live, per-agent support (Claude Code dogfooded, others docs-only), traps and accepted limits.
+- [[wiki/architecture/extension|Browser extension]]: the menu bar panel in Chrome and a guard on AI sites; native messaging to `blockodile`, one message per process; the 1 MiB reply cap; the guard's two limits; why the host manifest is in Chrome's system folder; the key outside the repo; loading it from Settings; checking it in a real browser.
 - [[wiki/architecture/website|Website]]: blockodile.app's one page (a Next.js static export in `apps/web`), where its words come from, and how it's published.
 - [[wiki/architecture/desktop|Desktop window]]: the Rust + GPUI window over Autopilot and Herdr, how it drives both, how Autopilot runs in Herdr, the terminal stream, demo, traps.
 - [[wiki/architecture/autopilot-settings|Autopilot's settings]]: its own settings in the window's settings.json under "autopilot", guarded by their hash like config.env.

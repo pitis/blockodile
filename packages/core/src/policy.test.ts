@@ -3,6 +3,7 @@ import {
   DEFAULT_POLICY,
   evaluateCommand,
   evaluateCommandSegments,
+  evaluateFileName,
   evaluateMcp,
   evaluateModel,
   evaluateSecrets,
@@ -400,5 +401,41 @@ describe('Verdict', () => {
     // @ts-expect-error: an allow names no rule
     const named: Verdict = { decision: 'allow', rule: 'x' };
     expect([block, nameless, named].map((v) => v.decision)).toEqual(['block', 'block', 'allow']);
+  });
+});
+
+describe('evaluateFileName', () => {
+  const protect = (...protectedFiles: string[]) => withAgents({ protectedFiles });
+  it('blocks a protected name, whatever its case', () => {
+    expect(evaluateFileName(protect('.env'), '.env')).toEqual({
+      decision: 'block',
+      rule: 'files:.env',
+    });
+    expect(evaluateFileName(protect('.env'), '.ENV').decision).toBe('block');
+  });
+  it('matches a glob against the bare name', () => {
+    expect(evaluateFileName(protect('*.pem'), 'id.pem').decision).toBe('block');
+  });
+  it('allows any other name', () => {
+    expect(evaluateFileName(protect('.env'), 'notes.txt')).toEqual({
+      decision: 'allow',
+      rule: null,
+    });
+  });
+  it('matches a pattern for any folder against the bare name', () => {
+    expect(evaluateFileName(protect('**/*.pem'), 'key.pem')).toEqual({
+      decision: 'block',
+      rule: 'files:**/*.pem',
+    });
+    expect(evaluateFileName(protect('**/.env'), '.env').decision).toBe('block');
+    expect(evaluateFileName(protect('./.env'), '.env').decision).toBe('block');
+  });
+  it('a pattern that needs a folder matches no bare name: an upload has none', () => {
+    const verdict = (p: string, name: string) => evaluateFileName(protect(p), name).decision;
+    expect(verdict('config/master.key', 'master.key')).toBe('allow');
+    expect(verdict('~/.ssh/', '.ssh')).toBe('allow');
+    expect(verdict('/etc/passwd', 'passwd')).toBe('allow');
+    expect(verdict('*/.env', '.env')).toBe('allow');
+    expect(evaluateFileName(DEFAULT_POLICY, '.blockodile').decision).toBe('allow');
   });
 });
