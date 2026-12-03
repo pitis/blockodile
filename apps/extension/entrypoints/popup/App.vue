@@ -106,7 +106,6 @@ onUnmounted(() => clearInterval(timer));
     <header class="flex items-center gap-3">
       <Avatar size="sm" class="flex-none">
         <Avatar.Image src="/icon/128.png" alt="" />
-        <Avatar.Fallback>B</Avatar.Fallback>
       </Avatar>
       <div class="min-w-0 flex-1">
         <p class="text-sm font-medium">Blockodile</p>
@@ -164,12 +163,10 @@ onUnmounted(() => clearInterval(timer));
 
       <ScrollShadow class="min-h-0">
         <Tabs.Panel v-for="t in TABS" :id="t.id" :key="t.id" class="p-0">
-          <DoneList
-            v-if="t.id === 'done'"
-            :items="state?.items ?? []"
-            :today-says="state ? today : null"
-          />
-          <LaneBody v-else-if="state" :lane="t.lane" :state="state" :busy="busy" @act="act" />
+          <template v-if="state">
+            <DoneList v-if="t.id === 'done'" :items="state.items" :today-says="today" />
+            <LaneBody v-else :lane="t.lane" :state="state" :busy="busy" @act="act" />
+          </template>
           <p v-else-if="error" class="py-8 text-center text-sm text-muted">No status to show</p>
           <div v-else class="flex justify-center py-8"><Spinner size="sm" /></div>
         </Tabs.Panel>

@@ -7,7 +7,7 @@ import { browser } from 'wxt/browser';
 import { done, isWebLink, summary } from '../lib/panel';
 import ItemRow from './ItemRow.vue';
 
-const props = defineProps<{ items: PanelItem[]; todaySays: string | null }>();
+const props = defineProps<{ items: PanelItem[]; todaySays: string }>();
 
 const finished = (i: PanelItem) => (i.finished ? DateTime.fromISO(i.finished) : null);
 const today = (i: PanelItem) => finished(i)?.hasSame(DateTime.local(), 'day') ?? false;
@@ -39,7 +39,7 @@ const prName = (url: string) => {
 <template>
   <div class="flex flex-col gap-3">
     <!-- Always, as in the window: what finished or failed today counts even when nothing is listed. -->
-    <p v-if="todaySays" class="px-1 text-xs text-muted">{{ todaySays }}</p>
+    <p class="px-1 text-xs text-muted">{{ todaySays }}</p>
     <EmptyState v-if="!sections.length" class="py-8">Nothing finished yet</EmptyState>
     <Card v-for="s in sections" :key="s.title">
       <Card.Header class="flex-row items-baseline gap-2">
