@@ -25,6 +25,7 @@ pub enum Tab {
     Keyboard,
     Launchers,
     Connections,
+    Extension,
     Tracker,
     Runs,
     Reviews,
@@ -35,11 +36,12 @@ pub enum Tab {
 }
 
 /// The pages every window has, in the list's order.
-pub const TABS: [Tab; 8] = [
+pub const TABS: [Tab; 9] = [
     Tab::General,
     Tab::Keyboard,
     Tab::Launchers,
     Tab::Connections,
+    Tab::Extension,
     Tab::Tracker,
     Tab::Runs,
     Tab::Reviews,
@@ -53,6 +55,7 @@ impl Tab {
             Tab::Keyboard => "Keyboard",
             Tab::Launchers => "Agents",
             Tab::Connections => "Other machines",
+            Tab::Extension => "Browser extension",
             Tab::Tracker => "Tracker",
             Tab::Runs => "Runs",
             Tab::Reviews => "Reviews",
@@ -762,6 +765,8 @@ impl Desktop {
             }
             Tab::Keyboard => found(self.keys.catalog(), &page.find).len(),
             Tab::Connections => 0,
+            // Copy the folder.
+            Tab::Extension => 1,
             // Each launcher, then Add a launcher.
             Tab::Launchers => self.launchers.len() + 1,
             Tab::Tracker | Tab::Runs | Tab::Reviews | Tab::Safety => settings_of(page.tab).len(),
@@ -1049,6 +1054,12 @@ impl Desktop {
             }
             Tab::Keyboard => page.recording = true,
             Tab::Connections => {}
+            Tab::Extension => {
+                let folder = install::extension_dir().display().to_string();
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(folder));
+                let says = "Copied the folder: in Load unpacked, press ⌘⇧G and paste it";
+                self.show(says.into(), false, cx);
+            }
             Tab::Launchers => (page.editing, page.launcher) = (Some(line), launcher),
             Tab::Tracker | Tab::Runs | Tab::Reviews | Tab::Safety => {
                 return self.setting(row, Do::Next, cx);
@@ -1432,6 +1443,7 @@ impl Desktop {
                 .child(note(
                     "Sessions on another machine over SSH aren't built yet.",
                 )),
+            Tab::Extension => self.extension_tab(page, cx),
             Tab::Launchers => self.launchers_tab(page, cx),
             Tab::Tracker | Tab::Runs | Tab::Reviews | Tab::Safety => self.autopilot_tab(page, cx),
             Tab::Project => self.project_page(page, cx),
@@ -1513,6 +1525,8 @@ impl Desktop {
                         "Type the value · ↵ saves · Esc leaves it as it was · empty: config.env's"
                     } else if page.inside && page.tab == Tab::Keyboard {
                         "Type to search · ↑↓ rows · ↵ records · Tab back to the list · Esc closes"
+                    } else if page.inside && page.tab == Tab::Extension {
+                        "↵ copies the folder · Tab back to the list · Esc closes"
                     } else if page.inside {
                         "↑↓ rows · ↵ changes it · Tab back to the list · Esc closes"
                     } else if page.enters(self.tab_rows(page)) {
@@ -1577,21 +1591,7 @@ impl Desktop {
                 .when(!page.on(i), |d| d.hover(|d| d.bg(c(HOVER))))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.choose(i, cx)))
         };
-        let health = self.setup_rows().into_iter().map(|(name, found)| {
-            let (mark, colour, says) = match found {
-                None => ("…", DIM, "Checking".to_string()),
-                Some(Ok(s)) => ("✓", LIME, s),
-                Some(Err(e)) => ("✗", RED, e),
-            };
-            div()
-                .flex()
-                .gap(px(10.))
-                .px(px(8.))
-                .py(px(2.))
-                .child(div().w(px(14.)).text_color(c(colour)).child(mark))
-                .child(div().w(px(120.)).text_color(c(FG)).child(name))
-                .child(div().flex_1().min_w_0().text_color(c(DIM)).child(says))
-        });
+        let health = (self.setup_rows().into_iter()).map(|(name, found)| check(name, found));
         div()
             .flex()
             .flex_col()
@@ -1649,6 +1649,42 @@ impl Desktop {
                     ),
                 ))
             })
+    }
+
+    /// Where Chrome loads the extension from (Copy), whether `apply` registered its host, and how.
+    fn extension_tab(&self, page: &Page, cx: &mut Context<Self>) -> Div {
+        let folder = install::extension_dir();
+        let built = (folder.is_dir())
+            .then(|| "Built".to_string())
+            .ok_or_else(|| "Not yet: run pnpm --filter @blockodile/extension build".to_string());
+        let host = (std::path::Path::new(install::CHROME_HOST).exists())
+            .then(|| "Registered".to_string())
+            .ok_or_else(|| "Not registered: sudo blockodile apply registers it".to_string());
+        let steps = [
+            "1. Open chrome://extensions and turn on Developer mode.",
+            "2. Click Load unpacked, press ⌘⇧G and paste the folder.",
+            "3. Pin Blockodile to the toolbar.",
+        ];
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(
+                setting(
+                    "Folder",
+                    &folder.display().to_string(),
+                    page.on(0),
+                    crate::button("settings-copy-extension", "Copy", false, true),
+                )
+                .id("settings-extension-folder")
+                .cursor_pointer()
+                .when(!page.on(0), |d| d.hover(|d| d.bg(c(HOVER))))
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.choose(0, cx))),
+            )
+            .child(check("Built", Some(built)))
+            .child(check("Chrome's host", Some(host)))
+            .child(div().h(px(8.)))
+            .children(steps.map(|s| div().px(px(8.)).py(px(2.)).text_color(c(FG)).child(s)))
     }
 
     fn keyboard(&self, page: &Page, cx: &mut Context<Self>) -> Div {
@@ -2050,6 +2086,23 @@ pub(crate) fn setting(name: &str, help: &str, on: bool, control: impl IntoElemen
         .child(div().flex_none().child(control))
 }
 
+/// One check's row, as Health lists them: ✓ and what it found, ✗ and why, or Checking.
+fn check(name: &str, found: Option<Result<String, String>>) -> Div {
+    let (mark, colour, says) = match found {
+        None => ("…", DIM, "Checking".to_string()),
+        Some(Ok(s)) => ("✓", LIME, s),
+        Some(Err(e)) => ("✗", RED, e),
+    };
+    div()
+        .flex()
+        .gap(px(10.))
+        .px(px(8.))
+        .py(px(2.))
+        .child(div().w(px(14.)).text_color(c(colour)).child(mark))
+        .child(div().w(px(120.)).text_color(c(FG)).child(name.to_string()))
+        .child(div().flex_1().min_w_0().text_color(c(DIM)).child(says))
+}
+
 fn row_text(name: &str, says: &str, on: bool) -> Div {
     div()
         .flex()
@@ -2183,6 +2236,7 @@ mod tests {
                 ("This Mac", "Keyboard"),
                 ("This Mac", "Agents"),
                 ("This Mac", "Other machines"),
+                ("This Mac", "Browser extension"),
                 ("Tickets and runs", "Tracker"),
                 ("Tickets and runs", "Runs"),
                 ("Tickets and runs", "Reviews"),

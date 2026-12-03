@@ -23,7 +23,7 @@ Blockodile guards every coding agent on your Mac with one policy: core's `DEFAUL
 this Mac's `~/.blockodile/rules.json`. The hook enforces it on every action:
 [[wiki/architecture/cli|the CLI]]. The window's Rules panel shows the two as "The default" and
 "Yours", with the hook's latest decisions: [[wiki/architecture/desktop-dock|the dock]]. What comes
-next (installing without `sudo`, a browser guard on AI sites):
+next (installing without `sudo`, a Homebrew cask):
 `docs/superpowers/specs/2026-12-02-local-agentic-ide-design.md`.
 
 ## The default policy
@@ -59,7 +59,7 @@ answer, named `local:<rule>` ("local rule" in the message). Why: the
 allow. When, which agent, the kind of action, the decision, the rule, and the agent's id for the
 tool call. Never the command, file or prompt. The last 1,000 are kept. The Rules panel and the
 chat read it. Its types are `audit.ts`'s: sources (`claude-code`, `codex`, `gemini-cli`, `cursor`,
-`browser`), kinds (`command`, `mcp`, `model`, `site`, `secret`, `file`, `error`) and decisions
+`browser`, which nothing writes today), kinds (`command`, `mcp`, `model`, `site`, `secret`, `file`, `error`) and decisions
 (`ask | warn | block`). `cleanRunTag` cleans `BLOCKODILE_RUN` for it: no control characters, 120
 characters, secrets masked, empty is none.
 
@@ -67,7 +67,8 @@ characters, secrets masked, empty is none.
 
 - **`site.ts`**: `normalizeSite` (a host from a URL or bare host, else `null`); `hostMatches`
   (subdomains match; trailing dots are stripped with a loop, since `/\.+$/` is quadratic on a run
-  of dots); `KNOWN_AI_HOSTS`, the AI sites a browser guard watches.
+  of dots); `KNOWN_AI_HOSTS`, the AI chat sites `evaluateSite` blocks under `sites.blockOtherAi` (no hook
+  calls it yet).
 - **`policy.ts`**: `policyOutputSchema` (the plain shape, no transforms) and `policySchema`
   (strict, normalising, piped into the output schema: an unknown key such as `sites.aproved` is an
   issue at that path). `parsePolicy` returns the policy or its issues. `withLocal` (in the CLI)
@@ -105,8 +106,6 @@ characters, secrets masked, empty is none.
   (the pipe strips it); missing from the input schema, every parse fails.
 - **`policySchema` has transforms that can't become JSON Schema.** Anything that must describe the
   shape uses `policyOutputSchema`.
-- **Adding a host to `KNOWN_AI_HOSTS` widens a browser extension's content-script matches**, which
-  disables the installed extension until each person approves it again.
 
 ## Open for the owner
 

@@ -1,0 +1,11 @@
+@import 'tailwindcss';
+@import '@heroui/styles';
+
+@source '../entrypoints';
+@source '../components';
+
+/* HeroUI's dark theme as it ships, with Blockodile's lime as its accent. Unlayered, so it beats the theme. */
+:root {
+  --accent: #b4ee35;
+  --accent-foreground: #0a0a0a;
+}

@@ -1,4 +1,4 @@
-import { DEFAULT_POLICY } from '@blockodile/core';
+import { DEFAULT_POLICY, EXTENSION_ORIGIN, NATIVE_HOST } from '@blockodile/core';
 import { DateTime } from 'luxon';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -29,6 +29,10 @@ import { rootDir } from '../home.js';
 export const installDir = () =>
   process.platform === 'darwin' ? '/Library/Application Support/Blockodile' : '/opt/blockodile';
 const PATH_LINK = '/usr/local/bin/blockodile';
+
+/** Chrome's system-wide folder, so the manifest stays root-owned like the rest (macOS only). */
+export const nativeHostManifestPath = () =>
+  join(rootDir(), '/Library/Google/Chrome/NativeMessagingHosts', `${NATIVE_HOST}.json`);
 
 type Io = { write: (s: string) => void };
 /** What a parent check reads: `statSync`, or a test's stand-in. */
@@ -350,6 +354,31 @@ function on(root: string, io: Io, parents: ParentCheck): number {
     for (const a of found)
       for (const f of a.managedFiles(DEFAULT_POLICY, `${d}/bin/blockodile`, root))
         put(f.path, f.content, 0o644);
+
+    // Last, and skipped rather than refused: a Chrome folder others could swap costs the browser
+    // extension, never the hooks.
+    if (process.platform === 'darwin') {
+      const manifest = nativeHostManifestPath();
+      const problem =
+        parents(manifest) ?? (lstatOrNull(manifest)?.isSymbolicLink() ? 'it is a symlink' : null);
+      if (problem) io.write(`not registered ${manifest}: ${problem}\n`);
+      else
+        put(
+          manifest,
+          JSON.stringify(
+            {
+              name: NATIVE_HOST,
+              description: 'Blockodile',
+              path: `${d}/bin/blockodile`,
+              type: 'stdio',
+              allowed_origins: [EXTENSION_ORIGIN],
+            },
+            null,
+            2,
+          ) + '\n',
+          0o644,
+        );
+    }
   } finally {
     // Always record what was written: a file left out would be taken for someone else's next time.
     const written = new Set(done.map((e) => e.path));

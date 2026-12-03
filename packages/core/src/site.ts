@@ -26,8 +26,7 @@ export function hostMatches(hostname: string, site: string): boolean {
   return host === site || host.endsWith(`.${site}`);
 }
 
-// The extension's content-script matches: adding a host is a permission increase, which disables
-// the installed extension until each user approves it again.
+// AI chat sites, for `evaluateSite` (`sites.blockOtherAi`).
 export const KNOWN_AI_HOSTS: readonly string[] = [
   'chatgpt.com',
   'claude.ai',

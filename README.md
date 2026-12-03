@@ -10,6 +10,8 @@ Mac. Free and MIT-licensed.
   and Autopilot's queue.
 - **The policy hook** (`apps/cli`, the `blockodile` CLI, and `packages/core`): installed with
   `sudo blockodile apply`, it answers every agent's tool calls.
+- **The browser extension** (`apps/extension`, for Chrome): Autopilot's queue in the toolbar. It
+  talks only to this Mac; Settings → Browser extension in the window shows how to load it.
 - **Autopilot** (everything else at the root, documented below): works your tickets and review
   requests into pull requests, unattended.
 

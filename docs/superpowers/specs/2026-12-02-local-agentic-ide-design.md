@@ -1,6 +1,6 @@
 # Blockodile, a local agentic IDE: what comes next — design
 
-2026-12-02. Status: draft for the owner's approval.
+2026-12-02. Status: draft for the owner's approval. Part 2 built (2026-12-03).
 
 ## Intent
 
@@ -8,8 +8,8 @@ Blockodile is a local agentic IDE: you install it like an editor, open it, and i
 tickets and reviews on your Mac. Three things come next:
 
 1. Installing without `sudo`, with an opt-in lock behind the admin password.
-2. A browser extension that is the menu bar panel in the browser, and guards AI sites with your
-   local rules.
+2. A browser extension that is the menu bar panel in the browser. (It was also to guard AI sites
+   with your local rules; the owner dropped the guard on 2026-12-03.)
 3. A Homebrew cask: `brew install`, then open the app.
 
 The guardrails stay: the hook still stops agents (secrets blocked by default, plus your own rules),
@@ -32,8 +32,8 @@ what you install and open, and the CLI keeps working on its own (see Calls made 
 3. **Guardrails stay, with honest limits.** The default policy and your local rules still bind every
    agent the hook covers. Tampering is caught and Autopilot pauses. Preventing it outright is an
    opt-in that asks for the admin password once.
-4. **The browser extension is the menu bar panel in the browser**, and guards AI sites with your
-   local rules.
+4. **The browser extension is the menu bar panel in the browser** (no AI-site guard: dropped by
+   the owner, 2026-12-03).
 
 ## Non-goals
 
@@ -90,6 +90,7 @@ how):
 - No link at all (the guard only): it loses the panel, which is what the owner asked for.
 
 **What the extension does.** Both the panel and the AI-site guard on local rules (the owner: "yes").
+Overruled by the owner on 2026-12-03: the extension is the panel only, with no guard.
 
 ## Design
 
@@ -143,7 +144,16 @@ repository's issues, and an issue would start a second run of the same work.
     switch off. The window's Claude Code launcher passes the same `--settings` layer. Other launchers
     and other agents can't.
 
-### Part 2: The extension, the menu bar in the browser
+### Part 2: The extension, the menu bar in the browser (built)
+
+Built 2026-12-03 (`apps/extension`; `docs/vault/wiki/architecture/extension.md`). As built, Chrome
+starts `blockodile` itself with the extension's origin as its first argument (no `native-host`
+command), `act` takes the window's item actions (approve, continue, retry, skip, run, unpause,
+pause) plus the switch, Check GitHub and Open (Cancel isn't offered, as the window's panel doesn't
+offer it either), and the manifest sits in Chrome's system folder (see Calls made by the designer).
+The popup is heroui-vue at HeroUI's own look, its only change the lime accent (the owner,
+2026-12-03). There is no guard on AI sites: the owner dropped it, so the helper answers only
+`state` and `act`.
 
 A new Chrome extension in the monorepo, built on what the window and core already have.
 
@@ -153,10 +163,6 @@ A new Chrome extension in the monorepo, built on what the window and core alread
   needs you, running with its step, queued, My PRs. Its actions are Open (the item's ticket or PR),
   Continue, Pause, Cancel and Approve. Approve still goes through the engine's macOS dialog
   (`confirm_approval`), so a web page can't approve anything.
-- **The guard** runs a content script on core's `KNOWN_AI_HOSTS`. It checks what you paste or upload
-  there against the policy the helper gives it: secrets (core's secret scanning) and protected
-  files. A block shows on the page and goes to the local decision log through the helper. Nothing
-  else leaves the extension.
 - **The helper:** a `blockodile native-host` CLI command speaking Chrome's native messaging
   (length-prefixed JSON on stdio). Its manifest goes in
   `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/`, written by `apply`, with
@@ -165,8 +171,6 @@ A new Chrome extension in the monorepo, built on what the window and core alread
   - `state`: the engine's `json`;
   - `act`: `continue | pause | cancel | approve | open`, for an item id checked as the engine's
     `valid_id` checks it;
-  - `policy`: the effective policy for the guard (the default plus your rules);
-  - `log`: one guard decision for the decision log.
 - **Getting it into Chrome.** v1: "Load unpacked" from the app bundle, with the steps in Settings.
   Publishing to the Chrome Web Store comes later and is the owner's call (designer's call).
 
@@ -198,8 +202,7 @@ A new Chrome extension in the monorepo, built on what the window and core alread
 ## Calls made by the designer (the owner can overrule)
 
 From the builder check, 2026-12-02:
-- **Local rules stay as they are** (`commands`, `mcp.block`, `protectedFiles`; stricter only). So
-  the extension's guard blocks pasted secrets and protected files, not whole AI sites.
+- **Local rules stay as they are** (`commands`, `mcp.block`, `protectedFiles`; stricter only).
 - **The Lock is the managed hook only**, and needs the password again after an upgrade (Part 1).
 - **Upgrades pause Autopilot for one Approve click** until releases are signed (Part 1).
 - **The window is the front door; one cask, no CLI-only formula.** "The CLI keeps working on its
@@ -207,6 +210,14 @@ From the builder check, 2026-12-02:
   still runs the CLI and the engine on Linux. The engine lives in the app bundle.
 - **Nested unguarded sessions:** text refusals in the hook plus the Lock, and the limit is written
   down (Part 1).
+- **The extension's host manifest sits in Chrome's system folder**,
+  `/Library/Google/Chrome/NativeMessagingHosts/app.blockodile.host.json`, not the user folder Part 2
+  names (2026-12-03): `apply` runs as root today, so the manifest is root-owned and recorded like
+  everything else it writes. That doesn't stop it being shadowed: Chrome reads the user folder
+  first, so anything running as the person can point the extension at another host there. That
+  host gets every request the extension sends, so it can show a made-up queue and badge. It gains
+  no approval power from the extension: Approve is still the engine's own dialog
+  (`confirm_approval`), and anything that can write that manifest already runs as the person. Part 1 moves the manifest to the user folder with the rest.
 
 ## Open questions for the owner
 

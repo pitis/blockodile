@@ -1,3 +1,4 @@
+import { EXTENSION_ORIGIN } from '@blockodile/core';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -27,6 +28,7 @@ import {
   claudeHookState,
   engineDir,
   installDir,
+  nativeHostManifestPath,
   wrapperScript,
 } from './apply.js';
 
@@ -494,5 +496,56 @@ describe('the wrapper fails closed', () => {
     expect(() => execFileSync('/bin/sh', [sh, 'hook'], { stdio: 'ignore' })).toThrow(
       expect.objectContaining({ status: 2 }),
     );
+  });
+});
+
+describe("the browser extension's native-messaging host", () => {
+  const onPlatform = (p: NodeJS.Platform) =>
+    vi.spyOn(process, 'platform', 'get').mockReturnValue(p);
+
+  it("registers the browser extension's host", async () => {
+    onPlatform('darwin');
+    expect(await run()).toBe(0);
+    const file = nativeHostManifestPath();
+    const manifest = JSON.parse(readFileSync(file, 'utf8')) as { path: string };
+    expect(manifest.path.endsWith('/Blockodile/bin/blockodile')).toBe(true);
+    expect(manifest).toMatchObject({ type: 'stdio', allowed_origins: [EXTENSION_ORIGIN] });
+    expect(statSync(file).mode & 0o777).toBe(0o644);
+    const applied = JSON.parse(readFileSync(join(dir(), 'applied.json'), 'utf8')) as {
+      files: { path: string }[];
+    };
+    expect(applied.files.map((e) => e.path)).toContain(file);
+  });
+
+  it('skips the host under a Chrome folder others could swap, and applies the rest', async () => {
+    onPlatform('darwin');
+    const chrome = join(root, 'Library/Google/Chrome');
+    expect(
+      await run({
+        stat: (p) => ({ uid: p === chrome ? 501 : 0, mode: 0o040755 }) as never,
+      }),
+    ).toBe(0);
+    const file = nativeHostManifestPath();
+    expect(out.join('')).toContain(`not registered ${file}: ${chrome} is not owned by root`);
+    expect(existsSync(file)).toBe(false);
+    expect(existsSync(claudeFile())).toBe(true);
+    const applied = JSON.parse(readFileSync(join(dir(), 'applied.json'), 'utf8')) as {
+      files: { path: string }[];
+    };
+    expect(applied.files.map((e) => e.path)).toContain(claudeFile());
+    expect(applied.files.map((e) => e.path)).not.toContain(file);
+  });
+
+  it('--off takes the host out', async () => {
+    onPlatform('darwin');
+    await run();
+    expect(await run({ off: true })).toBe(0);
+    expect(existsSync(nativeHostManifestPath())).toBe(false);
+  });
+
+  it('not on Linux', async () => {
+    onPlatform('linux');
+    expect(await run()).toBe(0);
+    expect(existsSync(nativeHostManifestPath())).toBe(false);
   });
 });

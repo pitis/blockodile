@@ -22,6 +22,28 @@ pub fn bundle() -> PathBuf {
     ))
 }
 
+/// Where `apply` registers the browser extension's native-messaging host with Chrome.
+pub const CHROME_HOST: &str =
+    "/Library/Google/Chrome/NativeMessagingHosts/app.blockodile.host.json";
+
+/// The built browser extension, for Chrome's Load unpacked: the app bundle's copy (`make-app.sh`),
+/// else this checkout's build.
+pub fn extension_dir() -> PathBuf {
+    extension_dir_of(std::env::current_exe().ok().as_deref())
+}
+
+/// `extension_dir` for the binary at `exe`: `<exe>/../../Resources/extension` when it's there.
+fn extension_dir_of(exe: Option<&Path>) -> PathBuf {
+    (exe.and_then(|e| e.parent()?.parent()))
+        .map(|contents| contents.join("Resources/extension"))
+        .filter(|d| d.is_dir())
+        .unwrap_or_else(|| {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .with_file_name("extension")
+                .join(".output/chrome-mv3")
+        })
+}
+
 /// The waits Install ends (autopilot.sh's `policy_why`): not installed, an older install, one
 /// whose policy isn't applied, or a lock left behind. Not a broken rules.json.
 pub fn fixes(why: &str) -> bool {
@@ -356,6 +378,26 @@ mod tests {
             Some("apply said (-128) here".into()),
             "the shell's own words are never a cancel; \\r splits lines"
         );
+    }
+
+    #[test]
+    fn the_extensions_folder_is_the_bundles_else_the_builds() {
+        let root =
+            std::env::temp_dir().join(format!("blockodile-extension-{}", std::process::id()));
+        let contents = root.join("Blockodile.app/Contents");
+        let exe = contents.join("MacOS/blockodile");
+        let build = "apps/extension/.output/chrome-mv3";
+        assert!(
+            extension_dir_of(Some(&exe)).ends_with(build),
+            "no bundle: the build"
+        );
+        assert!(extension_dir_of(None).ends_with(build));
+        std::fs::create_dir_all(contents.join("Resources/extension")).unwrap();
+        assert_eq!(
+            extension_dir_of(Some(&exe)),
+            contents.join("Resources/extension")
+        );
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

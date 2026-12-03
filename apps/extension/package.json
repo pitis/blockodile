@@ -1,0 +1,33 @@
+{
+  "name": "@blockodile/extension",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "wxt build",
+    "dev": "wxt",
+    "typecheck": "wxt prepare && vue-tsc --noEmit",
+    "lint": "eslint .",
+    "test": "wxt prepare && vitest run"
+  },
+  "dependencies": {
+    "@blockodile/core": "workspace:*",
+    "@heroui/styles": "3.2.7",
+    "heroui-vue": "https://github.com/pitis/heroui-vue/releases/download/v3.2.8.4/heroui-vue-3.2.8.4.tgz",
+    "luxon": "^3.7.2",
+    "vue": "^3.5.44"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/luxon": "^3.7.6",
+    "@vitejs/plugin-vue": "^6.1.0",
+    "@vue/test-utils": "^2.6.0",
+    "@wxt-dev/module-vue": "^1.0.3",
+    "happy-dom": "^21.0.4",
+    "tailwindcss": "^4.3.4",
+    "typescript": "~6.0.0",
+    "vitest": "^5.0.5",
+    "vue-tsc": "^3.3.13",
+    "wxt": "^0.21.5"
+  }
+}
