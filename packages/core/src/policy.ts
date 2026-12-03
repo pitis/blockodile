@@ -296,15 +296,3 @@ export function evaluateFile(policy: Policy, path: string, home: string): Verdic
   );
   return pattern === undefined ? ALLOW : { decision: 'block', rule: `files:${pattern}` };
 }
-
-/**
- * A browser upload names a file and nothing more: the name is matched as a path with no folder.
- * `**\/*.pem` matches `key.pem`; a pattern that needs a folder (`config/master.key`) matches none.
- * shortcut: a path pattern such as `config/master.key` isn't checked on upload; upgrade if Chrome ever exposes paths.
- */
-export function evaluateFileName(policy: Policy, name: string): Verdict {
-  const pattern = [BUILT_IN_PROTECTED, ...policy.agents.protectedFiles].find((p) =>
-    fileMatches(p, name, ''),
-  );
-  return pattern === undefined ? ALLOW : { decision: 'block', rule: `files:${pattern}` };
-}

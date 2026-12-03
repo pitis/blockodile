@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ItemAction, PanelItem } from '@blockodile/core';
-import { Button } from 'heroui-vue';
+import { Button, Chip, Link } from 'heroui-vue';
 import { computed } from 'vue';
 import { browser } from 'wxt/browser';
 import { type Act, isWebLink, label } from '../lib/panel';
@@ -16,18 +16,19 @@ const props = withDefaults(
 );
 defineEmits<{ act: [act: Act] }>();
 
-// The window's marks (main.rs `mark`): what state an item is in, at a glance.
-const MARKS: Record<string, [string, string]> = {
-  running: ['●', 'text-accent animate-pulse'],
-  blocked: ['?', 'text-warning'],
-  behind: ['?', 'text-warning'],
-  paused: ['‖', 'text-warning'],
-  failed: ['✕', 'text-danger'],
-  flagged: ['!', 'text-danger'],
-  done: ['●', 'text-accent'],
-  queued: ['○', 'text-muted'],
-  cancelled: ['–', 'text-muted'],
-  skipped: ['–', 'text-muted'],
+type Color = 'accent' | 'warning' | 'danger' | 'success' | 'default';
+// The window's marks (model.rs `Item::mark`), as words.
+const MARKS: Record<string, [string, Color]> = {
+  running: ['Running', 'accent'],
+  blocked: ['Waiting', 'warning'],
+  behind: ['Waiting', 'warning'],
+  paused: ['Paused', 'warning'],
+  failed: ['Failed', 'danger'],
+  flagged: ['Flagged', 'danger'],
+  done: ['Done', 'success'],
+  queued: ['Queued', 'default'],
+  cancelled: ['Cancelled', 'default'],
+  skipped: ['Skipped', 'default'],
 };
 
 const LABELS: Record<ItemAction, string> = {
@@ -40,33 +41,34 @@ const LABELS: Record<ItemAction, string> = {
   pause: 'Pause',
 };
 
-const mark = computed(() => MARKS[props.item.status] ?? ['', '']);
+const mark = computed(() => MARKS[props.item.status]);
 const act = (action: ItemAction): Act => ({ type: 'act', action, id: props.item.id });
 </script>
 
 <template>
-  <div class="flex flex-col border-b border-border py-[7px] last:border-b-0">
-    <div class="flex items-center gap-2">
-      <span class="w-3 flex-none text-center font-bold" :class="mark[1]">{{ mark[0] }}</span>
-      <a
+  <div class="flex flex-col gap-1.5 py-2.5">
+    <div class="flex min-w-0 items-center gap-2 text-sm">
+      <Chip v-if="mark" size="sm" variant="soft" :color="mark[1]" class="flex-none">
+        {{ mark[0] }}
+      </Chip>
+      <Link
         v-if="isWebLink(item.url)"
         :href="item.url"
-        class="flex-none text-bright hover:underline"
+        class="flex-none font-medium"
         @click.prevent="browser.tabs.create({ url: item.url })"
-        >{{ label(item) }}</a
+        >{{ label(item) }}</Link
       >
-      <span v-else class="flex-none text-bright">{{ label(item) }}</span>
+      <span v-else class="flex-none font-medium">{{ label(item) }}</span>
       <span class="min-w-0 truncate text-muted">{{ item.title }}</span>
     </div>
-    <div v-if="detail" class="text-[11px] text-muted">{{ detail }}</div>
+    <p v-if="detail" class="text-xs text-muted">{{ detail }}</p>
     <slot />
-    <div v-if="actions.length" class="mt-[5px] flex flex-wrap gap-1.5">
+    <div v-if="actions.length" class="flex flex-wrap gap-2">
       <Button
         v-for="a in actions"
         :key="a"
         size="sm"
-        :variant="a === 'skip' || a === 'pause' ? 'outline' : 'primary'"
-        class="h-[22px] px-2.5 text-xs"
+        :variant="a === 'skip' || a === 'pause' ? 'tertiary' : 'primary'"
         :is-disabled="busy(act(a))"
         @click="$emit('act', act(a))"
         >{{ LABELS[a] }}</Button

@@ -1,4 +1,4 @@
-import type { HostRequest, PanelState, PolicyReply } from '@blockodile/core';
+import type { PanelState } from '@blockodile/core';
 import { browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
 import { host } from '../lib/host';
@@ -18,29 +18,19 @@ async function refreshBadge() {
   ]);
 }
 
-// Without a host nothing is stored, so the guard keeps to its default policy.
-async function refreshPolicy() {
-  const reply = await host<PolicyReply>({ type: 'policy' });
-  if (reply.ok) await browser.storage.local.set({ policy: reply.data });
-}
-
-const poll = () => Promise.all([refreshBadge(), refreshPolicy()]);
-
 export default defineBackground(() => {
   // Browsers may drop alarms on restart, so both events set it again.
   const start = () => {
     void browser.alarms.create(POLL, { periodInMinutes: 1 });
-    void poll();
+    void refreshBadge();
   };
   browser.runtime.onInstalled.addListener(start);
   browser.runtime.onStartup.addListener(start);
   browser.alarms.onAlarm.addListener((alarm) => {
-    if (alarm.name === POLL) void poll();
+    if (alarm.name === POLL) void refreshBadge();
   });
+  // The popup's refresh, and nothing else.
   browser.runtime.onMessage.addListener((message: { type?: string }) => {
-    // Only the guard's log and the popup's refresh pass; anything else is dropped here, and the
-    // host checks what it gets again.
-    if (message?.type === 'log') void host(message as HostRequest);
-    else if (message?.type === 'refresh-badge') void refreshBadge();
+    if (message?.type === 'refresh-badge') void refreshBadge();
   });
 });

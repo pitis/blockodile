@@ -1,6 +1,5 @@
 // @vitest-environment happy-dom
 import {
-  DEFAULT_POLICY,
   type HostReply,
   type HostRequest,
   type PanelItem,
@@ -131,19 +130,6 @@ describe('the popup', () => {
     const popup = await open();
     expect(popup.text()).toContain(
       "Blockodile isn't installed on this Mac yet. Open the window and click Install.",
-    );
-  });
-
-  it("says when this Mac's rules can't be read", async () => {
-    serve(state());
-    const clean = await open();
-    expect(clean.text()).not.toContain("rules can't be read");
-    clean.unmount();
-    await fakeBrowser.storage.local.set({
-      policy: { policy: DEFAULT_POLICY, error: 'rules.json is not valid JSON' },
-    });
-    expect((await open()).text()).toContain(
-      "This Mac's rules can't be read (rules.json is not valid JSON). The guard uses the default rules until they're fixed.",
     );
   });
 

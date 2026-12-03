@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import type { Policy } from './policy.js';
 
 /** The native messaging host's name: the host manifest and the extension's connect call both use it. */
 export const NATIVE_HOST = 'app.blockodile.host';
@@ -44,17 +43,6 @@ export const hostRequestSchema = z.union([
   z.strictObject({ type: z.literal('state') }),
   z.strictObject({ type: z.literal('act'), action: z.enum(ITEM_ACTIONS), id: itemId }),
   z.strictObject({ type: z.literal('act'), action: z.enum(ENGINE_ACTIONS) }),
-  z.strictObject({ type: z.literal('policy') }),
-  z.strictObject({
-    type: z.literal('log'),
-    kind: z.enum(['secret', 'file']),
-    decision: z.enum(['block', 'warn']),
-    // A rule name only, never the text that matched.
-    rule: z
-      .string()
-      .max(200)
-      .regex(/^(secrets|files):/),
-  }),
 ]);
 
 export type HostRequest = z.infer<typeof hostRequestSchema>;
@@ -106,5 +94,3 @@ export type PanelState = {
   mineFailed: string;
   guardsWaiting: boolean;
 };
-
-export type PolicyReply = { policy: Policy; error?: string };

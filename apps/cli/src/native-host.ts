@@ -1,19 +1,15 @@
 import {
-  DEFAULT_POLICY,
   EXTENSION_ORIGIN,
   hostRequestSchema,
   type HostReply,
   type PanelItem,
   type PanelState,
-  type PolicyReply,
 } from '@blockodile/core';
 import { DateTime } from 'luxon';
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { engineDir } from './commands/apply.js';
-import { logDecision } from './decision-log.js';
-import { readLocalRules, withLocal } from './local-rules.js';
 
 /** What the extension may send: a request is a few hundred bytes. */
 const MAX_IN = 64 * 1024;
@@ -63,8 +59,6 @@ export type Engine = (
 export type HostDeps = {
   engine: Engine | null;
   openWindow: () => Promise<void>;
-  policy: () => PolicyReply;
-  log: (d: { kind: 'secret' | 'file'; decision: 'block' | 'warn'; rule: string }) => void;
 };
 
 const ITEM_KEYS = [
@@ -142,18 +136,10 @@ const refused = { ok: false, error: 'refused' } as const;
 
 const ENGINE_COMMANDS = { stop: 'pause', start: 'resume', refresh: 'refresh' } as const;
 
-export async function handle(
-  raw: unknown,
-  deps: HostDeps,
-): Promise<HostReply<PanelState | PolicyReply | null>> {
+export async function handle(raw: unknown, deps: HostDeps): Promise<HostReply<PanelState | null>> {
   const parsed = hostRequestSchema.safeParse(raw);
   if (!parsed.success) return refused;
   const req = parsed.data;
-  if (req.type === 'policy') return { ok: true, data: deps.policy() };
-  if (req.type === 'log') {
-    deps.log({ kind: req.kind, decision: req.decision, rule: req.rule });
-    return { ok: true, data: null };
-  }
   if (req.type === 'act' && req.action === 'window') {
     try {
       await deps.openWindow();
@@ -225,23 +211,13 @@ export function hostDeps(): HostDeps {
       new Promise((resolve, reject) =>
         execFile('/usr/bin/open', ['-a', 'Blockodile'], (err) => (err ? reject(err) : resolve())),
       ),
-    policy: () => {
-      try {
-        const rules = readLocalRules();
-        return { policy: rules ? withLocal(DEFAULT_POLICY, rules) : DEFAULT_POLICY };
-      } catch (e) {
-        // A broken rules file still leaves the default policy: secrets stay blocked.
-        return { policy: DEFAULT_POLICY, error: (e as Error).message };
-      }
-    },
-    log: (d) => logDecision({ agent: 'browser', ...d }),
   };
 }
 
 /** Chrome's one request in, one reply out. Another origin runs nothing. */
 export async function nativeHost(origin: string): Promise<number> {
   if (origin !== EXTENSION_ORIGIN) return 1;
-  let reply: HostReply<PanelState | PolicyReply | null>;
+  let reply: HostReply<PanelState | null>;
   try {
     reply = await handle(await readMessage(process.stdin), hostDeps());
   } catch {

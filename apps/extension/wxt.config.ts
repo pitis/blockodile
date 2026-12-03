@@ -7,8 +7,7 @@ export default defineConfig({
   vite: () => ({ plugins: [tailwindcss()] }),
   manifest: {
     name: 'Blockodile',
-    description:
-      'Your Autopilot queue in the toolbar, and a guard against pasting secrets into AI sites.',
+    description: 'Your Autopilot queue in the toolbar.',
     // Pins the extension's ID, which the native-messaging host manifest allows by name.
     key: EXTENSION_KEY,
     // Never change permissions casually: an increase disables the installed extension until

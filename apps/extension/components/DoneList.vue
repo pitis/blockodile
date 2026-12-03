@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import type { PanelItem } from '@blockodile/core';
-import { Card } from 'heroui-vue';
+import { Card, EmptyState, Link, Separator } from 'heroui-vue';
 import { DateTime } from 'luxon';
 import { computed } from 'vue';
 import { browser } from 'wxt/browser';
 import { done, isWebLink, summary } from '../lib/panel';
 import ItemRow from './ItemRow.vue';
 
-const props = defineProps<{ items: PanelItem[] }>();
+const props = defineProps<{ items: PanelItem[]; todaySays: string }>();
 
 const finished = (i: PanelItem) => (i.finished ? DateTime.fromISO(i.finished) : null);
 const today = (i: PanelItem) => finished(i)?.hasSame(DateTime.local(), 'day') ?? false;
@@ -37,28 +37,32 @@ const prName = (url: string) => {
 </script>
 
 <template>
-  <p v-if="!sections.length" class="px-3 py-3.5 text-center text-muted">Nothing finished yet</p>
-  <div v-else class="flex flex-col gap-2.5">
-    <section v-for="s in sections" :key="s.title">
-      <h3 class="mb-[5px] flex items-center gap-2 px-0.5">
-        <span class="font-semibold text-bright">{{ s.title }}</span>
-        <span class="ml-auto text-[11px] text-muted">{{ s.items.length }}</span>
-      </h3>
-      <Card>
-        <ItemRow v-for="i in s.items" :key="i.id" :item="i" :detail="meta(i)">
-          <div v-if="i.prs?.length" class="mt-1 flex flex-wrap gap-2 text-[11px]">
-            <template v-for="url in i.prs" :key="url">
-              <a
-                v-if="isWebLink(url)"
-                :href="url"
-                class="text-accent hover:underline"
-                @click.prevent="browser.tabs.create({ url })"
-                >{{ prName(url) }}</a
-              >
-            </template>
-          </div>
-        </ItemRow>
-      </Card>
-    </section>
+  <EmptyState v-if="!sections.length" class="py-8">Nothing finished yet</EmptyState>
+  <div v-else class="flex flex-col gap-3">
+    <Card v-for="s in sections" :key="s.title">
+      <Card.Header class="flex-row items-baseline gap-2">
+        <Card.Title class="flex-none">{{ s.title }}</Card.Title>
+        <Card.Description class="ml-auto text-xs">
+          {{ s.title === 'Today' ? todaySays : s.items.length }}
+        </Card.Description>
+      </Card.Header>
+      <Card.Content class="gap-0">
+        <template v-for="(i, n) in s.items" :key="i.id">
+          <Separator v-if="n" />
+          <ItemRow :item="i" :detail="meta(i)">
+            <div v-if="i.prs?.length" class="flex flex-wrap gap-3 text-xs">
+              <template v-for="url in i.prs" :key="url">
+                <Link
+                  v-if="isWebLink(url)"
+                  :href="url"
+                  @click.prevent="browser.tabs.create({ url })"
+                  >{{ prName(url) }}</Link
+                >
+              </template>
+            </div>
+          </ItemRow>
+        </template>
+      </Card.Content>
+    </Card>
   </div>
 </template>

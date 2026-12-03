@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import type { PanelState, PolicyReply } from '@blockodile/core';
-import { Button, Card, Switch, Tabs } from 'heroui-vue';
+import type { PanelState } from '@blockodile/core';
+import { Alert, Avatar, Button, Chip, ScrollShadow, Spinner, Switch, Tabs } from 'heroui-vue';
 import { DateTime, Duration } from 'luxon';
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { browser } from 'wxt/browser';
@@ -23,8 +23,6 @@ const state = ref<PanelState | null>(null);
 const error = ref<string | null>(null);
 // The last action's failure, until the next one.
 const said = ref<string | null>(null);
-// A rules file the host couldn't read: the background stores the host's reason with the policy.
-const rules = ref<string | null>(null);
 const tab = ref<string>('tickets');
 
 // The window's `Pending`: an action stays in flight until a state read that started after it
@@ -71,7 +69,7 @@ async function openWindow() {
 
 const problems = computed(() => [
   ...new Set(
-    [error.value, said.value, rules.value]
+    [error.value, said.value]
       .filter((e) => e != null)
       .map((e) => (e === 'not-installed' ? NOT_INSTALLED : e)),
   ),
@@ -84,7 +82,7 @@ const counts = computed(() => {
 });
 const today = computed(() => {
   const { n, cost } = todayDone(state.value?.items ?? [], DateTime.local().toISODate()!);
-  return `Today: ${n} done, $${cost.toFixed(2)}`;
+  return `${n} done · $${cost.toFixed(2)}`;
 });
 
 watch(tab, (t) => void browser.storage.local.set({ tab: t }));
@@ -96,100 +94,101 @@ onMounted(async () => {
   timer = setInterval(() => {
     if (!reading) void read();
   }, POLL.toMillis());
-  const { tab: saved, policy } = await browser.storage.local.get(['tab', 'policy']);
+  const { tab: saved } = await browser.storage.local.get('tab');
   tab.value = TABS.find((t) => t.id === saved)?.id ?? tab.value;
-  const unread = (policy as PolicyReply | undefined)?.error;
-  if (unread)
-    rules.value = `This Mac's rules can't be read (${unread}). The guard uses the default rules until they're fixed.`;
 });
 onUnmounted(() => clearInterval(timer));
 </script>
 
 <template>
   <!-- Chrome cuts a popup off at 600px: the list gives way first, the header and buttons stay. -->
-  <Tabs
-    v-model="tab"
-    class="max-h-[600px] w-[400px] gap-2.5 bg-background p-3 text-xs text-foreground"
-  >
-    <header class="flex flex-col items-center gap-1.5 pt-1">
-      <img src="/icon/128.png" alt="" class="size-[34px]" />
-      <div class="text-[13px] text-bright">{{ stateText(state, error != null) }}</div>
+  <div class="flex max-h-[600px] w-[400px] flex-col gap-3 bg-background p-4 text-foreground">
+    <header class="flex items-center gap-3">
+      <Avatar size="sm" class="flex-none">
+        <Avatar.Image src="/icon/128.png" alt="" />
+        <Avatar.Fallback>B</Avatar.Fallback>
+      </Avatar>
+      <div class="min-w-0 flex-1">
+        <p class="text-sm font-medium">Blockodile</p>
+        <p class="text-xs text-muted">{{ stateText(state, error != null) }}</p>
+      </div>
+      <Switch
+        v-if="state"
+        size="sm"
+        class="flex-none"
+        :model-value="!state.paused"
+        :is-disabled="
+          busy({ type: 'act', action: 'stop' }) || busy({ type: 'act', action: 'start' })
+        "
+        @update:model-value="(on) => act({ type: 'act', action: on ? 'start' : 'stop' })"
+      >
+        <Switch.Content class="text-xs">
+          {{ state.paused ? 'Stopped' : 'Picking up work' }}
+          <Switch.Control><Switch.Thumb /></Switch.Control>
+        </Switch.Content>
+      </Switch>
     </header>
 
-    <Tabs.ListContainer class="rounded-[10px] border border-border">
-      <Tabs.List aria-label="Lists" class="gap-1">
-        <Tabs.Tab
-          v-for="t in TABS"
-          :id="t.id"
-          :key="t.id"
-          class="h-7 gap-1.5 px-2 text-xs text-foreground data-[selected=true]:text-accent"
-        >
-          {{ t.name }}
-          <span class="text-muted">{{ counts[t.id] }}</span>
-          <Tabs.Indicator />
-        </Tabs.Tab>
-      </Tabs.List>
-    </Tabs.ListContainer>
+    <Alert v-for="p in problems" :key="p" status="danger">
+      <Alert.Indicator />
+      <Alert.Content>
+        <Alert.Description>{{ p }}</Alert.Description>
+      </Alert.Content>
+    </Alert>
 
-    <p v-for="p in problems" :key="p" class="px-0.5 text-[11px] text-danger">{{ p }}</p>
-
-    <Card v-if="state">
-      <div class="flex items-center gap-2.5 py-2">
-        <Switch
-          size="sm"
-          :model-value="!state.paused"
-          :is-disabled="
-            busy({ type: 'act', action: 'stop' }) || busy({ type: 'act', action: 'start' })
-          "
-          @update:model-value="(on) => act({ type: 'act', action: on ? 'start' : 'stop' })"
-        >
-          <Switch.Content class="gap-2.5 text-xs font-normal text-bright">
-            <Switch.Control><Switch.Thumb /></Switch.Control>
-            {{ state.paused ? 'Stopped' : 'Picking up work' }}
-          </Switch.Content>
-        </Switch>
-        <span v-if="tab === 'done'" class="ml-auto text-muted">{{ today }}</span>
-      </div>
-      <div
-        v-if="state.guardsWaiting"
-        class="flex flex-col items-start gap-[5px] border-t border-border py-2"
-      >
-        <span class="text-bright">Autopilot needs your approval</span>
+    <Alert v-if="state?.guardsWaiting" status="warning">
+      <Alert.Indicator />
+      <Alert.Content>
+        <Alert.Title>Autopilot needs your approval</Alert.Title>
         <Button
           size="sm"
-          class="h-[22px] px-2.5 text-xs"
+          variant="secondary"
+          class="mt-2 self-start"
           :is-disabled="busy({ type: 'act', action: 'window' })"
           @click="act({ type: 'act', action: 'window' })"
           >Open the window to approve</Button
         >
-      </div>
-    </Card>
+      </Alert.Content>
+    </Alert>
 
-    <div class="max-h-[360px] min-h-0 overflow-y-auto">
-      <Tabs.Panel v-for="t in TABS" :id="t.id" :key="t.id" class="mt-0 p-0">
-        <DoneList v-if="t.id === 'done'" :items="state?.items ?? []" />
-        <LaneBody v-else-if="state" :lane="t.lane" :state="state" :busy="busy" @act="act" />
-        <p v-else class="px-3 py-3.5 text-center text-muted">
-          {{ error ? 'No status to show' : 'Loading…' }}
-        </p>
-      </Tabs.Panel>
-    </div>
+    <Tabs v-model="tab" class="min-h-0">
+      <Tabs.ListContainer>
+        <Tabs.List aria-label="Lists" class="w-full">
+          <Tabs.Tab v-for="t in TABS" :id="t.id" :key="t.id" class="gap-1.5">
+            {{ t.name }}
+            <Chip size="sm" variant="soft">{{ counts[t.id] }}</Chip>
+            <Tabs.Indicator />
+          </Tabs.Tab>
+        </Tabs.List>
+      </Tabs.ListContainer>
 
-    <footer class="flex gap-2">
+      <ScrollShadow class="min-h-0">
+        <Tabs.Panel v-for="t in TABS" :id="t.id" :key="t.id" class="p-0">
+          <DoneList v-if="t.id === 'done'" :items="state?.items ?? []" :today-says="today" />
+          <LaneBody v-else-if="state" :lane="t.lane" :state="state" :busy="busy" @act="act" />
+          <p v-else-if="error" class="py-8 text-center text-sm text-muted">No status to show</p>
+          <div v-else class="flex justify-center py-8"><Spinner size="sm" /></div>
+        </Tabs.Panel>
+      </ScrollShadow>
+    </Tabs>
+
+    <footer class="grid flex-none grid-cols-2 gap-2">
       <Button
-        variant="outline"
-        class="h-8 flex-1 bg-surface text-xs text-bright"
+        variant="secondary"
+        full-width
         :is-disabled="busy({ type: 'act', action: 'window' })"
         @click="openWindow"
         >Open</Button
       >
       <Button
-        variant="outline"
-        class="h-8 flex-1 bg-surface text-xs text-bright"
-        :is-disabled="busy({ type: 'act', action: 'refresh' })"
+        variant="secondary"
+        full-width
+        :is-pending="busy({ type: 'act', action: 'refresh' })"
         @click="act({ type: 'act', action: 'refresh' })"
-        >{{ busy({ type: 'act', action: 'refresh' }) ? 'Checking…' : 'Check GitHub' }}</Button
       >
+        <Spinner v-if="busy({ type: 'act', action: 'refresh' })" size="sm" color="current" />
+        {{ busy({ type: 'act', action: 'refresh' }) ? 'Checking…' : 'Check GitHub' }}
+      </Button>
     </footer>
-  </Tabs>
+  </div>
 </template>

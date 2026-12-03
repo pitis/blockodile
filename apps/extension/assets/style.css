@@ -1,77 +1,11 @@
 @import 'tailwindcss';
 @import '@heroui/styles';
-@import '@fontsource-variable/geist';
 
 @source '../entrypoints';
 @source '../components';
 
-@theme {
-  --font-sans: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
-  /* The window's BRIGHT: titles, keys and the state line. */
-  --color-bright: #f2f2f2;
-}
-
-/*
- * The window's look (apps/desktop/src/main.rs), in HeroUI's tokens: dark only, graphite, the lime
- * accent with ink on it. Unlayered, so these beat HeroUI's theme blocks.
- */
+/* HeroUI's dark theme as it ships, with Blockodile's lime as its accent. Unlayered, so it beats the theme. */
 :root {
-  --background: #0e0e0e; /* PANEL: the popup is the menu bar panel */
-  --foreground: #d0d0d0; /* FG */
-  --muted: #808080; /* DIM */
-  --surface: #161616; /* the panel's cards, a step up from it */
-  --surface-shadow: inset 0 0 0 1px #232323; /* LINE: cards get a hairline, not a shadow */
-  --border: #232323;
-  --separator: #232323;
-  --default: #303030; /* LINE2 */
-  --default-foreground: #f2f2f2;
-  --accent: #b4ee35; /* LIME */
-  --accent-foreground: #0a0a0a; /* INK */
-  --focus: #b4ee35;
-  --danger: #ff6b5e;
-  --danger-foreground: #0a0a0a;
-  --warning: #ffd60a; /* systemYellow: needs you */
-  --success: #30d158;
-  /* HeroUI rounds buttons and tabs at three times this: the window's 7px. */
-  --radius: calc(7px / 3);
-}
-
-/* The window's cards: 10px corners, padded at the sides, rows edge to edge. */
-.card {
-  @apply gap-0 rounded-[10px] px-2.5 py-0;
-}
-
-/* The window's switch (bar_panel.rs `bar_switch`): a 30×18 pill, FG thumb on LINE2, INK on LIME. */
-.switch__control {
-  width: 30px;
-  height: 18px;
-  border-radius: 9999px;
-}
-.switch__thumb {
-  --switch-thumb-offset: calc(100% - 18px);
-  width: 14px;
-  height: 14px;
-  margin-inline-start: 2px;
-  border-radius: 9999px;
-  background-color: var(--foreground);
-  box-shadow: none;
-}
-.switch[data-selected='true'] .switch__thumb {
-  background-color: var(--accent-foreground);
-  box-shadow: none;
-}
-
-/* The tabs sit on a card; the picked one is lime on a tenth of lime. */
-[data-slot='tabs-list-container'] {
-  --default: var(--surface);
-  --segment: rgb(180 238 53 / 0.14);
-  --segment-foreground: var(--accent);
-  --surface-shadow: none;
-}
-
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: var(--font-sans);
-  -webkit-font-smoothing: antialiased;
+  --accent: #b4ee35;
+  --accent-foreground: #0a0a0a;
 }

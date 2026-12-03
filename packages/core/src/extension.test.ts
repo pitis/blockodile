@@ -20,15 +20,12 @@ describe('hostRequestSchema', () => {
       { type: 'state' },
       { type: 'act', action: 'continue', id: 'ABC-12' },
       { type: 'act', action: 'refresh' },
-      { type: 'policy' },
-      { type: 'log', kind: 'secret', decision: 'block', rule: 'secrets:anthropic-key' },
     ]) {
       expect(hostRequestSchema.parse(request)).toEqual(request);
     }
   });
 
   it('refuses anything else', () => {
-    const log = { type: 'log', kind: 'secret', decision: 'block', rule: 'secrets:x' };
     for (const request of [
       { type: 'act', action: 'trust-guards' },
       { type: 'act', action: 'continue' },
@@ -37,21 +34,12 @@ describe('hostRequestSchema', () => {
       { type: 'act', action: 'skip', id: '-rf' },
       { type: 'act', action: 'skip', id: '..' },
       { type: 'state', extra: 1 },
-      { ...log, kind: 'site' },
-      { ...log, rule: 'paste: sk-ant-…' },
-      { ...log, rule: `secrets:${'x'.repeat(193)}` },
+      { type: 'policy' },
+      { type: 'log', kind: 'secret', decision: 'block', rule: 'secrets:x' },
       { type: 'shell', cmd: 'ls' },
     ]) {
       expect(hostRequestSchema.safeParse(request).success, JSON.stringify(request)).toBe(false);
     }
-  });
-
-  it('allows a rule of exactly 200 characters', () => {
-    const rule = `files:${'x'.repeat(194)}`;
-    expect(rule).toHaveLength(200);
-    expect(
-      hostRequestSchema.safeParse({ type: 'log', kind: 'file', decision: 'warn', rule }).success,
-    ).toBe(true);
   });
 });
 

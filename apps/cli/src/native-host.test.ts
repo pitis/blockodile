@@ -1,23 +1,17 @@
-import { DEFAULT_POLICY, EXTENSION_ORIGIN } from '@blockodile/core';
+import { EXTENSION_ORIGIN } from '@blockodile/core';
 import { DateTime } from 'luxon';
-import { writeFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 import { useFakeCli } from '../test/setup.js';
-import { logDecision } from './decision-log.js';
-import { paths } from './home.js';
 import {
   encodeMessage,
   handle,
-  hostDeps,
   nativeHost,
   readMessage,
   slimState,
   type Engine,
   type HostDeps,
 } from './native-host.js';
-
-vi.mock('./decision-log.js', () => ({ logDecision: vi.fn() }));
 
 useFakeCli();
 
@@ -31,11 +25,7 @@ const today = DateTime.now().toFormat('yyyy-MM-dd');
 function deps(
   engine: Engine | null = null,
 ): HostDeps & { spies: Record<string, ReturnType<typeof vi.fn>> } {
-  const spies = {
-    openWindow: vi.fn(async () => {}),
-    policy: vi.fn(() => ({ policy: DEFAULT_POLICY })),
-    log: vi.fn(),
-  };
+  const spies = { openWindow: vi.fn(async () => {}) };
   return { engine, ...spies, spies };
 }
 const answer = (stdout: string, code = 0, stderr = '') =>
@@ -227,11 +217,10 @@ describe('act', () => {
   });
 });
 
-describe('policy and log', () => {
+describe('a crafted request', () => {
   it('refuses a crafted request before anything runs', async () => {
     const engine = answer('');
     const d = deps(engine);
-    const log = { type: 'log', kind: 'secret', decision: 'block', rule: 'secrets:x' };
     for (const request of [
       { type: 'act', action: 'trust-guards' },
       { type: 'act', action: 'continue' },
@@ -239,8 +228,8 @@ describe('policy and log', () => {
       { type: 'act', action: 'skip', id: '../x' },
       { type: 'act', action: 'skip', id: '-rf' },
       { type: 'state', extra: 1 },
-      { ...log, kind: 'site' },
-      { ...log, rule: 'paste: sk-ant-…' },
+      { type: 'policy' },
+      { type: 'log', kind: 'secret', decision: 'block', rule: 'secrets:x' },
       { type: 'shell', cmd: 'ls' },
       null,
       'state',
@@ -251,42 +240,7 @@ describe('policy and log', () => {
       });
     }
     expect(engine).not.toHaveBeenCalled();
-    expect(d.spies.log).not.toHaveBeenCalled();
     expect(d.spies.openWindow).not.toHaveBeenCalled();
-  });
-
-  it('a broken rules file still blocks secrets', async () => {
-    writeFileSync(paths().rules, '{');
-    const reply = await handle({ type: 'policy' }, hostDeps());
-    expect(reply).toEqual({
-      ok: true,
-      data: { policy: DEFAULT_POLICY, error: expect.stringContaining(paths().rules) },
-    });
-  });
-
-  it("adds this Mac's rules to the policy", async () => {
-    writeFileSync(paths().rules, '{"protectedFiles": ["~/.zshrc"]}');
-    const reply = await handle({ type: 'policy' }, hostDeps());
-    expect(reply).toMatchObject({
-      ok: true,
-      data: { policy: { agents: { protectedFiles: expect.arrayContaining(['~/.zshrc']) } } },
-    });
-  });
-
-  it('a guard block is logged with nothing but its rule', async () => {
-    const request = {
-      type: 'log',
-      kind: 'secret',
-      decision: 'block',
-      rule: 'secrets:anthropic-key',
-    };
-    expect(await handle(request, hostDeps())).toEqual({ ok: true, data: null });
-    expect(logDecision).toHaveBeenCalledWith({
-      agent: 'browser',
-      kind: 'secret',
-      decision: 'block',
-      rule: 'secrets:anthropic-key',
-    });
   });
 });
 
@@ -299,10 +253,12 @@ describe('nativeHost', () => {
   });
 
   it('answers one message on stdout', async () => {
+    // No engine under a scratch root, whatever this Mac has installed.
+    process.env.BLOCKODILE_ROOT = process.env.BLOCKODILE_HOME;
     const stdin = vi
       .spyOn(process, 'stdin', 'get')
       .mockReturnValue(
-        Readable.from([frame('{"type":"policy"}')]) as unknown as typeof process.stdin,
+        Readable.from([frame('{"type":"state"}')]) as unknown as typeof process.stdin,
       );
     const out = vi
       .spyOn(process.stdout, 'write')
@@ -310,11 +266,15 @@ describe('nativeHost', () => {
     try {
       expect(await nativeHost(EXTENSION_ORIGIN)).toBe(0);
       const sent = out.mock.calls[0]![0] as unknown as Buffer;
-      expect(JSON.parse(sent.subarray(4).toString())).toMatchObject({ ok: true });
+      expect(JSON.parse(sent.subarray(4).toString())).toEqual({
+        ok: false,
+        error: 'not-installed',
+      });
       expect(sent.readUInt32LE(0)).toBe(sent.length - 4);
     } finally {
       stdin.mockRestore();
       out.mockRestore();
+      delete process.env.BLOCKODILE_ROOT;
     }
   });
 });

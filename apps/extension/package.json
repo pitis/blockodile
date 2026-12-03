@@ -12,7 +12,6 @@
   },
   "dependencies": {
     "@blockodile/core": "workspace:*",
-    "@fontsource-variable/geist": "^5.2.8",
     "@heroui/styles": "3.2.7",
     "heroui-vue": "https://github.com/pitis/heroui-vue/releases/download/v3.2.8.4/heroui-vue-3.2.8.4.tgz",
     "luxon": "^3.7.2",

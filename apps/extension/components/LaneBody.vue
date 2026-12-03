@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ItemAction, MyPr, PanelItem, PanelState } from '@blockodile/core';
-import { Card, Chip } from 'heroui-vue';
+import { Card, Chip, Link, Separator } from 'heroui-vue';
 import { computed } from 'vue';
 import { browser } from 'wxt/browser';
 import {
@@ -106,55 +106,47 @@ const ciNote = (pr: MyPr) =>
 </script>
 
 <template>
-  <div class="flex flex-col gap-2.5">
-    <section v-for="s in sections" :key="s.title">
-      <h3 class="mb-[5px] flex items-center gap-2 px-0.5">
-        <span class="flex-none font-semibold text-bright">{{ s.title }}</span>
-        <span class="ml-auto min-w-0 truncate text-[11px] text-muted">{{ s.says }}</span>
-      </h3>
-      <Card>
-        <ItemRow
-          v-for="r in s.rows"
-          :key="r.item.id"
-          v-bind="r"
-          :busy="busy"
-          @act="$emit('act', $event)"
-        />
+  <div class="flex flex-col gap-3">
+    <Card v-for="s in sections" :key="s.title">
+      <Card.Header class="flex-row items-baseline gap-2">
+        <Card.Title class="flex-none">{{ s.title }}</Card.Title>
+        <Card.Description class="ml-auto min-w-0 truncate text-xs">{{ s.says }}</Card.Description>
+      </Card.Header>
+      <Card.Content class="gap-0">
+        <template v-for="(r, n) in s.rows" :key="r.item.id">
+          <Separator v-if="n" />
+          <ItemRow v-bind="r" :busy="busy" @act="$emit('act', $event)" />
+        </template>
         <template v-if="s.mine">
-          <p v-if="state.mineFailed" class="py-[7px] text-[11px] text-danger">
+          <p v-if="state.mineFailed" class="py-2.5 text-xs text-danger">
             Couldn't read GitHub at {{ state.mineFailed }}: Autopilot's log says why
           </p>
-          <div
-            v-for="pr in state.mine"
-            :key="pr.url"
-            class="flex flex-col gap-0.5 border-b border-border py-[7px] last:border-b-0"
-          >
-            <a
-              v-if="isWebLink(pr.url)"
-              :href="pr.url"
-              class="truncate text-bright hover:underline"
-              @click.prevent="browser.tabs.create({ url: pr.url })"
-              >{{ pr.title }}</a
-            >
-            <span v-else class="truncate text-bright">{{ pr.title }}</span>
-            <div class="flex items-center gap-1.5 text-[11px] text-muted">
-              <span>{{ pr.repo.split('/').pop() }} #{{ pr.number }}</span>
-              <Chip size="sm" variant="soft" :color="prState(pr)[1]" class="text-[11px] leading-4">
-                {{ prState(pr)[0] }}
-              </Chip>
-              <Chip
-                v-if="ciNote(pr)"
-                size="sm"
-                variant="soft"
-                :color="ciNote(pr) === 'CI failing' ? 'danger' : 'default'"
-                class="text-[11px] leading-4"
+          <template v-for="(pr, n) in state.mine" :key="pr.url">
+            <Separator v-if="n || state.mineFailed" />
+            <div class="flex flex-col gap-1.5 py-2.5 text-sm">
+              <Link
+                v-if="isWebLink(pr.url)"
+                :href="pr.url"
+                class="truncate font-medium"
+                @click.prevent="browser.tabs.create({ url: pr.url })"
+                >{{ pr.title }}</Link
               >
-                {{ ciNote(pr) }}
-              </Chip>
+              <span v-else class="truncate font-medium">{{ pr.title }}</span>
+              <div class="flex items-center gap-2 text-xs text-muted">
+                <span>{{ pr.repo.split('/').pop() }} #{{ pr.number }}</span>
+                <Chip size="sm" variant="soft" :color="prState(pr)[1]">{{ prState(pr)[0] }}</Chip>
+                <Chip
+                  v-if="ciNote(pr)"
+                  size="sm"
+                  variant="soft"
+                  :color="ciNote(pr) === 'CI failing' ? 'danger' : 'default'"
+                  >{{ ciNote(pr) }}</Chip
+                >
+              </div>
             </div>
-          </div>
+          </template>
         </template>
-      </Card>
-    </section>
+      </Card.Content>
+    </Card>
   </div>
 </template>
