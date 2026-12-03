@@ -17,7 +17,7 @@ const props = withDefaults(
 defineEmits<{ act: [act: Act] }>();
 
 type Color = 'accent' | 'warning' | 'danger' | 'success' | 'default';
-// The window's marks (model.rs `Item::mark`), as words.
+// A word per status, after the window's marks (model.rs `Item::mark`).
 const MARKS: Record<string, [string, Color]> = {
   running: ['Running', 'accent'],
   blocked: ['Waiting', 'warning'],

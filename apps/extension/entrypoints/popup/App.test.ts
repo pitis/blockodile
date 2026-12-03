@@ -6,6 +6,7 @@ import {
   type PanelState,
 } from '@blockodile/core';
 import { flushPromises, mount } from '@vue/test-utils';
+import { DateTime } from 'luxon';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
 import { host } from '../../lib/host';
@@ -129,8 +130,51 @@ describe('the popup', () => {
     vi.mocked(host).mockResolvedValue({ ok: false, error: 'not-installed' });
     const popup = await open();
     expect(popup.text()).toContain(
-      "Blockodile isn't installed on this Mac yet. Open the window and click Install.",
+      "Blockodile isn't installed on this Mac yet. Open Blockodile from Applications and click Install.",
     );
+  });
+
+  it('shows why an action failed, until the next one', async () => {
+    vi.mocked(host).mockImplementation(async (req: HostRequest) =>
+      req.type === 'state'
+        ? { ok: true, data: state({ items: [ticket({ status: 'failed' })] }) }
+        : { ok: false, error: 'BLK-7 is not held' },
+    );
+    const popup = await open();
+    await button(popup, 'Retry')!.trigger('click');
+    await flushPromises();
+    expect(popup.find('[role="alert"], [data-slot="alert-root"]').text()).toContain(
+      'BLK-7 is not held',
+    );
+  });
+
+  it("Done says today's count and cost, even with nothing finished to list", async () => {
+    // A failed run is no Done item, but what it cost today still counts, as in the window.
+    serve(
+      state({ items: [ticket({ status: 'failed', finished: DateTime.local().toISO(), cost: 2 })] }),
+    );
+    await fakeBrowser.storage.local.set({ tab: 'done' });
+    const popup = await open();
+    expect(popup.text()).toContain('Nothing finished yet');
+    expect(popup.text()).toContain('Today: 0 done, $2.00');
+  });
+
+  it('Check GitHub says it is checking until the refresh lands', async () => {
+    let finish = (_: HostReply<unknown>) => {};
+    vi.mocked(host).mockImplementation((req: HostRequest) =>
+      req.type === 'state'
+        ? Promise.resolve({ ok: true, data: state() })
+        : new Promise((resolve) => (finish = resolve)),
+    );
+    const popup = await open();
+    await button(popup, 'Check GitHub')!.trigger('click');
+    await flushPromises();
+    expect(acts()).toEqual([{ type: 'act', action: 'refresh' }]);
+    expect(button(popup, 'Checking…')!.attributes()).toHaveProperty('data-pending');
+
+    finish({ ok: true, data: null });
+    await flushPromises();
+    expect(button(popup, 'Check GitHub')!.attributes()).not.toHaveProperty('data-pending');
   });
 
   it('Reviews lists my PRs', async () => {

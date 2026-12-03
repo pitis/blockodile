@@ -215,8 +215,9 @@ From the builder check, 2026-12-02:
   names (2026-12-03): `apply` runs as root today, so the manifest is root-owned and recorded like
   everything else it writes. That doesn't stop it being shadowed: Chrome reads the user folder
   first, so anything running as the person can point the extension at another host there. That
-  host gets the popup's requests and can show a made-up queue; it can't approve anything, as Approve
-  asks in the engine's own dialog. Part 1 moves the manifest to the user folder with the rest.
+  host gets every request the extension sends, so it can show a made-up queue and badge. It gains
+  no approval power from the extension: Approve is still the engine's own dialog
+  (`confirm_approval`), and anything that can write that manifest already runs as the person. Part 1 moves the manifest to the user folder with the rest.
 
 ## Open questions for the owner
 

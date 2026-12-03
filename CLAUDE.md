@@ -41,7 +41,7 @@ itself), and the window drives it when it's there. The window is an optional vie
   Details: `docs/vault/wiki/architecture/website.md`.
 - **The browser extension** (`apps/extension`, WXT + Vue + heroui-vue, Chrome MV3): the menu bar
   panel in the toolbar (badge and popup), nothing on web pages. The popup is built from heroui-vue's
-  own components at HeroUI's own look, its only theme change the lime `--accent`. Its only
+  own components at HeroUI's own look, its only theme change the lime `--accent` (and its foreground). Its only
   channel is Chrome's native messaging to `blockodile` (one message per process, a reply under
   1 MiB), whose host `sudo blockodile apply` registers in
   `/Library/Google/Chrome/NativeMessagingHosts/`. Permissions exactly `nativeMessaging`, `storage`,

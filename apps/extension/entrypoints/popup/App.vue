@@ -16,7 +16,7 @@ const TABS = [
 ] as const;
 const POLL = Duration.fromObject({ seconds: 3 });
 const NOT_INSTALLED =
-  "Blockodile isn't installed on this Mac yet. Open the window and click Install.";
+  "Blockodile isn't installed on this Mac yet. Open Blockodile from Applications and click Install.";
 const NO_ANSWER = "Blockodile's helper sent no answer";
 
 const state = ref<PanelState | null>(null);
@@ -82,7 +82,7 @@ const counts = computed(() => {
 });
 const today = computed(() => {
   const { n, cost } = todayDone(state.value?.items ?? [], DateTime.local().toISODate()!);
-  return `${n} done · $${cost.toFixed(2)}`;
+  return `Today: ${n} done, $${cost.toFixed(2)}`;
 });
 
 watch(tab, (t) => void browser.storage.local.set({ tab: t }));
@@ -164,7 +164,11 @@ onUnmounted(() => clearInterval(timer));
 
       <ScrollShadow class="min-h-0">
         <Tabs.Panel v-for="t in TABS" :id="t.id" :key="t.id" class="p-0">
-          <DoneList v-if="t.id === 'done'" :items="state?.items ?? []" :today-says="today" />
+          <DoneList
+            v-if="t.id === 'done'"
+            :items="state?.items ?? []"
+            :today-says="state ? today : null"
+          />
           <LaneBody v-else-if="state" :lane="t.lane" :state="state" :busy="busy" @act="act" />
           <p v-else-if="error" class="py-8 text-center text-sm text-muted">No status to show</p>
           <div v-else class="flex justify-center py-8"><Spinner size="sm" /></div>

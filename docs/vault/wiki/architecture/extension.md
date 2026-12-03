@@ -44,8 +44,8 @@ against pasting secrets into AI sites; the owner dropped it (2026-12-03), and it
 - **The look is HeroUI's own** (the owner, 2026-12-03: "i dont see heroui-vue being used as i told
   you"). The popup is made of heroui-vue's components as they ship: `Avatar` and `Switch` in the
   header, `Alert` for a failure or Autopilot's approval, `Tabs` with a count `Chip`, one `Card`
-  per section with `Separator`s between rows, a status `Chip` per item (the window's marks as
-  words), `Link`, `Button`, `ScrollShadow`, `Spinner` and `EmptyState`. `assets/style.css`
+  per section with `Separator`s between rows, a status `Chip` per item (a word per status, after
+  the window's marks), `Link`, `Button`, `ScrollShadow`, `Spinner` and `EmptyState`. `assets/style.css`
   changes one thing, HeroUI's `--accent` (and its foreground), to Blockodile's lime, in the dark
   theme (`<html class="dark">`). It doesn't copy the window's palette, radii or switch: an earlier
   version did, and it read as hand-made.
@@ -87,8 +87,10 @@ The spec put it in the user folder (`~/Library/Application Support/Google/Chrome
 designer's call against it: `apply` runs as root, so the manifest goes where root's other files
 go. That doesn't stop it being shadowed: Chrome reads the user folder first, so a same-name
 manifest there, written by anything running as the person, points the extension at another host.
-That host sees the popup's requests and can show a made-up queue; it can't approve anything, as
-Approve asks in the engine's own dialog. `apply`
+That host gets every request the extension sends, so it can show a made-up queue and badge. It
+gains no approval power from the extension: Approve is still the engine's own dialog
+(`confirm_approval`). Anything that can write that manifest already runs as the person, the limit
+`confirm_approval`'s comment states. `apply`
 writes the manifest last, and skips it (`not registered <path>: <problem>`) when a Chrome folder
 fails the parent check, so the hooks are still applied. Installing without `sudo` (the spec's
 Part 1) moves it to the user folder with the rest.

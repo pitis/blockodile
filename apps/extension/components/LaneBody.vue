@@ -127,9 +127,10 @@ const ciNote = (pr: MyPr) =>
               <Link
                 v-if="isWebLink(pr.url)"
                 :href="pr.url"
-                class="truncate font-medium"
+                class="max-w-full font-medium"
                 @click.prevent="browser.tabs.create({ url: pr.url })"
-                >{{ pr.title }}</Link
+                ><!-- HeroUI's link is inline-flex: the ellipsis needs a block inside it. -->
+                <span class="truncate">{{ pr.title }}</span></Link
               >
               <span v-else class="truncate font-medium">{{ pr.title }}</span>
               <div class="flex items-center gap-2 text-xs text-muted">

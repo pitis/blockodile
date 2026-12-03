@@ -8,8 +8,9 @@
 
 **Tech Stack:** WXT ^0.21.5 + @wxt-dev/module-vue ^1.0.3, Vue ^3.5.44, heroui-vue (tarball v3.2.8.4) + @heroui/styles 3.2.7, Tailwind ^4.3.3, vitest ^5.0.5, TypeScript ~6.0, zod (core's), Node 24, pnpm 12. Rust/GPUI for the window's Settings page.
 
-**Changed after review (2026-12-03):** the owner dropped the AI-site guard (Task 6, and the
-`policy` and `log` requests and `evaluateFileName` in Tasks 1 and 2), and the popup is HeroUI's own
+**Changed after review (2026-12-03):** the owner dropped the AI-site guard (Task 6, and its
+parts in Tasks 1, 2, 4 and 7: the `policy` and `log` requests, `evaluateFileName`, the background's
+policy poll and log relay, the manifest description, and the guard's end-to-end check), and the popup is HeroUI's own
 look with a lime accent rather than a copy of the window's (Task 5). See
 `docs/vault/wiki/architecture/extension.md` for what was built.
 
