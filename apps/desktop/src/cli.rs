@@ -74,7 +74,7 @@ impl Cli {
     }
 
     fn with(env: &dyn Fn(&str) -> Option<String>) -> Self {
-        // The engine `sudo blockodile apply` installed beside the CLI, when there is one.
+        // The engine `blockodile apply` installed beside the CLI, when there is one.
         let installed = crate::install::dir().join("lib/agent");
         let installed = installed.join("autopilot.sh").exists().then_some(installed);
         let home = std::env::var_os("HOME")

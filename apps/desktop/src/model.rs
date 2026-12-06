@@ -49,6 +49,10 @@ pub struct Snapshot {
     pub review_rules_by_repo: Option<String>,
     #[serde(default)]
     pub guards: Guards,
+    /// What your own Claude Code sessions lack (autopilot.sh's `policy_warn`): a warning, never a
+    /// wait, as runs carry the hook themselves.
+    #[serde(default)]
+    pub warn: Option<String>,
 }
 
 /// What waits for the owner's approval before Autopilot runs: its own files or settings changed
@@ -274,6 +278,10 @@ pub fn state_text(s: Option<&Snapshot>, error: bool) -> String {
     }
     if s.guards.waiting() {
         parts.push("needs your approval".into());
+    }
+    // Said when nothing else needs you: then it's the one thing to do.
+    if let (1, Some(warn)) = (parts.len(), &s.warn) {
+        parts.push(warn.clone());
     }
     parts.join(" · ")
 }
@@ -4165,10 +4173,7 @@ mod tests {
             ids(up_next(&s.items)),
             "in the order Autopilot starts them, then what you paused"
         );
-        assert_eq!(
-            of(Group::Done),
-            ["pr-acme-shop-55", "BLK-120", "BLK-118"]
-        );
+        assert_eq!(of(Group::Done), ["pr-acme-shop-55", "BLK-120", "BLK-118"]);
         // Whatever the record says, one group: a status the window doesn't know is seen, not filed away.
         let with = |status: &str, pr: bool, ended: Option<&str>| Item {
             status: status.into(),
@@ -4354,16 +4359,14 @@ mod tests {
             wait: Some(why.into()),
             ..Item::default()
         };
-        let not_installed =
-            "Blockodile isn't installed on this machine (/x): run sudo blockodile apply";
+        let not_installed = "Blockodile isn't installed on this machine (/x): run blockodile apply";
         assert_eq!(row_needs(&held(not_installed)), Some(Needs::Install));
         assert_eq!(Needs::Install.label(), "Install");
-        let locked =
-            "the policy locks hooks (lockHooks), which may switch off Autopilot's own guard";
-        assert_eq!(
+        let locked = "the policy locks hooks (lockHooks), which may switch off Autopilot's own guard: run sudo blockodile apply --lock to put the default back";
+        assert_ne!(
             row_needs(&held(locked)),
             Some(Needs::Install),
-            "the default never locks hooks: Install writes it over a lock left behind"
+            "a Lock's settings: Install, as you, can't change them"
         );
         let running = Item {
             status: "running".into(),
@@ -4393,7 +4396,6 @@ mod tests {
                 "Blockodile's status can't be read",
                 "the installed Blockodile is older than this check",
                 "this machine's rules.json can't be read",
-                "Blockodile's policy isn't applied on this machine",
                 "the policy locks hooks",
             ]
             .map(|r| format!("Waiting: {r}")),
@@ -5322,6 +5324,7 @@ mod tests {
             run_minutes_by_repo: None,
             review_rules_by_repo: None,
             guards: Guards::default(),
+            warn: None,
         };
         assert!(!next_fits(&s), "nothing queued");
         assert_eq!(next_lane(&s.items), None);
@@ -5358,6 +5361,37 @@ mod tests {
             date,
             "the system clock's own reading"
         );
+    }
+
+    #[test]
+    fn the_menu_bar_says_the_hook_warning() {
+        let mut s = demo();
+        s.items.retain(|i| !NEEDS_YOU.contains(&i.status.as_str()));
+        s.items
+            .retain(|i| i.status != "running" && i.status != "queued");
+        assert_eq!(state_text(Some(&s), false), "Idle · next check 09:45");
+        let warn = "your own Claude Code sessions run without Blockodile's hook: run blockodile apply (Autopilot's runs carry it)";
+        s.warn = Some(warn.into());
+        assert_eq!(
+            state_text(Some(&s), false),
+            format!("Idle · next check 09:45 · {warn}")
+        );
+        assert_eq!(
+            bar_icon(Some(&s), false),
+            ("checkmark.circle.fill", Some(Tint::Green)),
+            "a warning, not a wait: the icon stays"
+        );
+        let mut busy = demo();
+        busy.warn = Some(warn.into());
+        assert_eq!(
+            state_text(Some(&busy), false),
+            "Working on 1 · 3 need you",
+            "what needs you comes first"
+        );
+        let snap: Snapshot =
+            serde_json::from_str(r#"{"paused":false,"nextTick":"09:45","items":[],"warn":null}"#)
+                .unwrap();
+        assert_eq!(snap.warn, None);
     }
 
     #[test]

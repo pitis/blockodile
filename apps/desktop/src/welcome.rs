@@ -305,7 +305,6 @@ mod tests {
         );
     }
 
-
     #[test]
     fn the_guide_is_seen_once_left_even_with_no_config_folder_yet() {
         let dir = std::env::temp_dir().join(format!("bk-welcome-{}", std::process::id()));

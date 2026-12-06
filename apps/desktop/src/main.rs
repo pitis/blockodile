@@ -729,6 +729,8 @@ struct Desktop {
     setup_policy: Option<Result<String, String>>,
     /// Install was clicked and hasn't finished (`install_blockodile`).
     installing: bool,
+    /// Whether the installed CLI said the Lock is on (`install::locked`): Safety's button unlocks.
+    setup_locked: bool,
     /// Where the blocks are placed and where the running glide started, and when it started. The
     /// window drives it (block ids stay the same, so lists keep their scroll as blocks move).
     glide: grid::Glide<Block>,
@@ -1036,6 +1038,7 @@ impl Desktop {
             setup_herdr: None,
             setup_policy: None,
             installing: false,
+            setup_locked: false,
             sidebar_hidden: false,
             answered: HashSet::new(),
             folds: HashMap::new(),
@@ -7301,6 +7304,7 @@ mod tests {
             run_minutes_by_repo: None,
             review_rules_by_repo: None,
             guards: model::Guards::default(),
+            warn: None,
         };
         let find = |e: &[Entry], l: &str| e.iter().find(|x| x.label == l).map(|x| x.cmd.clone());
         let mut grid = three();
