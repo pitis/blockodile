@@ -210,9 +210,9 @@ policy_why() {
   fi
 }
 # What your own sessions lack, or nothing: never a wait, as Autopilot's runs carry the hook themselves (run_settings).
-# Under the Lock its managed hook is yours too. $1: policy_status.
+# Under the Lock its managed hook is yours too, and your disableAllHooks can't switch it off. $1: policy_status.
 policy_warn() {
-  case "$(jq -r 'if .locked == true and .userHook == "missing" then "" else .userHook // "" end' <<<"$1")" in
+  case "$(jq -r 'if .locked == true then "" else .userHook // "" end' <<<"$1")" in
     missing) echo "your own Claude Code sessions run without Blockodile's hook: run blockodile apply (Autopilot's runs carry it)" ;;
     off) echo "disableAllHooks is on in ~/.claude/settings.json, so your own Claude Code sessions run unguarded: run blockodile apply to turn it off" ;;
   esac
@@ -1075,12 +1075,15 @@ guard_sums() {
   settings_sum "$(settings_autopilot)"
   # The policy runs are judged under, and the CLI whose hook they carry: a run could write either.
   [ -f "$HOME/.blockodile/rules.json" ] && sha256 "$HOME/.blockodile/rules.json"
-  # shortcut: the CLI's node isn't hashed (0.24 s on every json poll); hash it if a run is ever seen swapping it.
-  local bundle; bundle="$(dirname "$(dirname "$BLOCKODILE_BIN")")/lib/blockodile.mjs"
+  local cli; cli="$(dirname "$(dirname "$BLOCKODILE_BIN")")"
   [ -f "$BLOCKODILE_BIN" ] && sha256 "$BLOCKODILE_BIN"
-  [ -f "$bundle" ] && sha256 "$bundle"
+  [ -f "$cli/lib/blockodile.mjs" ] && sha256 "$cli/lib/blockodile.mjs"
+  # Its node by size, change time and inode, hashed (its contents would cost 0.24 s on every json poll): no write or
+  # swap keeps all three, and nothing running as you can set a change time.
+  [ -f "$cli/node" ] && echo "$(sum_of "$(stamp "$cli/node")")  $cli/node"
   return 0
 }
+stamp() { if [ "$(uname)" = Darwin ]; then stat -f '%z %Fc %i' "$1"; else stat -c '%s %z %i' "$1"; fi; }
 sum_of() { sha256 <<<"$1" | cut -d' ' -f1; }
 # $1, from the window's Approve: the sum of what the owner saw (json's guards.sum). It trusts every guard file at
 # once, so anything changed since they looked isn't theirs to approve.
@@ -1119,15 +1122,17 @@ inside_workspace() {
 run_settings() {
   # Quoted: Claude Code runs them through sh, and installed they sit in "Application Support" (127 is an allow).
   # The policy hook rides along: your own settings may lack it or turn every hook off, and --settings outranks them
-  # (Claude Code's docs, settings precedence). The same command in your settings runs once, not twice.
-  local bin="'${BLOCKODILE_BIN//\'/\'\\\'\'}'"
+  # (Claude Code's docs, settings precedence; checked on 2.1.337 against a repo's disableAllHooks: true). The same
+  # command in your settings runs once, not twice, and this entry's onFailure wins (also checked on 2.1.337): a hook
+  # that can't start, or times out, blocks the call. Written whole, then moved: another run's claude may be reading it.
+  local bin="'${BLOCKODILE_BIN//\'/\'\\\'\'}'" f="$STATE/run-settings.json"
   jq -n --arg hook "$(printf '%q' "$HERE/hooks/protect-autopilot.sh")" --arg bin "$bin" \
     '{disableAllHooks: false, hooks: {
-      PreToolUse: [{matcher: "Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Glob|LS|Bash", hooks: [{type: "command", command: $hook}]},
-        {matcher: "*", hooks: [{type: "command", command: ($bin + " hook claude-code PreToolUse"), timeout: 10}]}],
-      UserPromptSubmit: [{hooks: [{type: "command", command: ($bin + " hook claude-code UserPromptSubmit"), timeout: 10}]}]}}' \
-    > "$STATE/run-settings.json"
-  echo "$STATE/run-settings.json"
+      PreToolUse: [{matcher: "Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Glob|LS|Bash", hooks: [{type: "command", command: $hook, onFailure: "block"}]},
+        {matcher: "*", hooks: [{type: "command", command: ($bin + " hook claude-code PreToolUse"), timeout: 10, onFailure: "block"}]}],
+      UserPromptSubmit: [{hooks: [{type: "command", command: ($bin + " hook claude-code UserPromptSubmit"), timeout: 10, onFailure: "block"}]}]}}' \
+    > "$f.$$" && mv "$f.$$" "$f" || { rm -f "$f.$$"; return 1; }
+  echo "$f"
 }
 
 pretty() {
@@ -1209,8 +1214,10 @@ work() {
   # would otherwise sleep and a run would only advance during short maintenance wakes.
   local wrap=(nice -n "$NICE"); command -v caffeinate >/dev/null && wrap=(caffeinate -is "${wrap[@]}")
   mkdir -p "$WORKSPACE"; cd "$WORKSPACE" || exit 1
+  # Never a run without its hooks: a run left without them is marked failed (reap).
+  local settings; settings="$(run_settings)" || { log "$id: its settings couldn't be written"; exit 1; }
   args+=(--name "autopilot $id" --permission-mode "$PERMISSION_MODE" --disallowedTools "${denied[@]}"
-    --settings "$(run_settings)" --output-format stream-json --verbose)
+    --settings "$settings" --output-format stream-json --verbose)
   local claude=("${envs[@]}" "${wrap[@]}" claude -p) rc=0 out_of_time="" held=""
   turn "$limit" "$logf" "${claude[@]}" "$prompt" "${first[@]}" "${args[@]}" || rc=$?
   if [ "$rc" = 124 ]; then
@@ -1466,13 +1473,13 @@ json() {
   reap
   # Why runs wait now, for each queued item: its note may be a run's own (a reply resumed it), or outlast the wait
   # (only a start clears it). The CLI is asked only while a wait was told: a quiet snapshot costs nothing.
+  # The same for what your own sessions lack: once you apply, the next snapshot drops it.
   local wait=""
-  if [ -e "$STATE/once/policy-wait" ]; then
+  if [ -e "$STATE/once/policy-wait" ] || [ -e "$STATE/once/policy-warn" ]; then
     # Its error was logged at the start that waited: not again at every snapshot the window reads.
     local policy='{}'; [ -x "$BLOCKODILE_BIN" ] && policy="$(policy_status /dev/null)"
     policy_tell "$policy"; wait="$(policy_why "$policy")"
   fi
-  # What your own sessions lack, as last told: a start or tick refreshes it, a snapshot asks nothing for it.
   local warn; warn="$(cat "$STATE/once/policy-warn" 2>/dev/null)"
   local items='[]' live='{}' id logf kind steps next
   ls "$ITEMS"/*.json >/dev/null 2>&1 && items="$(jq -s 'sort_by(.started // .queued) | reverse' "$ITEMS"/*.json)"

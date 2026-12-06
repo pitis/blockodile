@@ -102,11 +102,24 @@ pub fn health(status: &Result<Option<String>, String>) -> Result<String, String>
     }
 }
 
-/// Whether the installed CLI says the Lock is on (Safety's button then unlocks).
-pub fn locked(status: &Result<Option<String>, String>) -> bool {
-    (status.as_ref().ok().and_then(Option::as_deref))
-        .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
-        .is_some_and(|s| s["locked"] == true)
+/// The Lock as the installed CLI says it is: Safety's button locks, unlocks, or locks again.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Lock {
+    #[default]
+    Off,
+    On,
+    /// Locked by an older build: its root-owned CLI isn't yours (`lockCurrent`).
+    Stale,
+}
+
+pub fn lock(status: &Result<Option<String>, String>) -> Lock {
+    let s = (status.as_ref().ok().and_then(Option::as_deref))
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok());
+    match s.map(|s| (s["locked"] == true, s["lockCurrent"] == true)) {
+        Some((true, true)) => Lock::On,
+        Some((true, false)) => Lock::Stale,
+        _ => Lock::Off,
+    }
 }
 
 /// Whether Install ends what Health found: not for a broken rules.json or no Claude Code, where it
@@ -116,14 +129,20 @@ pub fn offers(health: &Result<String, String>) -> bool {
         || e.starts_with(FAILED))
 }
 
-/// What `apply` and `agent install` said that the footer should carry: what they left alone or
-/// didn't find. Their other lines (each file written) are routine.
+/// What `apply` and `agent install` said that the footer should carry: what they left alone,
+/// changed in your settings or didn't find, and what an agent needs from you. Their other lines
+/// (each file written) are routine.
 pub fn notes(out: &str) -> Vec<String> {
     let said = [
         "no agents found",
         "no Autopilot engine",
         "not linked ",
         "kept ",
+        "not changed ",
+        "not registered ",
+        "turned disableAllHooks off",
+        "Codex runs a hook",
+        "not on your PATH",
     ];
     (out.split(['\n', '\r']).map(str::trim))
         .filter(|l| said.iter().any(|w| l.starts_with(w)))
@@ -297,11 +316,18 @@ mod tests {
             "a CLI from before your own hook"
         );
         assert!(said("runtime missing").is_err_and(|e| e.contains("can't be read")));
-        assert!(locked(&Ok(Some(
-            r#"{"userHook":"on","locked":true}"#.into()
-        ))));
-        assert!(!locked(&Ok(Some(on.into()))));
-        assert!(!locked(&Ok(None)));
+        let lock_of = |s: &str| lock(&Ok(Some(s.into())));
+        assert_eq!(
+            lock_of(r#"{"userHook":"on","locked":true,"lockCurrent":true}"#),
+            Lock::On
+        );
+        assert_eq!(
+            lock_of(r#"{"userHook":"on","locked":true,"lockCurrent":false}"#),
+            Lock::Stale,
+            "Health says Lock again: Safety must offer it"
+        );
+        assert_eq!(lock_of(on), Lock::Off);
+        assert_eq!(lock(&Ok(None)), Lock::Off);
     }
 
     #[test]
@@ -349,6 +375,14 @@ mod tests {
         );
         let moved = "kept your config at /h/config.env\ncopied /r/.state into /s (what was there is kept)\n";
         assert_eq!(notes(moved), ["kept your config at /h/config.env"]);
+        // What apply left alone in your settings, and what an agent needs from you: else Install
+        // loops on "Not applied" with no reason, and Codex skips the hook unsaid.
+        let settings = "not changed /h/.claude/settings.json: it isn't JSON Blockodile can read\n\
+            not registered /h/Chrome/app.blockodile.host.json: /h/Chrome is not owned by you or root\n\
+            turned disableAllHooks off in /h/.claude/settings.json\n\
+            Codex runs a hook from your settings only once you trust it: open /hooks in Codex and trust Blockodile's.\n\
+            not on your PATH: /h/.local/bin (add it in your shell's profile to type blockodile)\n";
+        assert_eq!(notes(settings).len(), 5);
     }
 
     #[test]

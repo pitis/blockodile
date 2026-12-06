@@ -66,7 +66,8 @@ If main moved while a ticket's run worked: with Autopilot on, the run merges it 
 
 - bash 4.4+ (macOS: `brew install bash`), `jq`, `herdr` (`brew install herdr`), `git`, `curl`
 - Claude Code (`claude`), logged in
-- Blockodile on the machine: `blockodile apply` (see `CLAUDE.md`), no `sudo`. Each run carries the policy hook in its
+- Blockodile on the machine: `blockodile apply` (see `CLAUDE.md`), no `sudo`. It links `~/.local/bin/blockodile`, and says
+  so when that folder isn't on your PATH (a stock Mac's isn't). Each run carries the policy hook in its
   own `--settings`, so a run waits, queued, only where the installed CLI is missing, older than this engine, or can't
   read `rules.json`, or where the policy locks hooks (`lockHooks`, left behind by an earlier Lock, until it's verified
   that Autopilot's own guard hook still runs there); you're told once. The window says why on each waiting item (its
@@ -270,8 +271,8 @@ a design system rule), more tools to `EXTRA_ALLOWED_TOOLS`, more lanes to the en
   (`hooks/protect-autopilot.sh`) refuses `Read`, `Grep`, `Glob` and `LS` of that file, of autopilot's folder,
   and of any folder that contains the config. Give tokens the smallest scopes that work.
 - **Guards.** The hook also refuses edits to autopilot's own files. Autopilot hashes them (engine, hook,
-  prompts, providers, `config.env`, `~/.blockodile/rules.json`, and the wrapper and bundle of the CLI the policy
-  hook runs) before and after every run; any change switches autopilot off until you
+  prompts, providers, `config.env`, `~/.blockodile/rules.json`, and the wrapper, bundle and Node of the CLI the
+  policy hook runs) before and after every run; any change switches autopilot off until you
   review it and approve it: Approve in the Blockodile window, which lists what changed, or `trust-guards`. Autopilot
   stays off after that until you turn it on. `config.env` is code (bash sources it), so a changed one is not even read
   until you trust it: a run can't loosen the settings of the runs after it. Without the trusted manifest
@@ -311,7 +312,8 @@ a design system rule), more tools to `EXTRA_ALLOWED_TOOLS`, more lanes to the en
 - **The policy hook, and the Lock.** `blockodile apply` merges the hook into each agent's own settings
   (`~/.claude/settings.json`; `~/.codex/hooks.json`, which Codex runs only once you trust it in its `/hooks`; Gemini
   CLI's and Cursor's), keeping everything else there, and `--off` takes out only its own. Each run carries the hook
-  again in its own `--settings` with `disableAllHooks` off, which outranks your settings and a repo's. In a run the
+  again in its own `--settings` with `disableAllHooks` off, which outranks your settings and a repo's (checked on Claude
+  Code 2.1.337), and with `onFailure: "block"`: a hook that can't start blocks the call. In a run the
   hook refuses a `claude` started with `--settings`, `disableAllHooks` or `CLAUDE_CONFIG_DIR`, and reading or writing
   `~/.claude/settings*.json`; `~/.blockodile/rules.json` and the CLI the hook runs are guard files. Settings → Safety
   → Lock with admin password (`sudo blockodile apply --lock`) writes each agent's managed settings with a root-owned
@@ -319,7 +321,9 @@ a design system rule), more tools to `EXTRA_ALLOWED_TOOLS`, more lanes to the en
   **Limits:** within one run, a run can still edit `rules.json` or your settings: it's caught after the run, not during
   it. Sessions you start outside the window get only the hook in your own settings, which a repo's settings can switch
   off. A determined run can get past the text checks (`claude -p --settings '{"disableAllHooks":true}'`, built at run
-  time, leaves no file changed for the guards to catch). The Lock closes the last two.
+  time, leaves no file changed for the guards to catch). The Lock closes the last two. And a run can start a plain
+  `claude -p` of its own: that session carries only your own settings' hook, so it is unguarded where you haven't run
+  `blockodile apply` (you're warned) or where the repo switches hooks off.
 - **Permission mode.** `PERMISSION_MODE=auto` lets Claude Code's classifier review risky commands. Without
   auto mode, use `acceptEdits` and allow-list the commands your runs need.
 

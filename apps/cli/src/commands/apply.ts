@@ -282,7 +282,8 @@ function mergeInto(
   try {
     real = lstatOrNull(file)?.isSymbolicLink() ? realpathSync(file) : file;
     if (existsSync(real)) {
-      const read: unknown = JSON.parse(readFileSync(real, 'utf8'));
+      const text = readFileSync(real, 'utf8');
+      const read: unknown = text.trim() ? JSON.parse(text) : {};
       if (!isObject(read)) throw new Unreadable();
       before = read;
     }
@@ -581,6 +582,9 @@ function linkOnPath(wrapper: string, done: Entry[], io: Io, parents: ParentCheck
     io.write(`wrote ${link}\n`);
   } else io.write(`unchanged ${link}\n`);
   done.push({ path: link, symlink: wrapper });
+  const bin = dirname(link);
+  if (!(process.env.PATH ?? '').split(':').some((d) => d.replace(/\/+$/, '') === bin))
+    io.write(`not on your PATH: ${bin} (add it in your shell's profile to type blockodile)\n`);
 }
 
 const MODES: Record<string, Mode> = { '--off': 'off', '--lock': 'lock', '--unlock': 'unlock' };

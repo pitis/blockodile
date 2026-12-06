@@ -730,7 +730,7 @@ struct Desktop {
     /// Install was clicked and hasn't finished (`install_blockodile`).
     installing: bool,
     /// Whether the installed CLI said the Lock is on (`install::locked`): Safety's button unlocks.
-    setup_locked: bool,
+    setup_lock: install::Lock,
     /// Where the blocks are placed and where the running glide started, and when it started. The
     /// window drives it (block ids stay the same, so lists keep their scroll as blocks move).
     glide: grid::Glide<Block>,
@@ -1038,7 +1038,7 @@ impl Desktop {
             setup_herdr: None,
             setup_policy: None,
             installing: false,
-            setup_locked: false,
+            setup_lock: install::Lock::Off,
             sidebar_hidden: false,
             answered: HashSet::new(),
             folds: HashMap::new(),

@@ -747,7 +747,6 @@ impl Page {
     }
 }
 
-/// The rows of `len` to show, `SHOWN` at most, so that `row` is among them.
 /// Safety's Lock row, after its settings: its label and what it does.
 const LOCK: (&str, &str) = (
     "Lock with admin password",
@@ -760,14 +759,30 @@ fn lock_row() -> usize {
     settings_of(Tab::Safety).len()
 }
 
-/// The Lock row's button and line, locked or not.
-fn lock_says(locked: bool) -> (&'static str, &'static str) {
-    match locked {
-        true => ("Unlock", "Locked. Unlock asks for your password again."),
-        false => ("Lock", LOCK.1),
+/// The Lock row's button and line.
+fn lock_says(lock: install::Lock) -> (&'static str, &'static str) {
+    match lock {
+        install::Lock::Off => ("Lock", LOCK.1),
+        install::Lock::On => ("Unlock", "Locked. Unlock asks for your password again."),
+        install::Lock::Stale => (
+            "Lock again",
+            "Locked by an older build: Lock again puts this one's hook in its place. macOS asks \
+             for your password.",
+        ),
     }
 }
 
+/// Why Install or the Lock waits for Approve, if it does: Install trusts every guard file (`agent
+/// install`) and the Lock runs your installed CLI as root, so a change you never saw would pass
+/// unseen. A Mac with no approval yet may still Install, which gives the first.
+fn unapproved(guards: Option<&crate::model::Guards>, lock: bool) -> Option<&'static str> {
+    let g = guards.filter(|g| g.waiting())?;
+    (lock || !g.changed.is_empty()).then_some(
+        "Autopilot's files changed since you last approved them: look at them and Approve first",
+    )
+}
+
+/// The rows of `len` to show, `SHOWN` at most, so that `row` is among them.
 fn window(row: usize, len: usize) -> std::ops::Range<usize> {
     let start = row.saturating_sub(SHOWN - 1).min(len.saturating_sub(SHOWN));
     start..len.min(start + SHOWN)
@@ -820,7 +835,7 @@ impl Desktop {
             let _ = this.update(cx, |this, cx| {
                 this.setup_herdr = Some(setup::herdr(printed.as_deref()));
                 this.setup_policy = Some(install::health(&status));
-                this.setup_locked = install::locked(&status);
+                this.setup_lock = install::lock(&status);
                 if say {
                     let rows = this.setup_rows();
                     let waiting = rows.iter().find(|(_, r)| r.is_none()).map(|(n, _)| *n);
@@ -877,6 +892,9 @@ impl Desktop {
         // As Open at login: the demo's paths go when it quits, and Install changes the real Mac.
         if std::env::var_os("BLOCKODILE_DEMO").is_some() {
             let why = "The demo's paths go when it quits: install from a window of your own";
+            return self.show(why.into(), true, cx);
+        }
+        if let Some(why) = unapproved(self.approval(), false) {
             return self.show(why.into(), true, cx);
         }
         // A window opened from the Dock has launchd's PATH until the login shell's is read.
@@ -939,8 +957,9 @@ impl Desktop {
     }
 
     /// Safety's Lock row (`apply --lock`, or `--unlock` when locked) as root behind macOS's own
-    /// password dialog, with your installed CLI (so the Lock is the build you have) and the Node on
-    /// your PATH. A cancel says nothing; then Health is read again.
+    /// password dialog, with your installed CLI and its own Node (so the Lock is the build you
+    /// have, and root runs nothing outside the folder Autopilot's guards watch). A cancel says
+    /// nothing; then Health is read again.
     fn lock_blockodile(&mut self, cx: &mut Context<Self>) {
         if self.installing {
             return;
@@ -949,16 +968,18 @@ impl Desktop {
             let why = "The demo's paths go when it quits: lock from a window of your own";
             return self.show(why.into(), true, cx);
         }
+        if let Some(why) = unapproved(self.approval(), true) {
+            return self.show(why.into(), true, cx);
+        }
         let Some(path) = self.agent_path.clone() else {
             let why = "Still reading your PATH: try again in a moment";
             return self.show(why.into(), true, cx);
         };
-        let Some(node) = install::on_path("node", &path) else {
-            let why = "Locking needs Node 24 or newer on your PATH: install it from nodejs.org";
-            return self.show(why.into(), true, cx);
-        };
-        let bundle = install::dir().join("lib/blockodile.mjs");
-        if !bundle.exists() {
+        let (node, bundle) = (
+            install::dir().join("node"),
+            install::dir().join("lib/blockodile.mjs"),
+        );
+        if !node.exists() || !bundle.exists() {
             let why = "Install Blockodile first: Settings → General → Install";
             return self.show(why.into(), true, cx);
         }
@@ -967,14 +988,14 @@ impl Desktop {
         };
         // SAFETY: getuid has no failure.
         let who = (user, unsafe { libc::getuid() });
-        let (args, prompt, doing, done) = match self.setup_locked {
-            false => (
+        let (args, prompt, doing, done) = match self.setup_lock {
+            install::Lock::Off | install::Lock::Stale => (
                 "apply --lock",
                 "Blockodile locks its policy hook for your coding agents.",
                 "Locking Blockodile's policy hook…",
                 "Blockodile's policy hook is locked",
             ),
-            true => (
+            install::Lock::On => (
                 "apply --unlock",
                 "Blockodile removes the lock on its policy hook.",
                 "Unlocking Blockodile's policy hook…",
@@ -2122,10 +2143,10 @@ impl Desktop {
             .when(more > 0, |d| d.child(more_note(more, page.inside)))
             .when(page.tab == Tab::Safety, |d| {
                 let i = lock_row();
-                let (button, line) = lock_says(self.setup_locked);
-                let button = match (self.installing, self.setup_locked) {
-                    (true, false) => "Locking…",
-                    (true, true) => "Unlocking…",
+                let (button, line) = lock_says(self.setup_lock);
+                let button = match (self.installing, self.setup_lock) {
+                    (true, install::Lock::On) => "Unlocking…",
+                    (true, _) => "Locking…",
                     _ => button,
                 };
                 d.child(div().h(px(6.))).child(
@@ -2930,6 +2951,34 @@ mod tests {
     }
 
     #[test]
+    fn install_and_the_lock_wait_for_approve_on_changed_files() {
+        let fresh = crate::model::Guards {
+            fresh: true,
+            ..Default::default()
+        };
+        let changed = crate::model::Guards {
+            changed: vec!["/h/.blockodile/rules.json".into()],
+            ..Default::default()
+        };
+        let none = crate::model::Guards::default();
+        assert_eq!(unapproved(Some(&none), true), None);
+        assert_eq!(unapproved(None, true), None);
+        assert_eq!(
+            unapproved(Some(&fresh), false),
+            None,
+            "a first Install gives the first approval"
+        );
+        assert!(
+            unapproved(Some(&changed), false).is_some(),
+            "Install would trust them unseen"
+        );
+        assert!(
+            unapproved(Some(&fresh), true).is_some(),
+            "root would run a CLI nothing vouches for"
+        );
+    }
+
+    #[test]
     fn the_safety_page_has_the_lock_row() {
         assert_eq!(
             lock_row(),
@@ -2937,10 +2986,18 @@ mod tests {
             "after its settings"
         );
         assert_eq!(LOCK.0, "Lock with admin password");
-        assert_eq!(lock_says(false), ("Lock", LOCK.1));
+        assert_eq!(lock_says(install::Lock::Off), ("Lock", LOCK.1));
         assert_eq!(
-            lock_says(true),
+            lock_says(install::Lock::On),
             ("Unlock", "Locked. Unlock asks for your password again.")
+        );
+        assert_eq!(
+            lock_says(install::Lock::Stale),
+            (
+                "Lock again",
+                "Locked by an older build: Lock again puts this one's hook in its place. macOS \
+                 asks for your password."
+            )
         );
         assert_eq!(
             LOCK.1,

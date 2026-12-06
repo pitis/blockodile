@@ -111,13 +111,13 @@ green and mint, a deliberate difference the owner reversed. On screen **unverifi
   installed engine (`Cli::after_install`, which ignores an inherited pin) without a restart; an
   Open at login item is rewritten to it (`login::env` always pins the engine it's given, never one
   it inherited). Cancel changes nothing and says nothing; a failure shows `apply`'s own words; what
-  `apply` and `agent install` left alone or didn't find ("no agents found", "kept …") rides on the
-  footer. Health's Install row shows only where Install ends what it found (`install::offers`):
+  `apply` and `agent install` left alone, changed in your settings or didn't find ("no agents found",
+  "kept …", "not changed …", "turned disableAllHooks off …", Codex's trust note) rides on the footer. Health's Install row shows only where Install ends what it found (`install::offers`):
   not installed, not applied, an older build; a broken `rules.json`, no agent, or a status that
   fails each get their own words. If `apply` worked and `agent install` didn't, the footer says
   the hook is installed and that `~/.local/state/blockodile` may hold this queue's copy, to delete
-  before trying again (the copy is merged, never over what's there). Refused in the demo. The Lock's root runs your nvm Node and your installed bundle, both yours
-  to change: the same trust as typing `sudo node … apply --lock`. **Unverified** on screen and
+  before trying again (the copy is merged, never over what's there). Refused in the demo. The Lock's root runs your install's own `node` and bundle, guard files:
+  the same trust as typing `sudo node … apply --lock`, and refused while a guard change waits. **Unverified** on screen and
   with a real password: nobody types the owner's password.
   Which status gets which action lives in `model.rs`, the tested part, shared with the menu bar
   panel ([[wiki/architecture/desktop-menu-bar|the menu bar]]). **A blocked item gets no Continue** (Retry, Skip,

@@ -1106,6 +1106,13 @@ told "disableAllHooks is said as such" "disableAllHooks is on in ~/.claude/setti
 item1 '.status = "queued" | del(.pid)'; : > "$FAKE_HERDR/tabs"
 FAKE_BLOCKODILE_STATUS='{"applied":true,"userHook":"missing","locked":true}' AUTOPILOT_IN_HERDR=1 "$A" run ABC-1 >/dev/null 2>&1
 eq "under the Lock your sessions have its hook: no warning" "null" "$("$A" json | jq -r .warn)"
+locked_off='{"applied":true,"userHook":"off","locked":true}'
+item1 '.status = "queued" | del(.pid)'; : > "$FAKE_HERDR/tabs"
+FAKE_BLOCKODILE_STATUS="$locked_off" AUTOPILOT_IN_HERDR=1 "$A" run ABC-1 >/dev/null 2>&1
+eq "nor with disableAllHooks on, which can't switch a managed hook off" "null" "$(FAKE_BLOCKODILE_STATUS="$locked_off" "$A" json | jq -r .warn)"
+item1 '.status = "queued" | del(.pid)'; : > "$FAKE_HERDR/tabs"
+FAKE_BLOCKODILE_STATUS="$missing" AUTOPILOT_IN_HERDR=1 "$A" run ABC-1 >/dev/null 2>&1
+eq "a snapshot after you apply drops the warning, with no start" "null" "$(FAKE_BLOCKODILE_STATUS="$runs" "$A" json | jq -r .warn)"
 item1 '.status = "queued" | del(.pid)'; : > "$FAKE_HERDR/tabs"
 FAKE_BLOCKODILE_STATUS="$missing" AUTOPILOT_IN_HERDR=1 "$A" run ABC-1 >/dev/null 2>&1
 item1 '.status = "queued" | del(.pid)'; : > "$FAKE_HERDR/tabs"
@@ -1171,6 +1178,8 @@ q="'$T/a b/it'\\''s/bin/blockodile' hook claude-code PreToolUse"
 eq "the run's settings carry the policy hook, quoted as one word" "false|$q" \
   "$(jq -r '[(.disableAllHooks | tostring), (.hooks.PreToolUse[].hooks[].command | select(endswith(" hook claude-code PreToolUse")))] | join("|")' "$T/state-sp/run-settings.json" 2>/dev/null)"
 : > "$FAKE_LOG"; echo '{}' | sh -c "$q" >/dev/null 2>&1
+eq "every hook a run carries blocks its call when it can't run (onFailure), never lets it through" "3|block" \
+  "$(jq -r '[.hooks[][].hooks[].onFailure] | "\(length)|\(unique | join(","))"' "$T/state-sp/run-settings.json" 2>/dev/null)"
 has "and sh runs it as that one file" "blockodile hook claude-code PreToolUse" "$(calls)"
 eq "and the hook runs from a folder with a space (127 would let every call through)" 0 \
   "$(echo '{"tool_name":"Read","tool_input":{"file_path":"/etc/hosts"},"cwd":"/tmp"}' | sh -c "$cmd" >/dev/null 2>&1; echo $?)"
@@ -1195,6 +1204,16 @@ R trust-guards >/dev/null; rm -f "$T/state2/PAUSED"
 echo '{"commands":{"block":[]}}' > "$T/rhome/.blockodile/rules.json"
 R retry ABC-1 >/dev/null 2>&1; R _work ABC-1 >/dev/null 2>&1
 has "a changed rules.json pauses autopilot" "rules.json" "$(jq -r .note "$T/state2/items/ABC-1.json")"
+# And the CLI their hook calls: its wrapper, its bundle and its node (by size, change time and inode).
+mkdir -p "$T/cli/bin" "$T/cli/lib"; cp "$ROOT/test/fakes/blockodile" "$T/cli/bin/blockodile"
+echo b > "$T/cli/lib/blockodile.mjs"; echo n > "$T/cli/node"
+C() { BLOCKODILE_BIN="$T/cli/bin/blockodile" AUTOPILOT_STATE="$T/state2" "$T/copy/autopilot.sh" "$@"; }
+C trust-guards >/dev/null
+for f in bin/blockodile lib/blockodile.mjs node; do
+  if [ "$f" = node ]; then printf 'm\n' > "$T/cli/node"; else echo '# changed' >> "$T/cli/$f"; fi
+  has "a changed $f is a guard change" "$T/cli/$f" "$(C json | jq -r '.guards.changed | join(" ")')"
+  C trust-guards >/dev/null
+done
 AUTOPILOT_STATE="$T/state2" "$T/copy/autopilot.sh" trust-guards >/dev/null
 echo 'TICKETS=linear' >> "$T/config.env"; rm -f "$T/state2/PAUSED"; : > "$FAKE_LOG"
 fails_ok "an edited config.env stops commands" env AUTOPILOT_STATE="$T/state2" "$T/copy/autopilot.sh" scan

@@ -132,9 +132,11 @@ a `runModel` typed `opus-5.5` stops every run.
     screenshots, `githubOwner`, `maxReviews`.
   - **Safety**: the permission mode, the tools allowed and refused, the screen with a small model,
     then **Lock with admin password** (`lock_row`, after the settings): `apply --lock`, or
-    `--unlock` when the CLI says `locked`, as root behind macOS's dialog, with your installed
-    bundle (so the Lock is your build) and the Node on your PATH. A cancel says nothing; Health is
-    read again after.
+    `--unlock` when it's on, **Lock again** when an older build's (`lockCurrent` false), as root
+    behind macOS's dialog, with your installed bundle and its own `node` (so the Lock is your
+    build, and root runs nothing outside the folder the guards watch). It waits while Autopilot's
+    files wait for Approve (`unapproved`); so does Install when files changed since the last
+    approval, which it would trust unseen. A cancel says nothing; Health is read again after.
 - **Chips for a setting with a few choices** (`Kind::Pick`): `tickets` and `codeHost` (a test
   holds them to the files in `providers/tickets` and `providers/code`), `runEffort` (Claude Code's
   five, `chat::EFFORTS`), `runModel` (Claude Code's aliases fable, opus, sonnet, haiku; a test

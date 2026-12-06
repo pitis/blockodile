@@ -493,6 +493,23 @@ describe('parents someone else could swap', () => {
     expect(existsSync(lockAt())).toBe(false);
   });
 
+  it("says so when the link's folder isn't on your PATH (a stock Mac's isn't)", async () => {
+    const path = process.env.PATH;
+    const bin = dirname(pathLink());
+    const said = `not on your PATH: ${bin} (add it in your shell's profile to type blockodile)`;
+    try {
+      process.env.PATH = '/usr/bin:/bin';
+      await run();
+      expect(out.join('')).toContain(said);
+      out.length = 0;
+      process.env.PATH = `/usr/bin:${bin}/:/bin`;
+      await run();
+      expect(out.join('')).not.toContain('not on your PATH');
+    } finally {
+      process.env.PATH = path;
+    }
+  });
+
   it('links nothing on PATH under a folder others can write to', async () => {
     expect(await run({ stat: owned(dirname(pathLink()), 0o777) })).toBe(0);
     expect(out.join('')).toContain(`not linked ${pathLink()}`);
@@ -711,6 +728,14 @@ describe("the hook in your agents' own settings", () => {
     expect(readFileSync(settings(), 'utf8')).toBe('{"model": "opus",}');
     expect(out.join('')).toContain(`not changed ${settings()}: it isn't JSON Blockodile can read`);
     expect(existsSync(bin())).toBe(true);
+  });
+
+  it('an empty settings file is an empty object', async () => {
+    write(settings(), '\n');
+    expect(await run()).toBe(0);
+    expect(read(settings()).hooks.PreToolUse[0].hooks[0].command).toBe(
+      `${shQuote(bin())} hook claude-code PreToolUse`,
+    );
   });
 
   it('--off takes out only its own hooks and never deletes the file', async () => {

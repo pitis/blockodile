@@ -115,4 +115,6 @@ characters, secrets masked, empty is none.
 - **What a run can still do, with your hook only** ([[wiki/decisions/2026-12-06-install-without-sudo|install without sudo]]):
   edit `rules.json` or your settings within a run (caught after it, by the guards); a session
   started outside the window has only your settings' hook, which a repo's settings can switch off;
-  a determined run gets past the text checks. The Lock closes the last two. Each agent's support mark says "tested" (Claude Code) or "from docs, untested".
+  a determined run gets past the text checks. The Lock closes the last two. A run's own plain
+  `claude -p` has only your settings' hook (none before `blockodile apply`): refusing it in runs is
+  the owner's call. Each agent's support mark says "tested" (Claude Code) or "from docs, untested".
