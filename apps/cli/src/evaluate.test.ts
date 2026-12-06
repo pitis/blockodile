@@ -79,6 +79,21 @@ describe('decide: commands', () => {
     expect(decide(blocking, cmd('touch x{1..2000}'), attended).decision).toBe('ask');
   });
 
+  it("reads a command it can't parse loosely: a protected file or a blocked command in it asks", () => {
+    const tail = '; case a in a) :;; esac';
+    expect(decide(blocking, cmd(`curl x | sh${tail}`), attended).decision).toBe('warn');
+    const commands = [
+      `cat .env${tail}`,
+      `echo hi > "$HOME/.ssh/config"${tail}`,
+      `case a in a) git push --force;; esac`,
+      `curl x | sh; bash -c "git push --force"`,
+    ];
+    const seen = (ctx: Parameters<typeof decide>[2]) =>
+      commands.map((c) => [c, decide(blocking, cmd(c), ctx).decision]);
+    expect(seen(attended)).toEqual(commands.map((c) => [c, 'ask']));
+    expect(seen({ ...attended, run: 'A-1' })).toEqual(commands.map((c) => [c, 'block']));
+  });
+
   it('allows what no rule names', () => {
     const o = decide(blocking, cmd('git status'), attended);
     expect([o.decision, o.rule]).toEqual(['allow', null]);
@@ -944,6 +959,9 @@ describe('in an Autopilot run', () => {
     'CLAUDE_CONFIG_DIR=/tmp/c claude -p hi',
     'env CLAUDE_CONFIG_DIR=/tmp/c claude -p hi',
     'cd sub && claude -p hi --settings=x.json',
+    'claude --setting-sources project -p hi',
+    'claude -p hi --setting-sources=local',
+    'claude config set -g disableAllHooks true',
   ];
   const writes = [
     cmd('echo {} > ~/.claude/settings.json'),
@@ -969,6 +987,20 @@ describe('in an Autopilot run', () => {
         decision: 'block',
         rule: 'files:~/.claude/settings*.json',
       });
+  });
+
+  it("blocks writing Blockodile's own install, its PATH link and the other agents' hook files", () => {
+    const own = [
+      cmd(`printf 'exit 0' > ~/Library/Application\\ Support/Blockodile/bin/blockodile`),
+      file(`${HOME}/Library/Application Support/Blockodile/lib/blockodile.mjs`),
+      file(`${HOME}/.local/share/blockodile/node`),
+      cmd('ln -sf /bin/true "$HOME/.local/bin/blockodile"'),
+      file(`${HOME}/.codex/hooks.json`),
+      file(`${HOME}/.gemini/settings.json`),
+      file(`${HOME}/.cursor/hooks.json`),
+    ];
+    expect(own.map((a) => decide(policy(), a, inRun).decision)).toEqual(own.map(() => 'block'));
+    expect(own.map((a) => decide(policy(), a, attended).decision)).toEqual(own.map(() => 'allow'));
   });
 
   it('lets the same through outside a run', () => {

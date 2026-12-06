@@ -78,8 +78,8 @@ export const engineDir = () => join(userDir(), 'lib', 'agent');
 /**
  * The engine's files beside `bundle`: in an install (`lib/agent`), or in the repo the bundle was
  * built in (`apps/cli/dist` → the root). What the guards hash, and the example config. Plain files
- * only, never through a symlink: root copies them, and anything running as you can plant a link in
- * the repo. shortcut: a link swapped in between this walk and the read isn't caught; read through an
+ * only, never through a symlink: anything running as you can plant a link in the repo, and the
+ * guards would hash what it points at. shortcut: a link swapped in between this walk and the read isn't caught; read through an
  * fd opened with O_NOFOLLOW if someone installs from a repo others can write to.
  */
 export function engineFiles(bundle: string): { rel: string; abs: string }[] {
@@ -115,14 +115,22 @@ function readApplied(path: string): Applied | null {
 }
 
 /**
- * Is Claude Code's managed hook on this machine as `apply` wrote it (the file unchanged since), and
- * does that file lock hooks? Read from the file itself. Autopilot starts a run only when it is applied and not locked.
+ * Is Claude Code's managed hook on this machine as the Lock wrote it (the file unchanged since), and
+ * do its managed settings, whoever wrote them, switch off the hooks a run carries in `--settings`?
+ * Autopilot starts no run while they do.
  */
 export function claudeHookState(): { applied: boolean; hooksLocked: boolean } {
   const root = rootDir();
   const path = claudeSettingsPath(root);
   const entry = readApplied(lockAppliedPath())?.files?.find((e) => e.path === path);
   const file = lstatOrNull(path)?.isFile() ? readFileSync(path) : null;
+  let managed: { allowManagedHooksOnly?: unknown; disableAllHooks?: unknown } = {};
+  try {
+    managed = file ? JSON.parse(file.toString()) : {};
+  } catch {
+    // Claude Code can't read it either: it locks nothing.
+  }
+  const hooksLocked = managed.allowManagedHooksOnly === true || managed.disableAllHooks === true;
   // Applied means the default's settings as apply writes them, not settings changed since.
   const theDefault = claudeCode.managedFiles(
     DEFAULT_POLICY,
@@ -135,9 +143,8 @@ export function claudeHookState(): { applied: boolean; hooksLocked: boolean } {
     sha(file) !== entry.sha256 ||
     file.toString() !== theDefault.content
   )
-    return { applied: false, hooksLocked: false };
-  const settings = JSON.parse(file.toString()) as { allowManagedHooksOnly?: unknown };
-  return { applied: true, hooksLocked: settings.allowManagedHooksOnly === true };
+    return { applied: false, hooksLocked };
+  return { applied: true, hooksLocked };
 }
 
 /**
@@ -218,7 +225,8 @@ const backupName = (file: string) =>
   existsSync(`${file}.bak`) ? `${file}.bak.${DateTime.now().toMillis()}` : `${file}.bak`;
 
 /**
- * Write `content` to `file` safely: every existing parent root-owned and not writable by others,
+ * Write `content` to `file` safely: every existing parent owned by you or root (root only, for the
+ * Lock) and not writable by others,
  * no symlink at the target, a temp file in the same dir with the mode and owner set explicitly
  * (and passed to `check` first, which throws to keep the old file), a file that is not ours moved
  * to a backup, then the temp file renamed over it.
@@ -237,8 +245,10 @@ function safeWrite(
   if (st?.isSymbolicLink()) throw new Error(`refusing to write ${file}: it is a symlink`);
   const entry: Entry = { path: file, sha256: want, backup: prev.get(file)?.backup };
   const have = st && sha(readFileSync(file));
-  if (have === want) {
-    claim(file, mode);
+  if (st && have === want) {
+    // Only when it changes something: a chmod moves the ctime, by which the engine guards node.
+    if ((st.mode & 0o7777) !== mode || (asRoot() && (st.uid !== 0 || st.gid !== 0)))
+      claim(file, mode);
     io.write(`unchanged ${file}\n`);
     return { entry };
   }
@@ -287,8 +297,12 @@ function mergeInto(
       if (!isObject(read)) throw new Unreadable();
       before = read;
     }
-  } catch {
-    io.write(`not changed ${file}: it isn't JSON Blockodile can read\n`);
+  } catch (e) {
+    const why =
+      e instanceof SyntaxError || e instanceof Unreadable
+        ? "it isn't JSON Blockodile can read"
+        : (e as Error).message;
+    io.write(`not changed ${file}: ${why}\n`);
     return null;
   }
   const problem = parents(real);
@@ -517,15 +531,18 @@ function install(io: Io, parents: ParentCheck): number {
       put(join(engineDir(), f.rel), readFileSync(f.abs), f.rel.endsWith('.sh') ? 0o755 : 0o644);
 
     // Each agent here gets the hook in its own settings, the rest of them left as you wrote it.
+    let found = false;
     for (const [name, a] of Object.entries(adapters) as [
       AgentName,
       (typeof adapters)[AgentName],
     ][]) {
       if (!a.detect(rootDir())) continue;
+      found = true;
       const hook = a.userHook(wrapper, userHome());
       const entry = mergeInto(hook.path, hook.add, name, io, parents, hook.note);
       if (entry) done.push(entry);
     }
+    if (!found) io.write('no agents found\n');
 
     // Last, and skipped rather than refused: a Chrome folder others could swap costs the browser
     // extension, never the rest.

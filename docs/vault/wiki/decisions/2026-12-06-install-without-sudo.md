@@ -36,8 +36,9 @@ apply --lock`, Settings → Safety): managed settings and a root-owned CLI only,
 ([[wiki/architecture/desktop-settings|Settings]]), and runs never needed the managed hook once they
 carry their own.
 
-**Limits** (as the README's Safety says): within one run a run can still edit `rules.json` or your
-settings (caught after it); a session started outside the window has only your settings' hook,
+**Limits** (as the README's Safety says): a run past the text checks can still change `rules.json`
+(caught after it, by the guards) or your settings (only a hook taken out or `disableAllHooks` on is
+noticed after it, as the warning); a session started outside the window has only your settings' hook,
 which a repo can switch off; a determined run can get past the text checks. The Lock closes the
 last two. A run's own plain `claude -p` gets only your settings' hook: unguarded without it, or
 in a repo that switches hooks off (open for the owner: refuse a session-starting `claude` in runs?).

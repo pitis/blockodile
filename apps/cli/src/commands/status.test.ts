@@ -139,16 +139,25 @@ it("says whether Claude Code's hook is on this machine as apply writes it: the d
   expect(await json()).toMatchObject({ applied: true, hooksLocked: false });
   expect(await text()).toContain('Claude Code hook: applied');
 
-  // Settings that aren't the default's, recorded as written (hooks locked, other knobs): not
-  // applied, and apply writes the default's over them.
+  // Settings that aren't the default's, recorded as written: not applied, and apply writes the
+  // default's over them.
+  appliedAs(content.replace('{', '{"availableModels":["sonnet"],'));
+  expect(await json()).toMatchObject({ applied: false, hooksLocked: false });
+  expect(await text()).not.toContain('Hooks: locked');
+  // Managed settings that switch hooks off, whoever wrote them (IT's, say): a run's own hook
+  // wouldn't run, so hooks are locked.
   for (const left of [
     '{"hooks":{},"allowManagedHooksOnly":true}\n',
-    content.replace('{', '{"availableModels":["sonnet"],'),
+    '{"disableAllHooks":true}\n',
   ]) {
     appliedAs(left);
-    expect(await json()).toMatchObject({ applied: false, hooksLocked: false });
-    expect(await text()).not.toContain('Hooks: locked');
+    expect(await json()).toMatchObject({ applied: false, hooksLocked: true });
+    writeFileSync(settings, left); // not recorded at all
+    expect(await json()).toMatchObject({ applied: false, hooksLocked: true });
+    expect(await text()).toContain('Hooks: locked');
   }
+  writeFileSync(settings, '{"disableAllHooks":false,"allowManagedHooksOnly":false}\n');
+  expect(await json()).toMatchObject({ hooksLocked: false });
 
   writeFileSync(settings, '{"hooks":{},"edited":true}\n'); // changed since apply
   expect(await json()).toMatchObject({ applied: false, hooksLocked: false });

@@ -314,12 +314,13 @@ a design system rule), more tools to `EXTRA_ALLOWED_TOOLS`, more lanes to the en
   CLI's and Cursor's), keeping everything else there, and `--off` takes out only its own. Each run carries the hook
   again in its own `--settings` with `disableAllHooks` off, which outranks your settings and a repo's (checked on Claude
   Code 2.1.337), and with `onFailure: "block"`: a hook that can't start blocks the call. In a run the
-  hook refuses a `claude` started with `--settings`, `disableAllHooks` or `CLAUDE_CONFIG_DIR`, and reading or writing
-  `~/.claude/settings*.json`; `~/.blockodile/rules.json` and the CLI the hook runs are guard files. Settings → Safety
+  hook refuses a `claude` started with `--settings`, `--setting-sources`, `disableAllHooks` or `CLAUDE_CONFIG_DIR`, and
+  reading or writing `~/.claude/settings*.json`, the other agents' hook files and Blockodile's own install;
+  `~/.blockodile/rules.json` and the CLI the hook runs are guard files. Settings → Safety
   → Lock with admin password (`sudo blockodile apply --lock`) writes each agent's managed settings with a root-owned
   copy of the CLI, which nothing running as you can switch off; Unlock (`--unlock`) takes it out.
-  **Limits:** within one run, a run can still edit `rules.json` or your settings: it's caught after the run, not during
-  it. Sessions you start outside the window get only the hook in your own settings, which a repo's settings can switch
+  **Limits:** a run that gets past the text checks can still change `rules.json` (the guards catch it after the run)
+  or your settings (after it, only a hook taken out or `disableAllHooks` turned on is noticed, as the warning). Sessions you start outside the window get only the hook in your own settings, which a repo's settings can switch
   off. A determined run can get past the text checks (`claude -p --settings '{"disableAllHooks":true}'`, built at run
   time, leaves no file changed for the guards to catch). The Lock closes the last two. And a run can start a plain
   `claude -p` of its own: that session carries only your own settings' hook, so it is unguarded where you haven't run

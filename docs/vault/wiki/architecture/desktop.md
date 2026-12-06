@@ -110,10 +110,12 @@ green and mint, a deliberate difference the owner reversed. On screen **unverifi
   install --from <the repo copy>` moves the queue and config in, and the window drives the
   installed engine (`Cli::after_install`, which ignores an inherited pin) without a restart; an
   Open at login item is rewritten to it (`login::env` always pins the engine it's given, never one
-  it inherited). Cancel changes nothing and says nothing; a failure shows `apply`'s own words; what
+  it inherited). Cancelling the Lock's dialog changes nothing and says nothing; the Lock waits
+  for a current snapshot with nothing to approve, as root would run your CLI; Install waits only
+  on changed guard files (`unapproved`). A failure shows `apply`'s own words; what
   `apply` and `agent install` left alone, changed in your settings or didn't find ("no agents found",
   "kept …", "not changed …", "turned disableAllHooks off …", Codex's trust note) rides on the footer. Health's Install row shows only where Install ends what it found (`install::offers`):
-  not installed, not applied, an older build; a broken `rules.json`, no agent, or a status that
+  not installed, not applied, an older build, `disableAllHooks` on; a broken `rules.json`, no agent, or a status that
   fails each get their own words. If `apply` worked and `agent install` didn't, the footer says
   the hook is installed and that `~/.local/state/blockodile` may hold this queue's copy, to delete
   before trying again (the copy is merged, never over what's there). Refused in the demo. The Lock's root runs your install's own `node` and bundle, guard files:

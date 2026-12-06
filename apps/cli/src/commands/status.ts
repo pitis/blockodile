@@ -58,7 +58,9 @@ export async function statusCommand(
               : 'Lock: on, from an older build: run "sudo blockodile apply --lock"',
           ]
         : []),
-      ...(info.hooksLocked ? ['Hooks: locked (lockHooks)'] : []),
+      ...(info.hooksLocked
+        ? ["Hooks: locked (Claude Code's managed settings switch them off)"]
+        : []),
       info.localRulesError
         ? `Local rules: unreadable, every agent action is blocked until fixed: ${info.localRulesError}`
         : `Local rules: ${info.localRules} (${paths().rules})`,

@@ -416,7 +416,11 @@ it("installs Autopilot's engine beside the CLI, and --off takes it away", async 
   // A re-apply from the installed CLI (what `blockodile apply` runs) finds the engine beside it.
   process.argv[1] = join(lib(), 'blockodile.mjs');
   out = [];
+  // An unchanged file is left untouched: a chmod moves its ctime, and the engine guards node by it.
+  const stamps = () => ['node', 'bin/blockodile'].map((f) => statSync(join(dir(), f)).ctimeMs);
+  const before = stamps();
   expect(await run()).toBe(0);
+  expect(stamps()).toEqual(before);
   expect(out.join('')).not.toContain('no Autopilot engine');
   expect(out.join('')).toContain(`unchanged ${join(engineDir(), 'autopilot.sh')}`);
 
@@ -428,6 +432,12 @@ it("installs Autopilot's engine beside the CLI, and --off takes it away", async 
 it("says the agent isn't installed when no engine is beside the CLI", async () => {
   expect(await run()).toBe(0);
   expect(out.join('')).toContain("no Autopilot engine beside the CLI: the agent isn't installed");
+});
+
+it('says so when your install finds no agent to give the hook', async () => {
+  process.env.PATH = join(root, 'empty');
+  expect(await run()).toBe(0);
+  expect(out.join('')).toContain('no agents found');
 });
 
 it('only writes files for agents that detect', async () => {
@@ -728,6 +738,23 @@ describe("the hook in your agents' own settings", () => {
     expect(readFileSync(settings(), 'utf8')).toBe('{"model": "opus",}');
     expect(out.join('')).toContain(`not changed ${settings()}: it isn't JSON Blockodile can read`);
     expect(existsSync(bin())).toBe(true);
+  });
+
+  it("says why it can't open a settings file, and leaves hooks of a shape it can't read", async () => {
+    mkdirSync(dirname(settings()), { recursive: true });
+    symlinkSync(join(root, 'gone.json'), settings());
+    expect(await run()).toBe(0);
+    expect(out.join('')).toMatch(/not changed .*settings\.json: ENOENT/);
+    expect(out.join('')).not.toContain("isn't JSON");
+    rmSync(settings());
+
+    write(settings(), '{"hooks":[]}');
+    out = [];
+    expect(await run()).toBe(0);
+    expect(out.join('')).toContain(`not changed ${settings()}: its hooks aren't in a shape`);
+    expect(await run({ mode: 'off' })).toBe(0);
+    expect(existsSync(join(dir(), 'applied.json'))).toBe(false);
+    expect(readFileSync(settings(), 'utf8')).toBe('{"hooks":[]}');
   });
 
   it('an empty settings file is an empty object', async () => {

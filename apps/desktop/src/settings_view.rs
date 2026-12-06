@@ -774,10 +774,15 @@ fn lock_says(lock: install::Lock) -> (&'static str, &'static str) {
 
 /// Why Install or the Lock waits for Approve, if it does: Install trusts every guard file (`agent
 /// install`) and the Lock runs your installed CLI as root, so a change you never saw would pass
-/// unseen. A Mac with no approval yet may still Install, which gives the first.
+/// unseen. A Mac with no approval yet may still Install, which gives the first. `guards`: the
+/// snapshot's, None without one (for the Lock, without a current one).
 fn unapproved(guards: Option<&crate::model::Guards>, lock: bool) -> Option<&'static str> {
-    let g = guards.filter(|g| g.waiting())?;
-    (lock || !g.changed.is_empty()).then_some(
+    let Some(g) = guards else {
+        return lock.then_some(
+            "Autopilot's state can't be read yet, so nothing says its files were approved: try again in a moment",
+        );
+    };
+    (g.waiting() && (lock || !g.changed.is_empty())).then_some(
         "Autopilot's files changed since you last approved them: look at them and Approve first",
     )
 }
@@ -894,7 +899,7 @@ impl Desktop {
             let why = "The demo's paths go when it quits: install from a window of your own";
             return self.show(why.into(), true, cx);
         }
-        if let Some(why) = unapproved(self.approval(), false) {
+        if let Some(why) = unapproved(self.autopilot.as_ref().map(|s| &s.guards), false) {
             return self.show(why.into(), true, cx);
         }
         // A window opened from the Dock has launchd's PATH until the login shell's is read.
@@ -945,9 +950,7 @@ impl Desktop {
                         }
                         this.show(said, health.is_err(), cx);
                     }
-                    // Cancelled: nothing changed, the row still says why runs wait.
-                    Err(None) => return cx.notify(),
-                    Err(Some(why)) => this.show(why, true, cx),
+                    Err(why) => this.show(why, true, cx),
                 }
                 // Whatever got as far as it did: Health says what's on the Mac now.
                 this.check_setup(false, cx);
@@ -968,7 +971,10 @@ impl Desktop {
             let why = "The demo's paths go when it quits: lock from a window of your own";
             return self.show(why.into(), true, cx);
         }
-        if let Some(why) = unapproved(self.approval(), true) {
+        let current = (self.autopilot.as_ref())
+            .filter(|_| self.autopilot_error.is_none())
+            .map(|s| &s.guards);
+        if let Some(why) = unapproved(current, true) {
             return self.show(why.into(), true, cx);
         }
         let Some(path) = self.agent_path.clone() else {
@@ -2313,17 +2319,17 @@ fn run_install(
     bundle: &std::path::Path,
     path: &str,
     from: Option<&std::path::Path>,
-) -> Result<Installed, Option<String>> {
+) -> Result<Installed, String> {
     use std::process::Command;
-    let node = real_node(node).map_err(Some)?;
+    let node = real_node(node)?;
     let out = (Command::new(&node).arg(bundle).arg("apply"))
         .env("PATH", path)
         .env_remove("BLOCKODILE_HOME")
         .env_remove("BLOCKODILE_ROOT")
         .output()
-        .map_err(|e| Some(format!("{}: {e}", node.display())))?;
+        .map_err(|e| format!("{}: {e}", node.display()))?;
     if !out.status.success() {
-        return Err(Some(last_words(&out)));
+        return Err(last_words(&out));
     }
     let mut notes = install::notes(&String::from_utf8_lossy(&out.stdout));
     let state = (std::env::var("HOME").map(std::path::PathBuf::from))
@@ -2339,7 +2345,7 @@ fn run_install(
     if let Some(from) = from {
         agent.arg("--from").arg(from);
     }
-    let out = (agent.output()).map_err(|e| Some(format!("blockodile agent install: {e}")))?;
+    let out = (agent.output()).map_err(|e| format!("blockodile agent install: {e}"))?;
     if !out.status.success() {
         let why = last_words(&out);
         // The copy is merged, never over what's there: a second try would start from this one.
@@ -2348,10 +2354,10 @@ fn run_install(
              from it",
             state.display()
         );
-        return Err(Some(format!(
+        return Err(format!(
             "Blockodile's hook is installed, but setting up the agent failed: {why}{}",
             if fresh { advice.as_str() } else { "" }
-        )));
+        ));
     }
     notes.extend(install::notes(&String::from_utf8_lossy(&out.stdout)));
     Ok((install::health(&installed_status()), notes))
@@ -2962,7 +2968,11 @@ mod tests {
         };
         let none = crate::model::Guards::default();
         assert_eq!(unapproved(Some(&none), true), None);
-        assert_eq!(unapproved(None, true), None);
+        assert_eq!(unapproved(None, false), None, "a Mac with no engine yet may Install");
+        assert!(
+            unapproved(None, true).is_some(),
+            "no current snapshot: nothing says the files root would run were approved"
+        );
         assert_eq!(
             unapproved(Some(&fresh), false),
             None,
@@ -2985,25 +2995,9 @@ mod tests {
             settings_of(Tab::Safety).len(),
             "after its settings"
         );
-        assert_eq!(LOCK.0, "Lock with admin password");
-        assert_eq!(lock_says(install::Lock::Off), ("Lock", LOCK.1));
-        assert_eq!(
-            lock_says(install::Lock::On),
-            ("Unlock", "Locked. Unlock asks for your password again.")
-        );
-        assert_eq!(
-            lock_says(install::Lock::Stale),
-            (
-                "Lock again",
-                "Locked by an older build: Lock again puts this one's hook in its place. macOS \
-                 asks for your password."
-            )
-        );
-        assert_eq!(
-            LOCK.1,
-            "Puts the policy hook where nothing running as you can remove it. macOS asks for your \
-             password, and again after an update."
-        );
+        let label = |l| lock_says(l).0;
+        use install::Lock::*;
+        assert_eq!([Off, On, Stale].map(label), ["Lock", "Unlock", "Lock again"]);
     }
 
     #[test]

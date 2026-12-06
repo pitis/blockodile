@@ -29,3 +29,13 @@ session such a command is now a warn (logged, no prompt); what may be a blocked 
 file still asks, and runs still block all of it.
 [[wiki/architecture/cli|the CLI]].
 
+## [2026-12-06 06:30] fix | PR #8 review: loose reading, managed settings, the install in runs
+
+Five reviewers on PR #8. Fixed: a command the hook can't parse is read loosely, so a protected file
+or blocked command in it asks (`cat .env; case …` had been a warn); `hooksLocked` comes from Claude
+Code's managed settings whoever wrote them (IT's `disableAllHooks` let runs start unguarded); a run
+may not touch Blockodile's install, its PATH link or the other agents' hook files, nor start
+`claude --setting-sources`; a re-apply leaves unchanged files untouched (a chmod moved node's ctime
+and paused runs); `apply` says "no agents found" and why a settings file couldn't be opened; the
+Lock waits for a current snapshot. [[wiki/architecture/cli|the CLI]].
+

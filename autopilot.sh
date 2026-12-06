@@ -205,8 +205,8 @@ policy_why() {
   elif ! jq -e 'has("userHook")' <<<"$1" >/dev/null; then echo "the installed Blockodile is older than this check: run blockodile apply from a newer build"
   elif jq -e '.localRulesError != null' <<<"$1" >/dev/null; then echo "this machine's rules.json can't be read, so every agent action would be blocked: see blockodile status"
   elif jq -e '.hooksLocked == true' <<<"$1" >/dev/null; then
-    # Only a Lock's settings left behind lock hooks (the default never does); the Lock writes the default's.
-    echo "the policy locks hooks (lockHooks), which may switch off Autopilot's own guard: run sudo blockodile apply --lock to put the default back"
+    # Managed settings outrank a run's --settings: its own hooks wouldn't run.
+    echo "Claude Code's managed settings switch off the hooks a run carries (allowManagedHooksOnly or disableAllHooks): change them, or run sudo blockodile apply --lock to put the default's in their place"
   fi
 }
 # What your own sessions lack, or nothing: never a wait, as Autopilot's runs carry the hook themselves (run_settings).

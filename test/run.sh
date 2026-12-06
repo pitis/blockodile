@@ -988,7 +988,7 @@ cp -R "$T/state/items" "$T/items.before-policy"
 item1() { jq "$@" "$T/state/items/ABC-1.json" > "$T/x" && mv "$T/x" "$T/state/items/ABC-1.json"; }
 note1() { jq -r '[.status, .note] | join("|")' "$T/state/items/ABC-1.json"; }
 waits="the installed Blockodile is older than this check: run blockodile apply from a newer build"
-locked="the policy locks hooks (lockHooks), which may switch off Autopilot's own guard: run sudo blockodile apply --lock to put the default back"
+locked="Claude Code's managed settings switch off the hooks a run carries (allowManagedHooksOnly or disableAllHooks): change them, or run sudo blockodile apply --lock to put the default's in their place"
 runs='{"applied":true,"userHook":"on"}'  # a CLI under which runs start
 item1 '.status = "queued" | del(.pid, .note)'
 : > "$FAKE_HERDR/tabs"; : > "$FAKE_LOG"
@@ -1030,7 +1030,7 @@ eq "a rules.json the hook can't read says so" "queued|Waiting: this machine's ru
 out="$(FAKE_BLOCKODILE_STATUS='{"applied":true,"userHook":"on","hooksLocked":true}' AUTOPILOT_IN_HERDR=1 "$A" run ABC-1 2>&1)"
 has "under lockHooks runs wait too" "$locked" "$out"
 eq "a new reason replaces the old one on the item" "queued|Waiting: $locked" "$(note1)"
-told "and is told" "locks hooks"
+told "and is told" "managed settings switch off the hooks"
 hasnt "and still no tab" "tab create" "$(calls)"
 item1 '.session = "5e55-1" | .status = "failed" | del(.note)'; : > "$FAKE_LOG"
 FAKE_BLOCKODILE_STATUS='{"applied":false}' AUTOPILOT_IN_HERDR=1 "$A" continue ABC-1 >/dev/null 2>&1
@@ -1181,6 +1181,15 @@ eq "the run's settings carry the policy hook, quoted as one word" "false|$q" \
 eq "every hook a run carries blocks its call when it can't run (onFailure), never lets it through" "3|block" \
   "$(jq -r '[.hooks[][].hooks[].onFailure] | "\(length)|\(unique | join(","))"' "$T/state-sp/run-settings.json" 2>/dev/null)"
 has "and sh runs it as that one file" "blockodile hook claude-code PreToolUse" "$(calls)"
+# Never a run without its hooks: settings it can't write stop it, a stale file left behind is never used.
+echo '{"stale":true}' > "$T/state-sp/run-settings.json"
+jq '.status = "queued" | del(.pid, .note, .finished, .session)' "$T/state-sp/items/ABC-1.json" > "$T/x" && mv "$T/x" "$T/state-sp/items/ABC-1.json"
+: > "$FAKE_LOG"; chmod 555 "$T/state-sp"
+SQ _work ABC-1 >/dev/null 2>&1
+chmod 755 "$T/state-sp"
+hasnt "settings a run can't write: the run's model is never called" "claude run ABC-1" "$(calls)"
+has "and the log says why" "its settings couldn't be written" "$(cat "$T/state-sp/autopilot.log")"
+eq "and the stale settings are left as they were" '{"stale":true}' "$(cat "$T/state-sp/run-settings.json")"
 eq "and the hook runs from a folder with a space (127 would let every call through)" 0 \
   "$(echo '{"tool_name":"Read","tool_input":{"file_path":"/etc/hosts"},"cwd":"/tmp"}' | sh -c "$cmd" >/dev/null 2>&1; echo $?)"
 

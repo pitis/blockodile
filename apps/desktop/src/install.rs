@@ -123,7 +123,7 @@ pub fn lock(status: &Result<Option<String>, String>) -> Lock {
 }
 
 /// Whether Install ends what Health found: not for a broken rules.json or no Claude Code, where it
-/// would ask for the password and change nothing.
+/// would change nothing.
 pub fn offers(health: &Result<String, String>) -> bool {
     matches!(health, Err(e) if [NOT_INSTALLED, NOT_APPLIED, OLDER, HOOK_OFF, UNREADABLE].contains(&e.as_str())
         || e.starts_with(FAILED))
@@ -272,7 +272,7 @@ mod tests {
             "the installed Blockodile is older than this check: run blockodile apply from a newer build"
         ));
         for not in [
-            "the policy locks hooks (lockHooks), which may switch off Autopilot's own guard: run sudo blockodile apply --lock to put the default back",
+            "Claude Code's managed settings switch off the hooks a run carries (allowManagedHooksOnly or disableAllHooks): change them, or run sudo blockodile apply --lock to put the default's in their place",
             "this machine's rules.json can't be read, so every agent action would be blocked: see blockodile status",
             "Blockodile's status can't be read (autopilot.log has its error)",
         ] {
@@ -479,6 +479,8 @@ mod tests {
         );
     }
 
+    // The CLI's own paths (`userDir`, `nativeHostManifestPath`): the window looks where apply wrote.
+    #[cfg(target_os = "macos")]
     #[test]
     fn your_install_and_chromes_host_are_in_your_home() {
         let home = std::path::PathBuf::from(std::env::var("HOME").unwrap());

@@ -349,6 +349,17 @@ function literalTail(word: string): string | null {
  * judged (`$DIR/.env` is still `.env`).
  * shortcut: a run-time last part (`"$FILE"`) or a word with `$(…)` is not checked (native deny rules are the backstop; Cursor has none); upgrade when Cursor needs it.
  */
+/** What a run may not touch besides the policy's own: see `decide`. */
+const RUN_PROTECTED = [
+  '~/.claude/settings*.json',
+  '~/.codex/hooks.json',
+  '~/.gemini/settings.json',
+  '~/.cursor/hooks.json',
+  '~/Library/Application Support/Blockodile/**',
+  '~/.local/share/blockodile/**',
+  '~/.local/bin/blockodile',
+];
+
 function wordPaths(
   word: string,
   home: string,
@@ -539,10 +550,10 @@ function cdBases(segments: string[][], homes: string[], cwd: string): string[] |
 }
 
 /**
- * Every action and every check gives a verdict; the strictest wins, the first on a tie. An ask
- * nobody can answer (an unattended run, or `canAsk` false: the agent has no ask here) is decided
- * here: the hook's own uncertainty blocks, and a rule's ask follows `unattended.ask` when
- * unattended, else blocks.
+ * Every action and every check gives a verdict; the strictest wins, the first on a tie. Unattended
+ * (a run, or a headless session), the hook's own uncertainty blocks and a rule's ask follows
+ * `unattended.ask`. Where you are, a command it can't parse is a warn (your agent's permissions
+ * decide), and any other ask is an ask, or a block where the agent has none (`canAsk` false).
  */
 export function decide(
   given: Policy,
@@ -557,8 +568,9 @@ export function decide(
   },
 ): Outcome {
   reals.clear();
-  // A run carries the hook in `--settings` over your own settings: it may neither change those
-  // nor start a claude whose settings it chose (a run-time check; it can't stop a determined run).
+  // A run carries the hook in `--settings` over your own settings: it may neither change those, the
+  // other agents' hook files, nor Blockodile's own install that runs the hook (yours to write), nor
+  // start a claude whose settings it chose (a run-time check; it can't stop a determined run).
   const policy =
     ctx.run === null
       ? given
@@ -566,7 +578,7 @@ export function decide(
           ...given,
           agents: {
             ...given.agents,
-            protectedFiles: [...given.agents.protectedFiles, '~/.claude/settings*.json'],
+            protectedFiles: [...given.agents.protectedFiles, ...RUN_PROTECTED],
           },
         };
   const checks: Check[] = [];
@@ -745,6 +757,26 @@ export function decide(
           why: `blockodile: this command can't be read with certainty (${parsed.unparsable})`,
           uncertain: true,
         });
+        // Read loosely, a protected file or a blocked command anywhere in it may be real: an ask,
+        // not the unparsable warn (`cat .env; case …` must not pass as one).
+        const loose = a.command
+          .split(/[;&|()\n`]+/)
+          .map((s) => s.split(/[\s<>]+/).map((w) => w.replace(/^['"]+|['"]+$/g, '')))
+          .map((s) => s.filter(Boolean));
+        const from = checks.length;
+        const verdict = evaluateCommandSegments(
+          policy,
+          loose.flatMap((s) => s.map((_, j) => s.slice(j))),
+        );
+        checks.push({ ...verdict, kind: 'command', target: head(loose[0] ?? []) });
+        for (const w of loose.flat())
+          for (const home of homes) {
+            const { full, suffixes } = wordPaths(w, home, cwd);
+            for (const p of [...full, ...(suffixes ?? [])]) word(p, cwd);
+          }
+        for (const c of checks.splice(from))
+          if (c.decision === 'block' || c.decision === 'ask')
+            checks.push({ ...c, decision: 'ask', uncertain: true });
         continue;
       }
       const verdict = evaluateCommandSegments(policy, parsed.segments);
@@ -763,6 +795,7 @@ export function decide(
               return (
                 w === '--settings' ||
                 w.startsWith('--settings=') ||
+                w.startsWith('--setting-sources') ||
                 w.includes('disableAllHooks') ||
                 w.startsWith('CLAUDE_CONFIG_DIR=')
               );

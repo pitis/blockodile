@@ -735,7 +735,8 @@ pub enum Needs {
     Reply,
     Review,
     Do(Action),
-    /// Held until Blockodile is installed (or its policy applied): the window installs it (#196).
+    /// Held until Blockodile is installed (or its build is older than the engine): the window
+    /// installs it (#196).
     Install,
 }
 
@@ -4362,7 +4363,7 @@ mod tests {
         let not_installed = "Blockodile isn't installed on this machine (/x): run blockodile apply";
         assert_eq!(row_needs(&held(not_installed)), Some(Needs::Install));
         assert_eq!(Needs::Install.label(), "Install");
-        let locked = "the policy locks hooks (lockHooks), which may switch off Autopilot's own guard: run sudo blockodile apply --lock to put the default back";
+        let locked = "Claude Code's managed settings switch off the hooks a run carries (allowManagedHooksOnly or disableAllHooks): change them, or run sudo blockodile apply --lock to put the default's in their place";
         assert_ne!(
             row_needs(&held(locked)),
             Some(Needs::Install),
@@ -4396,7 +4397,7 @@ mod tests {
                 "Blockodile's status can't be read",
                 "the installed Blockodile is older than this check",
                 "this machine's rules.json can't be read",
-                "the policy locks hooks",
+                "Claude Code's managed settings switch off the hooks a run carries",
             ]
             .map(|r| format!("Waiting: {r}")),
             "{reasons:?}"

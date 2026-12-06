@@ -88,7 +88,8 @@ The film and the cards use the CLI's and core's real strings, so they stay check
   don't (`secrets:anthropic-key`); the agent is the adapter's source (`claude-code`). The log is
   `~/.blockodile/decisions.jsonl` and keeps no command
   ([[wiki/decisions/2026-11-02-local-rules-and-decision-log|local rules and the decision log]]).
-- `apply`'s `wrote <path>` lines with each agent's managed file (`apps/cli/src/agents/*.ts`), rule
+- `apply`'s `wrote <path>` lines with each agent's own settings file (`userHook` in
+  `apps/cli/src/agents/*.ts`; the film writes your home as `~` and leaves out Codex's trust note), rule
   names `files:<pattern>` and `secrets:<type>`, the 9 secret types (`packages/core/src/secrets.ts`)
   and the four decisions.
 - Agent support: Claude Code "ready" (used daily); Codex, Gemini CLI and Cursor "preview" (from the

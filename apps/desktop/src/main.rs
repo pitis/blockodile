@@ -235,7 +235,7 @@ enum Cmd {
     NewTerminal,
     /// Re-runs Settings → General's Health checks and says what they found.
     Setup,
-    /// Installs Blockodile behind macOS's password dialog (`install_blockodile`).
+    /// Installs Blockodile for you, no password (`install_blockodile`).
     Install,
     /// The chat block's Board tab (`ticket_board.rs`).
     Board,
@@ -727,9 +727,9 @@ struct Desktop {
     setup_herdr: Option<Result<String, String>>,
     /// Health's Policy hook row (`install::health`); None: still checking.
     setup_policy: Option<Result<String, String>>,
-    /// Install was clicked and hasn't finished (`install_blockodile`).
+    /// Install, the Lock or Unlock was clicked and hasn't finished.
     installing: bool,
-    /// Whether the installed CLI said the Lock is on (`install::locked`): Safety's button unlocks.
+    /// What the installed CLI said of the Lock (`install::lock`): Safety's button says what it does.
     setup_lock: install::Lock,
     /// Where the blocks are placed and where the running glide started, and when it started. The
     /// window drives it (block ids stay the same, so lists keep their scroll as blocks move).

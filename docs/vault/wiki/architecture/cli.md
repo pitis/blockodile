@@ -89,8 +89,10 @@ to `apply` exits 1.
    headless marker); the hook's own uncertainty (`shell:unparsable`, `files:glob`, a match that
    rests on a run-time word, a cap) blocks there. Where you are there, a command it can't parse
    (`shell:unparsable`) is a **warn** (logged, no prompt: your agent's own permissions decide; the
-   owner, 2026-12-06, after a prompt on every such command made the hook unbearable); what may be
-   a blocked command or a protected file (a run-time word, `files:glob`) still asks. Where the agent has no working ask (`canAsk`:
+   owner, 2026-12-06, after a prompt on every such command made the hook unbearable). It is still
+   read loosely (split on `; & | ( ) newline` and quotes, a rule matched at any word): a protected
+   file or a blocked command anywhere in it asks, so `cat .env; case …` is no way around a block.
+   What may be a blocked command or a protected file (a run-time word, `files:glob`) still asks. Where the agent has no working ask (`canAsk`:
    Codex, Gemini, Cursor's `preToolUse`, read and prompt hooks; Claude Code prompts) an ask rule is
    decided, logged and answered as a block, saying the agent can't ask for approval.
    **This Mac's rules** (`~/.blockodile/rules.json`, `local-rules.ts`): when it holds any, the
