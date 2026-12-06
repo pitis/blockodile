@@ -21,6 +21,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { POLICY } from '../../test/setup.js';
 import { claudeCode } from '../agents/claude-code.js';
 import { geminiCli } from '../agents/gemini-cli.js';
+import { shQuote } from '../agents/quote.js';
 import {
   apply,
   applyCommand,
@@ -645,5 +646,105 @@ describe("the browser extension's native-messaging host", () => {
     onPlatform('linux');
     expect(await run()).toBe(0);
     expect(existsSync(nativeHostManifestPath())).toBe(false);
+  });
+});
+
+describe("the hook in your agents' own settings", () => {
+  const settings = () => join(process.env.HOME!, '.claude/settings.json');
+  const bin = () => join(dir(), 'bin/blockodile');
+  const read = (f: string) => JSON.parse(readFileSync(f, 'utf8'));
+  const write = (f: string, body: string) => {
+    mkdirSync(dirname(f), { recursive: true });
+    writeFileSync(f, body);
+  };
+
+  it('merges the hook into ~/.claude/settings.json, keeping your keys', async () => {
+    const stop = [{ hooks: [{ type: 'command', command: 'ding' }] }];
+    write(settings(), JSON.stringify({ model: 'opus', hooks: { Stop: stop } }));
+    expect(await run()).toBe(0);
+    const s = read(settings());
+    expect(s.model).toBe('opus');
+    expect(s.hooks.Stop).toEqual(stop);
+    expect(s.hooks.PreToolUse[0].hooks[0].command).toBe(
+      `${shQuote(bin())} hook claude-code PreToolUse`,
+    );
+    expect(read(join(dir(), 'applied.json')).files).toContainEqual({
+      path: settings(),
+      merged: 'claude-code',
+    });
+    out.length = 0;
+    await run();
+    expect(out.join('')).toContain(`unchanged ${settings()}`);
+  });
+
+  it("leaves a settings file it can't read as it is, and installs the rest", async () => {
+    write(settings(), '{"model": "opus",}');
+    expect(await run()).toBe(0);
+    expect(readFileSync(settings(), 'utf8')).toBe('{"model": "opus",}');
+    expect(out.join('')).toContain(`not changed ${settings()}: it isn't JSON Blockodile can read`);
+    expect(existsSync(bin())).toBe(true);
+  });
+
+  it('--off takes out only its own hooks and never deletes the file', async () => {
+    await run();
+    const s = read(settings());
+    const mine = { matcher: 'Bash', hooks: [{ type: 'command', command: 'mine' }] };
+    s.hooks.PreToolUse.push(mine);
+    writeFileSync(settings(), JSON.stringify(s));
+    expect(await run({ mode: 'off' })).toBe(0);
+    expect(read(settings())).toEqual({ hooks: { PreToolUse: [mine] } });
+    await run();
+    writeFileSync(settings(), JSON.stringify({ ...read(settings()), hooks: {} }));
+    await run();
+    await run({ mode: 'off' });
+    expect(read(settings())).toEqual({});
+  });
+
+  it('Reinstall turns disableAllHooks off', async () => {
+    write(settings(), '{"disableAllHooks":true}');
+    await run();
+    expect(read(settings()).disableAllHooks).toBeUndefined();
+    expect(out.join('')).toContain(`turned disableAllHooks off in ${settings()}`);
+  });
+
+  it('writes through a settings file that is a symlink, keeping the link', async () => {
+    const real = join(root, 'dotfiles/claude-settings.json');
+    write(real, '{"model":"opus"}');
+    mkdirSync(dirname(settings()), { recursive: true });
+    symlinkSync(real, settings());
+    expect(await run()).toBe(0);
+    expect(readlinkSync(settings())).toBe(real);
+    expect(read(real).model).toBe('opus');
+    expect(read(real).hooks.PreToolUse).toHaveLength(1);
+  });
+
+  it('writes nothing for an agent that is not on this Mac', async () => {
+    process.env.PATH = join(root, 'empty');
+    expect(await run()).toBe(0);
+    expect(existsSync(settings())).toBe(false);
+  });
+
+  it("writes Codex's hooks.json and says to trust it", async () => {
+    writeFileSync(join(root, 'path/codex'), '');
+    chmodSync(join(root, 'path/codex'), 0o755);
+    expect(await run()).toBe(0);
+    const s = read(join(process.env.HOME!, '.codex/hooks.json'));
+    expect(Object.keys(s.hooks)).toEqual(['PreToolUse', 'UserPromptSubmit']);
+    expect(out.join('')).toContain('open /hooks in Codex and trust');
+  });
+
+  it("writes Cursor's flat hooks with failClosed", async () => {
+    mkdirSync(join(process.env.HOME!, '.cursor'));
+    expect(await run()).toBe(0);
+    const s = read(join(process.env.HOME!, '.cursor/hooks.json'));
+    expect(s.version).toBe(1);
+    expect(s.hooks.beforeShellExecution[0].failClosed).toBe(true);
+  });
+
+  it("writes Gemini's hook with a timeout in milliseconds", async () => {
+    mkdirSync(join(process.env.HOME!, '.gemini'));
+    expect(await run()).toBe(0);
+    const s = read(join(process.env.HOME!, '.gemini/settings.json'));
+    expect(s.hooks.BeforeTool[0].hooks[0].timeout).toBe(10000);
   });
 });

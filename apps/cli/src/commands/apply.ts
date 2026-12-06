@@ -1,4 +1,4 @@
-import { DEFAULT_POLICY, EXTENSION_ORIGIN, NATIVE_HOST, type AuditSource } from '@blockodile/core';
+import { DEFAULT_POLICY, EXTENSION_ORIGIN, NATIVE_HOST } from '@blockodile/core';
 import { DateTime } from 'luxon';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -21,8 +21,12 @@ import {
   type Stats,
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { claudeCode, claudeSettingsPath } from '../agents/claude-code.js';
-import { adapters } from '../agents/index.js';
+import { adapters, type AgentName } from '../agents/index.js';
+import { isObject } from '../agents/input.js';
+import type { Json } from '../agents/types.js';
+import { Unreadable } from '../agents/user-hooks.js';
 import { rootDir, userHome } from '../home.js';
 
 /** Your own install: the CLI, its node and the engine, in a folder you own (`blockodile apply`, no sudo). */
@@ -58,7 +62,7 @@ type Entry = {
   sha256?: string;
   symlink?: string;
   backup?: string;
-  merged?: AuditSource;
+  merged?: AgentName;
 };
 /** What apply wrote. */
 type Applied = { files: Entry[] };
@@ -229,6 +233,63 @@ function safeWrite(
 }
 
 /**
+ * Changes an agent's own settings file in place: only what `change` does to it, nothing else of
+ * yours, never a backup (the file stays yours). A missing file starts empty; one that isn't a JSON
+ * object, or whose hooks aren't in a shape we know, is left as it is. A symlink (a dotfiles
+ * manager's) is written through, so the link stays. The entry `--off` reverses it by, or null.
+ */
+function mergeInto(
+  file: string,
+  change: (s: Json) => Json,
+  merged: AgentName,
+  io: Io,
+  parents: ParentCheck,
+  note?: (before: Json) => string | undefined,
+): Entry | null {
+  let real: string;
+  let before: Json = {};
+  try {
+    real = lstatOrNull(file)?.isSymbolicLink() ? realpathSync(file) : file;
+    if (existsSync(real)) {
+      const read: unknown = JSON.parse(readFileSync(real, 'utf8'));
+      if (!isObject(read)) throw new Unreadable();
+      before = read;
+    }
+  } catch {
+    io.write(`not changed ${file}: it isn't JSON Blockodile can read\n`);
+    return null;
+  }
+  const problem = parents(real);
+  if (problem) {
+    io.write(`not changed ${file}: ${problem}\n`);
+    return null;
+  }
+  let after: Json;
+  try {
+    after = change(before);
+  } catch (e) {
+    if (!(e instanceof Unreadable)) throw e;
+    io.write(`not changed ${file}: its hooks aren't in a shape Blockodile can read\n`);
+    return null;
+  }
+  const entry = { path: file, merged };
+  if (existsSync(real) && isDeepStrictEqual(after, before)) {
+    io.write(`unchanged ${file}\n`);
+    return entry;
+  }
+  mkdirs(dirname(real));
+  const tmp = `${real}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(after, null, 2) + '\n', {
+    mode: lstatOrNull(real)?.mode ?? 0o644,
+  });
+  renameSync(tmp, real);
+  io.write(`wrote ${file}\n`);
+  const said = note?.(before);
+  if (said) io.write(`${said}\n`);
+  return entry;
+}
+
+/**
  * The wrapper every hook calls. A missing runtime exits 2: agents read the shell's 127 as an allow.
  * `fix`: the command that puts it back (`blockodile apply`, or the Lock's).
  */
@@ -285,8 +346,8 @@ export async function apply(
   try {
     if (opts.mode === 'install') return install(io, parents);
     if (opts.mode === 'lock') return lock(root, io, parents);
-    if (opts.mode === 'off') return off(userDir(), appliedPath(), io);
-    return off(join(root, lockDir()), lockAppliedPath(), io);
+    if (opts.mode === 'off') return off(userDir(), appliedPath(), io, parents);
+    return off(join(root, lockDir()), lockAppliedPath(), io, parents);
   } catch (e) {
     process.stderr.write(`blockodile apply: ${e instanceof Error ? e.message : String(e)}\n`);
     return 1;
@@ -294,13 +355,18 @@ export async function apply(
 }
 
 /** Takes out what `record` lists, then `folder`'s folders that are left empty, deepest first. */
-function off(folder: string, record: string, io: Io): number {
+function off(folder: string, record: string, io: Io, parents: ParentCheck): number {
   const applied = readApplied(record);
   if (!applied) {
     io.write('nothing applied\n');
     return 0;
   }
   for (const e of applied.files) {
+    // An agent's own settings: only our hooks come out, the file stays.
+    if (e.merged) {
+      mergeInto(e.path, adapters[e.merged].userHook('', userHome()).remove, e.merged, io, parents);
+      continue;
+    }
     const st = lstatOrNull(e.path);
     if (!st) continue;
     if (e.symlink !== undefined) {
@@ -417,6 +483,17 @@ function install(io: Io, parents: ParentCheck): number {
     if (!engine.length) io.write("no Autopilot engine beside the CLI: the agent isn't installed\n");
     for (const f of engine)
       put(join(engineDir(), f.rel), readFileSync(f.abs), f.rel.endsWith('.sh') ? 0o755 : 0o644);
+
+    // Each agent here gets the hook in its own settings, the rest of them left as you wrote it.
+    for (const [name, a] of Object.entries(adapters) as [
+      AgentName,
+      (typeof adapters)[AgentName],
+    ][]) {
+      if (!a.detect(rootDir())) continue;
+      const hook = a.userHook(wrapper, userHome());
+      const entry = mergeInto(hook.path, hook.add, name, io, parents, hook.note);
+      if (entry) done.push(entry);
+    }
 
     // Last, and skipped rather than refused: a Chrome folder others could swap costs the browser
     // extension, never the rest.

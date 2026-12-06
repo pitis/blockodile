@@ -44,12 +44,27 @@ export type Outcome = {
 
 export type ManagedFile = { path: string; content: string };
 
+export type Json = Record<string, unknown>;
+
+/**
+ * An agent's own settings file (yours, not the system's), and how Blockodile's hook goes into it and
+ * out again, leaving the rest as it is. `note`: a line `apply` prints after writing it, given the file before.
+ */
+export type UserHook = {
+  path: string;
+  add(s: Json): Json;
+  remove(s: Json): Json;
+  note?(before: Json): string | undefined;
+};
+
 export type Env = Record<string, string | undefined>;
 
 export type Adapter = {
   source: AuditSource;
   detect(root: string): boolean;
   managedFiles(policy: Policy, bin: string, root: string): ManagedFile[];
+  /** The hook in the agent's own settings under `home`, run by `bin`. */
+  userHook(bin: string, home: string): UserHook;
   /** Throws on an event or payload it can't read. `env` is the hook's own (Claude Code marks unattended runs only there). */
   normalise(event: string, input: unknown, env: Env): Normalised;
   /** Does the agent honour an ask for this event? Where it can't, `decide` blocks the ask. */

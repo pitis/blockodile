@@ -1,10 +1,10 @@
 // shortcut: built from Cursor docs (2026-10-30), not a recorded payload; record one and re-check before dogfooding Cursor.
-import type { Policy } from '@blockodile/core';
 import { join } from 'node:path';
 import { detectAgent } from './detect.js';
 import { anyTool, ignoreDisabled, isObject, noPath, optional, pathAction, text } from './input.js';
 import { shQuote } from './quote.js';
 import type { Action, Adapter, Normalised } from './types.js';
+import { flatHooks } from './user-hooks.js';
 
 /** A JSON string (Cursor's `tool_input`) or an object, as an object. */
 function toolInput(raw: unknown): Record<string, unknown> {
@@ -46,38 +46,31 @@ const EVENTS = [
 // preToolUse covers the tools with no hook of their own; Shell and MCP have theirs.
 const PRE_TOOL_MATCHER = 'Write|Delete|Grep|Read';
 
-function hooksJson(_policy: Policy, bin: string) {
-  return {
-    version: 1,
-    hooks: Object.fromEntries(
-      EVENTS.map((e) => [
-        e,
-        [
-          {
-            command: `${shQuote(bin)} hook cursor ${e}`,
-            timeout: 10,
-            failClosed: true,
-            ...(e === 'preToolUse' && { matcher: PRE_TOOL_MATCHER }),
-          },
-        ],
-      ]),
-    ),
-  };
-}
+const hooks = (bin: string) =>
+  flatHooks(
+    EVENTS.map((event) => ({
+      event,
+      command: `${shQuote(bin)} hook cursor ${event}`,
+      timeout: 10,
+      failClosed: true as const,
+      ...(event === 'preToolUse' && { matcher: PRE_TOOL_MATCHER }),
+    })),
+  );
 
 export const cursor: Adapter = {
   source: 'cursor',
   detect: () => detectAgent('cursor-agent', '.cursor'),
-  managedFiles: (policy, bin, root) => [
+  managedFiles: (_policy, bin, root) => [
     {
       path: join(
         root,
         process.platform === 'darwin' ? 'Library/Application Support/Cursor' : 'etc/cursor',
         'hooks.json',
       ),
-      content: JSON.stringify(hooksJson(policy, bin), null, 2) + '\n',
+      content: JSON.stringify(hooks(bin).add({}), null, 2) + '\n',
     },
   ],
+  userHook: (bin, home) => ({ path: join(home, '.cursor', 'hooks.json'), ...hooks(bin) }),
   // preToolUse accepts ask but does not enforce it; reads and prompts have none.
   canAsk: (event) => event === 'beforeShellExecution' || event === 'beforeMCPExecution',
 

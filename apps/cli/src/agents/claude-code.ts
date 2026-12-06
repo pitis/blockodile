@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import { detectAgent } from './detect.js';
 import { anyTool, isObject, mcpServers, noPath, optional, pathAction, text } from './input.js';
 import { shQuote } from './quote.js';
-import type { Action, Adapter, Normalised, Outcome } from './types.js';
+import type { Action, Adapter, Json, Normalised, Outcome } from './types.js';
+import { eventHooks } from './user-hooks.js';
 
 const FILE_TOOLS: Record<string, string> = {
   Read: 'file_path',
@@ -108,22 +109,48 @@ function permissionPattern(p: string): string {
   return rel.startsWith('**/') ? rel : `**/${rel}`;
 }
 
+// timeout is in seconds; the hook's own watchdog is 3 s.
+const hooks = (bin: string) =>
+  eventHooks([
+    {
+      event: 'PreToolUse',
+      matcher: '*',
+      command: `${shQuote(bin)} hook claude-code PreToolUse`,
+      timeout: 10,
+    },
+    {
+      event: 'UserPromptSubmit',
+      command: `${shQuote(bin)} hook claude-code UserPromptSubmit`,
+      timeout: 10,
+    },
+  ]);
+
+/** Your own settings: `off` when they turn every hook off, `on` when both of `bin`'s hooks are in them. */
+export function claudeUserState(s: Json, bin: string): 'on' | 'missing' | 'off' {
+  if (s.disableAllHooks === true) return 'off';
+  const has = (event: string) => {
+    const groups = isObject(s.hooks) ? s.hooks[event] : undefined;
+    const want = `${shQuote(bin)} hook claude-code ${event}`;
+    return (
+      Array.isArray(groups) &&
+      groups.some(
+        (g) =>
+          isObject(g) &&
+          Array.isArray(g.hooks) &&
+          g.hooks.some((h) => isObject(h) && h.command === want),
+      )
+    );
+  };
+  return has('PreToolUse') && has('UserPromptSubmit') ? 'on' : 'missing';
+}
+
 /** The system-wide settings file (docs: settings, "Managed"; every key checked against them 2026-10-30). */
 function managedSettings(policy: Policy, bin: string) {
   const a = policy.agents;
-  // timeout is in seconds; the hook's own watchdog is 3 s.
-  const hook = (event: string) => ({
-    type: 'command',
-    command: `${shQuote(bin)} hook claude-code ${event}`,
-    timeout: 10,
-  });
   const files = [...a.protectedFiles.map(permissionPattern), '~/.blockodile/**'];
   const servers = (names: string[]) => names.map((serverName) => ({ serverName }));
   return {
-    hooks: {
-      PreToolUse: [{ matcher: '*', hooks: [hook('PreToolUse')] }],
-      UserPromptSubmit: [{ hooks: [hook('UserPromptSubmit')] }],
-    },
+    hooks: hooks(bin).add({}).hooks,
     permissions: {
       deny: [
         ...a.commands.block.map((r) => `Bash(${r}:*)`),
@@ -161,6 +188,21 @@ export const claudeCode: Adapter = {
       content: JSON.stringify(managedSettings(policy, bin), null, 2) + '\n',
     },
   ],
+  userHook(bin, home) {
+    const path = join(home, '.claude', 'settings.json');
+    return {
+      path,
+      add(s) {
+        const out = hooks(bin).add(s);
+        // A hook in your settings is skipped while this is on (docs: hooks, "Disable or remove hooks").
+        if (out.disableAllHooks === true) delete out.disableAllHooks;
+        return out;
+      },
+      remove: hooks(bin).remove,
+      note: (before) =>
+        before.disableAllHooks === true ? `turned disableAllHooks off in ${path}` : undefined,
+    };
+  },
   // Prompts have no ask in Claude Code.
   canAsk: (event) => event === 'PreToolUse',
 
