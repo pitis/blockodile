@@ -982,16 +982,18 @@ fails_ok "an argument a shell would read is refused" "$A" run 'ABC-1;id'
 hasnt "and nothing is typed into Herdr" "pane run" "$(calls)"
 
 echo "# the policy"
-# A run starts only where `sudo blockodile apply` installed the policy hook: the installed CLI's status says so.
+# A run carries the policy hook itself, so it waits only on a CLI it can't trust to judge (missing, unreadable, older,
+# a rules.json it can't read, hooks locked); your own sessions without the hook are a warning, told once.
 cp -R "$T/state/items" "$T/items.before-policy"
 item1() { jq "$@" "$T/state/items/ABC-1.json" > "$T/x" && mv "$T/x" "$T/state/items/ABC-1.json"; }
 note1() { jq -r '[.status, .note] | join("|")' "$T/state/items/ABC-1.json"; }
-waits="Blockodile's policy isn't applied on this machine: run sudo blockodile apply"
-locked="the policy locks hooks (lockHooks), which may switch off Autopilot's own guard: run sudo blockodile apply to put the default back"
+waits="the installed Blockodile is older than this check: run blockodile apply from a newer build"
+locked="the policy locks hooks (lockHooks), which may switch off Autopilot's own guard: run sudo blockodile apply --lock to put the default back"
+runs='{"applied":true,"userHook":"on"}'  # a CLI under which runs start
 item1 '.status = "queued" | del(.pid, .note)'
 : > "$FAKE_HERDR/tabs"; : > "$FAKE_LOG"
 out="$(FAKE_BLOCKODILE_STATUS='{"applied":false}' AUTOPILOT_IN_HERDR=1 "$A" run ABC-1 2>&1)"; rc=$?
-eq "a run doesn't start where the policy isn't applied" 2 "$rc"
+eq "a run doesn't start under a CLI from before this check" 2 "$rc"
 has "saying why" "ABC-1 waits: $waits" "$out"
 eq "it stays queued, the reason on it" "queued|Waiting: $waits" "$(note1)"
 hasnt "and no tab is opened" "tab create" "$(calls)"
@@ -1002,9 +1004,9 @@ FAKE_BLOCKODILE_STATUS='{"applied":false}' AUTOPILOT_IN_HERDR=1 "$A" run ABC-1 >
 eq "that runs wait is told once, not at every start" 1 "$(grep -c "Autopilot: runs wait" "$FAKE_LOG")"
 eq "each start you ask for says why" 2 "$(grep -c "Autopilot: ABC-1 waits" "$FAKE_LOG")"
 : > "$FAKE_LOG"
-PATH="$T/decoy:$PATH"; mkdir -p "$T/decoy"; printf '#!/bin/sh\necho decoy >> "$FAKE_LOG"; echo %s\n' "'{\"applied\":true}'" > "$T/decoy/blockodile"; chmod +x "$T/decoy/blockodile"
+PATH="$T/decoy:$PATH"; mkdir -p "$T/decoy"; printf '#!/bin/sh\necho decoy >> "$FAKE_LOG"; echo %s\n' "'$runs'" > "$T/decoy/blockodile"; chmod +x "$T/decoy/blockodile"
 FAKE_BLOCKODILE_STATUS='{"applied":false}' AUTOPILOT_IN_HERDR=1 "$A" run ABC-1 >/dev/null 2>&1
-eq "a blockodile on PATH that says applied isn't asked" "queued|Waiting: $waits" "$(note1)"
+eq "a blockodile on PATH that says runs may start isn't asked" "queued|Waiting: $waits" "$(note1)"
 hasnt "the installed one is, by its path" "decoy" "$(calls)"
 PATH="${PATH#"$T/decoy:"}"
 BLOCKODILE_HOME="$T/x" BLOCKODILE_ROOT="$T/y" "$A" doctor >/dev/null 2>&1
@@ -1019,13 +1021,13 @@ has "and its error is kept" "runtime missing" "$(cat "$T/state/autopilot.log")"
 FAKE_BLOCKODILE_STATUS='not json' AUTOPILOT_IN_HERDR=1 "$A" run ABC-1 >/dev/null 2>&1
 eq "nor of one that answers no JSON" "queued|Waiting: Blockodile's status can't be read (autopilot.log has its error)" "$(note1)"
 BLOCKODILE_BIN="$T/nowhere/blockodile" AUTOPILOT_IN_HERDR=1 "$A" run ABC-1 >/dev/null 2>&1
-eq "not installed, it says so" "queued|Waiting: Blockodile isn't installed on this machine ($T/nowhere/blockodile): run sudo blockodile apply" "$(note1)"
+eq "not installed, it says so" "queued|Waiting: Blockodile isn't installed on this machine ($T/nowhere/blockodile): run blockodile apply" "$(note1)"
 FAKE_BLOCKODILE_STATUS='{"agents":[]}' AUTOPILOT_IN_HERDR=1 "$A" run ABC-1 >/dev/null 2>&1
-eq "an installed CLI from before this check says so" "queued|Waiting: the installed Blockodile is older than this check: run sudo blockodile apply from a newer build" "$(note1)"
-FAKE_BLOCKODILE_STATUS='{"applied":false,"localRulesError":"bad"}' AUTOPILOT_IN_HERDR=1 "$A" run ABC-1 >/dev/null 2>&1
+eq "an installed CLI from before this check says so" "queued|Waiting: $waits" "$(note1)"
+FAKE_BLOCKODILE_STATUS='{"applied":false,"userHook":"on","localRulesError":"bad"}' AUTOPILOT_IN_HERDR=1 "$A" run ABC-1 >/dev/null 2>&1
 eq "a rules.json the hook can't read says so" "queued|Waiting: this machine's rules.json can't be read, so every agent action would be blocked: see blockodile status" "$(note1)"
 : > "$FAKE_LOG"
-out="$(FAKE_BLOCKODILE_STATUS='{"applied":true,"hooksLocked":true}' AUTOPILOT_IN_HERDR=1 "$A" run ABC-1 2>&1)"
+out="$(FAKE_BLOCKODILE_STATUS='{"applied":true,"userHook":"on","hooksLocked":true}' AUTOPILOT_IN_HERDR=1 "$A" run ABC-1 2>&1)"
 has "under lockHooks runs wait too" "$locked" "$out"
 eq "a new reason replaces the old one on the item" "queued|Waiting: $locked" "$(note1)"
 told "and is told" "locks hooks"
@@ -1068,9 +1070,9 @@ item1 '.note = "BLOCKED Which?"'
 snap_out="$(snap '{"applied":false}')"
 eq "the snapshot says why a queued item waits, whatever its note" "$waits" "$(wait1 <<<"$snap_out")"
 eq "and gives no reason to one that isn't queued" "" "$(jq -r '.items[] | select(.status != "queued" and .wait != null) | .id' <<<"$snap_out")"
-eq "a reason that changed since is the new one" "$locked" "$(snap '{"applied":true,"hooksLocked":true}' | wait1)"
+eq "a reason that changed since is the new one" "$locked" "$(snap '{"applied":true,"userHook":"on","hooksLocked":true}' | wait1)"
 item1 '.note = "Waiting: old"'
-eq "once runs may start, with nothing started since, no item waits" "" "$(snap '{"applied":true}' | jq -r '.items[].wait // empty')"
+eq "once runs may start, with nothing started since, no item waits" "" "$(snap "$runs" | jq -r '.items[].wait // empty')"
 eq "nor says it does" "queued|" "$(note1)"
 : > "$FAKE_LOG"; "$A" json >/dev/null
 hasnt "with no wait told, the snapshot asks the CLI nothing" "blockodile status" "$(calls)"
@@ -1082,11 +1084,33 @@ rm -rf "$T/state/once"; : > "$FAKE_LOG"
 out="$(FAKE_BLOCKODILE_STATUS='{"applied":false}' "$A" doctor 2>&1)"; rc=$?
 has "doctor says why runs wait" "FAIL $waits" "$out"
 [ "$rc" -ne 0 ] && ok "and fails" || bad "and fails"
-out="$(FAKE_BLOCKODILE_STATUS='{"applied":true}' "$A" doctor 2>&1)"
-has "doctor says when the policy is applied" "ok   Blockodile's policy is applied" "$out"
+out="$(FAKE_BLOCKODILE_STATUS="$runs" "$A" doctor 2>&1)"
+has "doctor says when runs carry the hook" "ok   Autopilot's runs carry Blockodile's hook" "$out"
 hasnt "doctor never notifies" "display notification" "$(calls)"
 item1 '.status = "queued" | del(.pid, .note, .session, .resumeMsg)'; : > "$FAKE_LOG"; "$A" _work ABC-1 >/dev/null 2>&1
 has "a run tells the hook which item it is" "claude run ABC-1" "$(calls)"
+missing='{"applied":false,"userHook":"missing","locked":false,"lockCurrent":false,"hooksLocked":false,"localRulesError":null}'
+mwarn="your own Claude Code sessions run without Blockodile's hook: run blockodile apply (Autopilot's runs carry it)"
+item1 '.status = "queued" | del(.pid, .note, .session, .resumeMsg)'; : > "$FAKE_HERDR/tabs"; : > "$FAKE_LOG"; rm -rf "$T/state/once"
+FAKE_BLOCKODILE_STATUS="$missing" AUTOPILOT_IN_HERDR=1 "$A" run ABC-1 >/dev/null 2>&1
+has "a run starts without your own hook" "tab create" "$(calls)"
+told "and you're told your own sessions lack it" "$mwarn"
+eq "json says the warning" "$mwarn" "$(FAKE_BLOCKODILE_STATUS="$missing" "$A" json | jq -r .warn)"
+has "and so does doctor" "WARN $mwarn" "$(FAKE_BLOCKODILE_STATUS="$missing" "$A" doctor 2>&1)"
+item1 '.status = "queued" | del(.pid)'; : > "$FAKE_HERDR/tabs"
+FAKE_BLOCKODILE_STATUS="$missing" AUTOPILOT_IN_HERDR=1 "$A" run ABC-1 >/dev/null 2>&1
+eq "a second start tells nothing new" 1 "$(grep -cF "$mwarn" "$FAKE_LOG")"
+item1 '.status = "queued" | del(.pid)'; : > "$FAKE_HERDR/tabs"
+FAKE_BLOCKODILE_STATUS='{"applied":false,"userHook":"off","locked":false}' AUTOPILOT_IN_HERDR=1 "$A" run ABC-1 >/dev/null 2>&1
+told "disableAllHooks is said as such" "disableAllHooks is on in ~/.claude/settings.json, so your own Claude Code sessions run unguarded: run blockodile apply to turn it off"
+item1 '.status = "queued" | del(.pid)'; : > "$FAKE_HERDR/tabs"
+FAKE_BLOCKODILE_STATUS='{"applied":true,"userHook":"missing","locked":true}' AUTOPILOT_IN_HERDR=1 "$A" run ABC-1 >/dev/null 2>&1
+eq "under the Lock your sessions have its hook: no warning" "null" "$("$A" json | jq -r .warn)"
+item1 '.status = "queued" | del(.pid)'; : > "$FAKE_HERDR/tabs"
+FAKE_BLOCKODILE_STATUS="$missing" AUTOPILOT_IN_HERDR=1 "$A" run ABC-1 >/dev/null 2>&1
+item1 '.status = "queued" | del(.pid)'; : > "$FAKE_HERDR/tabs"
+FAKE_BLOCKODILE_STATUS="$runs" AUTOPILOT_IN_HERDR=1 "$A" run ABC-1 >/dev/null 2>&1
+eq "once it's there, the warning is gone" "null" "$("$A" json | jq -r .warn)"
 rm -rf "$T/state/items" "$T/state/once"; mv "$T/items.before-policy" "$T/state/items"; : > "$FAKE_HERDR/tabs"
 
 echo "# a ticket closed while held"
@@ -1138,6 +1162,16 @@ jq -n '{id: "ABC-1", kind: "ticket", key: "ABC-1", title: "Export contacts as CS
 SP _work ABC-1 >/dev/null 2>&1
 cmd="$(jq -r '.hooks.PreToolUse[0].hooks[0].command // empty' "$T/state-sp/run-settings.json" 2>/dev/null)"
 [ -n "$cmd" ] && ok "the run got its hook" || bad "the run got its hook"
+mkdir -p "$T/a b/it's/bin"; cp "$ROOT/test/fakes/blockodile" "$T/a b/it's/bin/blockodile"
+SQ() { BLOCKODILE_BIN="$T/a b/it's/bin/blockodile" SP "$@"; }
+SQ trust-guards >/dev/null 2>&1
+jq '.status = "queued" | del(.pid, .note, .finished, .session)' "$T/state-sp/items/ABC-1.json" > "$T/x" && mv "$T/x" "$T/state-sp/items/ABC-1.json"
+SQ _work ABC-1 >/dev/null 2>&1
+q="'$T/a b/it'\\''s/bin/blockodile' hook claude-code PreToolUse"
+eq "the run's settings carry the policy hook, quoted as one word" "false|$q" \
+  "$(jq -r '[(.disableAllHooks | tostring), (.hooks.PreToolUse[].hooks[].command | select(endswith(" hook claude-code PreToolUse")))] | join("|")' "$T/state-sp/run-settings.json" 2>/dev/null)"
+: > "$FAKE_LOG"; echo '{}' | sh -c "$q" >/dev/null 2>&1
+has "and sh runs it as that one file" "blockodile hook claude-code PreToolUse" "$(calls)"
 eq "and the hook runs from a folder with a space (127 would let every call through)" 0 \
   "$(echo '{"tool_name":"Read","tool_input":{"file_path":"/etc/hosts"},"cwd":"/tmp"}' | sh -c "$cmd" >/dev/null 2>&1; echo $?)"
 
@@ -1155,6 +1189,12 @@ has "a changed prompt pauses autopilot" "Guard files changed (before run): promp
 [ -f "$T/state2/PAUSED" ] && ok "and switches it off" || bad "and switches it off"
 hasnt "before the ticket moves" "transitions" "$(calls)"
 hasnt "or a model is paid to screen it" "claude" "$(calls)"
+R() { HOME="$T/rhome" AUTOPILOT_STATE="$T/state2" "$T/copy/autopilot.sh" "$@"; }
+mkdir -p "$T/rhome/.blockodile"; echo '{}' > "$T/rhome/.blockodile/rules.json"
+R trust-guards >/dev/null; rm -f "$T/state2/PAUSED"
+echo '{"commands":{"block":[]}}' > "$T/rhome/.blockodile/rules.json"
+R retry ABC-1 >/dev/null 2>&1; R _work ABC-1 >/dev/null 2>&1
+has "a changed rules.json pauses autopilot" "rules.json" "$(jq -r .note "$T/state2/items/ABC-1.json")"
 AUTOPILOT_STATE="$T/state2" "$T/copy/autopilot.sh" trust-guards >/dev/null
 echo 'TICKETS=linear' >> "$T/config.env"; rm -f "$T/state2/PAUSED"; : > "$FAKE_LOG"
 fails_ok "an edited config.env stops commands" env AUTOPILOT_STATE="$T/state2" "$T/copy/autopilot.sh" scan
@@ -1721,12 +1761,18 @@ eq "on, the queue goes in order again" "running/null" "$(st acme-web-22)"
 rm -f "$AUTOPILOT_STATE/limits.env"
 
 echo "# installed"
-# sudo blockodile apply puts the engine in lib/agent, beside the CLI's bundle: your config and state live in your home.
+# blockodile apply puts the engine in lib/agent, beside the CLI's bundle: your config and state live in your home.
 mkdir -p "$T/inst/lib/agent" "$T/home" "$T/repo-copy"; touch "$T/inst/lib/blockodile.mjs"
 cp -R "$ROOT/autopilot.sh" "$ROOT/hooks" "$ROOT/prompts" "$ROOT/providers" "$T/inst/lib/agent/"
 cp -R "$ROOT/autopilot.sh" "$ROOT/hooks" "$ROOT/prompts" "$ROOT/providers" "$T/repo-copy/"
 inst() { env -u AUTOPILOT_CONFIG -u AUTOPILOT_STATE HOME="$T/home" "$@"; }
 inst "$T/inst/lib/agent/autopilot.sh" json >/dev/null 2>&1
+echo "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$T/inst/bin/blockodile\"},\"cwd\":\"/tmp\"}" \
+  | "$T/inst/lib/agent/hooks/protect-autopilot.sh" >/dev/null 2>&1
+eq "protect-autopilot refuses a write to the installed CLI" 2 "$?"
+has "installed, it asks the CLI beside it" "($(cd "$T/inst" && pwd -P)/bin/blockodile)" "$(inst env -u BLOCKODILE_BIN "$T/inst/lib/agent/autopilot.sh" doctor 2>&1)"
+mine="$T/home/$([ "$(uname)" = Darwin ] && echo "Library/Application Support/Blockodile" || echo .local/share/blockodile)/bin/blockodile"
+has "a repo copy asks your own install's" "($mine)" "$(inst env -u BLOCKODILE_BIN "$T/repo-copy/autopilot.sh" doctor 2>&1)"
 [ -d "$T/home/.local/state/blockodile/items" ] && ok "the installed engine keeps its state in your home" || bad "the installed engine keeps its state in your home"
 [ ! -e "$T/inst/lib/agent/.state" ] && ok "never in the root-owned folder" || bad "never in the root-owned folder"
 has "its config is yours too" "$T/home/.config/blockodile/config.env" "$(inst "$T/inst/lib/agent/autopilot.sh" doctor 2>&1)"
