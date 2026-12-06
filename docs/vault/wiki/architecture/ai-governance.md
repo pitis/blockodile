@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [ai-governance, policy, secrets, cli, traps]
 created: 2026-10-29
-updated: 2026-12-03
+updated: 2026-12-06
 sources:
   [
     packages/core/src/site.ts,
@@ -23,7 +23,7 @@ Blockodile guards every coding agent on your Mac with one policy: core's `DEFAUL
 this Mac's `~/.blockodile/rules.json`. The hook enforces it on every action:
 [[wiki/architecture/cli|the CLI]]. The window's Rules panel shows the two as "The default" and
 "Yours", with the hook's latest decisions: [[wiki/architecture/desktop-dock|the dock]]. What comes
-next (installing without `sudo`, a Homebrew cask):
+next (a Homebrew cask):
 `docs/superpowers/specs/2026-12-02-local-agentic-ide-design.md`.
 
 ## The default policy
@@ -109,6 +109,13 @@ characters, secrets masked, empty is none.
 
 ## Open for the owner
 
-- **`sudo blockodile apply` is untried on real system paths.** The window's Install runs it as
-  root behind macOS's admin dialog on the Mac it's clicked on; not yet clicked on the owner's
-  (2026-11-29). Each agent's support mark says "tested" (Claude Code) or "from docs, untested".
+- **The Lock (`sudo blockodile apply --lock`) is untried on real system paths.** Settings →
+  Safety runs it as root behind macOS's admin dialog on the Mac it's clicked on; not yet clicked
+  on the owner's. `blockodile apply` (no sudo) is what Install runs (2026-12-06).
+- **What a run can still do, with your hook only** ([[wiki/decisions/2026-12-06-install-without-sudo|install without sudo]]):
+  get past the text checks and change `rules.json` (caught after it, by the guards) or your
+  settings (only a hook taken out or `disableAllHooks` on is noticed after it, as the warning); a session
+  started outside the window has only your settings' hook, which a repo's settings can switch off;
+  a determined run gets past the text checks. The Lock closes the last two. A run's own plain
+  `claude -p` has only your settings' hook (none before `blockodile apply`): refusing it in runs is
+  the owner's call. Each agent's support mark says "tested" (Claude Code) or "from docs, untested".

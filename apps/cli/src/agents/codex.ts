@@ -7,6 +7,7 @@ import { detectAgent } from './detect.js';
 import { anyTool, isObject, mcpServers, optional, text } from './input.js';
 import { shQuote, tomlStr } from './quote.js';
 import type { Action, Adapter } from './types.js';
+import { eventHooks } from './user-hooks.js';
 
 /**
  * What an `apply_patch` touches, read like Codex does: per line, trimmed, any case and spacing.
@@ -98,6 +99,19 @@ export const codex: Adapter = {
   managedFiles: (policy, bin, root) => [
     { path: join(root, 'etc/codex/requirements.toml'), content: requirementsToml(policy, bin) },
   ],
+  userHook: (bin, home) => ({
+    path: join(home, '.codex', 'hooks.json'),
+    ...eventHooks(
+      ['PreToolUse', 'UserPromptSubmit'].map((event) => ({
+        event,
+        ...(event === 'PreToolUse' && { matcher: '*' }),
+        command: `${shQuote(bin)} hook codex ${event}`,
+        timeout: 10,
+      })),
+    ),
+    note: () =>
+      "Codex runs a hook from your settings only once you trust it: open /hooks in Codex and trust Blockodile's.",
+  }),
   // Codex parses "ask" but does not support it: the call goes on.
   canAsk: () => false,
 

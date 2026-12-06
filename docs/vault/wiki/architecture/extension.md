@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [extension, chrome, native-messaging, popup, heroui-vue]
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-06
 sources:
   [
     apps/extension/wxt.config.ts,
@@ -66,7 +66,7 @@ Native messaging, **one message per process**. Each `sendNativeMessage` makes Ch
   engine action (`stop` → `pause`, `start` → `resume`, `refresh`, `window` → `open -a Blockodile`).
   Engine commands run with `execFile` and an argv array, never a shell.
 
-The engine is `engineDir()/autopilot.sh` (installed by `sudo blockodile apply`). Without it, the
+The engine is `engineDir()/autopilot.sh` (installed by `blockodile apply`). Without it, the
 reply is `not-installed` and the popup says to open the window and click Install. Waits: 15 s for
 `state`, 30 s for an action, 130 s for `approve` and `retry` (the dialog gives up at 120 s), 300 s
 for `start` and `refresh`, as the window waits for them with no limit: `resume` hands off to Herdr
@@ -80,20 +80,17 @@ the 50 newest, 200 at most, each note cut to 500 characters. A state still too l
 
 ## Where the host manifest sits, and why
 
-`/Library/Google/Chrome/NativeMessagingHosts/app.blockodile.host.json`, Chrome's system-wide
-folder, written by `sudo blockodile apply` (`nativeHostManifestPath`), root-owned and recorded in
-`applied.json`; `apply --off` removes it. Its `allowed_origins` is the extension's origin only.
-The spec put it in the user folder (`~/Library/Application Support/Google/Chrome/...`); the
-designer's call against it: `apply` runs as root, so the manifest goes where root's other files
-go. That doesn't stop it being shadowed: Chrome reads the user folder first, so a same-name
-manifest there, written by anything running as the person, points the extension at another host.
-That host gets every request the extension sends, so it can show a made-up queue and badge. It
-gains no approval power from the extension: Approve is still the engine's own dialog
-(`confirm_approval`). Anything that can write that manifest already runs as the person, the limit
-`confirm_approval`'s comment states. `apply`
-writes the manifest last, and skips it (`not registered <path>: <problem>`) when a Chrome folder
-fails the parent check, so the hooks are still applied. Installing without `sudo` (the spec's
-Part 1) moves it to the user folder with the rest.
+`~/Library/Application Support/Google/Chrome/NativeMessagingHosts/app.blockodile.host.json`, your
+Chrome's own folder, written by `blockodile apply` as you (`nativeHostManifestPath`) and recorded in
+`applied.json`; `apply --off` removes it. Its `allowed_origins` is the extension's origin only, and
+its `path` is your install's wrapper. Before Part 1 (2026-12-06) it was root-owned in Chrome's
+system folder; `--unlock` removes that one. Anything running as you can rewrite it to point the
+extension at another host, which then gets every request the extension sends and can show a
+made-up queue and badge. It gains no approval power: Approve is still the engine's own dialog
+(`confirm_approval`), and anything that can write that file already runs as you, the limit
+`confirm_approval`'s comment states. `apply` writes the manifest last, and skips it
+(`not registered <path>: <problem>`) when a Chrome folder fails the parent check, so the rest is
+still installed.
 
 ## The ID and its key
 

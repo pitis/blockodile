@@ -36,7 +36,7 @@ The opening (`components/scene`) is one pinned section. Scrolling plays a film (
 sets where the film should be, and the film eases toward it with a speed limit, so flicks glide and
 no chapter is skipped. The film plays in Blockodile's desktop window, drawn from the product in its
 own palette: the sessions, the selected agent's Chat over the shell in its folder, the Rules panel
-and the rail. Five chapters: the agents side by side; `sudo blockodile apply` in the shell as the
+and the rail. Five chapters: the agents side by side; `blockodile apply` in the shell as the
 Rules panel opens on the default rules and yours; then Claude Code stopped three times (a protected
 file, a key in a command, a command that needs approval), each landing in the panel's Decisions.
 What switches (the Rules panel, how many beats have happened) is read from the film's clock as

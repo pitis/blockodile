@@ -7,6 +7,8 @@ input="$(cat)"
 tool="$(jq -r '.tool_name // ""' <<<"$input")"
 cwd="$(jq -r '.cwd // ""' <<<"$input")"; [ -n "$cwd" ] || cwd="$PWD"
 guard_dir="$(cd "$(dirname "$0")/.." && pwd -P)"
+# Installed (beside the CLI's bundle), the whole install folder: the CLI and its node are what runs' hook runs.
+[ -f "$guard_dir/../blockodile.mjs" ] && guard_dir="$(cd "$guard_dir/../.." && pwd -P)"
 config="${AUTOPILOT_CONFIG:-$guard_dir/config.env}"
 state="${AUTOPILOT_STATE:-$guard_dir/.state}"  # installed, it's in your home (autopilot.sh exports it)
 

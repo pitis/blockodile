@@ -8,5 +8,5 @@
     "moduleResolution": "bundler",
     "types": ["node"]
   },
-  "include": ["src", "test", "tsdown.config.ts"]
+  "include": ["src", "test", "tsdown.config.ts", "vitest.config.ts"]
 }

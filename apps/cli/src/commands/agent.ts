@@ -22,7 +22,7 @@ export const AGENT_COMMANDS: Record<string, string> = {
 type Io = { write: (s: string) => void };
 const stdout: Io = { write: (s) => void process.stdout.write(s) };
 const engine = () => join(engineDir(), 'autopilot.sh');
-const NOT_INSTALLED = "the agent isn't installed: run sudo blockodile apply";
+const NOT_INSTALLED = "the agent isn't installed: run blockodile apply";
 
 /** The installed engine with `args` as its argv, never a shell string; its exit code. */
 function runEngine(args: string[]): number {
@@ -107,7 +107,7 @@ export const agentInstalled = () => existsSync(engine());
 /** For `status`: the agent's queue as the engine lists it, or why it can't. */
 export function agentStatus(): string {
   if (!agentInstalled())
-    return 'Agent: not installed (sudo blockodile apply, then blockodile agent install)';
+    return 'Agent: not installed (blockodile apply, then blockodile agent install)';
   const r = spawnSync(engine(), ['status'], { encoding: 'utf8', timeout: 10_000 });
   if (r.status === 0) return `Agent:\n${r.stdout.trimEnd()}`;
   const why = (r.stderr || r.stdout || r.error?.message || 'no answer').trim().split('\n').pop();

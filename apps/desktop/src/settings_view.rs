@@ -747,6 +747,46 @@ impl Page {
     }
 }
 
+/// Safety's Lock row, after its settings: its label and what it does.
+const LOCK: (&str, &str) = (
+    "Lock with admin password",
+    "Puts the policy hook where nothing running as you can remove it. macOS asks for your \
+     password, and again after an update.",
+);
+
+/// The Lock row's place on Safety: after its settings.
+fn lock_row() -> usize {
+    settings_of(Tab::Safety).len()
+}
+
+/// The Lock row's button and line.
+fn lock_says(lock: install::Lock) -> (&'static str, &'static str) {
+    match lock {
+        install::Lock::Off => ("Lock", LOCK.1),
+        install::Lock::On => ("Unlock", "Locked. Unlock asks for your password again."),
+        install::Lock::Stale => (
+            "Lock again",
+            "Locked by an older build: Lock again puts this one's hook in its place. macOS asks \
+             for your password.",
+        ),
+    }
+}
+
+/// Why Install or the Lock waits for Approve, if it does: Install trusts every guard file (`agent
+/// install`) and the Lock runs your installed CLI as root, so a change you never saw would pass
+/// unseen. A Mac with no approval yet may still Install, which gives the first. `guards`: the
+/// snapshot's, None without one (for the Lock, without a current one).
+fn unapproved(guards: Option<&crate::model::Guards>, lock: bool) -> Option<&'static str> {
+    let Some(g) = guards else {
+        return lock.then_some(
+            "Autopilot's state can't be read yet, so nothing says its files were approved: try again in a moment",
+        );
+    };
+    (g.waiting() && (lock || !g.changed.is_empty())).then_some(
+        "Autopilot's files changed since you last approved them: look at them and Approve first",
+    )
+}
+
 /// The rows of `len` to show, `SHOWN` at most, so that `row` is among them.
 fn window(row: usize, len: usize) -> std::ops::Range<usize> {
     let start = row.saturating_sub(SHOWN - 1).min(len.saturating_sub(SHOWN));
@@ -769,7 +809,9 @@ impl Desktop {
             Tab::Extension => 1,
             // Each launcher, then Add a launcher.
             Tab::Launchers => self.launchers.len() + 1,
-            Tab::Tracker | Tab::Runs | Tab::Reviews | Tab::Safety => settings_of(page.tab).len(),
+            // Safety's settings, then its Lock row.
+            Tab::Safety => lock_row() + 1,
+            Tab::Tracker | Tab::Runs | Tab::Reviews => settings_of(page.tab).len(),
             Tab::Project => self.project_rows(page).len(),
         }
     }
@@ -798,6 +840,7 @@ impl Desktop {
             let _ = this.update(cx, |this, cx| {
                 this.setup_herdr = Some(setup::herdr(printed.as_deref()));
                 this.setup_policy = Some(install::health(&status));
+                this.setup_lock = install::lock(&status);
                 if say {
                     let rows = this.setup_rows();
                     let waiting = rows.iter().find(|(_, r)| r.is_none()).map(|(n, _)| *n);
@@ -844,9 +887,9 @@ impl Desktop {
             .map(|_| 3 + herdr)
     }
 
-    /// Installs Blockodile (#196): `apply` as root behind macOS's own password dialog, with this
-    /// checkout's CLI and the Node on your PATH; then, as you, the repo copy's queue and config
-    /// moved in (`agent install --from`) and the window switched to the installed engine.
+    /// Installs Blockodile (#196): `apply` as you, no password, with this checkout's CLI and the
+    /// Node on your PATH; then the repo copy's queue and config moved in (`agent install --from`)
+    /// and the window switched to the installed engine.
     pub(crate) fn install_blockodile(&mut self, cx: &mut Context<Self>) {
         if self.installing {
             return;
@@ -854,6 +897,9 @@ impl Desktop {
         // As Open at login: the demo's paths go when it quits, and Install changes the real Mac.
         if std::env::var_os("BLOCKODILE_DEMO").is_some() {
             let why = "The demo's paths go when it quits: install from a window of your own";
+            return self.show(why.into(), true, cx);
+        }
+        if let Some(why) = unapproved(self.autopilot.as_ref().map(|s| &s.guards), false) {
             return self.show(why.into(), true, cx);
         }
         // A window opened from the Dock has launchd's PATH until the login shell's is read.
@@ -870,11 +916,6 @@ impl Desktop {
             let why = format!("No CLI built at {}: run make app", bundle.display());
             return self.show(why, true, cx);
         }
-        let Some(user) = install::user_name() else {
-            return self.show("This account has no name to install for".into(), true, cx);
-        };
-        // SAFETY: getuid has no failure.
-        let who = (user, unsafe { libc::getuid() });
         // The repo copy this window drives moves in; an installed one has nothing to move.
         let from = (!self.cli.autopilot.starts_with(install::dir()))
             .then(|| {
@@ -888,7 +929,7 @@ impl Desktop {
         self.show("Installing Blockodile…".into(), false, cx);
         cx.spawn(async move |this, cx| {
             let ran = (cx.background_executor())
-                .spawn(async move { run_install(&node, &bundle, &who, &path, from.as_deref()) })
+                .spawn(async move { run_install(&node, &bundle, &path, from.as_deref()) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.installing = false;
@@ -909,11 +950,77 @@ impl Desktop {
                         }
                         this.show(said, health.is_err(), cx);
                     }
-                    // Cancelled: nothing changed, the row still says why runs wait.
-                    Err(None) => return cx.notify(),
-                    Err(Some(why)) => this.show(why, true, cx),
+                    Err(why) => this.show(why, true, cx),
                 }
                 // Whatever got as far as it did: Health says what's on the Mac now.
+                this.check_setup(false, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Safety's Lock row (`apply --lock`, or `--unlock` when locked) as root behind macOS's own
+    /// password dialog, with your installed CLI and its own Node (so the Lock is the build you
+    /// have, and root runs nothing outside the folder Autopilot's guards watch). A cancel says
+    /// nothing; then Health is read again.
+    fn lock_blockodile(&mut self, cx: &mut Context<Self>) {
+        if self.installing {
+            return;
+        }
+        if std::env::var_os("BLOCKODILE_DEMO").is_some() {
+            let why = "The demo's paths go when it quits: lock from a window of your own";
+            return self.show(why.into(), true, cx);
+        }
+        let current = (self.autopilot.as_ref())
+            .filter(|_| self.autopilot_error.is_none())
+            .map(|s| &s.guards);
+        if let Some(why) = unapproved(current, true) {
+            return self.show(why.into(), true, cx);
+        }
+        let Some(path) = self.agent_path.clone() else {
+            let why = "Still reading your PATH: try again in a moment";
+            return self.show(why.into(), true, cx);
+        };
+        let (node, bundle) = (
+            install::dir().join("node"),
+            install::dir().join("lib/blockodile.mjs"),
+        );
+        if !node.exists() || !bundle.exists() {
+            let why = "Install Blockodile first: Settings → General → Install";
+            return self.show(why.into(), true, cx);
+        }
+        let Some(user) = install::user_name() else {
+            return self.show("This account has no name to lock for".into(), true, cx);
+        };
+        // SAFETY: getuid has no failure.
+        let who = (user, unsafe { libc::getuid() });
+        let (args, prompt, doing, done) = match self.setup_lock {
+            install::Lock::Off | install::Lock::Stale => (
+                "apply --lock",
+                "Blockodile locks its policy hook for your coding agents.",
+                "Locking Blockodile's policy hook…",
+                "Blockodile's policy hook is locked",
+            ),
+            install::Lock::On => (
+                "apply --unlock",
+                "Blockodile removes the lock on its policy hook.",
+                "Unlocking Blockodile's policy hook…",
+                "Blockodile's policy hook is unlocked",
+            ),
+        };
+        self.installing = true;
+        self.show(doing.into(), false, cx);
+        cx.spawn(async move |this, cx| {
+            let ran = (cx.background_executor())
+                .spawn(async move { run_as_root(&node, &bundle, &who, &path, args, prompt) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.installing = false;
+                match ran {
+                    Ok(()) => this.show(done.into(), false, cx),
+                    Err(None) => cx.notify(),
+                    Err(Some(why)) => this.show(why, true, cx),
+                }
                 this.check_setup(false, cx);
             });
         })
@@ -1061,6 +1168,7 @@ impl Desktop {
                 self.show(says.into(), false, cx);
             }
             Tab::Launchers => (page.editing, page.launcher) = (Some(line), launcher),
+            Tab::Safety if row == lock_row() => self.lock_blockodile(cx),
             Tab::Tracker | Tab::Runs | Tab::Reviews | Tab::Safety => {
                 return self.setting(row, Do::Next, cx);
             }
@@ -1643,7 +1751,7 @@ impl Desktop {
                     "settings-install",
                     setting(
                         "Install Blockodile",
-                        "Its policy hook for your coding agents, and the agent. macOS asks for your password.",
+                        "Its policy hook for your coding agents, and the agent. No password: Settings → Safety can lock it.",
                         page.on(i),
                         crate::button("settings-install-button", label, false, true),
                     ),
@@ -1657,9 +1765,9 @@ impl Desktop {
         let built = (folder.is_dir())
             .then(|| "Built".to_string())
             .ok_or_else(|| "Not yet: run pnpm --filter @blockodile/extension build".to_string());
-        let host = (std::path::Path::new(install::CHROME_HOST).exists())
+        let host = (install::chrome_host().exists())
             .then(|| "Registered".to_string())
-            .ok_or_else(|| "Not registered: sudo blockodile apply registers it".to_string());
+            .ok_or_else(|| "Not registered: Install registers it".to_string());
         let steps = [
             "1. Open chrome://extensions and turn on Developer mode.",
             "2. Click Load unpacked, press ⌘⇧G and paste the folder.",
@@ -2039,6 +2147,27 @@ impl Desktop {
             .child(div().h(px(6.)))
             .children(rows)
             .when(more > 0, |d| d.child(more_note(more, page.inside)))
+            .when(page.tab == Tab::Safety, |d| {
+                let i = lock_row();
+                let (button, line) = lock_says(self.setup_lock);
+                let button = match (self.installing, self.setup_lock) {
+                    (true, install::Lock::On) => "Unlocking…",
+                    (true, _) => "Locking…",
+                    _ => button,
+                };
+                d.child(div().h(px(6.))).child(
+                    setting(
+                        LOCK.0,
+                        line,
+                        page.on(i),
+                        crate::button("settings-lock-button", button, false, true),
+                    )
+                    .id("settings-lock")
+                    .cursor_pointer()
+                    .when(!page.on(i), |d| d.hover(|d| d.bg(c(HOVER))))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.choose(i, cx))),
+                )
+            })
             .when(page.tab == Tab::Tracker, |d| {
                 d.child(div().h(px(6.))).child(note(
                     "Tokens, and the URLs and logins they go with, stay in config.env.",
@@ -2149,31 +2278,58 @@ fn installed_status() -> Result<Option<String>, String> {
 /// found (`install::notes`).
 type Installed = (Result<String, String>, Vec<String>);
 
-/// What `install_blockodile` runs, off the UI thread: the Node binary found and checked as you,
-/// `apply` behind the password dialog with it, then `agent install` as you. Err(None): cancelled.
-fn run_install(
-    node: &std::path::Path,
-    bundle: &std::path::Path,
-    (user, uid): &(String, u32),
-    path: &str,
-    from: Option<&std::path::Path>,
-) -> Result<Installed, Option<String>> {
-    use std::process::Command;
-    // Before the password: an old Node would only fail behind it, and a shim only as you.
-    let said = (Command::new(node).args([
+/// The Node binary `node` runs (a shim's own, found as you) and checked: 24 or newer.
+fn real_node(node: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    let said = (std::process::Command::new(node).args([
         "-e",
         "console.log(process.version + '\\n' + process.execPath)",
     ]))
     .output()
-    .map_err(|e| Some(format!("{}: {e}", node.display())))?;
-    let node = install::node_from(&String::from_utf8_lossy(&said.stdout)).map_err(Some)?;
-    let script = install::script(&node, bundle, user, *uid, path);
-    let out = (Command::new("/usr/bin/osascript")
+    .map_err(|e| format!("{}: {e}", node.display()))?;
+    install::node_from(&String::from_utf8_lossy(&said.stdout))
+}
+
+/// What `lock_blockodile` runs, off the UI thread: `args` behind the password dialog saying
+/// `prompt`. Err(None): cancelled.
+fn run_as_root(
+    node: &std::path::Path,
+    bundle: &std::path::Path,
+    (user, uid): &(String, u32),
+    path: &str,
+    args: &str,
+    prompt: &str,
+) -> Result<(), Option<String>> {
+    // Before the password: an old Node would only fail behind it, and a shim only as you.
+    let node = real_node(node).map_err(Some)?;
+    let script = install::script(&node, bundle, user, *uid, path, args, prompt);
+    let out = (std::process::Command::new("/usr/bin/osascript")
         .args(["-e", &script])
         .output())
     .map_err(|e| Some(format!("osascript: {e}")))?;
+    match out.status.success() {
+        true => Ok(()),
+        false => Err(install::failed(&String::from_utf8_lossy(&out.stderr))),
+    }
+}
+
+/// What `install_blockodile` runs, off the UI thread, all as you: `apply` with the Node binary
+/// found and checked, on the login shell's PATH (where it finds your agents), then `agent install`.
+fn run_install(
+    node: &std::path::Path,
+    bundle: &std::path::Path,
+    path: &str,
+    from: Option<&std::path::Path>,
+) -> Result<Installed, String> {
+    use std::process::Command;
+    let node = real_node(node)?;
+    let out = (Command::new(&node).arg(bundle).arg("apply"))
+        .env("PATH", path)
+        .env_remove("BLOCKODILE_HOME")
+        .env_remove("BLOCKODILE_ROOT")
+        .output()
+        .map_err(|e| format!("{}: {e}", node.display()))?;
     if !out.status.success() {
-        return Err(install::failed(&String::from_utf8_lossy(&out.stderr)));
+        return Err(last_words(&out));
     }
     let mut notes = install::notes(&String::from_utf8_lossy(&out.stdout));
     let state = (std::env::var("HOME").map(std::path::PathBuf::from))
@@ -2189,7 +2345,7 @@ fn run_install(
     if let Some(from) = from {
         agent.arg("--from").arg(from);
     }
-    let out = (agent.output()).map_err(|e| Some(format!("blockodile agent install: {e}")))?;
+    let out = (agent.output()).map_err(|e| format!("blockodile agent install: {e}"))?;
     if !out.status.success() {
         let why = last_words(&out);
         // The copy is merged, never over what's there: a second try would start from this one.
@@ -2198,10 +2354,10 @@ fn run_install(
              from it",
             state.display()
         );
-        return Err(Some(format!(
+        return Err(format!(
             "Blockodile's hook is installed, but setting up the agent failed: {why}{}",
             if fresh { advice.as_str() } else { "" }
-        )));
+        ));
     }
     notes.extend(install::notes(&String::from_utf8_lossy(&out.stdout)));
     Ok((install::health(&installed_status()), notes))
@@ -2798,6 +2954,50 @@ mod tests {
         assert!(p.pick(1));
         assert!(p.inside, "a click on a row puts the keys in the page");
         assert!(p.on(1) && !p.on(0));
+    }
+
+    #[test]
+    fn install_and_the_lock_wait_for_approve_on_changed_files() {
+        let fresh = crate::model::Guards {
+            fresh: true,
+            ..Default::default()
+        };
+        let changed = crate::model::Guards {
+            changed: vec!["/h/.blockodile/rules.json".into()],
+            ..Default::default()
+        };
+        let none = crate::model::Guards::default();
+        assert_eq!(unapproved(Some(&none), true), None);
+        assert_eq!(unapproved(None, false), None, "a Mac with no engine yet may Install");
+        assert!(
+            unapproved(None, true).is_some(),
+            "no current snapshot: nothing says the files root would run were approved"
+        );
+        assert_eq!(
+            unapproved(Some(&fresh), false),
+            None,
+            "a first Install gives the first approval"
+        );
+        assert!(
+            unapproved(Some(&changed), false).is_some(),
+            "Install would trust them unseen"
+        );
+        assert!(
+            unapproved(Some(&fresh), true).is_some(),
+            "root would run a CLI nothing vouches for"
+        );
+    }
+
+    #[test]
+    fn the_safety_page_has_the_lock_row() {
+        assert_eq!(
+            lock_row(),
+            settings_of(Tab::Safety).len(),
+            "after its settings"
+        );
+        let label = |l| lock_says(l).0;
+        use install::Lock::*;
+        assert_eq!([Off, On, Stale].map(label), ["Lock", "Unlock", "Lock again"]);
     }
 
     #[test]

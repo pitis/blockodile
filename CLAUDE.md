@@ -13,8 +13,8 @@ developer's Mac.** **The default policy** (core's
 locally by the hook, which logs its asks, warns and blocks on the Mac. Built: shared logic in
 `@blockodile/core` (policy evaluators, secret scanning), the `blockodile` CLI (hooks, `apply`, and
 the agent's commands), steering by comments (`talk`), the desktop window and the browser
-extension. **Next** (`docs/superpowers/specs/2026-12-02-local-agentic-ide-design.md`): installing
-without `sudo`, and a Homebrew cask.
+extension, and installing without `sudo` (an opt-in Lock behind the admin password). **Next**
+(`docs/superpowers/specs/2026-12-02-local-agentic-ide-design.md`): a Homebrew cask.
 
 **This repo is `pitis/blockodile`, the product's home.**
 Blockodile builds itself: a ticket here can be ▶ Started in the window like any other, in a clone
@@ -23,10 +23,10 @@ tickets and reviews in headless Claude Code runs, stays at the root (`autopilot.
 `providers/`, `prompts/`, `hooks/`, `test/run.sh`; its own README is `README.md`).
 The pnpm monorepo (`apps/`, `packages/`) sits beside it. Prettier skips Autopilot's files, and
 editing them trips its guard hashes (Approve in the window, or `./autopilot.sh trust-guards`). Autopilot runs each item in
-a tab of its Herdr session; the desktop window (`apps/desktop`) shows them. A run starts only where `sudo blockodile
-apply` installed the policy hook (`blockodile status --json`'s `applied`, asked of the installed CLI by its path);
-under `lockHooks` runs wait. Approving a held item takes a click in a macOS dialog. Under `talk: comments` a held
-item of yours gets a note on its ticket or PR, and your next reply there resumes it (README, "Steering by comments"). `sudo blockodile apply`
+a tab of its Herdr session; the desktop window (`apps/desktop`) shows them. Each run carries the policy hook in its own
+`--settings`; a run waits only where the installed CLI (asked by its path) is missing, older, or can't read
+`rules.json`, or under `lockHooks`. Your own sessions get the hook from `blockodile apply`; without it you're warned. Approving a held item takes a click in a macOS dialog. Under `talk: comments` a held
+item of yours gets a note on its ticket or PR, and your next reply there resumes it (README, "Steering by comments"). `blockodile apply`
 installs the engine in `<install dir>/lib/agent/`; installed, it keeps your config in
 `~/.config/blockodile/config.env` and its state in `~/.local/state/blockodile/` (a repo copy keeps them beside
 itself), and the window drives it when it's there. The window is an optional viewer.
@@ -43,26 +43,27 @@ itself), and the window drives it when it's there. The window is an optional vie
   panel in the toolbar (badge and popup), nothing on web pages. The popup is built from heroui-vue's
   own components at HeroUI's own look, its only theme change the lime `--accent` (and its foreground). Its only
   channel is Chrome's native messaging to `blockodile` (one message per process, a reply under
-  1 MiB), whose host `sudo blockodile apply` registers in
-  `/Library/Google/Chrome/NativeMessagingHosts/`. Permissions exactly `nativeMessaging`, `storage`,
+  1 MiB), whose host `blockodile apply` registers in
+  `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/`. Permissions exactly `nativeMessaging`, `storage`,
   `alarms`: widening them disables the installed extension until it's approved again. Loaded
   unpacked from the folder Settings → Browser extension shows; the app bundle carries the build.
   The ID is pinned; its key stays outside the repo. Details: `docs/vault/wiki/architecture/extension.md`.
-- **Enforcement points**: each agent has a blocking pre-action hook,
-  and `apply` also writes native managed settings where they exist. Claude Code is recorded and
+- **Enforcement points**: each agent has a blocking pre-action hook, which `apply` merges into
+  its own settings; the Lock (`sudo blockodile apply --lock`) writes native managed settings instead. Claude Code is recorded and
   dogfooded; Codex, Gemini CLI (best effort: env vars and users can disable hooks) and Cursor
   (hooks only) are written from the vendors' docs and untested.
 - **The decision log** (`~/.blockodile/decisions.jsonl`) keeps only `ask`, `warn` and `block`,
   never `allow`, and never the command, file or prompt text; the Rules panel and the chat read it.
-- **The CLI** (`apps/cli`): `status [--json]`, `sudo apply [--off]`, `hook <agent> <event>`;
+- **The CLI** (`apps/cli`): `status [--json]`, `apply [--off]`, `sudo apply --lock | --unlock`, `hook <agent> <event>`;
   the agent's `start`, `approve`, `reply`,
   `continue`, `retry`, `skip`, `cancel`, `pause`, `resume`, `tail` (each the installed engine's own,
   `start` its `run`) and `agent install [--from <folder>] | uninstall | doctor | trust`. Test overrides: `BLOCKODILE_HOME` (state
   dir) and `BLOCKODILE_ROOT` (prefix for every system path `apply` writes); the installed
   wrapper runs the hook with an allowlisted env, so neither reaches it. **The hook fails
   closed: exit 2, never 1** (exit 1, a timeout and a missing command are all an allow in every
-  agent). Installed into a root-owned dir: `/Library/Application Support/Blockodile/` (macOS) or
-  `/opt/blockodile/`. Dogfood without sudo: build, set `BLOCKODILE_HOME` (a `rules.json` there),
+  agent). Installed into your own folder: `~/Library/Application Support/Blockodile/` (macOS) or
+  `~/.local/share/blockodile/`; the Lock's copy is root-owned, in `/Library/Application Support/Blockodile/`
+  or `/opt/blockodile/`. Dogfood without sudo: build, set `BLOCKODILE_HOME` (a `rules.json` there),
   then `claude -p --settings <file>` with a `PreToolUse` hook running the built bundle (same
   env). Details and traps: `docs/vault/wiki/architecture/cli.md`.
 - Details, traps and open owner decisions: `docs/vault/wiki/architecture/ai-governance.md`.

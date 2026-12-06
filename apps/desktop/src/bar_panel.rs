@@ -131,8 +131,9 @@ impl Desktop {
     /// Run now, or today's count and cost), the tab's sections as cards, and the footer. As tall as
     /// it is (`fit`), its sections scrolling past `BODY_MAX`.
     pub(crate) fn bar_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        // Without the tickets taken off the list (`listed`).
-        let s = self.listed();
+        // Without the tickets taken off the list (`listed`); its warning goes on a line of its own.
+        let mut s = self.listed();
+        let warn = s.as_mut().and_then(|s| s.warn.take());
         let error = self.autopilot_error.as_deref();
         let said = (self.flash.as_ref()).filter(|f| f.1).map(|f| f.0.clone());
         let now = model::now();
@@ -148,7 +149,14 @@ impl Desktop {
                     .text_size(px(13.))
                     .text_color(c(BRIGHT))
                     .child(model::state_text(s.as_ref(), error.is_some())),
-            );
+            )
+            .children(warn.map(|w| {
+                div()
+                    .px(px(12.))
+                    .text_size(px(11.))
+                    .text_color(c(AMBER))
+                    .child(w)
+            }));
         let items: &[Item] = s.as_ref().map_or(&[], |s| &s.items);
         let open = |lane: usize| {
             (items.iter())

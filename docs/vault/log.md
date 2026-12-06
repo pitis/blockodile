@@ -14,3 +14,28 @@ Everything runs on your Mac. The vault starts from `index.md`.
 native messaging. The owner dropped the AI-site guard the spec planned, and asked for heroui-vue at
 HeroUI's own look with a lime accent. Settings → Browser extension shows how to load it,
 and the app bundle carries it. [[wiki/architecture/extension|Browser extension]].
+
+## [2026-12-06 03:30] feature | Install without sudo, with an opt-in Lock
+
+`blockodile apply` runs as you into `~/Library/Application Support/Blockodile`, merging the hook into
+each agent's own settings; Autopilot's runs carry it in `--settings`, and your sessions without it are
+a warning, not a wait. The old root install is Settings → Safety → Lock with admin password.
+[[wiki/decisions/2026-12-06-install-without-sudo|Install without sudo]].
+
+## [2026-12-06 04:10] decision | What the hook can't parse is a warn in your own sessions
+
+Installed on the owner's Mac, the hook prompted on every command it couldn't parse. In an attended
+session such a command is now a warn (logged, no prompt); what may be a blocked command or a protected
+file still asks, and runs still block all of it.
+[[wiki/architecture/cli|the CLI]].
+
+## [2026-12-06 06:30] fix | PR #8 review: loose reading, managed settings, the install in runs
+
+Five reviewers on PR #8. Fixed: a command the hook can't parse is read loosely, so a protected file
+or blocked command in it asks (`cat .env; case …` had been a warn); `hooksLocked` comes from Claude
+Code's managed settings whoever wrote them (IT's `disableAllHooks` let runs start unguarded); a run
+may not touch Blockodile's install, its PATH link or the other agents' hook files, nor start
+`claude --setting-sources`; a re-apply leaves unchanged files untouched (a chmod moved node's ctime
+and paused runs); `apply` says "no agents found" and why a settings file couldn't be opened; the
+Lock waits for a current snapshot. [[wiki/architecture/cli|the CLI]].
+

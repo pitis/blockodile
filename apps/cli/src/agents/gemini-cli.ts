@@ -14,6 +14,7 @@ import {
 } from './input.js';
 import { shQuote, tomlStr } from './quote.js';
 import type { Action, Adapter } from './types.js';
+import { eventHooks } from './user-hooks.js';
 
 const FILE_TOOLS = new Set(['read_file', 'write_file', 'replace']);
 
@@ -80,22 +81,29 @@ const policyToml = (policy: Policy) =>
     )
     .join('\n');
 
+// timeout is in milliseconds (docs: default 60000); the hook's own watchdog is 3 s.
+const hooks = (bin: string) =>
+  eventHooks([
+    {
+      event: 'BeforeTool',
+      matcher: '.*',
+      command: `${shQuote(bin)} hook gemini-cli BeforeTool`,
+      timeout: 10000,
+    },
+    {
+      event: 'BeforeAgent',
+      command: `${shQuote(bin)} hook gemini-cli BeforeAgent`,
+      timeout: 10000,
+    },
+  ]);
+
 function managedSettings(policy: Policy, bin: string) {
   const a = policy.agents;
-  // timeout is in milliseconds (docs: default 60000); the hook's own watchdog is 3 s.
-  const hook = (event: string) => ({
-    type: 'command',
-    command: `${shQuote(bin)} hook gemini-cli ${event}`,
-    timeout: 10000,
-  });
   return {
     // The system file outranks user settings: pin the hooks switch so a user-settings write can't turn them off.
     // shortcut: GEMINI_CLI_SYSTEM_SETTINGS_PATH can still point Gemini at another file (best effort); upgrade if Gemini locks it.
     hooksConfig: { enabled: true },
-    hooks: {
-      BeforeTool: [{ matcher: '.*', hooks: [hook('BeforeTool')] }],
-      BeforeAgent: [{ hooks: [hook('BeforeAgent')] }],
-    },
+    hooks: hooks(bin).add({}).hooks,
     // Unset allows every server and [] allows none, so an empty list writes no key.
     ...((a.mcp.allow.length || a.mcp.block.length) && {
       mcp: {
@@ -124,6 +132,7 @@ export const geminiCli: Adapter = {
       { path: join(dir, 'policies', 'blockodile.toml'), content: policyToml(policy) },
     ];
   },
+  userHook: (bin, home) => ({ path: join(home, '.gemini', 'settings.json'), ...hooks(bin) }),
   // Gemini documents no ask.
   canAsk: () => false,
 

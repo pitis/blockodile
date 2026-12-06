@@ -17,7 +17,7 @@ import { lstatSync, readdirSync, realpathSync, statSync, type Dirent } from 'nod
 import { basename, isAbsolute, join, matchesGlob, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Normalised, Outcome } from './agents/types.js';
-import { parseCommand } from './shell.js';
+import { parseCommand, runsProgram } from './shell.js';
 
 /** `uncertain`: an ask the hook raised because it can't be sure, not one a rule asked for. */
 type Check = Verdict & { kind: AuditKind; target: string; why?: string; uncertain?: boolean };
@@ -349,6 +349,17 @@ function literalTail(word: string): string | null {
  * judged (`$DIR/.env` is still `.env`).
  * shortcut: a run-time last part (`"$FILE"`) or a word with `$(…)` is not checked (native deny rules are the backstop; Cursor has none); upgrade when Cursor needs it.
  */
+/** What a run may not touch besides the policy's own: see `decide`. */
+const RUN_PROTECTED = [
+  '~/.claude/settings*.json',
+  '~/.codex/hooks.json',
+  '~/.gemini/settings.json',
+  '~/.cursor/hooks.json',
+  '~/Library/Application Support/Blockodile/**',
+  '~/.local/share/blockodile/**',
+  '~/.local/bin/blockodile',
+];
+
 function wordPaths(
   word: string,
   home: string,
@@ -539,13 +550,13 @@ function cdBases(segments: string[][], homes: string[], cwd: string): string[] |
 }
 
 /**
- * Every action and every check gives a verdict; the strictest wins, the first on a tie. An ask
- * nobody can answer (an unattended run, or `canAsk` false: the agent has no ask here) is decided
- * here: the hook's own uncertainty blocks, and a rule's ask follows `unattended.ask` when
- * unattended, else blocks.
+ * Every action and every check gives a verdict; the strictest wins, the first on a tie. Unattended
+ * (a run, or a headless session), the hook's own uncertainty blocks and a rule's ask follows
+ * `unattended.ask`. Where you are, a command it can't parse is a warn (your agent's permissions
+ * decide), and any other ask is an ask, or a block where the agent has none (`canAsk` false).
  */
 export function decide(
-  policy: Policy,
+  given: Policy,
   n: Normalised,
   ctx: {
     home: string;
@@ -557,6 +568,19 @@ export function decide(
   },
 ): Outcome {
   reals.clear();
+  // A run carries the hook in `--settings` over your own settings: it may neither change those, the
+  // other agents' hook files, nor Blockodile's own install that runs the hook (yours to write), nor
+  // start a claude whose settings it chose (a run-time check; it can't stop a determined run).
+  const policy =
+    ctx.run === null
+      ? given
+      : {
+          ...given,
+          agents: {
+            ...given.agents,
+            protectedFiles: [...given.agents.protectedFiles, ...RUN_PROTECTED],
+          },
+        };
   const checks: Check[] = [];
   const cwd = resolve(n.cwd);
   // `~` and `$HOME` in what the agent runs may mean its shell's HOME, which env can move: each is
@@ -733,6 +757,26 @@ export function decide(
           why: `blockodile: this command can't be read with certainty (${parsed.unparsable})`,
           uncertain: true,
         });
+        // Read loosely, a protected file or a blocked command anywhere in it may be real: an ask,
+        // not the unparsable warn (`cat .env; case …` must not pass as one).
+        const loose = a.command
+          .split(/[;&|()\n`]+/)
+          .map((s) => s.split(/[\s<>]+/).map((w) => w.replace(/^['"]+|['"]+$/g, '')))
+          .map((s) => s.filter(Boolean));
+        const from = checks.length;
+        const verdict = evaluateCommandSegments(
+          policy,
+          loose.flatMap((s) => s.map((_, j) => s.slice(j))),
+        );
+        checks.push({ ...verdict, kind: 'command', target: head(loose[0] ?? []) });
+        for (const w of loose.flat())
+          for (const home of homes) {
+            const { full, suffixes } = wordPaths(w, home, cwd);
+            for (const p of [...full, ...(suffixes ?? [])]) word(p, cwd);
+          }
+        for (const c of checks.splice(from))
+          if (c.decision === 'block' || c.decision === 'ask')
+            checks.push({ ...c, decision: 'ask', uncertain: true });
         continue;
       }
       const verdict = evaluateCommandSegments(policy, parsed.segments);
@@ -742,6 +786,27 @@ export function decide(
         target: head(parsed.segments[0] ?? []),
         uncertain: verdict.decision === 'ask' && !isRuleAsk(policy, parsed.segments),
       });
+      if (ctx.run !== null)
+        for (const seg of parsed.segments)
+          if (
+            runsProgram(seg, /^claude$/) &&
+            seg.some((raw) => {
+              const w = isRunTimeWord(raw) ? raw.slice(1) : raw;
+              return (
+                w === '--settings' ||
+                w.startsWith('--settings=') ||
+                w.startsWith('--setting-sources') ||
+                w.includes('disableAllHooks') ||
+                w.startsWith('CLAUDE_CONFIG_DIR=')
+              );
+            })
+          )
+            checks.push({
+              decision: 'block',
+              rule: 'run:unguarded-claude',
+              kind: 'command',
+              target: 'claude',
+            });
       // Words the shell expands: the parser marks one with an unquoted glob or brace (or `$X`).
       const expanded = new Set(
         parsed.segments.flat().flatMap((w) => (isRunTimeWord(w) ? [w.slice(1)] : [])),
@@ -774,6 +839,9 @@ export function decide(
     checks.push({ ...evaluateModel(policy, n.model), kind: 'model', target: n.model });
 
   const unattended = ctx.run !== null || n.headless;
+  // A command it can't parse is a warn where you are there to see it (logged; your agent's own
+  // permissions decide: a prompt on every such command drove people to switch the hook off), and a
+  // block where nobody is. What may be a blocked command or a protected file still asks.
   const final = (c: Check): Decision =>
     c.decision !== 'ask'
       ? c.decision
@@ -781,9 +849,11 @@ export function decide(
         ? c.uncertain
           ? 'block'
           : policy.agents.unattended.ask
-        : ctx.canAsk === false
-          ? 'block'
-          : 'ask';
+        : c.rule === 'shell:unparsable'
+          ? 'warn'
+          : ctx.canAsk === false
+            ? 'block'
+            : 'ask';
   const win = checks.reduce((a, b) => (RANK[final(b)] > RANK[final(a)] ? b : a));
   const decision = final(win);
   const target = redact(win.target);
@@ -795,7 +865,9 @@ export function decide(
     if (win.decision === 'ask' && decision !== 'ask')
       message += unattended
         ? ` (an ask, ${decision === 'block' ? 'blocked' : 'let through'} in an unattended run)`
-        : " (an ask; this agent can't ask for approval)";
+        : decision === 'block'
+          ? " (an ask; this agent can't ask for approval)"
+          : '';
   }
   return { decision, rule: win.rule, kind: win.kind, target, snippet: redact(n.input), message };
 }

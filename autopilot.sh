@@ -10,8 +10,8 @@ set -uo pipefail
 export PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 SELF="$HERE/autopilot.sh"
-# Installed (sudo blockodile apply puts the engine in lib/agent, beside the CLI's bundle): your config and state live in
-# your home, never in the root-owned folder. A copy run from its repo keeps them beside itself.
+# Installed (blockodile apply puts the engine in lib/agent, beside the CLI's bundle): your config and state live in
+# your home, never in the install folder. A copy run from its repo keeps them beside itself.
 INSTALLED=""; [ -f "$HERE/../blockodile.mjs" ] && INSTALLED=1
 if [ -n "$INSTALLED" ]; then
   export AUTOPILOT_CONFIG="${AUTOPILOT_CONFIG:-$HOME/.config/blockodile/config.env}"
@@ -67,9 +67,11 @@ CONFIG_UNTRUSTED=""
 if [ -f "$AUTOPILOT_CONFIG" ]; then
   if [ -f "$GUARD_MANIFEST" ] && grep -qxF "$(sha256 "$AUTOPILOT_CONFIG")" "$GUARD_MANIFEST"; then . "$AUTOPILOT_CONFIG"; else CONFIG_UNTRUSTED=1; fi
 fi
-# The installed Blockodile CLI, by its root-owned path, never one found on PATH: a folder of yours on PATH could hold
-# one that always says the policy is applied. A run starts only where its hook is (policy_why).
-BLOCKODILE_BIN="${BLOCKODILE_BIN:-$([ "$(uname)" = Darwin ] && echo "/Library/Application Support/Blockodile" || echo /opt/blockodile)/bin/blockodile}"
+# The installed Blockodile CLI, by its path, never one found on PATH: a folder of yours on PATH could hold one that
+# always says the policy is applied. Installed, the one beside this engine; a repo copy, your own install's. Its hook
+# rides in every run's settings (run_settings), and its files are guard files (guard_sums).
+if [ -n "$INSTALLED" ]; then BLOCKODILE_BIN="${BLOCKODILE_BIN:-$(cd "$HERE/../.." && pwd -P)/bin/blockodile}"
+else BLOCKODILE_BIN="${BLOCKODILE_BIN:-$HOME/$([ "$(uname)" = Darwin ] && echo "Library/Application Support/Blockodile" || echo .local/share/blockodile)/bin/blockodile}"; fi
 # Autopilot's settings in the window's settings.json, its "autopilot" object (the owner's choice, 2026-11-01), on
 # top of config.env; tokens, and the URLs and logins they are sent with, stay there. A run could write that file, so only the version you trusted is read (its
 # hash is a guard line, the object alone: the window's chords around it can change), and as data, never sourced.
@@ -197,19 +199,30 @@ policy_status() {
 }
 # Why no run may start, or nothing when one may. $1: policy_status.
 policy_why() {
-  if [ ! -x "$BLOCKODILE_BIN" ]; then echo "Blockodile isn't installed on this machine ($BLOCKODILE_BIN): run sudo blockodile apply"
+  if [ ! -x "$BLOCKODILE_BIN" ]; then echo "Blockodile isn't installed on this machine ($BLOCKODILE_BIN): run blockodile apply"
   elif [ "$1" = '{}' ]; then echo "Blockodile's status can't be read (autopilot.log has its error)"
-  elif ! jq -e 'has("applied")' <<<"$1" >/dev/null; then echo "the installed Blockodile is older than this check: run sudo blockodile apply from a newer build"
+  # A CLI that can't tell your own hook from the Lock's predates the hook runs carry themselves.
+  elif ! jq -e 'has("userHook")' <<<"$1" >/dev/null; then echo "the installed Blockodile is older than this check: run blockodile apply from a newer build"
   elif jq -e '.localRulesError != null' <<<"$1" >/dev/null; then echo "this machine's rules.json can't be read, so every agent action would be blocked: see blockodile status"
-  elif ! jq -e '.applied == true' <<<"$1" >/dev/null; then echo "Blockodile's policy isn't applied on this machine: run sudo blockodile apply"
   elif jq -e '.hooksLocked == true' <<<"$1" >/dev/null; then
-    # Only settings left behind lock hooks (the default never does); apply writes the default's.
-    echo "the policy locks hooks (lockHooks), which may switch off Autopilot's own guard: run sudo blockodile apply to put the default back"
+    # Managed settings outrank a run's --settings: its own hooks wouldn't run.
+    echo "Claude Code's managed settings switch off the hooks a run carries (allowManagedHooksOnly or disableAllHooks): change them, or run sudo blockodile apply --lock to put the default's in their place"
   fi
 }
-# Tells the owner once why runs wait, and clears it once they may start. $1: policy_status.
+# What your own sessions lack, or nothing: never a wait, as Autopilot's runs carry the hook themselves (run_settings).
+# Under the Lock its managed hook is yours too, and your disableAllHooks can't switch it off. $1: policy_status.
+policy_warn() {
+  case "$(jq -r 'if .locked == true then "" else .userHook // "" end' <<<"$1")" in
+    missing) echo "your own Claude Code sessions run without Blockodile's hook: run blockodile apply (Autopilot's runs carry it)" ;;
+    off) echo "disableAllHooks is on in ~/.claude/settings.json, so your own Claude Code sessions run unguarded: run blockodile apply to turn it off" ;;
+  esac
+}
+# Tells the owner once why runs wait, and clears it once they may start; the same for policy_warn. $1: policy_status.
 policy_tell() {
-  local why; why="$(policy_why "$1")"
+  local why warn; why="$(policy_why "$1")"; warn="$(policy_warn "$1")"
+  if [ -n "$warn" ]; then once policy-warn "your own sessions" "$warn"
+  elif [ "$1" != '{}' ]; then cleared policy-warn
+  fi
   if [ -n "$why" ]; then once policy-wait "runs wait" "$why"
   elif [ -e "$STATE/once/policy-wait" ]; then
     cleared policy-wait
@@ -1060,8 +1073,17 @@ guard_sums() {
   (cd "$HERE" && shopt -s nullglob globstar && sha256 autopilot.sh hooks/* prompts/* providers/**/*.sh providers/**/*.md)
   [ -f "$AUTOPILOT_CONFIG" ] && sha256 "$AUTOPILOT_CONFIG"
   settings_sum "$(settings_autopilot)"
+  # The policy runs are judged under, and the CLI whose hook they carry: a run could write either.
+  [ -f "$HOME/.blockodile/rules.json" ] && sha256 "$HOME/.blockodile/rules.json"
+  local cli; cli="$(dirname "$(dirname "$BLOCKODILE_BIN")")"
+  [ -f "$BLOCKODILE_BIN" ] && sha256 "$BLOCKODILE_BIN"
+  [ -f "$cli/lib/blockodile.mjs" ] && sha256 "$cli/lib/blockodile.mjs"
+  # Its node by size, change time and inode, hashed (its contents would cost 0.24 s on every json poll): no write or
+  # swap keeps all three, and nothing running as you can set a change time.
+  [ -f "$cli/node" ] && echo "$(sum_of "$(stamp "$cli/node")")  $cli/node"
   return 0
 }
+stamp() { if [ "$(uname)" = Darwin ]; then stat -f '%z %Fc %i' "$1"; else stat -c '%s %z %i' "$1"; fi; }
 sum_of() { sha256 <<<"$1" | cut -d' ' -f1; }
 # $1, from the window's Approve: the sum of what the owner saw (json's guards.sum). It trusts every guard file at
 # once, so anything changed since they looked isn't theirs to approve.
@@ -1098,11 +1120,19 @@ inside_workspace() {
 }
 
 run_settings() {
-  # Quoted: Claude Code runs it through sh, and installed it sits in "Application Support" (127 is an allow).
-  jq -n --arg hook "$(printf '%q' "$HERE/hooks/protect-autopilot.sh")" \
-    '{hooks: {PreToolUse: [{matcher: "Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Glob|LS|Bash", hooks: [{type: "command", command: $hook}]}]}}' \
-    > "$STATE/run-settings.json"
-  echo "$STATE/run-settings.json"
+  # Quoted: Claude Code runs them through sh, and installed they sit in "Application Support" (127 is an allow).
+  # The policy hook rides along: your own settings may lack it or turn every hook off, and --settings outranks them
+  # (Claude Code's docs, settings precedence; checked on 2.1.337 against a repo's disableAllHooks: true). The same
+  # command in your settings runs once, not twice, and this entry's onFailure wins (also checked on 2.1.337): a hook
+  # that can't start, or times out, blocks the call. Written whole, then moved: another run's claude may be reading it.
+  local bin="'${BLOCKODILE_BIN//\'/\'\\\'\'}'" f="$STATE/run-settings.json"
+  jq -n --arg hook "$(printf '%q' "$HERE/hooks/protect-autopilot.sh")" --arg bin "$bin" \
+    '{disableAllHooks: false, hooks: {
+      PreToolUse: [{matcher: "Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Glob|LS|Bash", hooks: [{type: "command", command: $hook, onFailure: "block"}]},
+        {matcher: "*", hooks: [{type: "command", command: ($bin + " hook claude-code PreToolUse"), timeout: 10, onFailure: "block"}]}],
+      UserPromptSubmit: [{hooks: [{type: "command", command: ($bin + " hook claude-code UserPromptSubmit"), timeout: 10, onFailure: "block"}]}]}}' \
+    > "$f.$$" && mv "$f.$$" "$f" || { rm -f "$f.$$"; return 1; }
+  echo "$f"
 }
 
 pretty() {
@@ -1184,8 +1214,10 @@ work() {
   # would otherwise sleep and a run would only advance during short maintenance wakes.
   local wrap=(nice -n "$NICE"); command -v caffeinate >/dev/null && wrap=(caffeinate -is "${wrap[@]}")
   mkdir -p "$WORKSPACE"; cd "$WORKSPACE" || exit 1
+  # Never a run without its hooks: a run left without them is marked failed (reap).
+  local settings; settings="$(run_settings)" || { log "$id: its settings couldn't be written"; exit 1; }
   args+=(--name "autopilot $id" --permission-mode "$PERMISSION_MODE" --disallowedTools "${denied[@]}"
-    --settings "$(run_settings)" --output-format stream-json --verbose)
+    --settings "$settings" --output-format stream-json --verbose)
   local claude=("${envs[@]}" "${wrap[@]}" claude -p) rc=0 out_of_time="" held=""
   turn "$limit" "$logf" "${claude[@]}" "$prompt" "${first[@]}" "${args[@]}" || rc=$?
   if [ "$rc" = 124 ]; then
@@ -1441,12 +1473,14 @@ json() {
   reap
   # Why runs wait now, for each queued item: its note may be a run's own (a reply resumed it), or outlast the wait
   # (only a start clears it). The CLI is asked only while a wait was told: a quiet snapshot costs nothing.
+  # The same for what your own sessions lack: once you apply, the next snapshot drops it.
   local wait=""
-  if [ -e "$STATE/once/policy-wait" ]; then
+  if [ -e "$STATE/once/policy-wait" ] || [ -e "$STATE/once/policy-warn" ]; then
     # Its error was logged at the start that waited: not again at every snapshot the window reads.
     local policy='{}'; [ -x "$BLOCKODILE_BIN" ] && policy="$(policy_status /dev/null)"
     policy_tell "$policy"; wait="$(policy_why "$policy")"
   fi
+  local warn; warn="$(cat "$STATE/once/policy-warn" 2>/dev/null)"
   local items='[]' live='{}' id logf kind steps next
   ls "$ITEMS"/*.json >/dev/null 2>&1 && items="$(jq -s 'sort_by(.started // .queued) | reverse' "$ITEMS"/*.json)"
   for id in $(ids_where '.status=="running"'); do
@@ -1474,9 +1508,9 @@ json() {
   jq -n --argjson items "$items" --argjson live "$live" --arg paused "$([ -f "$STATE/PAUSED" ] && echo 1)" --arg mon "$([ -f "$STATE/MENTIONS_ON" ] && echo 1)" \
     --arg next "$next" --arg last "$(cat "$STATE/last-tick" 2>/dev/null)" --argjson mine "${mine:-[]}" \
     --arg at "$at" --arg failed "$failed" --arg fresh "$fresh" --arg changes "$changes" --arg sum "$(sum_of "$sums")" --arg dropped "$dropped" \
-    --arg tracker "$TICKETS" --arg repos "$REPOS" --arg minutesBy "$RUN_MINUTES_BY_REPO" --arg rulesBy "$REVIEW_RULES_BY_REPO" --arg wait "$wait" \
+    --arg tracker "$TICKETS" --arg repos "$REPOS" --arg minutesBy "$RUN_MINUTES_BY_REPO" --arg rulesBy "$REVIEW_RULES_BY_REPO" --arg wait "$wait" --arg warn "$warn" \
     '{paused:($paused=="1"), mentions:($mon=="1"), nextTick:$next, lastTick:$last, mine:$mine, mineAt:$at, mineFailed:$failed, tracker:$tracker, repos:$repos,
-      runMinutesByRepo:$minutesBy, reviewRulesByRepo:$rulesBy,
+      runMinutesByRepo:$minutesBy, reviewRulesByRepo:$rulesBy, warn:(if $warn == "" then null else $warn end),
       guards:{fresh:($fresh=="1"), changed:($changes | split("\n") | map(select(. != ""))), sum:$sum, dropped:($dropped=="1")},
       items:[$items[] | . + ($live[.id] // {doing:null}) | if .status == "queued" and $wait != "" then .wait = $wait else . end]}'
 }
@@ -1563,7 +1597,8 @@ doctor() {
   [ -n "$SETTINGS_UNTRUSTED" ] && { echo "FAIL settings.json's autopilot settings $SETTINGS_UNTRUSTED and are ignored ($SETTINGS): review them, then autopilot.sh trust-guards"; ok=0; }
   inside_workspace && { echo "FAIL WORKSPACE contains autopilot or its config: move one of them"; ok=0; }
   local policy why; policy="$(policy_status)"; why="$(policy_why "$policy")"
-  [ -z "$why" ] && echo "ok   Blockodile's policy is applied" || { echo "FAIL $why"; ok=0; }
+  [ -z "$why" ] && echo "ok   Autopilot's runs carry Blockodile's hook" || { echo "FAIL $why"; ok=0; }
+  local warn; warn="$(policy_warn "$policy")"; [ -n "$warn" ] && echo "WARN $warn"
   [ "$(/usr/bin/uname 2>/dev/null)" = Darwin ] || echo "WARN approving takes no click here (no macOS screen): only the command denied to runs guards it"
   echo "     limits: $MAX_TICKETS ticket(s), $MAX_REVIEWS review(s) at once"
   echo "     talk: $TALK"

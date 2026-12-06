@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [cli, hooks, agents, apply, traps]
 created: 2026-10-30
-updated: 2026-12-03
+updated: 2026-12-06
 sources:
   [
     apps/cli/src/main.ts,
@@ -11,6 +11,7 @@ sources:
     apps/cli/src/local-rules.ts,
     apps/cli/src/decision-log.ts,
     apps/cli/src/commands/apply.ts,
+    apps/cli/src/agents/user-hooks.ts,
     apps/cli/src/commands/status.ts,
     apps/cli/src/shell.ts,
     apps/cli/src/evaluate.ts,
@@ -23,19 +24,21 @@ sources:
 
 # The `blockodile` CLI and agent hooks
 
-Commands: `status [--json]`, `sudo apply [--off]`, `hook <agent> <event>`, and the agent's (`commands/agent.ts`): `start`, `approve`,
+Commands: `status [--json]`, `apply [--off]`, `sudo apply --lock | --unlock`, `hook <agent> <event>`, and the agent's (`commands/agent.ts`): `start`, `approve`,
 `reply`, `continue`, `retry`, `skip`, `cancel`, `pause`, `resume`, `tail`, each the installed engine's
 own command (`start` is its `run`), run with argv and the terminal's stdio, and `agent install
 [--from <folder>] | uninstall | doctor | trust` (`install` copies the `config.env`
 and `.state/` of an Autopilot run from its folder into `~/.config/blockodile/config.env` and `~/.local/state/blockodile/`, never over
 what's there, then `trust-guards` and `install`). `apply` copies the engine (what the guards hash,
 and `config.example.env`) from beside the bundle (`lib/agent`, or the repo the bundle was built in)
-into `<install dir>/lib/agent/`, root-owned, plain files only: never through a symlink, which anything
-running as you could plant in the repo for root to read. `--off` removes them and the engine's
+into `<install dir>/lib/agent/`, plain files only: never through a symlink planted in the repo. `--off` removes them and the engine's
 emptied folders. Without an engine it says the agent isn't installed. The agent's commands refuse to
 run as root (your config, state and tick would end up root's). `status`
 lists the agent's queue (the engine's `status`); `--json` says only `agent.installed`, since the
-engine asks for it before every run. Test overrides: `BLOCKODILE_HOME` (state dir, default
+engine asks for it before every run. `--json` also says `userHook` (`on`, `missing` or `off`: your
+`~/.claude/settings.json` holds both of your install's hooks, or not, or turns every hook off with
+`disableAllHooks`), `locked` and `lockCurrent` (the Lock's managed hook is the default's, and its
+bundle's sha256 is your install's), and `applied` (rules readable, and your hook on or the Lock). Test overrides: `BLOCKODILE_HOME` (state dir, default
 `~/.blockodile` under the passwd entry's home), `BLOCKODILE_ROOT` (prefix for every system path
 `apply` writes). `BLOCKODILE_RUN` is a run label and the only "unattended" marker for agents with no headless signal; Autopilot sets it to the
 item's id on every run. The installed wrapper gives the hook none of the overrides (below).
@@ -84,8 +87,13 @@ to `apply` exits 1.
 6. `decide`: the strictest check wins. **Two kinds of ask:** an ask rule matched as written
    follows `policy.agents.unattended.ask` in an unattended run (`BLOCKODILE_RUN`, or the agent's
    headless marker); the hook's own uncertainty (`shell:unparsable`, `files:glob`, a match that
-   rests on a run-time word, a cap) blocks there. Where the agent has no working ask (`canAsk`:
-   Codex, Gemini, Cursor's `preToolUse`, read and prompt hooks; Claude Code prompts) an ask is
+   rests on a run-time word, a cap) blocks there. Where you are there, a command it can't parse
+   (`shell:unparsable`) is a **warn** (logged, no prompt: your agent's own permissions decide; the
+   owner, 2026-12-06, after a prompt on every such command made the hook unbearable). It is still
+   read loosely (split on `; & | ( ) newline` and quotes, a rule matched at any word): a protected
+   file or a blocked command anywhere in it asks, so `cat .env; case …` is no way around a block.
+   What may be a blocked command or a protected file (a run-time word, `files:glob`) still asks. Where the agent has no working ask (`canAsk`:
+   Codex, Gemini, Cursor's `preToolUse`, read and prompt hooks; Claude Code prompts) an ask rule is
    decided, logged and answered as a block, saying the agent can't ask for approval.
    **This Mac's rules** (`~/.blockodile/rules.json`, `local-rules.ts`): when it holds any, the
    action is decided again with them added to the policy's, and the stricter answer is kept, named
@@ -113,13 +121,30 @@ to `apply` exits 1.
   search (Grep over `.`) past it: it can be read that way. A pattern anchored to a folder
   (`~/.aws/**`) is still caught for a search of a folder above it. Blocking such searches
   would block every Grep in a repo holding a matching file: the owner's call.
-- Install dir, root-owned: `/Library/Application Support/Blockodile/` (macOS) or
-  `/opt/blockodile/` (Linux): `bin/blockodile` wrapper, `node` (a copy of the running Node,
-  smoke-run under its temp name and renamed into place only if it runs), `lib/` bundle,
-  `applied.json` (sha256 manifest: only files we wrote are removed or restored by `--off`; a
-  foreign file is backed up, never over an older `.bak`). Every parent must be root-owned and
-  not group/world-writable; symlinks are refused; writes are temp + rename.
-- Managed files per agent (under `BLOCKODILE_ROOT`): Claude Code
+- **`blockodile apply` runs as you** (it refuses root: the install, its link and your settings
+  would be root's). Your folder: `~/Library/Application Support/Blockodile/` (macOS) or
+  `~/.local/share/blockodile/`: `bin/blockodile` wrapper, `node` (a copy of the running Node,
+  smoke-run under its temp name and renamed into place only if it runs), `lib/` bundle and
+  `lib/agent/` engine, `applied.json` (sha256 manifest: only files we wrote are removed by
+  `--off`). A PATH link at `~/.local/bin/blockodile`, never over another install's. Every parent
+  must be yours or root's and not group/world-writable; writes are temp + rename.
+- **Each detected agent's own settings get the hook merged in** (`agents/user-hooks.ts`,
+  `mergeInto`): Claude Code `~/.claude/settings.json` (and `disableAllHooks: true` taken out,
+  said as `turned disableAllHooks off in <path>`), Codex `~/.codex/hooks.json` (Codex runs it
+  only once you trust it in `/hooks`: `apply` says so), Gemini CLI `~/.gemini/settings.json`
+  (timeout in ms), Cursor `~/.cursor/hooks.json` (flat, `failClosed`). Ours are found by their
+  command (`isOurs`: `blockodile hook <agent> `, from any install folder), so a re-apply replaces
+  them and `--off` takes out only them, never the file. A file that isn't a JSON object, or whose
+  hooks aren't in a known shape, is left as it is (`not changed <path>: …`); a symlinked one
+  (dotfiles) is written through, the link kept. No backups: the file stays yours.
+- **The Lock** (`sudo blockodile apply --lock`, Settings → Safety): root-owned, in
+  `/Library/Application Support/Blockodile/` (macOS) or `/opt/blockodile/`: the runtime, bundle
+  and wrapper, and each detected agent's managed files below, recorded in its own `applied.json`
+  (a foreign file backed up, never over an older `.bak`). No engine, link or Chrome host. Every
+  parent must be root-owned; symlinks are refused. `--unlock` removes what it lists, which also
+  removes a whole install from before Part 1 (engine, host, `/usr/local/bin` link). It writes no
+  `allowManagedHooksOnly`.
+- Managed files per agent (the Lock's, under `BLOCKODILE_ROOT`): Claude Code
   `…/ClaudeCode/managed-settings.json` (macOS) or `/etc/claude-code/`; Codex
   `/etc/codex/requirements.toml`; Gemini `…/GeminiCli/settings.json` and, always (so emptying
   the list removes old rules), `policies/blockodile.toml`; Cursor `…/Cursor/hooks.json` (macOS)
@@ -130,7 +155,7 @@ to `apply` exits 1.
 
 - **Claude Code 2.1.314: recorded and dogfooded** (without sudo, `claude -p --settings`): force
   push blocked, Read `.env` blocked, a `sk_live` key in a prompt blocked (`UserPromptSubmit`),
-  `BLOCKODILE_RUN` + an ask-rule command blocked as unattended (2026-10-30). **Not yet run:** the real `sudo blockodile apply` / `--off` on system paths (owner).
+  `BLOCKODILE_RUN` + an ask-rule command blocked as unattended (2026-10-30). **Not yet run:** the real `sudo blockodile apply --lock` / `--unlock` on system paths (owner).
 - **Gemini CLI, Codex, Cursor: docs-only, untested.** Fixtures and adapters are written from the
   vendors' docs (`apps/cli/test/fixtures/README.md` lists what to record). Guessed: whether `BLOCKODILE_RUN` reaches them, Cursor's headless
   marker. Codex has no native file rule and no name-based MCP allowlist: protected files and MCP

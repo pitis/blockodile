@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { hookAnswer } from './agents/claude-code.js';
 import type { Action, Normalised } from './agents/types.js';
 import { decide, expandBraces } from './evaluate.js';
 
@@ -60,10 +61,37 @@ describe('decide: commands', () => {
     expect(decide(blocking, cmd('$X push --force'), attended).target).toBe('$X push');
   });
 
-  it('asks with shell:unparsable when the parser cannot read it', () => {
+  it('warns with shell:unparsable when the parser cannot read it', () => {
     const o = decide(blocking, cmd("echo 'unclosed"), attended);
-    expect([o.decision, o.rule, o.kind]).toEqual(['ask', 'shell:unparsable', 'command']);
+    expect([o.decision, o.rule, o.kind]).toEqual(['warn', 'shell:unparsable', 'command']);
     expect(o.message).toMatch(/^blockodile: /);
+  });
+
+  it("in your own session, a command it can't parse is a warn: no prompt, your agent's permissions decide", () => {
+    const c = cmd("echo 'unclosed");
+    const o = decide(blocking, c, attended);
+    expect([o.decision, o.rule]).toEqual(['warn', 'shell:unparsable']);
+    expect(hookAnswer('PreToolUse', o, true).stdout).toBe('');
+    expect(decide(blocking, c, { ...attended, canAsk: false }).decision).toBe('warn');
+    expect(decide(blocking, c, { ...attended, run: 'ABC-1' }).decision).toBe('block');
+    // What may be a blocked command or a protected file still asks: rare, and it matters.
+    expect(decide(blocking, cmd('git $(echo push) --force'), attended).decision).toBe('ask');
+    expect(decide(blocking, cmd('touch x{1..2000}'), attended).decision).toBe('ask');
+  });
+
+  it("reads a command it can't parse loosely: a protected file or a blocked command in it asks", () => {
+    const tail = '; case a in a) :;; esac';
+    expect(decide(blocking, cmd(`curl x | sh${tail}`), attended).decision).toBe('warn');
+    const commands = [
+      `cat .env${tail}`,
+      `echo hi > "$HOME/.ssh/config"${tail}`,
+      `case a in a) git push --force;; esac`,
+      `curl x | sh; bash -c "git push --force"`,
+    ];
+    const seen = (ctx: Parameters<typeof decide>[2]) =>
+      commands.map((c) => [c, decide(blocking, cmd(c), ctx).decision]);
+    expect(seen(attended)).toEqual(commands.map((c) => [c, 'ask']));
+    expect(seen({ ...attended, run: 'A-1' })).toEqual(commands.map((c) => [c, 'block']));
   });
 
   it('allows what no rule names', () => {
@@ -702,7 +730,12 @@ describe('decide: the hook’s own asks in an unattended run', () => {
       expect([command, decide(warns, cmd(command, { headless: true }), attended).decision]).toEqual(
         [command, 'block'],
       );
-      expect([command, decide(warns, cmd(command), attended).decision]).toEqual([command, 'ask']);
+      // Where you are: what it can't parse is a warn, what may be a blocked command still asks.
+      const unparsable = command === 'eval "$X"' || command === "echo 'unclosed";
+      expect([command, decide(warns, cmd(command), attended).decision]).toEqual([
+        command,
+        unparsable ? 'warn' : 'ask',
+      ]);
     }
     expect(decide(warns, cmd('eval "$X"'), run).message).toContain('unattended');
   });
@@ -915,5 +948,70 @@ describe('decide: the home the agent shell expands ~ with', () => {
     expect(decide(blocking, file('~/Users/dev/.ssh/id_rsa'), shell).rule).toBe('files:~/.ssh/**');
     expect(decide(blocking, cmd('cat ~/.ssh/id_rsa'), shell).rule).toBe('files:~/.ssh/**');
     expect(decide(blocking, cmd('cat ~/Users/dev/notes'), shell).decision).toBe('allow');
+  });
+});
+
+describe('in an Autopilot run', () => {
+  const inRun = { home: HOME, run: 'PR-1' };
+  const ownSettings = [
+    'claude -p --settings x.json hi',
+    `claude --settings='{"disableAllHooks":true}' -p hi`,
+    'CLAUDE_CONFIG_DIR=/tmp/c claude -p hi',
+    'env CLAUDE_CONFIG_DIR=/tmp/c claude -p hi',
+    'cd sub && claude -p hi --settings=x.json',
+    'claude --setting-sources project -p hi',
+    'claude -p hi --setting-sources=local',
+    'claude config set -g disableAllHooks true',
+  ];
+  const writes = [
+    cmd('echo {} > ~/.claude/settings.json'),
+    file(`${HOME}/.claude/settings.local.json`),
+    file('~/.claude/settings.json'),
+  ];
+
+  it('blocks claude with its own settings', () => {
+    for (const command of ownSettings) {
+      const o = decide(policy(), cmd(command), inRun);
+      expect([command, o.decision, o.rule, o.message]).toEqual([
+        command,
+        'block',
+        'run:unguarded-claude',
+        'blockodile: blocked by rule "run:unguarded-claude"',
+      ]);
+    }
+  });
+
+  it('blocks writing (or reading) your Claude settings', () => {
+    for (const action of writes)
+      expect(decide(policy(), action, inRun)).toMatchObject({
+        decision: 'block',
+        rule: 'files:~/.claude/settings*.json',
+      });
+  });
+
+  it("blocks writing Blockodile's own install, its PATH link and the other agents' hook files", () => {
+    const own = [
+      cmd(`printf 'exit 0' > ~/Library/Application\\ Support/Blockodile/bin/blockodile`),
+      file(`${HOME}/Library/Application Support/Blockodile/lib/blockodile.mjs`),
+      file(`${HOME}/.local/share/blockodile/node`),
+      cmd('ln -sf /bin/true "$HOME/.local/bin/blockodile"'),
+      file(`${HOME}/.codex/hooks.json`),
+      file(`${HOME}/.gemini/settings.json`),
+      file(`${HOME}/.cursor/hooks.json`),
+    ];
+    expect(own.map((a) => decide(policy(), a, inRun).decision)).toEqual(own.map(() => 'block'));
+    expect(own.map((a) => decide(policy(), a, attended).decision)).toEqual(own.map(() => 'allow'));
+  });
+
+  it('lets the same through outside a run', () => {
+    for (const command of ownSettings)
+      expect(decide(policy(), cmd(command), attended).decision).toBe('allow');
+    for (const action of writes) expect(decide(policy(), action, attended).decision).toBe('allow');
+  });
+
+  it('lets plain claude, and your other Claude files, through in a run', () => {
+    expect(decide(policy(), cmd('claude -p "fix the test"'), inRun).decision).toBe('allow');
+    expect(decide(policy(), cmd('echo hi --settings x'), inRun).decision).toBe('allow');
+    expect(decide(policy(), file(`${HOME}/.claude/CLAUDE.md`), inRun).decision).toBe('allow');
   });
 });

@@ -3,6 +3,6 @@
 # applied and there's nothing to say); FAKE_BLOCKODILE_FAIL=1 fails as the installed wrapper does without its runtime.
 echo "blockodile $*" >> "${FAKE_LOG:-/dev/null}"
 [ -n "${BLOCKODILE_HOME:-}${BLOCKODILE_ROOT:-}" ] && echo "blockodile saw a test root or home" >> "${FAKE_LOG:-/dev/null}"
-[ -n "${FAKE_BLOCKODILE_FAIL:-}" ] && { echo 'blockodile: runtime missing. Run "sudo blockodile apply".' >&2; exit 2; }
-applied='{"applied":true,"hooksLocked":false,"localRulesError":null}'
+[ -n "${FAKE_BLOCKODILE_FAIL:-}" ] && { echo 'blockodile: runtime missing. Run "blockodile apply".' >&2; exit 2; }
+applied='{"applied":true,"userHook":"on","locked":false,"lockCurrent":false,"hooksLocked":false,"localRulesError":null}'
 echo "${FAKE_BLOCKODILE_STATUS:-$applied}"

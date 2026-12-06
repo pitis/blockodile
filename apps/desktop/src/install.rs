@@ -1,16 +1,17 @@
-//! Installing Blockodile from the window (#196): `blockodile apply` as root behind macOS's own
-//! password dialog, with the CLI this checkout built and the Node on the user's PATH (the owner,
-//! 2026-11-15: the Mac's own Node, not one shipped in the app). What runs and what it said, here;
-//! running it, in `settings_view.rs`.
+//! Installing Blockodile from the window (#196): `blockodile apply` as you, no password, with the
+//! CLI this checkout built and the Node on the user's PATH (the owner, 2026-11-15: the Mac's own
+//! Node, not one shipped in the app); the opt-in Lock (`apply --lock`) as root behind macOS's own
+//! password dialog. What runs and what it said, here; running it, in `settings_view.rs`.
 
 use std::path::{Path, PathBuf};
 
-/// Where `sudo blockodile apply` installs, root-owned.
+/// Where `blockodile apply` installs, in your own folder (the CLI's `userDir`).
 pub fn dir() -> PathBuf {
-    PathBuf::from(match cfg!(target_os = "macos") {
-        true => "/Library/Application Support/Blockodile",
-        false => "/opt/blockodile",
-    })
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    match cfg!(target_os = "macos") {
+        true => home.join("Library/Application Support/Blockodile"),
+        false => home.join(".local/share/blockodile"),
+    }
 }
 
 /// The CLI this checkout built (`make app` builds it), which `apply` installs with the engine beside
@@ -22,9 +23,13 @@ pub fn bundle() -> PathBuf {
     ))
 }
 
-/// Where `apply` registers the browser extension's native-messaging host with Chrome.
-pub const CHROME_HOST: &str =
-    "/Library/Google/Chrome/NativeMessagingHosts/app.blockodile.host.json";
+/// Where `apply` registers the browser extension's native-messaging host with your Chrome.
+pub fn chrome_host() -> PathBuf {
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    home.join(
+        "Library/Application Support/Google/Chrome/NativeMessagingHosts/app.blockodile.host.json",
+    )
+}
 
 /// The built browser extension, for Chrome's Load unpacked: the app bundle's copy (`make-app.sh`),
 /// else this checkout's build.
@@ -44,14 +49,12 @@ fn extension_dir_of(exe: Option<&Path>) -> PathBuf {
         })
 }
 
-/// The waits Install ends (autopilot.sh's `policy_why`): not installed, an older install, one
-/// whose policy isn't applied, or a lock left behind. Not a broken rules.json.
+/// The waits Install ends (autopilot.sh's `policy_why`): not installed, or an older install. Not a
+/// broken rules.json, nor a Lock's settings, which only the Lock (root) writes.
 pub fn fixes(why: &str) -> bool {
     [
         "Blockodile isn't installed",
         "the installed Blockodile is older",
-        "Blockodile's policy isn't applied",
-        "the policy locks hooks",
     ]
     .iter()
     .any(|w| why.starts_with(w))
@@ -61,10 +64,12 @@ pub fn fixes(why: &str) -> bool {
 pub const NOT_INSTALLED: &str = "Not installed";
 pub const NOT_APPLIED: &str = "Not applied";
 pub const OLDER: &str = "Installed from an older build: Install updates it";
+/// Your settings turn every hook off: Install merges the hook in and that key out.
+pub const HOOK_OFF: &str = "disableAllHooks is on in ~/.claude/settings.json: Install turns it off";
 /// A status that failed or can't be read: a broken install, which `apply` rewrites.
 const FAILED: &str = "blockodile status failed: ";
 const UNREADABLE: &str = "blockodile status can't be read: Install again, or run it in a terminal";
-/// `applied` reads Claude Code's managed hook only: without Claude Code, Install can't set it.
+/// `userHook` reads Claude Code's own settings: without Claude Code, Install doesn't write them.
 pub const NO_CLAUDE: &str = "Claude Code isn't on this Mac: the hook is read from its settings";
 
 /// Health's Policy hook row from the installed CLI's `status --json`: Ok(None) when there is no
@@ -79,33 +84,65 @@ pub fn health(status: &Result<Option<String>, String>) -> Result<String, String>
     if let Some(e) = s["localRulesError"].as_str() {
         return Err(format!("This Mac's rules.json can't be read: {e}"));
     }
-    match s["applied"].as_bool() {
+    match s["userHook"].as_str() {
         None => Err(OLDER.into()),
-        Some(true) => Ok("Applied".into()),
-        Some(false)
-            if !(s["agents"].as_array()).is_some_and(|a| a.contains(&"claude-code".into())) =>
-        {
+        Some("off") => Err(HOOK_OFF.into()),
+        Some("on") => Ok(match (s["locked"] == true, s["lockCurrent"] == true) {
+            (false, _) => "Applied",
+            (true, true) => "Applied and locked",
+            (true, false) => {
+                "Applied; the Lock is from an older build: Lock again in Settings → Safety"
+            }
+        }
+        .into()),
+        _ if !(s["agents"].as_array()).is_some_and(|a| a.contains(&"claude-code".into())) => {
             Err(NO_CLAUDE.into())
         }
-        Some(false) => Err(NOT_APPLIED.into()),
+        _ => Err(NOT_APPLIED.into()),
+    }
+}
+
+/// The Lock as the installed CLI says it is: Safety's button locks, unlocks, or locks again.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Lock {
+    #[default]
+    Off,
+    On,
+    /// Locked by an older build: its root-owned CLI isn't yours (`lockCurrent`).
+    Stale,
+}
+
+pub fn lock(status: &Result<Option<String>, String>) -> Lock {
+    let s = (status.as_ref().ok().and_then(Option::as_deref))
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok());
+    match s.map(|s| (s["locked"] == true, s["lockCurrent"] == true)) {
+        Some((true, true)) => Lock::On,
+        Some((true, false)) => Lock::Stale,
+        _ => Lock::Off,
     }
 }
 
 /// Whether Install ends what Health found: not for a broken rules.json or no Claude Code, where it
-/// would ask for the password and change nothing.
+/// would change nothing.
 pub fn offers(health: &Result<String, String>) -> bool {
-    matches!(health, Err(e) if [NOT_INSTALLED, NOT_APPLIED, OLDER, UNREADABLE].contains(&e.as_str())
+    matches!(health, Err(e) if [NOT_INSTALLED, NOT_APPLIED, OLDER, HOOK_OFF, UNREADABLE].contains(&e.as_str())
         || e.starts_with(FAILED))
 }
 
-/// What `apply` and `agent install` said that the footer should carry: what they left alone or
-/// didn't find. Their other lines (each file written) are routine.
+/// What `apply` and `agent install` said that the footer should carry: what they left alone,
+/// changed in your settings or didn't find, and what an agent needs from you. Their other lines
+/// (each file written) are routine.
 pub fn notes(out: &str) -> Vec<String> {
     let said = [
         "no agents found",
         "no Autopilot engine",
         "not linked ",
         "kept ",
+        "not changed ",
+        "not registered ",
+        "turned disableAllHooks off",
+        "Codex runs a hook",
+        "not on your PATH",
     ];
     (out.split(['\n', '\r']).map(str::trim))
         .filter(|l| said.iter().any(|w| l.starts_with(w)))
@@ -172,24 +209,29 @@ fn quoted(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 
-/// The AppleScript that runs `apply` as root after macOS's own password dialog, in an emptied
-/// environment (the window's own could carry NODE_OPTIONS or BLOCKODILE_ROOT to a root node): the
-/// login shell's PATH, which `apply` finds the agents on as under `sudo`, and SUDO_USER (with
-/// SUDO_UID, as `sudo` sets both), which `do shell script` doesn't set: `apply` finds the user's
-/// agents in that home.
-pub fn script(node: &Path, bundle: &Path, user: &str, uid: u32, path: &str) -> String {
+/// The AppleScript that runs the CLI with `args` (`apply --lock`, `apply --unlock`) as root after
+/// macOS's own password dialog saying `prompt`, in an emptied environment (the window's own could
+/// carry NODE_OPTIONS or BLOCKODILE_ROOT to a root node): the login shell's PATH, which `apply`
+/// finds the agents on as under `sudo`, and SUDO_USER (with SUDO_UID, as `sudo` sets both), which
+/// `do shell script` doesn't set: `apply` finds the user's agents in that home.
+pub fn script(
+    node: &Path,
+    bundle: &Path,
+    user: &str,
+    uid: u32,
+    path: &str,
+    args: &str,
+    prompt: &str,
+) -> String {
     let cmd = format!(
-        "/usr/bin/env -i PATH={} SUDO_USER={} SUDO_UID={uid} {} {} apply",
+        "/usr/bin/env -i PATH={} SUDO_USER={} SUDO_UID={uid} {} {} {args}",
         quoted(path),
         quoted(user),
         quoted(&node.to_string_lossy()),
         quoted(&bundle.to_string_lossy()),
     );
     let literal = cmd.replace('\\', r"\\").replace('"', "\\\"");
-    format!(
-        "do shell script \"{literal}\" with administrator privileges with prompt \
-         \"Blockodile installs its policy hook for your coding agents.\""
-    )
+    format!("do shell script \"{literal}\" with administrator privileges with prompt \"{prompt}\"")
 }
 
 /// What a failed `osascript` run says, for the footer; None when the dialog was cancelled, which
@@ -208,7 +250,7 @@ pub fn failed(stderr: &str) -> Option<String> {
         .map_or(line, |(_, w)| w);
     let line = line.rsplit_once(" (").map_or(line, |(w, _)| w).trim();
     Some(match line {
-        "" => "Installing Blockodile failed".into(),
+        "" => "Blockodile's apply failed".into(),
         w => w.to_string(),
     })
 }
@@ -224,21 +266,18 @@ mod tests {
     #[test]
     fn install_ends_only_the_waits_an_apply_ends() {
         assert!(fixes(
-            "Blockodile isn't installed on this machine (/x): run sudo blockodile apply"
+            "Blockodile isn't installed on this machine (/x): run blockodile apply"
         ));
         assert!(fixes(
-            "the installed Blockodile is older than this check: run sudo blockodile apply from a newer build"
+            "the installed Blockodile is older than this check: run blockodile apply from a newer build"
         ));
-        assert!(fixes(
-            "Blockodile's policy isn't applied on this machine: run sudo blockodile apply"
-        ));
-        assert!(
-            fixes("the policy locks hooks (lockHooks), which may switch off Autopilot's own guard"),
-            "the default never locks them: apply writes it over a lock left behind"
-        );
-        assert!(!fixes(
-            "this machine's rules.json can't be read, so every agent action would be blocked"
-        ));
+        for not in [
+            "Claude Code's managed settings switch off the hooks a run carries (allowManagedHooksOnly or disableAllHooks): change them, or run sudo blockodile apply --lock to put the default's in their place",
+            "this machine's rules.json can't be read, so every agent action would be blocked: see blockodile status",
+            "Blockodile's status can't be read (autopilot.log has its error)",
+        ] {
+            assert!(!fixes(not), "{not}");
+        }
     }
 
     #[test]
@@ -249,28 +288,65 @@ mod tests {
             Err("blockodile status failed: runtime missing".into()),
             "a broken install isn't one that isn't there"
         );
-        assert_eq!(said(r#"{"applied":true}"#), Ok("Applied".into()));
+        let on = r#"{"userHook":"on","locked":false,"agents":["claude-code"]}"#;
+        assert_eq!(said(on), Ok("Applied".into()));
         assert_eq!(
-            said(r#"{"applied":false,"agents":["claude-code"]}"#),
+            said(r#"{"userHook":"on","locked":true,"lockCurrent":true}"#),
+            Ok("Applied and locked".into())
+        );
+        assert_eq!(
+            said(r#"{"userHook":"on","locked":true,"lockCurrent":false}"#),
+            Ok("Applied; the Lock is from an older build: Lock again in Settings → Safety".into())
+        );
+        assert_eq!(
+            said(r#"{"userHook":"off","agents":["claude-code"]}"#),
+            Err("disableAllHooks is on in ~/.claude/settings.json: Install turns it off".into())
+        );
+        assert_eq!(
+            said(r#"{"userHook":"missing","agents":["claude-code"]}"#),
             Err(NOT_APPLIED.into())
         );
+        assert_eq!(
+            said(r#"{"userHook":"missing","agents":["codex"]}"#),
+            Err(NO_CLAUDE.into())
+        );
+        assert_eq!(
+            said(r#"{"applied":true}"#),
+            Err(OLDER.into()),
+            "a CLI from before your own hook"
+        );
         assert!(said("runtime missing").is_err_and(|e| e.contains("can't be read")));
+        let lock_of = |s: &str| lock(&Ok(Some(s.into())));
+        assert_eq!(
+            lock_of(r#"{"userHook":"on","locked":true,"lockCurrent":true}"#),
+            Lock::On
+        );
+        assert_eq!(
+            lock_of(r#"{"userHook":"on","locked":true,"lockCurrent":false}"#),
+            Lock::Stale,
+            "Health says Lock again: Safety must offer it"
+        );
+        assert_eq!(lock_of(on), Lock::Off);
+        assert_eq!(lock(&Ok(None)), Lock::Off);
     }
 
     #[test]
     fn install_is_offered_only_where_it_ends_the_problem() {
         let offered = |json: &str| offers(&said(json));
         assert!(offers(&health(&Ok(None))));
-        assert!(offered(r#"{"applied":false,"agents":["claude-code"]}"#));
+        assert!(offered(
+            r#"{"userHook":"missing","agents":["claude-code"]}"#
+        ));
+        assert!(offered(r#"{"userHook":"off","agents":["claude-code"]}"#));
         assert_eq!(said(r#"{"agents":[]}"#), Err(OLDER.into()));
-        assert!(offered(r#"{"agents":[]}"#), "an older CLI has no applied");
-        let rules = r#"{"applied":false,"localRulesError":"bad","agents":["claude-code"]}"#;
+        assert!(offered(r#"{"agents":[]}"#), "an older CLI has no userHook");
+        let rules = r#"{"userHook":"missing","localRulesError":"bad","agents":["claude-code"]}"#;
         assert_eq!(
             said(rules),
             Err("This Mac's rules.json can't be read: bad".into())
         );
         assert!(!offered(rules));
-        let none = r#"{"applied":false,"agents":[]}"#;
+        let none = r#"{"userHook":"missing","agents":[]}"#;
         assert_eq!(said(none), Err(NO_CLAUDE.into()));
         assert!(!offered(none));
         assert!(
@@ -278,12 +354,12 @@ mod tests {
             "a broken install: apply rewrites node, bundle and wrapper"
         );
         assert!(offers(&said("not json")), "an old CLI's status");
-        assert!(!offered(r#"{"applied":true}"#));
-        let codex = r#"{"applied":false,"agents":["codex"]}"#;
+        assert!(!offered(r#"{"userHook":"on"}"#));
+        let codex = r#"{"userHook":"missing","agents":["codex"]}"#;
         assert_eq!(said(codex), Err(NO_CLAUDE.into()));
         assert!(
             !offered(codex),
-            "applied reads Claude Code's hook: Install would loop"
+            "userHook reads Claude Code's settings: Install would loop"
         );
     }
 
@@ -299,6 +375,14 @@ mod tests {
         );
         let moved = "kept your config at /h/config.env\ncopied /r/.state into /s (what was there is kept)\n";
         assert_eq!(notes(moved), ["kept your config at /h/config.env"]);
+        // What apply left alone in your settings, and what an agent needs from you: else Install
+        // loops on "Not applied" with no reason, and Codex skips the hook unsaid.
+        let settings = "not changed /h/.claude/settings.json: it isn't JSON Blockodile can read\n\
+            not registered /h/Chrome/app.blockodile.host.json: /h/Chrome is not owned by you or root\n\
+            turned disableAllHooks off in /h/.claude/settings.json\n\
+            Codex runs a hook from your settings only once you trust it: open /hooks in Codex and trust Blockodile's.\n\
+            not on your PATH: /h/.local/bin (add it in your shell's profile to type blockodile)\n";
+        assert_eq!(notes(settings).len(), 5);
     }
 
     #[test]
@@ -329,13 +413,17 @@ mod tests {
     #[test]
     fn once_installed_the_footer_says_what_it_runs_under() {
         let says = |status: &str| done(&said(status), &[]);
-        assert_eq!(says(r#"{"applied":true}"#), "Blockodile installed");
+        assert_eq!(says(r#"{"userHook":"on"}"#), "Blockodile installed");
         assert_eq!(
-            says(r#"{"applied":false,"agents":["claude-code"]}"#),
+            says(r#"{"userHook":"on","locked":true,"lockCurrent":false}"#),
+            "Blockodile installed; the Lock is from an older build: Lock again in Settings → Safety"
+        );
+        assert_eq!(
+            says(r#"{"userHook":"missing","agents":["claude-code"]}"#),
             "Blockodile installed, but its policy hook: Not applied"
         );
         assert_eq!(
-            done(&said(r#"{"applied":true}"#), &["no agents found".into()]),
+            done(&said(r#"{"userHook":"on"}"#), &["no agents found".into()]),
             "Blockodile installed · no agents found"
         );
     }
@@ -348,16 +436,27 @@ mod tests {
             "pitis",
             501,
             "/opt/homebrew/bin:/bin",
+            "apply --lock",
+            "Blockodile locks its policy hook for your coding agents.",
         );
         assert_eq!(
             s,
             "do shell script \"/usr/bin/env -i PATH='/opt/homebrew/bin:/bin' SUDO_USER='pitis' \
-             SUDO_UID=501 '/Users/a b/.nvm/node' '/r/it'\\\\''s/blockodile.mjs' apply\" with \
+             SUDO_UID=501 '/Users/a b/.nvm/node' '/r/it'\\\\''s/blockodile.mjs' apply --lock\" with \
              administrator privileges with prompt \
-             \"Blockodile installs its policy hook for your coding agents.\""
+             \"Blockodile locks its policy hook for your coding agents.\""
         );
         // A quote can't end the AppleScript string: it reaches sh as a character.
-        assert!(script(Path::new("/n\"x"), Path::new("/b"), "u", 1, "/bin").contains(r#"'/n\"x'"#));
+        let quote = script(
+            Path::new("/n\"x"),
+            Path::new("/b"),
+            "u",
+            1,
+            "/bin",
+            "apply",
+            "p",
+        );
+        assert!(quote.contains(r#"'/n\"x'"#));
     }
 
     #[test]
@@ -372,11 +471,25 @@ mod tests {
             ),
             Some("blockodile apply: this node can't run from /p (\"x\")".into())
         );
-        assert_eq!(failed(""), Some("Installing Blockodile failed".into()));
+        assert_eq!(failed(""), Some("Blockodile's apply failed".into()));
         assert_eq!(
             failed("0:9: execution error: a line\rapply said (-128) here (1)"),
             Some("apply said (-128) here".into()),
             "the shell's own words are never a cancel; \\r splits lines"
+        );
+    }
+
+    // The CLI's own paths (`userDir`, `nativeHostManifestPath`): the window looks where apply wrote.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn your_install_and_chromes_host_are_in_your_home() {
+        let home = std::path::PathBuf::from(std::env::var("HOME").unwrap());
+        assert_eq!(dir(), home.join("Library/Application Support/Blockodile"));
+        assert_eq!(
+            chrome_host(),
+            home.join(
+                "Library/Application Support/Google/Chrome/NativeMessagingHosts/app.blockodile.host.json"
+            )
         );
     }
 
