@@ -7,7 +7,8 @@ import { statusCommand } from './commands/status.js';
 import { nativeHost } from './native-host.js';
 
 const COMMANDS: Record<string, string> = {
-  apply: "Write the policy into each agent's managed settings (run with sudo)",
+  apply:
+    'Install the policy hook for your coding agents (no sudo; sudo blockodile apply --lock locks it)',
   hook: "Run as a coding agent's pre-action hook",
   status: "Show the policy, this Mac's rules and the agent",
   start: 'Start a ticket now (its link) or a queued item (its id)',

@@ -1,4 +1,4 @@
-import { DEFAULT_POLICY, EXTENSION_ORIGIN, NATIVE_HOST } from '@blockodile/core';
+import { DEFAULT_POLICY, EXTENSION_ORIGIN, NATIVE_HOST, type AuditSource } from '@blockodile/core';
 import { DateTime } from 'luxon';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -23,33 +23,53 @@ import {
 import { dirname, join, resolve } from 'node:path';
 import { claudeCode, claudeSettingsPath } from '../agents/claude-code.js';
 import { adapters } from '../agents/index.js';
-import { rootDir } from '../home.js';
+import { rootDir, userHome } from '../home.js';
 
-/** The root-owned folder everything lives in. */
-export const installDir = () =>
+/** Your own install: the CLI, its node and the engine, in a folder you own (`blockodile apply`, no sudo). */
+export const userDir = (home = userHome()) =>
+  process.platform === 'darwin'
+    ? join(home, 'Library/Application Support/Blockodile')
+    : join(home, '.local/share/blockodile');
+
+/** The Lock's root-owned folder (`sudo blockodile apply --lock`), as the real system names it: join `rootDir()`. */
+export const lockDir = () =>
   process.platform === 'darwin' ? '/Library/Application Support/Blockodile' : '/opt/blockodile';
-const PATH_LINK = '/usr/local/bin/blockodile';
 
-/** Chrome's system-wide folder, so the manifest stays root-owned like the rest (macOS only). */
+/** Where your install puts `blockodile` on your PATH. */
+const pathLink = () => join(userHome(), '.local/bin/blockodile');
+
+/** Chrome's folder for your user: the host is yours, like the CLI it starts (macOS only). */
 export const nativeHostManifestPath = () =>
-  join(rootDir(), '/Library/Google/Chrome/NativeMessagingHosts', `${NATIVE_HOST}.json`);
+  join(
+    userHome(),
+    'Library/Application Support/Google/Chrome/NativeMessagingHosts',
+    `${NATIVE_HOST}.json`,
+  );
 
 type Io = { write: (s: string) => void };
 /** What a parent check reads: `statSync`, or a test's stand-in. */
 type Stat = (p: string) => Pick<Stats, 'uid' | 'mode'>;
-/** A parent someone other than root could swap, as a message; null when none. */
+/** A parent someone else could swap, as a message; null when none. */
 type ParentCheck = (path: string) => string | null;
 type Ctx = { prev: Map<string, Entry>; io: Io; parents: ParentCheck };
-type Entry = { path: string; sha256?: string; symlink?: string; backup?: string };
+/** `merged`: an agent's own settings file the hook was merged into; `--off` takes only ours out. */
+type Entry = {
+  path: string;
+  sha256?: string;
+  symlink?: string;
+  backup?: string;
+  merged?: AuditSource;
+};
 /** What apply wrote. */
 type Applied = { files: Entry[] };
 
 const sha = (b: string | Buffer) => createHash('sha256').update(b).digest('hex');
 
-export const appliedPath = () => join(rootDir(), installDir(), 'applied.json');
+export const appliedPath = () => join(userDir(), 'applied.json');
+export const lockAppliedPath = () => join(rootDir(), lockDir(), 'applied.json');
 
 /** Where Autopilot's engine is installed: beside the CLI's bundle, as its `../blockodile.mjs` tells it. */
-export const engineDir = () => join(rootDir(), installDir(), 'lib', 'agent');
+export const engineDir = () => join(userDir(), 'lib', 'agent');
 
 /**
  * The engine's files beside `bundle`: in an install (`lib/agent`), or in the repo the bundle was
@@ -82,9 +102,9 @@ export function engineFiles(bundle: string): { rel: string; abs: string }[] {
     .map((rel) => ({ rel, abs: join(from, rel) }));
 }
 
-function readApplied(): Applied | null {
+function readApplied(path: string): Applied | null {
   try {
-    return JSON.parse(readFileSync(appliedPath(), 'utf8')) as Applied;
+    return JSON.parse(readFileSync(path, 'utf8')) as Applied;
   } catch {
     return null;
   }
@@ -97,12 +117,12 @@ function readApplied(): Applied | null {
 export function claudeHookState(): { applied: boolean; hooksLocked: boolean } {
   const root = rootDir();
   const path = claudeSettingsPath(root);
-  const entry = readApplied()?.files?.find((e) => e.path === path);
+  const entry = readApplied(lockAppliedPath())?.files?.find((e) => e.path === path);
   const file = lstatOrNull(path)?.isFile() ? readFileSync(path) : null;
   // Applied means the default's settings as apply writes them, not settings changed since.
   const theDefault = claudeCode.managedFiles(
     DEFAULT_POLICY,
-    `${installDir()}/bin/blockodile`,
+    `${lockDir()}/bin/blockodile`,
     root,
   )[0]!;
   if (
@@ -117,11 +137,11 @@ export function claudeHookState(): { applied: boolean; hooksLocked: boolean } {
 }
 
 /**
- * The first existing parent of `path` that someone other than root could swap under us (not owned
- * by uid 0, or writable by group/world), as a message; null when every parent is safe. Missing
- * parents are ours to create.
+ * The first existing parent of `path` that someone else could swap under us (owned by none of
+ * `owners`, or writable by group/world), as a message; null when every parent is safe. Missing
+ * parents are ours to create. The Lock's owners are root only; your install's, root and you.
  */
-export function checkParents(path: string, stat: Stat = statSync): string | null {
+export function checkParents(path: string, stat: Stat = statSync, owners = [0]): string | null {
   for (let d = dirname(path); ; d = dirname(d)) {
     let st;
     try {
@@ -130,8 +150,8 @@ export function checkParents(path: string, stat: Stat = statSync): string | null
       if (dirname(d) === d) return null;
       continue;
     }
-    if (st.uid !== 0 || (st.mode & 0o022) !== 0)
-      return `${d} is not owned by root or is writable by others`;
+    if (!owners.includes(st.uid) || (st.mode & 0o022) !== 0)
+      return `${d} is not owned by ${owners.length > 1 ? 'you or root' : 'root'} or is writable by others`;
     if (dirname(d) === d) return null;
   }
 }
@@ -142,7 +162,7 @@ const claim = (p: string, mode: number) => {
   if (asRoot()) chownSync(p, 0, 0);
 };
 
-/** Create `dir` and any missing parents as 0755, root-owned. */
+/** Create `dir` and any missing parents as 0755 (root-owned under sudo). */
 function mkdirs(dir: string) {
   if (existsSync(dir)) return;
   mkdirs(dirname(dir));
@@ -208,16 +228,19 @@ function safeWrite(
   return { entry };
 }
 
-/** The wrapper every hook calls. A missing runtime exits 2: agents read the shell's 127 as an allow. */
-export const wrapperScript = (d: string) =>
+/**
+ * The wrapper every hook calls. A missing runtime exits 2: agents read the shell's 127 as an allow.
+ * `fix`: the command that puts it back (`blockodile apply`, or the Lock's).
+ */
+export const wrapperScript = (d: string, fix: string) =>
   [
     '#!/bin/sh',
     `N="${d}/node"`,
     `L="${d}/lib/blockodile.mjs"`,
-    `[ -x "$N" ] || { echo 'blockodile: runtime missing. Run "sudo blockodile apply".' >&2; exit 2; }`,
+    `[ -x "$N" ] || { echo 'blockodile: runtime missing. Run "${fix}".' >&2; exit 2; }`,
     // The hook path never exits 1 (agents read it as an allow): only 0 and 2 come out. The rest of the CLI is the user's and keeps its statuses.
     `if [ "$1" = hook ]; then`,
-    `  [ -f "$L" ] || { echo 'blockodile: bundle missing. Run "sudo blockodile apply".' >&2; exit 2; }`,
+    `  [ -f "$L" ] || { echo 'blockodile: bundle missing. Run "${fix}".' >&2; exit 2; }`,
     // An agent can set env through project settings (NODE_OPTIONS, DYLD_*, BLOCKODILE_HOME): the
     // hook gets only what it reads. No HOME: node then takes the passwd entry's; the shell's is
     // passed on for `~` in commands. A variable an adapter starts to read must be added here.
@@ -229,33 +252,50 @@ export const wrapperScript = (d: string) =>
     '',
   ].join('\n');
 
+export type Mode = 'install' | 'off' | 'lock' | 'unlock';
+
 /**
- * `sudo blockodile apply`: install the CLI and write each detected agent's managed settings.
- * `--off` takes it out. `stat`: the parent checks' stand-in (they are off under a test root).
+ * `blockodile apply`: install the CLI, its runtime and the engine into your own folder, and
+ * register Chrome's host. `--off` takes it out. `sudo blockodile apply --lock` writes each detected
+ * agent's managed hook with a root-owned CLI; `--unlock` takes that out. `stat`: the parent checks'
+ * stand-in (they are off under a test root).
  */
 export async function apply(
-  opts: { off: boolean; stat?: Stat },
+  opts: { mode: Mode; stat?: Stat },
   io: Io = { write: (s) => void process.stdout.write(s) },
 ): Promise<number> {
   const root = rootDir();
-  if (!process.env.BLOCKODILE_ROOT && !asRoot()) {
-    process.stderr.write('run it with sudo: sudo blockodile apply\n');
+  const locking = opts.mode === 'lock' || opts.mode === 'unlock';
+  if (locking && !process.env.BLOCKODILE_ROOT && !asRoot()) {
+    process.stderr.write('the Lock needs sudo: sudo blockodile apply --lock\n');
     return 1;
   }
+  // Under sudo your install, its link and your settings would end up root's.
+  if (!locking && asRoot()) {
+    process.stderr.write(
+      'run it as yourself: blockodile apply (the Lock is sudo blockodile apply --lock)\n',
+    );
+    return 1;
+  }
+  const owners = locking ? [0] : [0, process.getuid?.() ?? 0];
   const { stat } = opts;
   const parents: ParentCheck = stat
-    ? (p) => checkParents(p, stat)
-    : (p) => (process.env.BLOCKODILE_ROOT ? null : checkParents(p));
+    ? (p) => checkParents(p, stat, owners)
+    : (p) => (process.env.BLOCKODILE_ROOT ? null : checkParents(p, statSync, owners));
   try {
-    return opts.off ? off(root, io) : on(root, io, parents);
+    if (opts.mode === 'install') return install(io, parents);
+    if (opts.mode === 'lock') return lock(root, io, parents);
+    if (opts.mode === 'off') return off(userDir(), appliedPath(), io);
+    return off(join(root, lockDir()), lockAppliedPath(), io);
   } catch (e) {
     process.stderr.write(`blockodile apply: ${e instanceof Error ? e.message : String(e)}\n`);
     return 1;
   }
 }
 
-function off(root: string, io: Io): number {
-  const applied = readApplied();
+/** Takes out what `record` lists, then `folder`'s folders that are left empty, deepest first. */
+function off(folder: string, record: string, io: Io): number {
+  const applied = readApplied(record);
   if (!applied) {
     io.write('nothing applied\n');
     return 0;
@@ -280,9 +320,8 @@ function off(root: string, io: Io): number {
       io.write(`restored ${e.path}\n`);
     } else io.write(`removed ${e.path}\n`);
   }
-  rmSync(appliedPath());
-  io.write(`removed ${appliedPath()}\n`);
-  // The engine's folders, deepest first, once their files are gone (only when empty).
+  rmSync(record);
+  io.write(`removed ${record}\n`);
   const dirsOf = (d: string): string[] =>
     lstatOrNull(d)?.isDirectory()
       ? [
@@ -292,16 +331,9 @@ function off(root: string, io: Io): number {
           d,
         ]
       : [];
-  for (const d of dirsOf(engineDir())) {
+  for (const d of dirsOf(folder)) {
     try {
-      rmdirSync(d);
-    } catch {
-      // not empty: something of someone else's is in it
-    }
-  }
-  for (const d of ['bin', 'lib', '']) {
-    try {
-      rmdirSync(join(root, installDir(), d)); // only when empty
+      rmdirSync(d); // only when empty
     } catch {
       // not empty: something of someone else's is in it
     }
@@ -309,54 +341,85 @@ function off(root: string, io: Io): number {
   return 0;
 }
 
-function on(root: string, io: Io, parents: ParentCheck): number {
-  const previous = readApplied();
-  const d = installDir();
-  const at = (...p: string[]) => join(root, d, ...p);
+type Put = (
+  file: string,
+  content: string | Buffer,
+  mode: number,
+  check?: (tmp: string) => void,
+) => void;
+
+/**
+ * Runs `write` with a `put` that writes safely and records each file, then always records what was
+ * written in `record`: a file left out would be taken for someone else's next time.
+ */
+function recording(
+  record: string,
+  io: Io,
+  parents: ParentCheck,
+  write: (put: Put, done: Entry[], ctx: Ctx) => void,
+): number {
+  const previous = readApplied(record);
   const prev = new Map((previous?.files ?? []).map((e) => [e.path, e]));
   const done: Entry[] = [];
   const ctx: Ctx = { prev, io, parents };
   try {
-    const put = (
-      file: string,
-      content: string | Buffer,
-      mode: number,
-      check?: (tmp: string) => void,
-    ) => {
-      const { entry } = safeWrite(file, content, mode, ctx, check);
-      done.push(entry);
-    };
-    put(at('lib', 'blockodile.mjs'), readFileSync(realpathSync(process.argv[1]!)), 0o644);
-    // Copied, not referenced: a node under nvm or Homebrew can be user-writable or upgraded away.
-    // A node that links a shared lib (Homebrew) crashes when copied, and an agent reads a crash as
-    // an allow: the copy is run first, and only one that runs replaces the working runtime.
-    put(at('node'), readFileSync(realpathSync(process.execPath)), 0o755, (tmp) => {
-      try {
-        execFileSync(tmp, ['-e', 'process.exit(0)'], { timeout: 10_000, stdio: 'ignore' });
-      } catch (e) {
-        throw new Error(
-          `this node can't run from ${d} (${(e as Error).message}); install the official Node binary`,
-          { cause: e },
-        );
-      }
+    write(
+      (file, content, mode, check) => done.push(safeWrite(file, content, mode, ctx, check).entry),
+      done,
+      ctx,
+    );
+  } finally {
+    const written = new Set(done.map((e) => e.path));
+    const files = [...done, ...(previous?.files ?? []).filter((e) => !written.has(e.path))];
+    const self = { path: record, sha256: previous ? sha(readFileSync(record)) : undefined };
+    safeWrite(record, JSON.stringify({ files }, null, 2) + '\n', 0o644, {
+      prev: new Map([[record, self]]),
+      io: { write: () => {} },
+      parents,
     });
-    const wrapper = at('bin', 'blockodile');
-    put(wrapper, wrapperScript(d), 0o755);
-    linkOnPath(root, wrapper, done, io, parents);
+    io.write(`wrote ${record}\n`);
+  }
+  return 0;
+}
+
+/**
+ * The CLI into `at`: its bundle, a copy of this node and the wrapper, which names `real` (`at` as
+ * the system sees it). Returns the wrapper's path as written.
+ */
+function runtime(at: string, real: string, fix: string, put: Put): string {
+  put(join(at, 'lib', 'blockodile.mjs'), readFileSync(realpathSync(process.argv[1]!)), 0o644);
+  // Copied, not referenced: a node under nvm or Homebrew can be upgraded away (or is user-writable,
+  // under the Lock). A node that links a shared lib (Homebrew) crashes when copied, and an agent
+  // reads a crash as an allow: the copy is run first, and only one that runs replaces the working runtime.
+  put(join(at, 'node'), readFileSync(realpathSync(process.execPath)), 0o755, (tmp) => {
+    try {
+      execFileSync(tmp, ['-e', 'process.exit(0)'], { timeout: 10_000, stdio: 'ignore' });
+    } catch (e) {
+      throw new Error(
+        `this node can't run from ${real} (${(e as Error).message}); install the official Node binary`,
+        { cause: e },
+      );
+    }
+  });
+  const wrapper = join(at, 'bin', 'blockodile');
+  put(wrapper, wrapperScript(real, fix), 0o755);
+  return wrapper;
+}
+
+/** `blockodile apply`: the CLI, the engine and Chrome's host, in your folder. */
+function install(io: Io, parents: ParentCheck): number {
+  const d = userDir();
+  return recording(appliedPath(), io, parents, (put, done) => {
+    const wrapper = runtime(d, d, 'blockodile apply', put);
+    linkOnPath(wrapper, done, io, parents);
 
     const engine = engineFiles(realpathSync(process.argv[1]!));
     if (!engine.length) io.write("no Autopilot engine beside the CLI: the agent isn't installed\n");
     for (const f of engine)
       put(join(engineDir(), f.rel), readFileSync(f.abs), f.rel.endsWith('.sh') ? 0o755 : 0o644);
 
-    const found = Object.values(adapters).filter((a) => a.detect(root));
-    if (!found.length) io.write('no agents found\n');
-    for (const a of found)
-      for (const f of a.managedFiles(DEFAULT_POLICY, `${d}/bin/blockodile`, root))
-        put(f.path, f.content, 0o644);
-
     // Last, and skipped rather than refused: a Chrome folder others could swap costs the browser
-    // extension, never the hooks.
+    // extension, never the rest.
     if (process.platform === 'darwin') {
       const manifest = nativeHostManifestPath();
       const problem =
@@ -369,7 +432,7 @@ function on(root: string, io: Io, parents: ParentCheck): number {
             {
               name: NATIVE_HOST,
               description: 'Blockodile',
-              path: `${d}/bin/blockodile`,
+              path: wrapper,
               type: 'stdio',
               allowed_origins: [EXTENSION_ORIGIN],
             },
@@ -379,29 +442,25 @@ function on(root: string, io: Io, parents: ParentCheck): number {
           0o644,
         );
     }
-  } finally {
-    // Always record what was written: a file left out would be taken for someone else's next time.
-    const written = new Set(done.map((e) => e.path));
-    const record: Applied = {
-      files: [...done, ...(previous?.files ?? []).filter((e) => !written.has(e.path))],
-    };
-    const self = {
-      path: appliedPath(),
-      sha256: previous ? sha(readFileSync(appliedPath())) : undefined,
-    };
-    safeWrite(appliedPath(), JSON.stringify(record, null, 2) + '\n', 0o644, {
-      prev: new Map([[appliedPath(), self]]),
-      io: { write: () => {} },
-      parents,
-    });
-    io.write(`wrote ${appliedPath()}\n`);
-  }
-  return 0;
+  });
 }
 
-/** A PATH entry for the wrapper, only where nobody but root could replace it; never over another install. */
-function linkOnPath(root: string, wrapper: string, done: Entry[], io: Io, parents: ParentCheck) {
-  const link = join(root, PATH_LINK);
+/** `sudo blockodile apply --lock`: a root-owned CLI and each detected agent's managed hook, nothing else. */
+function lock(root: string, io: Io, parents: ParentCheck): number {
+  const d = lockDir();
+  return recording(lockAppliedPath(), io, parents, (put) => {
+    runtime(join(root, d), d, 'sudo blockodile apply --lock', put);
+    const found = Object.values(adapters).filter((a) => a.detect(root));
+    if (!found.length) io.write('no agents found\n');
+    for (const a of found)
+      for (const f of a.managedFiles(DEFAULT_POLICY, `${d}/bin/blockodile`, root))
+        put(f.path, f.content, 0o644);
+  });
+}
+
+/** A PATH entry for the wrapper, only where nobody else could replace it; never over another install. */
+function linkOnPath(wrapper: string, done: Entry[], io: Io, parents: ParentCheck) {
+  const link = pathLink();
   const hint = `add ${dirname(wrapper)} to your PATH to run blockodile`;
   const problem = parents(link);
   const st = lstatOrNull(link);
@@ -416,14 +475,16 @@ function linkOnPath(root: string, wrapper: string, done: Entry[], io: Io, parent
   done.push({ path: link, symlink: wrapper });
 }
 
+const MODES: Record<string, Mode> = { '--off': 'off', '--lock': 'lock', '--unlock': 'unlock' };
+
 export function applyCommand(argv: string[]): Promise<number> {
   // `--policy` is gone: taken silently, the default would be applied where a file was named.
-  const unknown = argv.find((a) => a !== '--off');
+  const unknown = argv.find((a, i) => !MODES[a] || i > 0);
   if (unknown !== undefined) {
     process.stderr.write(
       `blockodile apply: unknown option "${unknown}": it applies the default policy, and the hook adds this Mac's rules\n`,
     );
     return Promise.resolve(1);
   }
-  return apply({ off: argv.includes('--off') });
+  return apply({ mode: argv[0] ? MODES[argv[0]]! : 'install' });
 }

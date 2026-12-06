@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { useFakeCli } from '../../test/setup.js';
 import { claudeCode, claudeSettingsPath } from '../agents/claude-code.js';
 import { paths } from '../home.js';
-import { engineDir, installDir } from './apply.js';
+import { engineDir, lockDir } from './apply.js';
 import { statusCommand } from './status.js';
 
 useFakeCli();
@@ -36,7 +36,7 @@ const json = async () => {
 const theDefault = () =>
   claudeCode.managedFiles(
     DEFAULT_POLICY,
-    `${installDir()}/bin/blockodile`,
+    `${lockDir()}/bin/blockodile`,
     process.env.BLOCKODILE_ROOT!,
   )[0]!.content;
 /** Claude Code's managed settings as `content`, and apply's record of them. */
@@ -44,10 +44,10 @@ function appliedAs(content: string, more: object = {}) {
   const root = process.env.BLOCKODILE_ROOT!;
   const settings = claudeSettingsPath(root);
   mkdirSync(dirname(settings), { recursive: true });
-  mkdirSync(join(root, installDir()), { recursive: true });
+  mkdirSync(join(root, lockDir()), { recursive: true });
   writeFileSync(settings, content);
   writeFileSync(
-    join(root, installDir(), 'applied.json'),
+    join(root, lockDir(), 'applied.json'),
     JSON.stringify({ ...more, files: [{ path: settings, sha256: sha(content) }] }),
   );
 }
