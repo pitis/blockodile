@@ -87,8 +87,10 @@ to `apply` exits 1.
 6. `decide`: the strictest check wins. **Two kinds of ask:** an ask rule matched as written
    follows `policy.agents.unattended.ask` in an unattended run (`BLOCKODILE_RUN`, or the agent's
    headless marker); the hook's own uncertainty (`shell:unparsable`, `files:glob`, a match that
-   rests on a run-time word, a cap) blocks there. Where the agent has no working ask (`canAsk`:
-   Codex, Gemini, Cursor's `preToolUse`, read and prompt hooks; Claude Code prompts) an ask is
+   rests on a run-time word, a cap) blocks there, and is a **warn** where you are there (logged,
+   no prompt: your agent's own permissions decide; the owner, 2026-12-06, after a prompt on every
+   heredoc and `$(…)` made the hook unbearable). Where the agent has no working ask (`canAsk`:
+   Codex, Gemini, Cursor's `preToolUse`, read and prompt hooks; Claude Code prompts) an ask rule is
    decided, logged and answered as a block, saying the agent can't ask for approval.
    **This Mac's rules** (`~/.blockodile/rules.json`, `local-rules.ts`): when it holds any, the
    action is decided again with them added to the policy's, and the stricter answer is kept, named

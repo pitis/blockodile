@@ -806,6 +806,9 @@ export function decide(
     checks.push({ ...evaluateModel(policy, n.model), kind: 'model', target: n.model });
 
   const unattended = ctx.run !== null || n.headless;
+  // What it can't read is a warn where you are there to see it (logged; your agent's own
+  // permissions decide, as a prompt on every such command drove people to switch the hook off),
+  // and a block where nobody is.
   const final = (c: Check): Decision =>
     c.decision !== 'ask'
       ? c.decision
@@ -813,9 +816,11 @@ export function decide(
         ? c.uncertain
           ? 'block'
           : policy.agents.unattended.ask
-        : ctx.canAsk === false
-          ? 'block'
-          : 'ask';
+        : c.uncertain
+          ? 'warn'
+          : ctx.canAsk === false
+            ? 'block'
+            : 'ask';
   const win = checks.reduce((a, b) => (RANK[final(b)] > RANK[final(a)] ? b : a));
   const decision = final(win);
   const target = redact(win.target);
@@ -827,7 +832,9 @@ export function decide(
     if (win.decision === 'ask' && decision !== 'ask')
       message += unattended
         ? ` (an ask, ${decision === 'block' ? 'blocked' : 'let through'} in an unattended run)`
-        : " (an ask; this agent can't ask for approval)";
+        : decision === 'block'
+          ? " (an ask; this agent can't ask for approval)"
+          : '';
   }
   return { decision, rule: win.rule, kind: win.kind, target, snippet: redact(n.input), message };
 }

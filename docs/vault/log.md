@@ -21,3 +21,10 @@ and the app bundle carries it. [[wiki/architecture/extension|Browser extension]]
 each agent's own settings; Autopilot's runs carry it in `--settings`, and your sessions without it are
 a warning, not a wait. The old root install is Settings → Safety → Lock with admin password.
 [[wiki/decisions/2026-12-06-install-without-sudo|Install without sudo]].
+
+## [2026-12-06 04:10] decision | What the hook can't read is a warn in your own sessions
+
+Installed on the owner's Mac, the hook prompted on every heredoc and `$(…)`. In an attended session a
+command or glob it can't be sure of is now a warn (logged, no prompt); runs still block it.
+[[wiki/architecture/cli|the CLI]].
+

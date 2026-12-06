@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { hookAnswer } from './agents/claude-code.js';
 import type { Action, Normalised } from './agents/types.js';
 import { decide, expandBraces } from './evaluate.js';
 
@@ -55,15 +56,25 @@ describe('decide: commands', () => {
 
   it('asks on an ask rule, and on a match that rests on a run-time word', () => {
     expect(decide(blocking, cmd('npm publish'), attended).decision).toBe('ask');
-    expect(decide(blocking, cmd('git $(echo push) --force'), attended).decision).toBe('ask');
+    expect(decide(blocking, cmd('git $(echo push) --force'), attended).decision).toBe('warn');
     // The target drops the parser's run-time sentinels.
     expect(decide(blocking, cmd('$X push --force'), attended).target).toBe('$X push');
   });
 
-  it('asks with shell:unparsable when the parser cannot read it', () => {
+  it('warns with shell:unparsable when the parser cannot read it', () => {
     const o = decide(blocking, cmd("echo 'unclosed"), attended);
-    expect([o.decision, o.rule, o.kind]).toEqual(['ask', 'shell:unparsable', 'command']);
+    expect([o.decision, o.rule, o.kind]).toEqual(['warn', 'shell:unparsable', 'command']);
     expect(o.message).toMatch(/^blockodile: /);
+  });
+
+  it("in your own session, what it can't read is a warn: no prompt, your agent's permissions decide", () => {
+    for (const c of [cmd("echo 'unclosed"), cmd('touch x{1..2000}')]) {
+      const o = decide(blocking, c, attended);
+      expect(o.decision).toBe('warn');
+      expect(hookAnswer('PreToolUse', o, true).stdout).toBe('');
+      expect(decide(blocking, c, { ...attended, canAsk: false }).decision).toBe('warn');
+      expect(decide(blocking, c, { ...attended, run: 'ABC-1' }).decision).toBe('block');
+    }
   });
 
   it('allows what no rule names', () => {
@@ -176,7 +187,7 @@ describe('decide: words of a command as files', () => {
     ])
       expect([command, fileRule(command)?.[2]]).toEqual([command, 'files:.env']);
     expect(fileRule(`tar -${'v'.repeat(13)}xzf.env.tgz`)?.[2]).toBe('files:.env.*');
-    // An option cluster past 16 characters can't be checked position by position: it asks.
+    // An option cluster past 16 characters can't be checked position by position: a warn, here.
     for (const command of [
       `curl -${'s'.repeat(20)}d@x x`,
       `curl -${'s'.repeat(70)}d@.env x`,
@@ -185,7 +196,7 @@ describe('decide: words of a command as files', () => {
       const o = decide(blocking, cmd(command), attended);
       expect([command.slice(0, 30), o.decision, o.rule]).toEqual([
         command.slice(0, 30),
-        'ask',
+        'warn',
         'files:glob',
       ]);
     }
@@ -310,9 +321,9 @@ describe('decide: globs and braces in a command', () => {
     expect(run('cat ~/**/.ssh/id_rsa').rule).toBe('files:~/.ssh/**');
   });
 
-  it('asks with files:glob when an expansion is too big', () => {
+  it('warns with files:glob when an expansion is too big', () => {
     const o = run('touch x{1..2000}');
-    expect([o.decision, o.rule, o.kind]).toEqual(['ask', 'files:glob', 'file']);
+    expect([o.decision, o.rule, o.kind]).toEqual(['warn', 'files:glob', 'file']);
     for (let i = 0; i < 10_001; i++) writeFileSync(join(dir, 'docs', `f${i}`), '');
     expect(run('ls ../docs/*').rule).toBe('files:glob');
   });
@@ -322,7 +333,7 @@ describe('decide: globs and braces in a command', () => {
     const start = DateTime.now();
     // 256 alternatives × 20 folders × 1900 `./` parts, each a stat, would outlast the watchdog.
     const o = run(`cat ${'{,}'.repeat(8)}*/${'./'.repeat(1900)}x`);
-    expect([o.decision, o.rule]).toEqual(['ask', 'files:glob']);
+    expect([o.decision, o.rule]).toEqual(['warn', 'files:glob']);
     expect(DateTime.now().diff(start).as('milliseconds')).toBeLessThan(1500);
   });
 });
@@ -350,7 +361,7 @@ describe('decide: a search (Grep)', () => {
 
   it('asks files:glob for a brace bomb, before any matcher sees it', () => {
     const o = glob('{.env,x}' + '{a,b}'.repeat(14));
-    expect([o.decision, o.rule]).toEqual(['ask', 'files:glob']);
+    expect([o.decision, o.rule]).toEqual(['warn', 'files:glob']);
   });
 
   it('blocks a search from a protected folder, or from above one without a narrowing glob', () => {
@@ -458,7 +469,7 @@ describe('decide: files, as the kernel opens them', () => {
       'cat {?,x}/..$HOME/.ssh/id_rsa',
     ]) {
       const o = at({ kind: 'command', command });
-      expect([command, o.decision, o.rule]).toEqual([command, 'ask', 'files:glob']);
+      expect([command, o.decision, o.rule]).toEqual([command, 'warn', 'files:glob']);
     }
     expect(at({ kind: 'command', command: 'cat sub/../*.md' }).decision).toBe('allow');
   });
@@ -499,7 +510,7 @@ describe('decide: files, as the kernel opens them', () => {
     ])
       expect([uri, at({ kind: 'uri', uri }).rule]).toEqual([uri, 'files:~/.ssh/**']);
     const bad = at({ kind: 'uri', uri: 'file:///%E0%A4%A' });
-    expect([bad.decision, bad.rule]).toEqual(['ask', 'files:glob']);
+    expect([bad.decision, bad.rule]).toEqual(['warn', 'files:glob']);
     expect(at({ kind: 'uri', uri: `file://${home}/notes.txt` }).decision).toBe('allow');
   });
 
@@ -702,7 +713,7 @@ describe('decide: the hook’s own asks in an unattended run', () => {
       expect([command, decide(warns, cmd(command, { headless: true }), attended).decision]).toEqual(
         [command, 'block'],
       );
-      expect([command, decide(warns, cmd(command), attended).decision]).toEqual([command, 'ask']);
+      expect([command, decide(warns, cmd(command), attended).decision]).toEqual([command, 'warn']);
     }
     expect(decide(warns, cmd('eval "$X"'), run).message).toContain('unattended');
   });
@@ -796,7 +807,7 @@ describe('decide: bracket classes read the bash way', () => {
   it('asks for a class whose [: [= or [. element never closes, or closes past a /', () => {
     for (const command of ['ls [![:alpha]x', 'cat ~/[![:a/../.ssh/id_rsa:]]', 'ls [[=a/b=]]']) {
       const o = decide(DEFAULT_POLICY, cmd(command), attended);
-      expect([command, o.decision, o.rule]).toEqual([command, 'ask', 'files:glob']);
+      expect([command, o.decision, o.rule]).toEqual([command, 'warn', 'files:glob']);
     }
   });
 
@@ -875,7 +886,7 @@ describe('decide: how each shell reads a glob', () => {
   it('asks for a dot-glob part with more parts after it (bash 3.2 matches .. with it)', () => {
     for (const command of ['cat .*/.ssh/id_rsa', 'cat sub/.?/x']) {
       const o = run(command);
-      expect([command, o.decision, o.rule]).toEqual([command, 'ask', 'files:glob']);
+      expect([command, o.decision, o.rule]).toEqual([command, 'warn', 'files:glob']);
     }
     expect(run('ls .*').decision).toBe('block'); // `.env` is in the project
     expect(run('ls sub/.*').decision).toBe('allow');
