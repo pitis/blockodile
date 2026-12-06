@@ -22,9 +22,10 @@ each agent's own settings; Autopilot's runs carry it in `--settings`, and your s
 a warning, not a wait. The old root install is Settings → Safety → Lock with admin password.
 [[wiki/decisions/2026-12-06-install-without-sudo|Install without sudo]].
 
-## [2026-12-06 04:10] decision | What the hook can't read is a warn in your own sessions
+## [2026-12-06 04:10] decision | What the hook can't parse is a warn in your own sessions
 
-Installed on the owner's Mac, the hook prompted on every heredoc and `$(…)`. In an attended session a
-command or glob it can't be sure of is now a warn (logged, no prompt); runs still block it.
+Installed on the owner's Mac, the hook prompted on every command it couldn't parse. In an attended
+session such a command is now a warn (logged, no prompt); what may be a blocked command or a protected
+file still asks, and runs still block all of it.
 [[wiki/architecture/cli|the CLI]].
 

@@ -196,7 +196,7 @@ describe('Gemini CLI include globs: absolute, on disk, no noise', () => {
   it('allows a glob that matches nothing protected', async () => {
     expect(await verdict({ include: ['*.ts'] }, ['.env*'])).toBe('allow');
   });
-  it('warns when the walk is too big to finish', async () => {
+  it('asks when the walk is too big to finish', async () => {
     const big = mkdtempSync(join(tmpdir(), 'big-'));
     for (let i = 0; i < 60; i++) {
       mkdirSync(join(big, `d${i}`));
@@ -216,7 +216,7 @@ describe('Gemini CLI include globs: absolute, on disk, no noise', () => {
     expect(
       decide(policy({ protectedFiles: ['.env*'] }), n, { home: '/h', run: null }),
     ).toMatchObject({
-      decision: 'warn',
+      decision: 'ask',
       rule: 'files:glob',
     });
     // A slash-less grep_search include is walked at every depth too.
@@ -232,7 +232,7 @@ describe('Gemini CLI include globs: absolute, on disk, no noise', () => {
     )!;
     expect(
       decide(policy({ protectedFiles: ['.env*'] }), grep, { home: '/h', run: null }),
-    ).toMatchObject({ decision: 'warn', rule: 'files:glob' });
+    ).toMatchObject({ decision: 'ask', rule: 'files:glob' });
     rmSync(big, { recursive: true, force: true });
   });
   it.each([['**/*.ts'], ['src/**/*.ts'], ['*/README.md'], ['*/*'], ['**/*']])(
@@ -291,10 +291,10 @@ describe('Gemini CLI: anchored patterns by root, escapes and extglob, grep_searc
     rmSync(bare, { recursive: true, force: true });
   });
   it.each([[{ paths: ['\\.env.local'] }], [{ include: ['@(.env)'] }]])(
-    'warns on an escape or an extglob: %j',
+    'asks on an escape or an extglob: %j',
     async (input) => {
       expect(await verdict('read_many_files', input, ['.env*'])).toMatchObject({
-        decision: 'warn',
+        decision: 'ask',
         rule: 'files:glob',
       });
     },

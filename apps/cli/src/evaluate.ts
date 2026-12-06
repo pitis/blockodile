@@ -806,9 +806,9 @@ export function decide(
     checks.push({ ...evaluateModel(policy, n.model), kind: 'model', target: n.model });
 
   const unattended = ctx.run !== null || n.headless;
-  // What it can't read is a warn where you are there to see it (logged; your agent's own
-  // permissions decide, as a prompt on every such command drove people to switch the hook off),
-  // and a block where nobody is.
+  // A command it can't parse is a warn where you are there to see it (logged; your agent's own
+  // permissions decide: a prompt on every such command drove people to switch the hook off), and a
+  // block where nobody is. What may be a blocked command or a protected file still asks.
   const final = (c: Check): Decision =>
     c.decision !== 'ask'
       ? c.decision
@@ -816,7 +816,7 @@ export function decide(
         ? c.uncertain
           ? 'block'
           : policy.agents.unattended.ask
-        : c.uncertain
+        : c.rule === 'shell:unparsable'
           ? 'warn'
           : ctx.canAsk === false
             ? 'block'
