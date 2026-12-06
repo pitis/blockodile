@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [desktop, gpui, herdr, autopilot, traps]
 created: 2026-10-30
-updated: 2026-12-03
+updated: 2026-12-06
 sources:
   [
     apps/desktop/src/main.rs,
@@ -95,16 +95,18 @@ green and mint, a deliberate difference the owner reversed. On screen **unverifi
   `AUTOPILOT_HOME`, else the installed engine, else two levels above the crate (`cli::paths`).
   `make app` doesn't pin `AUTOPILOT_HOME`: the app is built in the main checkout, two
   levels above its crate, and a pin would keep it on that copy after Install moved the queue out.
-- **Installing** (`install.rs`, `install_blockodile` in `settings_view.rs`): `osascript`'s
-  `do shell script … with administrator privileges` (macOS's own password dialog) runs
-  `/usr/bin/env -i PATH=<login PATH> SUDO_USER=<you> SUDO_UID=<uid> <node> <bundle> apply` (an
-  emptied env: the window's could carry `NODE_OPTIONS` or `BLOCKODILE_ROOT` to a root node; the
-  name from macOS's user record, never `$USER`): the Node first on the login shell's PATH, checked
-  for 24+ before the dialog and run as the binary it names (`process.execPath`: a shim needs HOME)
-  (the owner, 2026-11-15: the Mac's own, not one shipped in the app, which would be 112 MB) and
-  this checkout's CLI build (`apps/cli/dist`, which `make app` builds; `apply` takes the engine
-  from the same checkout). `do shell script` sets no `SUDO_USER`, which `apply` needs to find your
-  agents in your home. Then, as you, the installed `blockodile agent
+- **Installing** (`install.rs`, `install_blockodile` in `settings_view.rs`): as you, no password
+  (since 2026-12-06), `<node> <bundle> apply` on the login shell's PATH (where it finds your
+  agents), without `BLOCKODILE_HOME`/`BLOCKODILE_ROOT`: the Node first on that PATH, checked for
+  24+ and run as the binary it names (`process.execPath`: a shim needs HOME) (the owner,
+  2026-11-15: the Mac's own, not one shipped in the app, which would be 112 MB) and this
+  checkout's CLI build (`apps/cli/dist`, which `make app` builds; `apply` takes the engine from
+  the same checkout). Safety's **Lock** (`run_as_root`) is the one that asks: `osascript`'s `do
+  shell script … with administrator privileges` runs `/usr/bin/env -i PATH=<login PATH>
+  SUDO_USER=<you> SUDO_UID=<uid> <node> <bundle> apply --lock` (or `--unlock`), the env emptied
+  (the window's could carry `NODE_OPTIONS` or `BLOCKODILE_ROOT` to a root node; the name from
+  macOS's user record, never `$USER`; `do shell script` sets no `SUDO_USER`, which `apply` needs
+  to find your agents). Then, as you, the installed `blockodile agent
   install --from <the repo copy>` moves the queue and config in, and the window drives the
   installed engine (`Cli::after_install`, which ignores an inherited pin) without a restart; an
   Open at login item is rewritten to it (`login::env` always pins the engine it's given, never one
@@ -114,9 +116,9 @@ green and mint, a deliberate difference the owner reversed. On screen **unverifi
   not installed, not applied, an older build; a broken `rules.json`, no agent, or a status that
   fails each get their own words. If `apply` worked and `agent install` didn't, the footer says
   the hook is installed and that `~/.local/state/blockodile` may hold this queue's copy, to delete
-  before trying again (the copy is merged, never over what's there). Refused in the demo. Root runs your nvm Node and the repo's bundle, both yours to change: the
-  same trust as typing `sudo node … apply`. **Unverified** on screen and with a real password:
-  this terminal can't capture the window and nobody types the owner's password.
+  before trying again (the copy is merged, never over what's there). Refused in the demo. The Lock's root runs your nvm Node and your installed bundle, both yours
+  to change: the same trust as typing `sudo node … apply --lock`. **Unverified** on screen and
+  with a real password: nobody types the owner's password.
   Which status gets which action lives in `model.rs`, the tested part, shared with the menu bar
   panel ([[wiki/architecture/desktop-menu-bar|the menu bar]]). **A blocked item gets no Continue** (Retry, Skip,
   Open, and its page's reply box, which resumes it with your words:

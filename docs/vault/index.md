@@ -3,7 +3,7 @@ type: index
 project: blockodile
 tags: [index]
 created: 2026-10-29
-updated: 2026-12-03
+updated: 2026-12-06
 sources: []
 ---
 
@@ -54,6 +54,7 @@ sources: []
 - [[wiki/decisions/2026-11-13-blockodile-agent|Blockodile becomes the agent]]: Autopilot's engine under the `blockodile` command, under the default policy plus this Mac's rules; the window an optional viewer; a run starts only where the policy hook is applied.
 - [[wiki/decisions/2026-12-02-run-effort-and-turbo-cache|A kind of run's own effort]]: `runEffortByKind` (`fix=high`; `bug` a ticket typed or labelled Bug), checked strictly as it reaches claude's command line; a shared `TURBO_CACHE_DIR` was dropped, since Turbo 2.8+ already shares a clone's cache with its worktrees.
 - [[wiki/decisions/2026-12-02-mit-license|Blockodile is MIT-licensed]]: the owner's choice for when the repo goes public, over Apache-2.0 and GPL-3.0.
+- [[wiki/decisions/2026-12-06-install-without-sudo|Install without sudo, with an opt-in Lock]]: `blockodile apply` as you, the hook merged into each agent's own settings, runs carrying it in `--settings`; the old root install is the Lock; the limits.
 
 ## Artifacts
 

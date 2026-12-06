@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [desktop, settings, keyboard, health]
 created: 2026-11-11
-updated: 2026-12-03
+updated: 2026-12-06
 sources:
   [
     apps/desktop/src/settings_view.rs,
@@ -76,12 +76,13 @@ Connections, Launchers). **The list is a deliberate difference from the docs.**
   sh`) to paste into a terminal: a button doesn't pipe a remote script into a shell unseen. Not
   here: Restart herdr server (closes every pane; nothing to test it against) and Apply herdr
   display settings (the window streams pane contents, never herdr's own chrome).
-- **Policy hook** (`install::health`): the installed CLI's `status --json`, "Applied", "Not
-  applied" or "Not installed". While it
-  isn't applied, a row after herdr's fix offers **Install Blockodile**, as do the sidebar row of a
-  continued run waiting on it (an amber Install chip, `Needs::Install`, for the waits an apply ends:
-  not installed, an older install, not applied; a ticket waiting on its first run has no row) and
-  ⌘K. See [[wiki/architecture/desktop|the window]], "Installing".
+- **Policy hook** (`install::health`): the installed CLI's `status --json` (your own
+  folder's), "Applied", "Applied and locked", "Applied; the Lock is from an older build: Lock again
+  in Settings → Safety", "Not applied", "disableAllHooks is on in ~/.claude/settings.json: Install
+  turns it off", or "Not installed". While Install would end it, a row after herdr's fix offers
+  **Install Blockodile** (no password), as do the sidebar row of a continued run waiting on it (an
+  amber Install chip, `Needs::Install`, for the waits an apply ends: not installed, an older
+  install; a ticket waiting on its first run has no row) and ⌘K. See [[wiki/architecture/desktop|the window]], "Installing".
 
 ## Keyboard
 
@@ -129,7 +130,11 @@ a `runModel` typed `opus-5.5` stops every run.
     branches' prefix, the workspace, the context window, `maxTickets`, `talk`.
   - **Reviews**: whose PRs, the reviewers its PRs ask, the review rules (and a project's own), PR
     screenshots, `githubOwner`, `maxReviews`.
-  - **Safety**: the permission mode, the tools allowed and refused, the screen with a small model.
+  - **Safety**: the permission mode, the tools allowed and refused, the screen with a small model,
+    then **Lock with admin password** (`lock_row`, after the settings): `apply --lock`, or
+    `--unlock` when the CLI says `locked`, as root behind macOS's dialog, with your installed
+    bundle (so the Lock is your build) and the Node on your PATH. A cancel says nothing; Health is
+    read again after.
 - **Chips for a setting with a few choices** (`Kind::Pick`): `tickets` and `codeHost` (a test
   holds them to the files in `providers/tickets` and `providers/code`), `runEffort` (Claude Code's
   five, `chat::EFFORTS`), `runModel` (Claude Code's aliases fable, opus, sonnet, haiku; a test

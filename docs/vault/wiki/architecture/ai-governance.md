@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [ai-governance, policy, secrets, cli, traps]
 created: 2026-10-29
-updated: 2026-12-03
+updated: 2026-12-06
 sources:
   [
     packages/core/src/site.ts,
@@ -109,6 +109,10 @@ characters, secrets masked, empty is none.
 
 ## Open for the owner
 
-- **`sudo blockodile apply` is untried on real system paths.** The window's Install runs it as
-  root behind macOS's admin dialog on the Mac it's clicked on; not yet clicked on the owner's
-  (2026-11-29). Each agent's support mark says "tested" (Claude Code) or "from docs, untested".
+- **The Lock (`sudo blockodile apply --lock`) is untried on real system paths.** Settings →
+  Safety runs it as root behind macOS's admin dialog on the Mac it's clicked on; not yet clicked
+  on the owner's. `blockodile apply` (no sudo) is what Install runs (2026-12-06).
+- **What a run can still do, with your hook only** ([[wiki/decisions/2026-12-06-install-without-sudo|install without sudo]]):
+  edit `rules.json` or your settings within a run (caught after it, by the guards); a session
+  started outside the window has only your settings' hook, which a repo's settings can switch off;
+  a determined run gets past the text checks. The Lock closes the last two. Each agent's support mark says "tested" (Claude Code) or "from docs, untested".

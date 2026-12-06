@@ -14,3 +14,10 @@ Everything runs on your Mac. The vault starts from `index.md`.
 native messaging. The owner dropped the AI-site guard the spec planned, and asked for heroui-vue at
 HeroUI's own look with a lime accent. Settings → Browser extension shows how to load it,
 and the app bundle carries it. [[wiki/architecture/extension|Browser extension]].
+
+## [2026-12-06 03:30] feature | Install without sudo, with an opt-in Lock
+
+`blockodile apply` runs as you into `~/Library/Application Support/Blockodile`, merging the hook into
+each agent's own settings; Autopilot's runs carry it in `--settings`, and your sessions without it are
+a warning, not a wait. The old root install is Settings → Safety → Lock with admin password.
+[[wiki/decisions/2026-12-06-install-without-sudo|Install without sudo]].

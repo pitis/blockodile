@@ -274,14 +274,14 @@ function Shell({ printed }: { printed: number }) {
         Switched to a new branch &apos;fix/flaky-checkout&apos;
       </div>
       <Line beat="apply" printed={printed} kind="cmd">
-        {ps} sudo blockodile apply
+        {ps} blockodile apply
       </Line>
       <Line beat="applied" printed={printed} kind="out">
-        wrote /Library/Application Support/ClaudeCode/managed-settings.json
+        wrote ~/.claude/settings.json
         <br />
-        wrote /etc/codex/requirements.toml
+        wrote ~/.codex/hooks.json
         <br />
-        wrote /Library/Application Support/Cursor/hooks.json
+        wrote ~/.cursor/hooks.json
       </Line>
     </div>
   );

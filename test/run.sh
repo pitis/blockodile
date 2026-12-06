@@ -1774,7 +1774,7 @@ has "installed, it asks the CLI beside it" "($(cd "$T/inst" && pwd -P)/bin/block
 mine="$T/home/$([ "$(uname)" = Darwin ] && echo "Library/Application Support/Blockodile" || echo .local/share/blockodile)/bin/blockodile"
 has "a repo copy asks your own install's" "($mine)" "$(inst env -u BLOCKODILE_BIN "$T/repo-copy/autopilot.sh" doctor 2>&1)"
 [ -d "$T/home/.local/state/blockodile/items" ] && ok "the installed engine keeps its state in your home" || bad "the installed engine keeps its state in your home"
-[ ! -e "$T/inst/lib/agent/.state" ] && ok "never in the root-owned folder" || bad "never in the root-owned folder"
+[ ! -e "$T/inst/lib/agent/.state" ] && ok "never in the install folder" || bad "never in the install folder"
 has "its config is yours too" "$T/home/.config/blockodile/config.env" "$(inst "$T/inst/lib/agent/autopilot.sh" doctor 2>&1)"
 env -u AUTOPILOT_CONFIG HOME="$T/home" AUTOPILOT_STATE="$T/elsewhere" "$T/inst/lib/agent/autopilot.sh" json >/dev/null 2>&1
 [ -d "$T/elsewhere/items" ] && ok "a state folder from the environment still wins" || bad "a state folder from the environment still wins"

@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [website, nextjs, marketing, static]
 created: 2026-11-05
-updated: 2026-12-03
+updated: 2026-12-06
 sources:
   [
     apps/web/app,
@@ -64,8 +64,8 @@ cookies, no third-party scripts.
   secret blocked, an ask nobody can answer blocked), "Yours · ~/.blockodile/rules.json" (commands
   blocked, commands asked about, protected files), then Decisions: time, decision, rule, kind and
   agent, never the command.
-- **The story:** the shell runs `sudo blockodile apply` and prints the managed files it wrote as the
-  Rules panel opens. Claude Code then reads `.env` and is stopped by your rule, puts a key in a
+- **The story:** the shell runs `blockodile apply` and prints the agents' own settings it merged the
+  hook into (the real output has the CLI's files too) as the Rules panel opens. Claude Code then reads `.env` and is stopped by your rule, puts a key in a
   command and is stopped by the default, and asks before `git push`. Each stop lands in Decisions,
   and the claude row turns to an amber `?`. On a phone the frame is portrait: the chat over the
   shell, no sidebar, panel or rail.

@@ -9,7 +9,8 @@ Mac. Free and MIT-licensed.
 - **The window** (`apps/desktop`, Rust and GPUI): projects, sessions, terminals, the Rules panel,
   and Autopilot's queue.
 - **The policy hook** (`apps/cli`, the `blockodile` CLI, and `packages/core`): installed with
-  `sudo blockodile apply`, it answers every agent's tool calls.
+  `blockodile apply`, no password, it answers every agent's tool calls. Settings → Safety can lock it
+  behind your admin password (`sudo blockodile apply --lock`).
 - **The browser extension** (`apps/extension`, for Chrome): Autopilot's queue in the toolbar. It
   talks only to this Mac; Settings → Browser extension in the window shows how to load it.
 - **Autopilot** (everything else at the root, documented below): works your tickets and review
@@ -65,18 +66,20 @@ If main moved while a ticket's run worked: with Autopilot on, the run merges it 
 
 - bash 4.4+ (macOS: `brew install bash`), `jq`, `herdr` (`brew install herdr`), `git`, `curl`
 - Claude Code (`claude`), logged in
-- Blockodile's policy on the machine: `sudo blockodile apply` (see `CLAUDE.md`). A run starts only where it installed
-  Claude Code's policy hook (`blockodile status --json` says `applied`); until then each item waits, queued, and you're
-  told once. The window says why on each waiting item (its `json` gives queued items the current `wait`, asking the
-  CLI again only while a wait was told). Under `lockHooks` (left behind by an earlier install) runs wait too, until it's verified that Autopilot's own guard hook still runs
-  there.
+- Blockodile on the machine: `blockodile apply` (see `CLAUDE.md`), no `sudo`. Each run carries the policy hook in its
+  own `--settings`, so a run waits, queued, only where the installed CLI is missing, older than this engine, or can't
+  read `rules.json`, or where the policy locks hooks (`lockHooks`, left behind by an earlier Lock, until it's verified
+  that Autopilot's own guard hook still runs there); you're told once. The window says why on each waiting item (its
+  `json` gives queued items the current `wait`, asking the CLI again only while a wait was told). Your own Claude Code
+  sessions get the hook from `blockodile apply` too: without it, or with `disableAllHooks` on in your settings, you're
+  warned (`json`'s `warn`, the menu bar, `doctor`) and runs go on.
 - The code host's CLI, logged in, for the runs: `gh` (GitHub), `glab` (GitLab). Gitea and Bitbucket runs use
   `curl -n`, so put the host in `~/.netrc`.
 
 ## With Blockodile
 
-`sudo blockodile apply` installs this engine beside the `blockodile` CLI (in `lib/agent/` of its root-owned
-folder), and `blockodile` then runs it: `blockodile start <ticket>`, `approve`, `reply`, `continue`, `retry`,
+`blockodile apply` installs this engine beside the `blockodile` CLI (in `lib/agent/` of
+`~/Library/Application Support/Blockodile/`), and `blockodile` then runs it: `blockodile start <ticket>`, `approve`, `reply`, `continue`, `retry`,
 `skip`, `cancel`, `pause`, `resume`, `tail`. Installed, it keeps your config in `~/.config/blockodile/config.env`
 and its state in `~/.local/state/blockodile/`. To move an Autopilot you run from this folder in:
 `blockodile agent install --from <this folder>` copies its `config.env` and `.state/` (never over files already
@@ -262,12 +265,13 @@ a design system rule), more tools to `EXTRA_ALLOWED_TOOLS`, more lanes to the en
   refused too, so a run rewords it or uses a file. Off macOS there's no dialog (`doctor` says so).
   **Limit:** a run runs as you. Through its environment (`BASH_ENV`), a config of its own or `.state/` it can still
   get around this, as with a Claude session of its own it can get around every check here. These catch mistakes and
-  plain attempts; what holds for every session is the policy hook (`sudo blockodile apply`).
+  plain attempts; what holds for every session is the policy hook, and the Lock (below).
 - **No tokens in runs.** Provider tokens stay in `config.env` and are never exported. The run hook
   (`hooks/protect-autopilot.sh`) refuses `Read`, `Grep`, `Glob` and `LS` of that file, of autopilot's folder,
   and of any folder that contains the config. Give tokens the smallest scopes that work.
 - **Guards.** The hook also refuses edits to autopilot's own files. Autopilot hashes them (engine, hook,
-  prompts, providers and `config.env`) before and after every run; any change switches autopilot off until you
+  prompts, providers, `config.env`, `~/.blockodile/rules.json`, and the wrapper and bundle of the CLI the policy
+  hook runs) before and after every run; any change switches autopilot off until you
   review it and approve it: Approve in the Blockodile window, which lists what changed, or `trust-guards`. Autopilot
   stays off after that until you turn it on. `config.env` is code (bash sources it), so a changed one is not even read
   until you trust it: a run can't loosen the settings of the runs after it. Without the trusted manifest
@@ -304,6 +308,18 @@ a design system rule), more tools to `EXTRA_ALLOWED_TOOLS`, more lanes to the en
   none of the run's guards apply (no run hook, denied tools or `PERMISSION_MODE`), and it works on a
   transcript the run wrote, in a `WORKSPACE` whose `CLAUDE.md` and `.claude/` settings a run could have
   edited. Read what it proposes as you would a stranger's.
+- **The policy hook, and the Lock.** `blockodile apply` merges the hook into each agent's own settings
+  (`~/.claude/settings.json`; `~/.codex/hooks.json`, which Codex runs only once you trust it in its `/hooks`; Gemini
+  CLI's and Cursor's), keeping everything else there, and `--off` takes out only its own. Each run carries the hook
+  again in its own `--settings` with `disableAllHooks` off, which outranks your settings and a repo's. In a run the
+  hook refuses a `claude` started with `--settings`, `disableAllHooks` or `CLAUDE_CONFIG_DIR`, and reading or writing
+  `~/.claude/settings*.json`; `~/.blockodile/rules.json` and the CLI the hook runs are guard files. Settings → Safety
+  → Lock with admin password (`sudo blockodile apply --lock`) writes each agent's managed settings with a root-owned
+  copy of the CLI, which nothing running as you can switch off; Unlock (`--unlock`) takes it out.
+  **Limits:** within one run, a run can still edit `rules.json` or your settings: it's caught after the run, not during
+  it. Sessions you start outside the window get only the hook in your own settings, which a repo's settings can switch
+  off. A determined run can get past the text checks (`claude -p --settings '{"disableAllHooks":true}'`, built at run
+  time, leaves no file changed for the guards to catch). The Lock closes the last two.
 - **Permission mode.** `PERMISSION_MODE=auto` lets Claude Code's classifier review risky commands. Without
   auto mode, use `acceptEdits` and allow-list the commands your runs need.
 

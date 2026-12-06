@@ -11,7 +11,7 @@ export PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/b
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 SELF="$HERE/autopilot.sh"
 # Installed (blockodile apply puts the engine in lib/agent, beside the CLI's bundle): your config and state live in
-# your home, never in the root-owned folder. A copy run from its repo keeps them beside itself.
+# your home, never in the install folder. A copy run from its repo keeps them beside itself.
 INSTALLED=""; [ -f "$HERE/../blockodile.mjs" ] && INSTALLED=1
 if [ -n "$INSTALLED" ]; then
   export AUTOPILOT_CONFIG="${AUTOPILOT_CONFIG:-$HOME/.config/blockodile/config.env}"

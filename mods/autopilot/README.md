@@ -71,7 +71,7 @@ any tool's `command` (force-push, ref deletes, skipping hooks, merges, `git rese
 text, as in Autopilot: a run set on getting around it can (a relative path, a script, quoting).
 
 It takes only issues you wrote, as their text becomes the run's task unscreened. Each run is a Claude Code
-session's agent, so the policy hook (`sudo blockodile apply`) applies to its tool calls like any
+session's agent, so the policy hook (`blockodile apply`) applies to its tool calls like any
 other's (**unverified** for background agents); the mod doesn't wait for it to be installed, as Autopilot does.
 
 ## Not here (Autopilot has them)
