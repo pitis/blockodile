@@ -284,6 +284,34 @@ it('--off keeps a wrapper swapped for another install', async () => {
   expect(existsSync(pathLink())).toBe(false);
 });
 
+it('--unlock removes an install from before this change, engine, host and link too', async () => {
+  // What `sudo blockodile apply` wrote before your own install: everything in the root-owned folder.
+  const at = lockAt();
+  const engine = join(at, 'lib/agent/autopilot.sh');
+  const host = join(root, 'Library/Google/Chrome/NativeMessagingHosts/app.blockodile.host.json');
+  const link = join(root, 'usr/local/bin/blockodile');
+  for (const f of [engine, host]) {
+    mkdirSync(dirname(f), { recursive: true });
+    writeFileSync(f, 'old');
+  }
+  mkdirSync(dirname(link), { recursive: true });
+  symlinkSync(join(at, 'bin/blockodile'), link);
+  const sha256 = createHash('sha256').update('old').digest('hex');
+  writeFileSync(
+    lockAppliedPath(),
+    JSON.stringify({
+      files: [
+        { path: engine, sha256 },
+        { path: host, sha256 },
+        { path: link, symlink: join(at, 'bin/blockodile') },
+      ],
+    }),
+  );
+  expect(await run({ mode: 'unlock' })).toBe(0);
+  for (const f of [engine, host, link]) expect(existsSync(f)).toBe(false);
+  expect(existsSync(at)).toBe(false);
+});
+
 it('--unlock removes a file that had no original', async () => {
   await lock();
   await run({ mode: 'unlock' });

@@ -22,7 +22,7 @@ import {
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { claudeCode, claudeSettingsPath } from '../agents/claude-code.js';
+import { claudeCode, claudeSettingsPath, claudeUserState } from '../agents/claude-code.js';
 import { adapters, type AgentName } from '../agents/index.js';
 import { isObject } from '../agents/input.js';
 import type { Json } from '../agents/types.js';
@@ -138,6 +138,37 @@ export function claudeHookState(): { applied: boolean; hooksLocked: boolean } {
     return { applied: false, hooksLocked: false };
   const settings = JSON.parse(file.toString()) as { allowManagedHooksOnly?: unknown };
   return { applied: true, hooksLocked: settings.allowManagedHooksOnly === true };
+}
+
+/**
+ * The Lock (`sudo blockodile apply --lock`, or an install from before it): its managed hook in place
+ * as the default's, and `current` when its CLI is the build you installed.
+ */
+export function lockState(): { locked: boolean; current: boolean; hooksLocked: boolean } {
+  const { applied, hooksLocked } = claudeHookState();
+  const bundle = (d: string) => {
+    try {
+      return sha(readFileSync(join(d, 'lib', 'blockodile.mjs')));
+    } catch {
+      return null;
+    }
+  };
+  const lock = bundle(join(rootDir(), lockDir()));
+  return {
+    locked: applied,
+    current: applied && lock !== null && lock === bundle(userDir()),
+    hooksLocked,
+  };
+}
+
+/** Your own Claude Code settings: the hook `blockodile apply` merged in, missing (or unreadable), or all hooks turned off. */
+export function userHookState(): 'on' | 'missing' | 'off' {
+  try {
+    const s: unknown = JSON.parse(readFileSync(claudeCode.userHook('', userHome()).path, 'utf8'));
+    return isObject(s) ? claudeUserState(s, join(userDir(), 'bin', 'blockodile')) : 'missing';
+  } catch {
+    return 'missing';
+  }
 }
 
 /**

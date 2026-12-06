@@ -67,7 +67,7 @@ it("says the agent isn't installed when there's no engine", () => {
   const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
   expect(agentCommand('start', ['ABC-1'])).toBe(1);
   expect(err).toHaveBeenCalledWith(
-    expect.stringContaining("the agent isn't installed: run sudo blockodile apply"),
+    expect.stringContaining("the agent isn't installed: run blockodile apply"),
   );
 });
 
