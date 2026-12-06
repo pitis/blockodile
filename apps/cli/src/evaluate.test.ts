@@ -917,3 +917,51 @@ describe('decide: the home the agent shell expands ~ with', () => {
     expect(decide(blocking, cmd('cat ~/Users/dev/notes'), shell).decision).toBe('allow');
   });
 });
+
+describe('in an Autopilot run', () => {
+  const inRun = { home: HOME, run: 'PR-1' };
+  const ownSettings = [
+    'claude -p --settings x.json hi',
+    `claude --settings='{"disableAllHooks":true}' -p hi`,
+    'CLAUDE_CONFIG_DIR=/tmp/c claude -p hi',
+    'env CLAUDE_CONFIG_DIR=/tmp/c claude -p hi',
+    'cd sub && claude -p hi --settings=x.json',
+  ];
+  const writes = [
+    cmd('echo {} > ~/.claude/settings.json'),
+    file(`${HOME}/.claude/settings.local.json`),
+    file('~/.claude/settings.json'),
+  ];
+
+  it('blocks claude with its own settings', () => {
+    for (const command of ownSettings) {
+      const o = decide(policy(), cmd(command), inRun);
+      expect([command, o.decision, o.rule, o.message]).toEqual([
+        command,
+        'block',
+        'run:unguarded-claude',
+        'blockodile: blocked by rule "run:unguarded-claude"',
+      ]);
+    }
+  });
+
+  it('blocks writing (or reading) your Claude settings', () => {
+    for (const action of writes)
+      expect(decide(policy(), action, inRun)).toMatchObject({
+        decision: 'block',
+        rule: 'files:~/.claude/settings*.json',
+      });
+  });
+
+  it('lets the same through outside a run', () => {
+    for (const command of ownSettings)
+      expect(decide(policy(), cmd(command), attended).decision).toBe('allow');
+    for (const action of writes) expect(decide(policy(), action, attended).decision).toBe('allow');
+  });
+
+  it('lets plain claude, and your other Claude files, through in a run', () => {
+    expect(decide(policy(), cmd('claude -p "fix the test"'), inRun).decision).toBe('allow');
+    expect(decide(policy(), cmd('echo hi --settings x'), inRun).decision).toBe('allow');
+    expect(decide(policy(), file(`${HOME}/.claude/CLAUDE.md`), inRun).decision).toBe('allow');
+  });
+});

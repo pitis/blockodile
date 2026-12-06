@@ -17,7 +17,7 @@ import { lstatSync, readdirSync, realpathSync, statSync, type Dirent } from 'nod
 import { basename, isAbsolute, join, matchesGlob, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Normalised, Outcome } from './agents/types.js';
-import { parseCommand } from './shell.js';
+import { parseCommand, runsProgram } from './shell.js';
 
 /** `uncertain`: an ask the hook raised because it can't be sure, not one a rule asked for. */
 type Check = Verdict & { kind: AuditKind; target: string; why?: string; uncertain?: boolean };
@@ -545,7 +545,7 @@ function cdBases(segments: string[][], homes: string[], cwd: string): string[] |
  * unattended, else blocks.
  */
 export function decide(
-  policy: Policy,
+  given: Policy,
   n: Normalised,
   ctx: {
     home: string;
@@ -557,6 +557,18 @@ export function decide(
   },
 ): Outcome {
   reals.clear();
+  // A run carries the hook in `--settings` over your own settings: it may neither change those
+  // nor start a claude whose settings it chose (a run-time check; it can't stop a determined run).
+  const policy =
+    ctx.run === null
+      ? given
+      : {
+          ...given,
+          agents: {
+            ...given.agents,
+            protectedFiles: [...given.agents.protectedFiles, '~/.claude/settings*.json'],
+          },
+        };
   const checks: Check[] = [];
   const cwd = resolve(n.cwd);
   // `~` and `$HOME` in what the agent runs may mean its shell's HOME, which env can move: each is
@@ -742,6 +754,26 @@ export function decide(
         target: head(parsed.segments[0] ?? []),
         uncertain: verdict.decision === 'ask' && !isRuleAsk(policy, parsed.segments),
       });
+      if (ctx.run !== null)
+        for (const seg of parsed.segments)
+          if (
+            runsProgram(seg, /^claude$/) &&
+            seg.some((raw) => {
+              const w = isRunTimeWord(raw) ? raw.slice(1) : raw;
+              return (
+                w === '--settings' ||
+                w.startsWith('--settings=') ||
+                w.includes('disableAllHooks') ||
+                w.startsWith('CLAUDE_CONFIG_DIR=')
+              );
+            })
+          )
+            checks.push({
+              decision: 'block',
+              rule: 'run:unguarded-claude',
+              kind: 'command',
+              target: 'claude',
+            });
       // Words the shell expands: the parser marks one with an unquoted glob or brace (or `$X`).
       const expanded = new Set(
         parsed.segments.flat().flatMap((w) => (isRunTimeWord(w) ? [w.slice(1)] : [])),
