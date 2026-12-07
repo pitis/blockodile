@@ -333,22 +333,41 @@ describe('decide: globs and braces in a command', () => {
     expect(run('ls *.md', 'docs').decision).toBe('allow');
   });
 
+  // 250 alternatives × 20 folders × 100 parts: a word that walks its own 10,000 and all the decision spares.
+  const spender = () => {
+    const deep = 's/'.repeat(100);
+    for (let i = 0; i < 20; i++)
+      mkdirSync(join(dir, 'project', `d${i}`, deep), { recursive: true });
+    return `d*/${deep}x{1..250}`;
+  };
+
   it('blocks a zsh ** word by its text even when the walk gives up', () => {
     for (let i = 0; i < 10_001; i++) writeFileSync(join(dir, 'home', `f${i}`), '');
-    // One decision's walks share a cap of 50,000: six of 10,001 entries pass it.
-    const walks = '~/**/x '.repeat(6);
-    expect(run(`cat ${walks}`).rule, "the cap is the decision's, not each word's").toBe(
+    const spent = spender();
+    expect(run(`cat ${spent} ~/**/x`).rule, 'nothing to spare: 10,001 entries is a cap').toBe(
       'files:glob',
     );
-    expect(run(`cat ${walks}~/**/.ssh/id_rsa`).rule).toBe('files:~/.ssh/**');
+    expect(run(`cat ${spent} ~/**/.ssh/id_rsa`).rule).toBe('files:~/.ssh/**');
   });
 
-  it('walks a 10,000-file repo for four ** words without asking: each folder is read once', () => {
-    for (let i = 0; i < 10_000; i++) writeFileSync(join(dir, 'project', `f${i}`), '');
-    expect(run('ls **/a.json **/b.json **/c.json **/d.json').decision).toBe('allow');
+  it('walks a word past its own 10,000 on what the decision spares', () => {
+    for (let i = 0; i < 12_000; i++) writeFileSync(join(dir, 'project', `f${i}`), '');
+    expect(run('ls **/package.json').decision).toBe('allow');
     expect(run("rg -n x --glob '**/package.json'").decision, 'quoted, for the program').toBe(
       'allow',
     );
+  });
+
+  it("lists a folder once for all of a word's alternatives and readings", () => {
+    for (let i = 0; i < 6_000; i++) writeFileSync(join(dir, 'project', `f${i}`), '');
+    // Seven alternatives, each reading the folder for `**` and for `*.x`: 84,000 entries listed each time.
+    expect(run("prettier --check '**/*.{js,jsx,ts,tsx,json,css,md}'").decision).toBe('allow');
+  });
+
+  it('never starves a cheap word: one that spent the budget before it changes nothing', () => {
+    const spent = spender();
+    expect(run('cat .e*').rule).toBe('files:.env');
+    expect(run(`cat ${spent} .e*`).rule, 'only the walk finds .env behind .e*').toBe('files:.env');
   });
 
   it('asks with files:glob when an expansion is too big', () => {
@@ -358,31 +377,67 @@ describe('decide: globs and braces in a command', () => {
     expect(run('ls ../docs/*').rule).toBe('files:glob');
   });
 
-  it("doesn't walk installed packages or git's files for a ** word: a big install is no reason to ask", () => {
-    for (const skipped of ['node_modules', '.pnpm-store', '.git']) {
-      mkdirSync(join(dir, 'project', skipped, 'pkg'), { recursive: true });
-      for (let i = 0; i < 3_400; i++) writeFileSync(join(dir, 'project', skipped, `f${i}`), '');
+  it('looks one level into an install for a ** with one part after it, and no deeper', () => {
+    for (const install of ['node_modules', '.pnpm-store', '.git']) {
+      mkdirSync(join(dir, 'project', install, 'pkg'), { recursive: true });
+      writeFileSync(join(dir, 'project', install, 'pkg/.env.local'), '');
+      // `?env.local` selects no protected name by its text (read as `xenv.local`): only a walk finds the file.
+      expect([install, run('cat **/?env.local').decision], 'deeper: the shortcut').toEqual([
+        install,
+        'allow',
+      ]);
+      expect([install, run('cat **/pkg/?env.local').rule], 'two parts: walked').toEqual([
+        install,
+        'files:.env.*',
+      ]);
+      expect([install, run(`cat ${install}/**/?env.local`).rule], 'named: walked').toEqual([
+        install,
+        'files:.env.*',
+      ]);
+      writeFileSync(join(dir, 'project', install, '.env.local'), '');
+      expect([install, run('cat **/?env.local').rule], 'one level in').toEqual([
+        install,
+        'files:.env.*',
+      ]);
+      rmSync(join(dir, 'project', install), { recursive: true });
     }
-    // Walked, six words of 10,200 entries would pass the decision's cap.
-    const globs = [...'abcdef'].map((name) => `--glob '**/${name}.json'`).join(' ');
-    expect(run(`rg -n x ${globs}`).decision).toBe('allow');
+    mkdirSync(join(dir, 'project/node_modules/pkg'), { recursive: true });
     writeFileSync(join(dir, 'project/node_modules/pkg/.env'), '');
-    expect(run('cat **/.e?v').rule, 'a protected name is still caught by its text').toBe(
-      'files:.env',
-    );
-    expect(run('cat node_modules/pkg/.e*').rule, 'and named there, by the walk').toBe('files:.env');
-    expect(run('cat **/pkg/.e*').rule, 'the folders themselves are still matched').toBe(
-      'files:.env',
-    );
+    expect(run('cat **/.e?v').rule, 'a protected name is caught by its text').toBe('files:.env');
+  });
+
+  it('walks an install when a link in it may lead out', () => {
+    mkdirSync(join(dir, 'project/node_modules/a'), { recursive: true });
+    symlinkSync(join(dir, 'home'), join(dir, 'project/node_modules/a/h'));
+    expect(run('cat **/h/.ssh/id_rsa').rule, 'a named link two levels in').toBe('files:~/.ssh/**');
+    expect(run('cat ***/.ssh/id_rsa').rule, '*** follows every link').toBe('files:~/.ssh/**');
+    symlinkSync(join(dir, 'home/.ssh'), join(dir, 'project/node_modules/a/keys'));
+    expect(run('cat ***/id_rsa').rule, 'with one part after it too').toBe('files:~/.ssh/**');
+    // zsh 5.9 and bash 5.3 (globstar) match nothing here: `**` walks through no link.
+    expect(run('cat **/id_rsa').decision).toBe('allow');
+    // The shortcut's cost: a link to a protected file, two levels into an install, behind one part.
+    symlinkSync(join(dir, 'home/.ssh/id_rsa'), join(dir, 'project/node_modules/a/c'));
+    expect(run('cat **/c').decision, 'not seen').toBe('allow');
+    expect(run('cat **/a/c').rule, 'seen behind two parts').toBe('files:~/.ssh/**');
+    expect(run('cat node_modules/a/c').rule, 'and when named').toBe('files:~/.ssh/**');
+  });
+
+  it('walks a ** that ends its word', () => {
+    mkdirSync(join(dir, 'project/sub/deep'), { recursive: true });
+    writeFileSync(join(dir, 'project/sub/deep/.env.local'), '');
+    expect(run('cat sub/**').rule).toBe('files:.env.*');
+  });
+
+  it('keeps a last `.` part: `**/.` is each folder itself', () => {
+    rmSync(join(dir, 'home/.ssh/id_rsa'));
+    symlinkSync(join(dir, 'home/.ssh'), join(dir, 'project/keys'));
+    expect(run('ls k*/**/.').rule).toBe('files:~/.ssh/**');
   });
 
   it('counts every step of a walk, not only the folders it reads', () => {
-    const deep = 's/'.repeat(100);
-    for (let i = 0; i < 20; i++)
-      mkdirSync(join(dir, 'project', `d${i}`, deep), { recursive: true });
     const start = DateTime.now();
-    // 250 alternatives × 20 folders × 100 parts, each a stat and no folder read, would outlast the watchdog.
-    const o = run(`cat d*/${deep}x{1..250}`);
+    // Each step a stat and no folder read: uncounted, they would outlast the watchdog.
+    const o = run(`cat ${spender()}`);
     expect([o.decision, o.rule]).toEqual(['ask', 'files:glob']);
     // A chain of `.` parts is no step at all.
     expect(run(`cat */${'./'.repeat(1900)}x{1..3}`).decision).toBe('allow');

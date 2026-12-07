@@ -39,10 +39,11 @@ may not touch Blockodile's install, its PATH link or the other agents' hook file
 and paused runs); `apply` says "no agents found" and why a settings file couldn't be opened; the
 Lock waits for a current snapshot. [[wiki/architecture/cli|the CLI]].
 
-## [2026-12-07 14:15] fix | A `**` in a command no longer asks in an ordinary repo
+## [2026-12-07 15:10] fix | `**/name` in a command no longer asks in an ordinary repo
 
 `rg --glob '**/package.json'` asked ("files:glob") in a 4,500-file repo: the walk that checks what
-a glob word matches read every folder twice, entered `node_modules`, and stopped at 10,000 per
-word. Now one budget of 50,000 per decision, one read per folder, and no walk of `node_modules`,
-`.pnpm-store` or `.git`. Timings and the limit that remains:
+a glob word matches read every folder afresh for each reading, went through `node_modules`, and
+stopped at 10,000 per word. Now a word has 50,000 more to draw on, listings are kept for the
+decision, and a `**` with one part after it looks one level into an install. Four reviewers; what
+the shortcut does not see, the timings and what still asks:
 [[wiki/architecture/cli|the CLI]], Traps.

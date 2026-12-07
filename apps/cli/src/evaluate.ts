@@ -46,11 +46,14 @@ const MAX_VALUES = 2048;
 // Folders a command's words may be read from: its cwd and every `cd` target before them.
 const MAX_BASES = 32;
 const HOME_PREFIX = /^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/;
-// One decision's walks share this: a third of a second of reading folders, under one with nothing
-// cached (timed on a 900,000-entry tree), against the hook's 3 s watchdog.
-const MAX_GLOB_VISITS = 50_000;
-// shortcut: a `**` walk skips installed packages and git's own files (100,000s of entries: every `**` word in a JS repo hit the cap and asked), so a protected file inside one is caught only by the word's text or when the word names the folder; upgrade when a policy protects files there.
-const SKIPPED_DIRS = new Set(['node_modules', '.pnpm-store', '.git']);
+// What a glob word may walk on its own: a cheap word (`.e*`) is never starved by a costly one before it.
+const MAX_GLOB_VISITS = 10_000;
+// Past its own, a word draws on what the decision has to spare (a repo is more than 10,000 entries).
+const MAX_SPARE_VISITS = 50_000;
+// Gemini's glob never enters these (its default excludes).
+const SKIPPED_DIRS = new Set(['node_modules', '.git']);
+// shortcut: with one part after it (`**/package.json`, `**/*.ts`), a shell word's `**` looks one level into these and no deeper (an install is 100,000s of entries: every such word hit the cap and asked), so a protected file deeper in one is caught only by the word's text, and a link planted there to a protected file (`node_modules/a/c -> ~/.ssh/config`, then `cat **/c`) is not seen; upgrade when a policy protects files inside an install, or a run must be held against an agent that plants links.
+const INSTALLS = new Set(['node_modules', '.pnpm-store', '.git']);
 /** A name against a glob part under Gemini's rules: dotfiles match `*` and `?`, case is ignored. */
 const matchesDot = (name: string, part: string) => {
   const [n, g] = [name.toLowerCase(), part.toLowerCase()];
@@ -205,8 +208,10 @@ function matcher(part: string): (name: string) => boolean {
   return m;
 }
 
-/** Steps and entries the walks of this decision took so far: `decide` starts it at 0. */
-let visits = 0;
+/** What this decision's walks may still take past each word's own `MAX_GLOB_VISITS`: `decide` refills it. */
+let spare = 0;
+/** This decision's folder listings: a word's alternatives, and its `**` and `*` readings, walk the same folders. */
+const listings = new Map<string, Dirent[]>();
 
 /**
  * The paths a shell would expand a command word to: itself, its brace alternatives, and what
@@ -214,9 +219,11 @@ let visits = 0;
  * folder that a wildcard part matches is followed (Node's glob does not, so `k*` missed the key
  * behind `keys -> ~/.ssh`), `**` walks real folders only but is also read as `*` (bash without
  * globstar), and zsh's `***` follows links at every depth. Names are matched as a superset
- * (`compile`): `*` finds `.env` too, and `**` enters dot folders, but walks none of
- * `SKIPPED_DIRS`. `capped`: the walk hit the decision's cap (`visits`); what it found before stands.
- * `dot`: the other engine's rules (Gemini's glob): `**` is only `**`.
+ * (`compile`): `*` finds `.env` too, and `**` enters dot folders (`INSTALLS`: one level, when one
+ * part follows it). `capped`: a cap was hit (the walk's visits, or the word's own: braces, length,
+ * matches, a `..` after a wildcard); what it found before stands.
+ * `dot`: the other engine's rules (Gemini's glob): the folders its default excludes skip
+ * (`SKIPPED_DIRS`) are not walked, and `**` is only `**`.
  */
 function expansions(
   path: string,
@@ -227,17 +234,27 @@ function expansions(
   if (!path.includes('{') && !GLOB.test(path)) return { paths: [path], capped: false };
   const out = new Set([path]);
   // Every step and every entry read counts: a deep `**`, or many parts, would outlast the watchdog.
+  let own = MAX_GLOB_VISITS;
   const visit = (n: number) => {
-    if ((visits += n) > MAX_GLOB_VISITS) throw tooMany();
+    if ((own -= n) >= 0) return;
+    spare += own;
+    own = 0;
+    if (spare < 0) throw tooMany();
   };
   const read = (dir: string): Dirent[] => {
-    let entries: Dirent[] = [];
-    try {
-      entries = readdirSync(dir, { withFileTypes: true });
-    } catch {
-      // not a folder, or unreadable: nothing matches in it
+    let entries = listings.get(dir);
+    // Listed before: no disk this time, only the matching.
+    if (entries) visit(entries.length >> 4);
+    else {
+      entries = [];
+      try {
+        entries = readdirSync(dir, { withFileTypes: true });
+      } catch {
+        // not a folder, or unreadable: nothing matches in it
+      }
+      visit(entries.length);
+      listings.set(dir, entries);
     }
-    visit(entries.length);
     return entries;
   };
   // A path that can't be stat'ed (missing, a file as a folder, a link loop) holds nothing to open.
@@ -256,13 +273,17 @@ function expansions(
       if (out.add(dir).size > MAX_WORDS + 1) throw tooMany();
     } else if (/^\*\*+$/.test(part)) {
       const links = !dot && part.length > 2;
+      // With one part left, what `**` finds deeper in an install is a file there by its name: no
+      // link to a folder is walked through. With more parts a link in it may lead out
+      // (`**/h/.ssh/id_rsa`), and `***` follows every link: then it is walked like any folder.
+      const skipped = dot ? SKIPPED_DIRS : !links && more.length < 2 ? INSTALLS : undefined;
       if (more.length) step(dir, more);
-      // One read of the folder serves `**` and its `*` reading.
+      // One pass over the folder serves `**` and its `*` reading.
       for (const e of read(dir)) {
         const next = join(dir, e.name);
         if (!more.length) step(next, []);
         const linked = e.isSymbolicLink() && isDir(next);
-        if ((e.isDirectory() && !SKIPPED_DIRS.has(e.name)) || (links && linked)) step(next, parts);
+        if ((e.isDirectory() && !skipped?.has(e.name)) || (links && linked)) step(next, parts);
         // `*`: one level into a link to a folder, or a skipped one.
         else if (!dot && more.length && (e.isDirectory() || linked)) step(next, more);
       }
@@ -283,10 +304,13 @@ function expansions(
     for (const alt of alts)
       if (GLOB.test(alt))
         for (const { head, rest } of globReadings(alt, cwd, roots))
-          // A `.` part names the folder it is in: a chain of them would be a stat each, 1,900 parts deep.
+          // A `.` part names the folder it is in: a chain of them would be a stat each, 1,900 parts
+          // deep. The last one stays: `**/.` is each folder itself.
           step(
             head,
-            rest.split('/').filter((part) => part && part !== '.'),
+            rest
+              .split('/')
+              .filter((part, i, all) => part && (part !== '.' || i === all.length - 1)),
           );
   } catch (e) {
     if (!(e instanceof Limit)) throw e;
@@ -578,7 +602,8 @@ export function decide(
   },
 ): Outcome {
   reals.clear();
-  visits = 0;
+  listings.clear();
+  spare = MAX_SPARE_VISITS;
   // A run carries the hook in `--settings` over your own settings: it may neither change those, the
   // other agents' hook files, nor Blockodile's own install that runs the hook (yours to write), nor
   // start a claude whose settings it chose (a run-time check; it can't stop a determined run).

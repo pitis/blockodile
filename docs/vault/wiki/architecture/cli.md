@@ -169,20 +169,33 @@ to `apply` exits 1.
 - **Exit 1 is an allow in every agent**, and so is a hook that times out or is not found.
   Hence exit 2 for every failure, the watchdog, and the wrapper's mapping. Only the `Limit`
   class (a cap) becomes a `files:glob` ask; any other throw in a check is a bug and exits 2.
-- **A glob word is walked on disk, and the walk has one budget per decision**: 50,000 steps and
-  entries (`MAX_GLOB_VISITS`), each folder read once. At 10,000 per word and two reads,
-  `rg --glob '**/package.json'` asked in any repo over ~4,500 files. Measured 2026-12-07 on a
-  967,000-entry tree: the capped walk takes ~0.5 s, 1.1 s with nothing cached, against the 3 s
-  watchdog. A `**` walk never enters `node_modules`, `.pnpm-store` or `.git` (`SKIPPED_DIRS`): a
-  protected file inside one is caught by the word's text or when the word names the folder, not
-  by the walk. A `.` part is dropped (a chain of them was a stat each). Past the budget the word
-  still asks: a Rust `target` or a folder of many repos can do it.
+- **A glob word is walked on disk, on a budget**: each word walks 10,000 steps and entries of its
+  own (`MAX_GLOB_VISITS`), then draws on 50,000 the decision spares (`MAX_SPARE_VISITS`), so a
+  costly word never starves a cheap one after it. A folder's listing is kept for the decision: a
+  word's alternatives and its `**` and `*` readings list it once, and reuse costs a sixteenth.
+  Before, at 10,000 per word and a fresh read each time, `rg --glob '**/package.json'` asked in
+  any repo over ~4,500 files. Measured 2026-12-07 on a 967,000-entry tree, where the walk is cut
+  short: ~0.35 s for a decision, ~0.65 s with a `rules.json` (the hook then decides twice, each
+  with its own budget), 1.1 s the first time, against the 3 s watchdog.
+- **With one part after it, a shell word's `**` looks one level into `node_modules`,
+  `.pnpm-store` and `.git` and no deeper** (`INSTALLS`): `**/package.json`, `**/*.ts`. zsh 5.9
+  and bash 5.3 walk through no link there, so what it could find deeper is a file by its name.
+  Not seen: a protected file deeper in an install that the word's text doesn't give away
+  (`**/?env.local`), and a link planted there to a protected file (`node_modules/a/c ->
+  ~/.ssh/config`, then `cat **/c`; `ln -s` with a relative target is allowed because the target
+  is read from the cwd). With two parts or more (`**/h/.ssh/id_rsa`), under `***`, or when the
+  word names the install, it is walked like any folder. Gemini's glob (`dot`) keeps its own two
+  excludes, never entered. A `.` part is dropped (a chain of them was a stat each) unless it is
+  the last.
+- **Still an ask**: a word that matches over 1,000 paths (`ls **/*.ts` in a repo with 1,200 of
+  them, a prettier glob), a walk past the budget (a Rust `target`, a folder of many repos), and
+  `**/**/x` (two parts after the first `**`).
 - **An unquoted path with a space in the hook command is exit 127, which is allow.**
 - **An agent can set env through project settings** (Claude Code's `env`, Gemini's `.env`):
   `NODE_OPTIONS`, `HOME`, `BLOCKODILE_HOME`. Hence the wrapper's allowlist and the passwd home.
 - **The checks match dotfiles always** (`cat *` blocks in a folder with a protected `.env`):
   dotglob, globdots, GLOBIGNORE and option flags turn it on in too many ways to detect.
-- **In an unattended run a cap blocks.** A `**` word over a big tree (`node_modules`) or a
+- **In an unattended run a cap blocks.** A `**` word over a big tree (a Rust `target`) or a
   brace-heavy quoted word (a JSON body with 256+ commas, whose braces are over-expanded) hits a
   cap: an ask attended, a block unattended.
 - Node's `globSync` does not follow a symlinked folder matched by a wildcard; the CLI uses its
