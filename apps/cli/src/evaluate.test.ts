@@ -291,6 +291,12 @@ describe('decide: globs and braces in a command', () => {
     expect(run('cat ~/.ss?/id_rsa').rule).toBe('files:~/.ssh/**');
   });
 
+  it("reads a link's target from the real folder its link goes in", () => {
+    mkdirSync(join(dir, 'home/a/b'), { recursive: true });
+    symlinkSync(join(dir, 'home/a/b'), join(dir, 'project/out'));
+    expect(run('ln -s ../../.ssh/config out/c').rule).toBe('files:~/.ssh/**');
+  });
+
   it("gives a bundled option's value the shell's expansions and the real path", () => {
     symlinkSync('.env', join(dir, 'project/link-to-env'));
     for (const command of [
@@ -881,6 +887,87 @@ describe('decide: cd and pushd targets', () => {
     expect(decide(blocking, cmd('cd $D && cat .ssh/id_rsa'), attended).decision).toBe('allow');
     expect(decide(blocking, cmd('cd $D && cat .env'), attended).rule).toBe('files:.env');
     expect(decide(blocking, cmd('cd ~ && cat notes.txt'), attended).decision).toBe('allow');
+  });
+
+  it("judges a link's relative target from the folder the link goes in, as the system reads it", () => {
+    const names = (n: number) => Array.from({ length: n }, (_, i) => `s${i}/f.ts`).join(' ');
+    for (const command of [
+      'ln -s ../../../.ssh/config node_modules/a/c',
+      'mkdir -p a/b && /bin/ln -sf ../../../.ssh/config a/b',
+      'cd a/b && ln -s ../../../../.ssh/config x/y',
+      'ln -s ../../.ssh/config ~/project/sub/key',
+      'cd a/b && ln -s ../../../../.ssh/config $PWD/x/y',
+      'f() { ln -s ../../../../.ssh/config x/y; }; cd a/b && f',
+      'for f in x; do LN -s ../../../.ssh/config node_modules/a/c; done',
+      "echo app/[slug]/x/c; ln -s ../../../../.ssh/config 'app/[slug]/x/c'",
+      'ln -s ../../.ssh/config +a/c',
+      'cd node_modules && ln -s -- ../../../.ssh/config -d/c',
+      'cd node_modules && ln -s -- ../../../../.ssh/config -t/a/c',
+      // The flag in a brace or a variable, zsh's builtin, a quoted `~` (a folder's own name).
+      'ln -{s,f} ../../../.ssh/config node_modules/a/c',
+      'S=-s; ln $S ../../../.ssh/config node_modules/a/c',
+      'zmodload zsh/files && zf_ln -s ../../../.ssh/config node_modules/a/c',
+      "ln -s '~/../../../../.ssh/config' node_modules/a/c",
+      // A wildcard or a brace in the folder is a part like any other; one in the target, its text.
+      'ln -s ../../../.ssh/config node_*/a/c',
+      'ln -s ../../../.ssh/config node_modules/{a,b}/c',
+      'ln -s ../../../.ssh/* node_modules/a/',
+      // GNU's: the folder first, joined to its option, and options after the names.
+      'gln -s -t node_modules/a ../../../.ssh/config',
+      'gln -s --target-directory=sub ../../.ssh/config',
+      'gln -s -tsub ../../.ssh/config',
+      'gln -s -tdist/a ../../../.ssh/config',
+      'gln -s ../../../.ssh/config node_modules/a/c --backup=none',
+    ])
+      expect([command, decide(blocking, cmd(command), attended).rule]).toEqual([
+        command,
+        'files:~/.ssh/**',
+      ]);
+    for (const command of [
+      // Where the link goes, the same words name nothing protected.
+      'ln -s ../../../.ssh/config c',
+      'ln -s ../../.ssh/config node_modules/a/c',
+      'ln -s ../shared/config.json app/config.json',
+      'echo ln -s ../../../.ssh/config node_modules/a/c',
+      // A flag after the names is no folder, nor is the program's own name.
+      'gln -s ../../.ssh/config a/b/c -f',
+      'gln -s -t a/b/c ../../.ssh/config',
+      // Only the ln's own words are read from its folder: `~` here.
+      'ln -s ~/dotfiles/vimrc ~/.vimrc && cat .ssh/known_hosts.example',
+      // A folder in a variable leaves the name checks, as a cd to one does.
+      'ln -s ../../../.ssh/config $D/c',
+      // An absolute target is the same from anywhere, a hard link's source is the cwd's, and a
+      // wildcard is walked from the cwd alone.
+      'ln -sf "$PWD/.ssh/known_hosts" ~/kh',
+      'ln .ssh/known_hosts.example ~/kh-example',
+      'ln -s **/*.md ~/notes/',
+      'ln -s .ss*/config ~/x',
+      Array.from({ length: 16 }, (_, i) => `ln -s ../dotfiles/f${i} d${i}/f`).join(' && '),
+      `ln -sf ${names(60)} dest/`,
+    ])
+      expect([command, decide(blocking, cmd(command), attended).decision]).toEqual([
+        command,
+        'allow',
+      ]);
+    // In a run: a target comes before its link, so its own folder (`~`) is not where the link goes.
+    for (const command of [
+      'ln -s ~/claude-settings.json .claude/settings.json',
+      'ln -sf "$PWD"/bin/* ~/.local/bin/',
+    ])
+      expect([
+        command,
+        decide(blocking, cmd(command), { home: HOME, run: 'PR-1' }).decision,
+      ]).toEqual([command, 'allow']);
+    // Past what one command's links may cost, it asks: 280 names were 2.8 s, by the 3 s watchdog.
+    // A name said again is one name.
+    for (const command of [`ln -sf ${names(200)} dest/`, `cd a && ln -sf ${names(150)} dest/`])
+      expect(decide(blocking, cmd(command), attended).rule).toBe('files:glob');
+    expect(decide(blocking, cmd(`ln -s ${'a '.repeat(3000)}b`), attended).decision).toBe('allow');
+  });
+
+  it('asks past the folders it will read a command from', () => {
+    const command = 'cd a && cd b && cd c && cd d && cd e && cd f && ls';
+    expect(decide(blocking, cmd(command), attended).rule).toBe('files:glob');
   });
 });
 

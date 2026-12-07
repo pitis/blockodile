@@ -14,7 +14,7 @@ import {
   type Verdict,
 } from '@blockodile/core';
 import { lstatSync, readdirSync, realpathSync, statSync, type Dirent } from 'node:fs';
-import { basename, isAbsolute, join, matchesGlob, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, matchesGlob, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Normalised, Outcome } from './agents/types.js';
 import { parseCommand, runsProgram } from './shell.js';
@@ -52,7 +52,7 @@ const MAX_GLOB_VISITS = 10_000;
 const MAX_SPARE_VISITS = 50_000;
 // Gemini's glob never enters these (its default excludes).
 const SKIPPED_DIRS = new Set(['node_modules', '.git']);
-// shortcut: with one part after it (`**/package.json`, `**/*.ts`), a shell word's `**` looks one level into these and no deeper (an install is 100,000s of entries: every such word hit the cap and asked), so a protected file deeper in one is caught only by the word's text, and a link planted there to a protected file (`node_modules/a/c -> ~/.ssh/config`, then `cat **/c`) is not seen; upgrade when a policy protects files inside an install, or a run must be held against an agent that plants links.
+// shortcut: with one part after it (`**/package.json`, `**/*.ts`), a shell word's `**` looks one level into these and no deeper (an install is 100,000s of entries: every such word hit the cap and asked), so a protected file deeper in one is caught only by the word's text, and a link planted there to a protected file (`node_modules/a/c -> ~/.ssh/config`, then `cat **/c`) is not seen (an `ln -s` that would plant it there is blocked, `linkReads`; a link moved there, a `cp -s`, a script's or an archive's is not); upgrade when a policy protects files inside an install, or a run must be held against an agent that plants links.
 const INSTALLS = new Set(['node_modules', '.pnpm-store', '.git']);
 /** A name against a glob part under Gemini's rules: dotfiles match `*` and `?`, case is ignored. */
 const matchesDot = (name: string, part: string) => {
@@ -583,6 +583,66 @@ function cdBases(segments: string[][], homes: string[], cwd: string): string[] |
   return bases;
 }
 
+// GNU's (as Homebrew names it) and zsh's builtin too; in any case, as this Mac's file system reads a name.
+const LN = /^(?:g|zf_)?ln$/i;
+
+// A folder and a word to read from it by its text, counted per command (about 0.1 s of them): one
+// `ln` of 280 names was 157,000, each looked up on disk.
+const MAX_LINK_READS = 32768;
+
+/**
+ * Every folder a symbolic `ln`'s link may go in, with the words that may be its targets, to read
+ * from there by their text. The system reads a link's relative target from the link's folder, not
+ * the cwd: `ln -s ../../../.ssh/config node_modules/a/c` would plant a way to the key. A name
+ * gives itself (`ln -s T DIR`) and its own folder, from every base, for the names before it: a
+ * target comes before its link, unless a `-t DIR` may be there (GNU's, also `-tDIR` and
+ * `--target-directory=DIR`), when it is for every name. A wildcard or a brace in a folder is
+ * read as a name: part for part, a target's `..` climb out of it the same. A `$VAR` gives no
+ * folder, as a `cd` to one. `null` past the cap.
+ */
+function linkReads(
+  segments: string[][],
+  homes: string[],
+  bases: string[],
+): Map<string, Set<string>> | null {
+  const reads = new Map<string, Set<string>>();
+  const unmarked = (w: string) => (isRunTimeWord(w) ? w.slice(1) : w);
+  let count = 0;
+  for (const seg of segments) {
+    if (!runsProgram(seg, LN)) continue;
+    const args = seg.slice(seg.findIndex((w) => LN.test(basename(unmarked(w)))) + 1).map(unmarked);
+    // A flag may hide in a variable, a brace or a wildcard: then it may be there.
+    const may = (flag: string) =>
+      args.some((w) => /[$`{*?[]/.test(w) || (w.startsWith('-') && w.includes(flag)));
+    // A hard link's source is the cwd's to read.
+    if (!may('s')) continue;
+    const anyOrder = may('t');
+    // An option may carry a name, and a folder may be named like one (`-t/a`); a flag names none.
+    const names = [
+      ...new Set(args.flatMap((w) => [w, w.replace(/^(?:--[\w-]+=|-\w*?t(?=.))/, '')])),
+    ].filter((w) => w && !/^-[^/]*$/.test(w));
+    for (const [at, name] of names.entries()) {
+      // As written: quoted, `~/..` starts in a folder named `~`.
+      const targets = anyOrder ? names : names.slice(0, at);
+      for (const base of bases)
+        for (const home of homes) {
+          const known = expandKnown(name, home, base);
+          if (RUN_TIME.test(known)) continue;
+          const path = isAbsolute(known) ? known : `${base}/${known}`;
+          for (const from of [path, dirname(path)]) {
+            // From a base they are read already.
+            if (bases.includes(from)) continue;
+            if ((count += targets.length) > MAX_LINK_READS) return null;
+            const read = reads.get(from) ?? new Set<string>();
+            reads.set(from, read);
+            for (const w of targets) read.add(w);
+          }
+        }
+    }
+  }
+  return reads;
+}
+
 /**
  * Every action and every check gives a verdict; the strictest wins, the first on a tie. Unattended
  * (a run, or a headless session), the hook's own uncertainty blocks and a rule's ask follows
@@ -633,9 +693,10 @@ export function decide(
     askGlob(target);
   };
   // shortcut: a folder holding a protected one (`tar -czf - ~`, `git add .`) is allowed, or every command over a repo with a .env would block; upgrade when a policy needs folder-level checks.
+  const judge = (abs: string) =>
+    checks.push({ ...evaluateFile(policy, abs, ctx.home), kind: 'file', target: abs });
   const file = (path: string, base = cwd) => {
-    for (const abs of candidates(path, base))
-      checks.push({ ...evaluateFile(policy, abs, ctx.home), kind: 'file', target: abs });
+    for (const abs of candidates(path, base)) judge(abs);
   };
   // Only a command word is expanded on disk; an agent's file and search tools are judged as given.
   const prefixes = patterns.flatMap((pattern) => {
@@ -861,6 +922,12 @@ export function decide(
                 if (expanded.has(w)) word(p, base);
                 else file(p, base);
           }
+      const links = linkReads(parsed.segments, homes, bases ?? [cwd]);
+      if (links === null) askGlob('ln');
+      // By its text, from the folder's real paths: nothing is walked or looked up for each word (a
+      // wildcard was the shell's to expand, from the cwd).
+      for (const [from, targets] of links ?? [])
+        for (const dir of candidates(from, cwd)) for (const w of targets) judge(resolve(dir, w));
     } else if (a.kind === 'file') for (const h of homes) file(a.path.replace(HOME_PREFIX, h));
     else if (a.kind === 'search') for (const h of homes) search(a.path, a.globs, a, h);
     else if (a.kind === 'uri') uri(a.uri);

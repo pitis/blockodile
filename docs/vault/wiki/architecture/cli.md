@@ -81,8 +81,9 @@ to `apply` exits 1.
    wrapper tails (`sudo`, `timeout 5`, zsh's `noglob`, `nocorrect`, `-`, `coproc`, `builtin`,
    `repeat N`). A written match blocks; a match through a run-time word asks. Unreadable input is
    `unparsable` (an ask). Each word is checked against `protectedFiles` from cwd and from every
-   literal `cd`/`pushd` target, with `~`/`$HOME` read as both the passwd home and the shell's
-   `HOME`, through option values (`-Wl,@.env`, `-i!.env`, `-Fa=<.env`), brace expansion (quoted
+   literal `cd`/`pushd` target, and a symbolic `ln`'s own names also from where its link may go
+   (the system reads a link's relative target from there), with `~`/`$HOME` read as both the passwd
+   home and the shell's `HOME`, through option values (`-Wl,@.env`, `-i!.env`, `-Fa=<.env`), brace expansion (quoted
    braces stay literal) and a bounded on-disk walk.
 6. `decide`: the strictest check wins. **Two kinds of ask:** an ask rule matched as written
    follows `policy.agents.unattended.ask` in an unattended run (`BLOCKODILE_RUN`, or the agent's
@@ -182,11 +183,35 @@ to `apply` exits 1.
   and bash 5.3 walk through no link there, so what it could find deeper is a file by its name.
   Not seen: a protected file deeper in an install that the word's text doesn't give away
   (`**/?env.local`), and a link planted there to a protected file (`node_modules/a/c ->
-  ~/.ssh/config`, then `cat **/c`; `ln -s` with a relative target is allowed because the target
-  is read from the cwd). With two parts or more (`**/h/.ssh/id_rsa`), under `***`, or when the
+  ~/.ssh/config`, then `cat **/c`). An `ln -s` straight into the install is blocked: each of
+  its names is a folder its link may go in, and so is that name's own folder, and the names
+  before it are read from there by their text (`linkReads`; before, from the cwd alone, where
+  `../../../.ssh/config` named nothing, and the two commands read a file a path rule protects:
+  tried 2026-12-07 on PR #9's first build). A target comes before its link; where a `-t DIR` may
+  be there (GNU's), every name is read from every name's folders. A flag may hide in a `$VAR`, a
+  brace or a wildcard: with one among its words an `ln` is read as if `-s` and `-t` were there,
+  and only one with no `s` in a flag is left as a hard link (its source is the cwd's). A
+  wildcard or a brace in the folder is read as a name (part for part, the target's `..` climb
+  the same). Each read is a text match from the folder's real paths, nothing looked up per word;
+  past 32,768 of them a command asks (one `ln` of about 180 names, 128 after a `cd`; 280 names
+  took 2.8 s when each read went to the disk). Still
+  planted unseen: a link made elsewhere and moved in (`ln -s … c && mv c node_modules/a/c`, `cp
+  -P`), one through a link the same command makes, a folder or target in a `$VAR`, a `**` or a
+  brace with a `/` in the folder, a wildcard in the target that hides the name (`.ss*/config`,
+  with a decoy it matches from the cwd), an `ln` behind a wrapper the hook does not know (`arch`,
+  `xargs`) or named by a variable, `cp -s`, `install -l s`, a script, an archive, a repo that
+  commits its `node_modules`.
+  Over-read: a name may be a folder, so `ln -s ../../.ssh/config c` is blocked though `c` would
+  be a link in the cwd, and `-t a/b` is read from `a` too; with a wildcard or a `$VAR` among its
+  words a target's own folder counts (in a run, `ln -s ~/*.json .claude/settings.json`). With two parts or more (`**/h/.ssh/id_rsa`), under `***`, or when the
   word names the install, it is walked like any folder. Gemini's glob (`dot`) keeps its own two
   excludes, never entered. A `.` part is dropped (a chain of them was a stat each) unless it is
   the last.
+- **A path rule is not held against a planted link** (tried 2026-12-07 on `main`'s build, with
+  `src/c -> ../../secret/key` in place): `cat src/c` is blocked, but `grep -R key src` and `rg -L
+  key src` are allowed and read the file (a folder is allowed past what it holds: the `shortcut:`
+  on `file`). And `cd node_m*/a/b && cat ../../../../secret/key` is allowed: a `cd` to a wildcard
+  folder leaves only the name checks, as one to a `$VAR` does. Open, both.
 - **Still an ask**: a word that matches over 1,000 paths (`ls **/*.ts` in a repo with 1,200 of
   them, a prettier glob), a walk past the budget (a Rust `target`, a folder of many repos), and
   `**/**/x` (two parts after the first `**`).

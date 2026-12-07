@@ -56,3 +56,17 @@ one Chat tab and the model chip (once a model is read; the name and LIVE until t
 tab shows only over a board asked for by ⌘K. The transcript is read while a Claude runs in the
 session shown, 29 to 41 ms each time one is shown on the largest here:
 [[wiki/architecture/desktop-layouts|the window's layouts]], Tabs.
+
+## [2026-12-07 23:30] fix | An ln can't plant a way round the install shortcut
+
+The owner would not take the install shortcut as it stood. Tried on the branch's build: `ln -s
+../../../../secret/key node_modules/a/b/c`, then `cat **/c`, read a file a path rule protects
+(`main` blocked the second). Now a symbolic `ln`'s own names are read from the folder its link
+may go in, as the system reads a relative target, so the first is blocked. Five reviews in three
+rounds: the first build read every word of the command from there (a `cat` beside an `ln` into
+`~` was blocked, eleven links asked); the second walked the `ln`'s wildcards from the link's
+folder and took 2.8 s on one `ln` of 280 names; the third looked each read up on disk (2.7 s for
+44 deep names) and missed `ln -{s,f}`. Now the names before a name, by their text, from that
+name's folders, under a cap, with a hidden flag counted as there. What still plants a link unseen, and two older gaps found on the way (a folder-wide search
+follows a planted link; a `cd` to a wildcard folder):
+[[wiki/architecture/cli|the CLI]], Traps.
