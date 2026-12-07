@@ -47,3 +47,12 @@ stopped at 10,000 per word. Now a word has 50,000 more to draw on, listings are 
 decision, and a `**` with one part after it looks one level into an install. Four reviewers; what
 the shortcut does not see, the timings and what still asks:
 [[wiki/architecture/cli|the CLI]], Traps.
+
+## [2026-12-07 15:35] feat | A session's header: Chat and its model, no Board tab
+
+The owner, on a Claude session's header ("Board 6 · Claude · claude LIVE"): the board has its row
+in the sidebar, "Claude" is said twice, and the model and effort would say more. Now the header is
+one Chat tab and the model chip (once a model is read; the name and LIVE until then); the Board's
+tab shows only over a board asked for by ⌘K. The transcript is read while a Claude runs in the
+session shown, 29 to 41 ms each time one is shown on the largest here:
+[[wiki/architecture/desktop-layouts|the window's layouts]], Tabs.

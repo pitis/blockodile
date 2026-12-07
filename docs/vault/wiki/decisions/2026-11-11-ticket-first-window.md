@@ -51,7 +51,8 @@ them. The ticket is the unit of work:
 11. Review findings on the diff's lines.
 12. What the rules stopped shows in the conversation (not the owner's ask: droppable).
 
-The owner's own words chose three of them: "the board should be the first tab in any new session",
+The owner's own words chose three of them: "the board should be the first tab in any new session"
+(taken back 2026-12-07, "you already have a board button in the project": [[wiki/architecture/desktop-layouts|layouts]], Tabs),
 "a real queue of all the tasks", and Settings being "very hard to navigate and understand if they are
 only for the selected project". The rest of the shape was proposed and accepted with the mockup: the
 "Autopilot tickets" list goes, the Queue page takes the title bar's Autopilot switch and Start copied

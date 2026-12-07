@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [desktop, chat, herdr, claude-code]
 created: 2026-11-02
-updated: 2026-12-03
+updated: 2026-12-07
 sources:
   [
     apps/desktop/src/chat.rs,
@@ -85,7 +85,8 @@ agent. It uses the agent's CLI, logged in on this laptop, never an API key or pi
   marked: `chat::agent_rows`), each typing `/model <alias>` or `/effort <level>` into the agent as
   a message is sent (`Cmd::Prompt`, `prompt_agent`). Claude Code's `/model` saves the pick as its
   default for new sessions, and `/effort` usually does too (its answer says which: "saved as your
-  default" or "this session only"); the chip's tooltip warns. The header's meter: five cells and
+  default" or "this session only"); the chip's tooltip warns. The same chip is in a Claude's
+  terminal header while the chat block isn't on the grid ([[wiki/architecture/desktop-layouts|layouts]], Tabs). The header's meter: five cells and
   "35% of 1M" for the context the last reply was sent with (its `input_tokens` plus both cache
   counts) over its model's window (`Status::window`: 1M from the 4.6 models on, 200K before, per
   Anthropic's model table; 1M when more than 200K is in it), amber from 80%; the exact tokens on

@@ -38,11 +38,26 @@ fn own_axis<E: Styled>(mut e: E) -> E {
     e
 }
 
-/// A block header's tabs, in order, each with what `show_tab` takes: the Board first (the owner,
-/// 2026-11-11: "the board should be the first tab in any new session"), then the session's own
-/// terminal under `name`, then the chat view.
-fn header_tabs(name: &'static str) -> [(&'static str, Option<bool>); 3] {
+/// A block header's tabs that show (`tab_shown`), in order, each with what `show_tab` takes: the
+/// Board's while it's shown, the session's own terminal, the chat view. A Claude's own screen is
+/// the chat (the owner, 2026-12-07: "instead of Claude it should be the chat"); beside the chat
+/// view's own tab it's the terminal, as another agent's or a shell's always is.
+fn header_tabs(
+    claude: bool,
+    terminal: bool,
+    beside: bool,
+    board: bool,
+) -> Vec<(&'static str, Option<bool>)> {
+    let shown = |tab| crate::tab_shown(tab, terminal, beside, board);
+    let name = if claude && !shown(Some(false)) {
+        "Chat"
+    } else {
+        "Terminal"
+    };
     [("Board", Some(true)), (name, None), ("Chat", Some(false))]
+        .into_iter()
+        .filter(|&(_, tab)| shown(tab))
+        .collect()
 }
 
 /// A header tab: lit with a lime line under it while it's the one shown, a count in lime after it.
@@ -96,8 +111,8 @@ impl TicketBoard {
 }
 
 impl Desktop {
-    /// Reads the board the first time, so the tab's count shows before it's opened, then follows the
-    /// selection's project (`follow_project`).
+    /// Reads the board the first time, so it's there before it's opened (the menu bar panel's To Do
+    /// count, a project's page), then follows the selection's project (`follow_project`).
     pub(crate) fn sync_board_repo(&mut self, cx: &mut Context<Self>) {
         if self.board.is_none() && !self.board_reading {
             self.read_board(cx);
@@ -367,21 +382,17 @@ impl Desktop {
         }
     }
 
-    /// The header tabs, as the Queue's (Pane's), in `header_tabs`' order: Board, the board's count
-    /// the project's open tickets, then the session's own terminal (Claude, its menus and prompts
-    /// there; Terminal for another agent or a shell) (`show_tab`). `terminal`: in the terminal's
-    /// header; in the chat's, the terminal's tab only while the terminal isn't on the grid.
+    /// The header tabs, as the Queue's (Pane's), in `header_tabs`' order: the Board's while it's
+    /// shown, its count the project's open tickets, then the session's own terminal (Chat for a
+    /// Claude, its menus and prompts there; Terminal for another agent or a shell) (`show_tab`).
+    /// `terminal`: in the terminal's header; in the chat's, the terminal's tab only while the
+    /// terminal isn't on the grid.
     pub(crate) fn chat_tabs(&self, terminal: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let name = if self.claude_shown() {
-            "Claude"
-        } else {
-            "Terminal"
-        };
         let beside = (self.grid.blocks.iter()).any(|(b, _)| *b == crate::Block::Session);
         // The Changes tab is the chat block's, in the chat's place: Chat isn't lit under it.
         let changes = self.changes.shown && !self.tickets.shown;
-        let mut tabs: Vec<AnyElement> = (header_tabs(name).into_iter())
-            .filter(|&(_, tab)| crate::tab_shown(tab, terminal, beside, self.tickets.shown))
+        let shown = header_tabs(self.claude_shown(), terminal, beside, self.tickets.shown);
+        let mut tabs: Vec<AnyElement> = (shown.into_iter())
             .map(|(label, board)| {
                 let on = match board {
                     None => terminal,
@@ -1206,39 +1217,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_header_reads_board_first() {
+    fn a_claude_s_header_reads_chat_with_no_board_until_the_board_is_shown() {
         // (in the terminal's header, the terminal beside the chat block, the board shown)
         let reads = |terminal, beside, board| -> Vec<&str> {
-            (header_tabs("Claude").into_iter())
-                .filter(|&(_, tab)| crate::tab_shown(tab, terminal, beside, board))
+            (header_tabs(true, terminal, beside, board).into_iter())
                 .map(|(label, _)| label)
                 .collect()
         };
-        assert_eq!(
-            reads(true, false, false),
-            ["Board", "Claude"],
-            "the terminal's header"
-        );
+        assert_eq!(reads(true, true, false), ["Chat"], "the terminal's header");
         assert_eq!(
             reads(false, false, true),
-            ["Board", "Claude"],
-            "the board in the terminal's place"
-        );
-        assert_eq!(reads(false, false, false), ["Board", "Claude", "Chat"]);
-        assert_eq!(
-            reads(false, true, true),
             ["Board", "Chat"],
+            "the board in the terminal's place (⌘K Team board)"
+        );
+        assert_eq!(
+            reads(false, false, false),
+            ["Terminal", "Chat"],
+            "the chat view in the terminal's place: one Chat tab, its own"
+        );
+        assert_eq!(
+            reads(false, true, false),
+            ["Chat"],
             "a chat laid out beside the terminal"
         );
+        assert_eq!(reads(false, true, true), ["Board", "Chat"], "and its board");
     }
 
     #[test]
-    fn the_board_is_the_first_tab_then_the_session_s_own_terminal() {
-        let labels = |name| header_tabs(name).map(|(label, _)| label);
-        assert_eq!(labels("Claude"), ["Board", "Claude", "Chat"]);
-        assert_eq!(labels("Terminal"), ["Board", "Terminal", "Chat"]);
+    fn another_agent_s_or_a_shell_s_is_a_terminal_and_each_tab_asks_for_its_own() {
+        assert_eq!(header_tabs(false, true, true, false), [("Terminal", None)]);
         // What each tab asks `show_tab` for: the board, the terminal, the chat view.
-        let asks = header_tabs("Claude").map(|(_, tab)| tab);
-        assert_eq!(asks, [Some(true), None, Some(false)]);
+        assert_eq!(
+            header_tabs(false, false, false, true),
+            [("Board", Some(true)), ("Terminal", None)]
+        );
+        assert_eq!(
+            header_tabs(true, false, true, true),
+            [("Board", Some(true)), ("Chat", Some(false))]
+        );
     }
 }

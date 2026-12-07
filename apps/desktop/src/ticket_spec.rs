@@ -428,7 +428,9 @@ impl Desktop {
     /// What the rules did in the ticket's run, while the chat shows its session (#157): "1 action
     /// stopped, 0 asked". Its click opens the Rules panel.
     fn run_rules(&self, ticket: &Item) -> Option<String> {
-        let (id, r) = self.chat.as_ref()?;
+        // The transcript is read without the chat too (`sync_chat`): the count is of its messages.
+        let chat = (self.grid.blocks.iter()).any(|(b, _)| *b == crate::Block::Chat);
+        let (id, r) = self.chat.as_ref().filter(|_| chat)?;
         (ticket.session.as_deref() == Some(id.as_str())).then_some(())?;
         let (stopped, asked) = chat::rules_count(&self.chat_shown);
         let s = if stopped == 1 { "" } else { "s" };
