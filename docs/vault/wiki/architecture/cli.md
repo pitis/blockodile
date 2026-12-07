@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [cli, hooks, agents, apply, traps]
 created: 2026-10-30
-updated: 2026-12-06
+updated: 2026-12-07
 sources:
   [
     apps/cli/src/main.ts,
@@ -169,6 +169,14 @@ to `apply` exits 1.
 - **Exit 1 is an allow in every agent**, and so is a hook that times out or is not found.
   Hence exit 2 for every failure, the watchdog, and the wrapper's mapping. Only the `Limit`
   class (a cap) becomes a `files:glob` ask; any other throw in a check is a bug and exits 2.
+- **A glob word is walked on disk, and the walk has one budget per decision**: 50,000 steps and
+  entries (`MAX_GLOB_VISITS`), each folder read once. At 10,000 per word and two reads,
+  `rg --glob '**/package.json'` asked in any repo over ~4,500 files. Measured 2026-12-07 on a
+  967,000-entry tree: the capped walk takes ~0.5 s, 1.1 s with nothing cached, against the 3 s
+  watchdog. A `**` walk never enters `node_modules`, `.pnpm-store` or `.git` (`SKIPPED_DIRS`): a
+  protected file inside one is caught by the word's text or when the word names the folder, not
+  by the walk. A `.` part is dropped (a chain of them was a stat each). Past the budget the word
+  still asks: a Rust `target` or a folder of many repos can do it.
 - **An unquoted path with a space in the hook command is exit 127, which is allow.**
 - **An agent can set env through project settings** (Claude Code's `env`, Gemini's `.env`):
   `NODE_OPTIONS`, `HOME`, `BLOCKODILE_HOME`. Hence the wrapper's allowlist and the passwd home.

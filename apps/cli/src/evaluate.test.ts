@@ -335,7 +335,20 @@ describe('decide: globs and braces in a command', () => {
 
   it('blocks a zsh ** word by its text even when the walk gives up', () => {
     for (let i = 0; i < 10_001; i++) writeFileSync(join(dir, 'home', `f${i}`), '');
-    expect(run('cat ~/**/.ssh/id_rsa').rule).toBe('files:~/.ssh/**');
+    // One decision's walks share a cap of 50,000: six of 10,001 entries pass it.
+    const walks = '~/**/x '.repeat(6);
+    expect(run(`cat ${walks}`).rule, "the cap is the decision's, not each word's").toBe(
+      'files:glob',
+    );
+    expect(run(`cat ${walks}~/**/.ssh/id_rsa`).rule).toBe('files:~/.ssh/**');
+  });
+
+  it('walks a 10,000-file repo for four ** words without asking: each folder is read once', () => {
+    for (let i = 0; i < 10_000; i++) writeFileSync(join(dir, 'project', `f${i}`), '');
+    expect(run('ls **/a.json **/b.json **/c.json **/d.json').decision).toBe('allow');
+    expect(run("rg -n x --glob '**/package.json'").decision, 'quoted, for the program').toBe(
+      'allow',
+    );
   });
 
   it('asks with files:glob when an expansion is too big', () => {
@@ -345,12 +358,34 @@ describe('decide: globs and braces in a command', () => {
     expect(run('ls ../docs/*').rule).toBe('files:glob');
   });
 
+  it("doesn't walk installed packages or git's files for a ** word: a big install is no reason to ask", () => {
+    for (const skipped of ['node_modules', '.pnpm-store', '.git']) {
+      mkdirSync(join(dir, 'project', skipped, 'pkg'), { recursive: true });
+      for (let i = 0; i < 3_400; i++) writeFileSync(join(dir, 'project', skipped, `f${i}`), '');
+    }
+    // Walked, six words of 10,200 entries would pass the decision's cap.
+    const globs = [...'abcdef'].map((name) => `--glob '**/${name}.json'`).join(' ');
+    expect(run(`rg -n x ${globs}`).decision).toBe('allow');
+    writeFileSync(join(dir, 'project/node_modules/pkg/.env'), '');
+    expect(run('cat **/.e?v').rule, 'a protected name is still caught by its text').toBe(
+      'files:.env',
+    );
+    expect(run('cat node_modules/pkg/.e*').rule, 'and named there, by the walk').toBe('files:.env');
+    expect(run('cat **/pkg/.e*').rule, 'the folders themselves are still matched').toBe(
+      'files:.env',
+    );
+  });
+
   it('counts every step of a walk, not only the folders it reads', () => {
-    for (let i = 0; i < 20; i++) mkdirSync(join(dir, 'project', `d${i}`));
+    const deep = 's/'.repeat(100);
+    for (let i = 0; i < 20; i++)
+      mkdirSync(join(dir, 'project', `d${i}`, deep), { recursive: true });
     const start = DateTime.now();
-    // 256 alternatives × 20 folders × 1900 `./` parts, each a stat, would outlast the watchdog.
-    const o = run(`cat ${'{,}'.repeat(8)}*/${'./'.repeat(1900)}x`);
+    // 250 alternatives × 20 folders × 100 parts, each a stat and no folder read, would outlast the watchdog.
+    const o = run(`cat d*/${deep}x{1..250}`);
     expect([o.decision, o.rule]).toEqual(['ask', 'files:glob']);
+    // A chain of `.` parts is no step at all.
+    expect(run(`cat */${'./'.repeat(1900)}x{1..3}`).decision).toBe('allow');
     expect(DateTime.now().diff(start).as('milliseconds')).toBeLessThan(1500);
   });
 });
