@@ -136,6 +136,26 @@ describe('decide: words of a command as files', () => {
       ]);
   });
 
+  it('expands ~+ to the cwd and ~name to that home, as the shell does', () => {
+    for (const command of [
+      'cat ~+/../.ssh/config',
+      'cat ~dev/.ssh/config',
+      'cd ~+/a && cat ../../.ssh/config',
+      'cd ~dev && cat .ssh/config',
+      'ln -s ../../../.ssh/config ~+/node_modules/a/c',
+    ])
+      expect([command, decide(blocking, cmd(command), attended).rule]).toEqual([
+        command,
+        'files:~/.ssh/**',
+      ]);
+    // Another user's home is not this one; `~-` and `~1` are the shell's own state, as a `$VAR`.
+    for (const command of ['ls ~+/src ~dev/project/src', 'cat ~other/.ssh/config', 'echo ~- ~1'])
+      expect([
+        command,
+        decide(blocking, cmd(command), { home: HOME, run: 'PR-1' }).decision,
+      ]).toEqual([command, 'allow']);
+  });
+
   it('protects ~/.blockodile with an empty list', () => {
     const o = decide(policy(), cmd('cp ~/.blockodile/rules.json /tmp'), attended);
     expect([o.decision, o.rule]).toEqual(['block', 'files:~/.blockodile/**']);
@@ -963,6 +983,13 @@ describe('decide: cd and pushd targets', () => {
     for (const command of [`ln -sf ${names(200)} dest/`, `cd a && ln -sf ${names(150)} dest/`])
       expect(decide(blocking, cmd(command), attended).rule).toBe('files:glob');
     expect(decide(blocking, cmd(`ln -s ${'a '.repeat(3000)}b`), attended).decision).toBe('allow');
+    // A deep folder's reads cost more, so fewer of them fit: 175 names 90 deep were 0.2 s.
+    // And to resolve, whatever is read from it.
+    const deep = (count: number, parts = 90) =>
+      Array.from({ length: count }, (_, i) => `${'d/'.repeat(parts)}f${i}`).join(' ');
+    for (const command of [`ln -sf ${deep(120)} dest/`, `ln -s t ${deep(34, 500)}`])
+      expect(decide(blocking, cmd(command), attended).rule).toBe('files:glob');
+    expect(decide(blocking, cmd(`ln -sf ${deep(44)} dest/`), attended).decision).toBe('allow');
   });
 
   it('asks past the folders it will read a command from', () => {

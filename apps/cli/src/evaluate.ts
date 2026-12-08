@@ -338,10 +338,17 @@ function globReadings(alt: string, cwd: string, roots: string[]): Reading[] {
   ];
 }
 
-/** `~` at the start, and `$HOME`/`${HOME}` and `$PWD`/`${PWD}` anywhere: the values the hook knows. */
+/**
+ * `~` at the start, with `~+` (the cwd) and `~name` (that user's home, beside this one: `~dev` is
+ * `/Users/dev`), and `$HOME`/`${HOME}` and `$PWD`/`${PWD}` anywhere: the values the hook knows.
+ * `~-` and `~1` are the shell's own state, as a `$VAR`: they name no file here.
+ * shortcut: `~name` is read beside this home, not looked up, so a login whose home is elsewhere is not seen; upgrade when one is reported.
+ */
 function expandKnown(word: string, home: string, cwd: string): string {
   return word
     .replace(/^~(?=\/|$)/, home)
+    .replace(/^~\+(?=\/|$)/, cwd)
+    .replace(/^~(?=\w[\w.-]*(?:\/|$))/, `${dirname(home)}/`)
     .replace(/\$(?:HOME\b|\{HOME\})/g, home)
     .replace(/\$(?:PWD\b|\{PWD\})/g, cwd);
 }
@@ -586,8 +593,8 @@ function cdBases(segments: string[][], homes: string[], cwd: string): string[] |
 // GNU's (as Homebrew names it) and zsh's builtin too; in any case, as this Mac's file system reads a name.
 const LN = /^(?:g|zf_)?ln$/i;
 
-// A folder and a word to read from it by its text, counted per command (about 0.1 s of them): one
-// `ln` of 280 names was 157,000, each looked up on disk.
+// A folder and a word to read from it by its text, counted per command, a deep folder for more
+// (about 0.15 s of them at worst): one `ln` of 280 names was 157,000, each looked up on disk.
 const MAX_LINK_READS = 32768;
 
 /**
@@ -597,8 +604,9 @@ const MAX_LINK_READS = 32768;
  * gives itself (`ln -s T DIR`) and its own folder, from every base, for the names before it: a
  * target comes before its link, unless a `-t DIR` may be there (GNU's, also `-tDIR` and
  * `--target-directory=DIR`), when it is for every name. A wildcard or a brace in a folder is
- * read as a name: part for part, a target's `..` climb out of it the same. A `$VAR` gives no
- * folder, as a `cd` to one. `null` past the cap.
+ * read as a name: part for part, a target's `..` climb out of it the same (not where it matches
+ * a link to a folder at another depth). A `$VAR` gives no folder, as a `cd` to one. `null` past
+ * the cap.
  */
 function linkReads(
   segments: string[][],
@@ -632,7 +640,9 @@ function linkReads(
           for (const from of [path, dirname(path)]) {
             // From a base they are read already.
             if (bases.includes(from)) continue;
-            if ((count += targets.length) > MAX_LINK_READS) return null;
+            // A deep folder costs more, to resolve and for each read: once for each 32 folders.
+            const deep = Math.ceil(from.split('/').length / 32);
+            if ((count += (targets.length + deep) * deep) > MAX_LINK_READS) return null;
             const read = reads.get(from) ?? new Set<string>();
             reads.set(from, read);
             for (const w of targets) read.add(w);

@@ -70,3 +70,13 @@ folder and took 2.8 s on one `ln` of 280 names; the third looked each read up on
 name's folders, under a cap, with a hidden flag counted as there. What still plants a link unseen, and two older gaps found on the way (a folder-wide search
 follows a planted link; a `cd` to a wildcard folder):
 [[wiki/architecture/cli|the CLI]], Traps.
+
+## [2026-12-08 18:50] fix | `~+` and `~name` are read as the shell reads them
+
+A fourth review, of the `ln` rule's last form, found `ln -s ../../../.ssh/config
+~+/node_modules/a/c` allowed. The cause was older than the rule: the hook expanded `~`, `$HOME`
+and `$PWD` only, so `cat ~+/../.ssh/config` and `cat ~dev/.ssh/config` were allowed on `main` and
+read the key. Now `~+` is the cwd and `~name` the folder beside the home, in every word, `cd`
+target and link folder. The same review timed 175 names 500 deep at 1.5 s under the `ln` cap: a
+deep folder now counts for more, and the rule adds at most about 0.15 s. Limits:
+[[wiki/architecture/cli|the CLI]], Traps.

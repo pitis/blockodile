@@ -83,7 +83,7 @@ to `apply` exits 1.
    `unparsable` (an ask). Each word is checked against `protectedFiles` from cwd and from every
    literal `cd`/`pushd` target, and a symbolic `ln`'s own names also from where its link may go
    (the system reads a link's relative target from there), with `~`/`$HOME` read as both the passwd
-   home and the shell's `HOME`, through option values (`-Wl,@.env`, `-i!.env`, `-Fa=<.env`), brace expansion (quoted
+   home and the shell's `HOME`, `~+` as the cwd and `~name` as the folder beside the home, through option values (`-Wl,@.env`, `-i!.env`, `-Fa=<.env`), brace expansion (quoted
    braces stay literal) and a bounded on-disk walk.
 6. `decide`: the strictest check wins. **Two kinds of ask:** an ask rule matched as written
    follows `policy.agents.unattended.ask` in an unattended run (`BLOCKODILE_RUN`, or the agent's
@@ -192,12 +192,18 @@ to `apply` exits 1.
   brace or a wildcard: with one among its words an `ln` is read as if `-s` and `-t` were there,
   and only one with no `s` in a flag is left as a hard link (its source is the cwd's). A
   wildcard or a brace in the folder is read as a name (part for part, the target's `..` climb
-  the same). Each read is a text match from the folder's real paths, nothing looked up per word;
+  the same, unless it matches a link to a folder at another depth). Each read is a text match from the folder's real paths, nothing looked up per word;
   past 32,768 of them a command asks (one `ln` of about 180 names, 128 after a `cd`; 280 names
-  took 2.8 s when each read went to the disk). Still
+  took 2.8 s when each read went to the disk). A deep folder counts for more, once for each 32
+  folders of its depth, for each read and for itself (to resolve it): about 100 names 90 deep,
+  32 at 500. So the rule adds at most about 0.15 s to a command; what the words cost without it
+  is not capped (eight 500-deep words after five `cd` are read from 32 folders: 1.2 s in any
+  command, a `cat` too). Still
   planted unseen: a link made elsewhere and moved in (`ln -s … c && mv c node_modules/a/c`, `cp
-  -P`), one through a link the same command makes, a folder or target in a `$VAR`, a `**` or a
-  brace with a `/` in the folder, a wildcard in the target that hides the name (`.ss*/config`,
+  -P`), one through a link the same command makes, a folder or target in a `$VAR`, `~-` or `~1`, a `**` or a
+  brace with a `/` in the folder, a wildcard folder that matches a link to a folder at another
+  depth (`node_modules/a*/c` where pnpm links `a`), a folder named like a flag with no `/` (`-d`,
+  after `--`) or named `~` (quoted), a wildcard in the target that hides the name (`.ss*/config`,
   with a decoy it matches from the cwd), an `ln` behind a wrapper the hook does not know (`arch`,
   `xargs`) or named by a variable, `cp -s`, `install -l s`, a script, an archive, a repo that
   commits its `node_modules`.
@@ -207,6 +213,12 @@ to `apply` exits 1.
   word names the install, it is walked like any folder. Gemini's glob (`dot`) keeps its own two
   excludes, never entered. A `.` part is dropped (a chain of them was a stat each) unless it is
   the last.
+- **`~+` and `~name` are the shell's to expand too** (tried 2026-12-08 on `main`'s build: `cat
+  ~+/../.ssh/config` and `cat ~dev/.ssh/config` were allowed and read the key). `~+` is read as
+  the cwd and `~name` as the folder beside the home (`/Users/name`), so a login whose home is
+  elsewhere is not seen. `~-` and `~1` are the shell's own state, as a `$VAR`. Open (on `main`
+  too): from a folder with a `$` in its name (`a$x`), `cat $PWD/../.ssh/config` is allowed, since
+  the expanded word then reads as one with a run-time part.
 - **A path rule is not held against a planted link** (tried 2026-12-07 on `main`'s build, with
   `src/c -> ../../secret/key` in place): `cat src/c` is blocked, but `grep -R key src` and `rg -L
   key src` are allowed and read the file (a folder is allowed past what it holds: the `shortcut:`
