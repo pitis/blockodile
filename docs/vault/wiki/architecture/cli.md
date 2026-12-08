@@ -81,7 +81,8 @@ to `apply` exits 1.
    wrapper tails (`sudo`, `timeout 5`, zsh's `noglob`, `nocorrect`, `-`, `coproc`, `builtin`,
    `repeat N`). A written match blocks; a match through a run-time word asks. Unreadable input is
    `unparsable` (an ask). Each word is checked against `protectedFiles` from cwd and from every
-   literal `cd`/`pushd` target, and a symbolic `ln`'s own names also from where its link may go
+   literal `cd`/`pushd` target and program's own folder option (`-C`, `--chdir`, `--directory`),
+   and a symbolic `ln`'s own names also from where its link may go
    (the system reads a link's relative target from there), with `~`/`$HOME` read as both the passwd
    home and the shell's `HOME`, `~+` as the cwd and `~name` as the folder beside the home, through option values (`-Wl,@.env`, `-i!.env`, `-Fa=<.env`), brace expansion (quoted
    braces stay literal) and a bounded on-disk walk.
@@ -188,25 +189,34 @@ to `apply` exits 1.
   before it are read from there by their text (`linkReads`; before, from the cwd alone, where
   `../../../.ssh/config` named nothing, and the two commands read a file a path rule protects:
   tried 2026-12-07 on PR #9's first build). A target comes before its link; where a `-t DIR` may
-  be there (GNU's), every name is read from every name's folders. A flag may hide in a `$VAR`, a
-  brace or a wildcard: with one among its words an `ln` is read as if `-s` and `-t` were there,
+  be there (GNU's) or a name is said twice (`ln -s node_modules/a ../../../.ssh/config
+  node_modules/a`, or first as an option's value), every name is read from every name's folders.
+  An unquoted brace is expanded first, as the shell does before `ln` runs (`.ss{h,}/config`,
+  `-{s,f}`, `node_modules/{a,b/c}/d`); a quoted one is a name. `-` is a name, and so is every
+  word after `--` (a folder may be named like a flag). A flag may hide in a `$VAR` or a
+  wildcard: with one among its words an `ln` is read as if `-s` and `-t` were there,
   and only one with no `s` in a flag is left as a hard link (its source is the cwd's). A
-  wildcard or a brace in the folder is read as a name (part for part, the target's `..` climb
+  wildcard in the folder is read as a name (part for part, the target's `..` climb
   the same, unless it matches a link to a folder at another depth). Each read is a text match from the folder's real paths, nothing looked up per word;
-  past 32,768 of them a command asks (one `ln` of about 180 names, 128 after a `cd`; 280 names
+  past 32,768 of them a command asks (one `ln` of about 180 names; about 125 after a `cd`,
+  behind `sudo`, with a `-t` or with a name said twice; about 90 with a `$VAR` or wildcard
+  word and 60 with that behind `sudo`, since the parser lists such a command again; 280 names
   took 2.8 s when each read went to the disk). A deep folder counts for more, once for each 32
   folders of its depth, for each read and for itself (to resolve it): about 100 names 90 deep,
   32 at 500. So the rule adds at most about 0.15 s to a command; what the words cost without it
   is not capped (eight 500-deep words after five `cd` are read from 32 folders: 1.2 s in any
   command, a `cat` too). Still
   planted unseen: a link made elsewhere and moved in (`ln -s … c && mv c node_modules/a/c`, `cp
-  -P`), one through a link the same command makes, a folder or target in a `$VAR`, `~-` or `~1`, a `**` or a
-  brace with a `/` in the folder, a wildcard folder that matches a link to a folder at another
-  depth (`node_modules/a*/c` where pnpm links `a`), a folder named like a flag with no `/` (`-d`,
-  after `--`) or named `~` (quoted), a wildcard in the target that hides the name (`.ss*/config`,
-  with a decoy it matches from the cwd), an `ln` behind a wrapper the hook does not know (`arch`,
-  `xargs`) or named by a variable, `cp -s`, `install -l s`, a script, an archive, a repo that
-  commits its `node_modules`.
+  -P`), one through a link in the target's path, made by this command or an earlier one (`ln -s
+  ../../.. node_modules/a/h`, then `ln -s h/.ssh/config node_modules/a/c`: a read is by its
+  text; a lookup for each was 361 ms at the cap against 47), a folder or target in a `$VAR`,
+  `~-` or `~1`, a `**` in the folder, a wildcard folder that matches a link to a folder at another
+  depth (`node_modules/a*/c` where pnpm links `a`), a folder named `~` (quoted) or like a flag
+  after a `--` that a variable hides, a wildcard in the target that hides the name (`.ss*/config`,
+  with a decoy it matches from the cwd), an `ln` behind a wrapper the hook does not know (`arch`),
+  one whose names come from a pipe (`… | xargs ln -s T`; written out after `xargs -I{}` they are
+  read) or that `find -execdir` runs in the match's folder, one named by a variable, `cp -s`,
+  `install -l s`, a script, an archive, a repo that commits its `node_modules`.
   Over-read: a name may be a folder, so `ln -s ../../.ssh/config c` is blocked though `c` would
   be a link in the cwd, and `-t a/b` is read from `a` too; with a wildcard or a `$VAR` among its
   words a target's own folder counts (in a run, `ln -s ~/*.json .claude/settings.json`). With two parts or more (`**/h/.ssh/id_rsa`), under `***`, or when the
@@ -219,6 +229,15 @@ to `apply` exits 1.
   elsewhere is not seen. `~-` and `~1` are the shell's own state, as a `$VAR`. Open (on `main`
   too): from a folder with a `$` in its name (`a$x`), `cat $PWD/../.ssh/config` is allowed, since
   the expanded word then reads as one with a run-time part.
+- **A program's own change of folder is a `cd`** (tried 2026-12-08 on `main`'s build: `env -C ~
+  cat .ssh/config` and `tar -C ~ -czf d.tgz .ssh` were allowed). `-C DIR`, `--chdir DIR` and
+  `--directory DIR`, also joined (`-C/x`, `--chdir=x`), give a folder the command's words are
+  read from too. Over-read: any program's `-C` counts (`grep -C 3` reads from `3/` too), and for
+  every word of the command, as a `cd` does: in a run, `git -C .. status && cat
+  ../.claude/settings.json` from `~/dev/project` is blocked. One with no word after it gives no
+  folder (`git diff -C` is not home). Each relative one doubles the folders read from; past 32
+  (six in a command, `cd`s counted) it asks. Not seen: a `C` inside a cluster (`tar -xzC DIR`),
+  another option that moves a program (`npm --prefix`, `git --git-dir`, `find -execdir`).
 - **A path rule is not held against a planted link** (tried 2026-12-07 on `main`'s build, with
   `src/c -> ../../secret/key` in place): `cat src/c` is blocked, but `grep -R key src` and `rg -L
   key src` are allowed and read the file (a folder is allowed past what it holds: the `shortcut:`

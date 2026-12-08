@@ -80,3 +80,13 @@ read the key. Now `~+` is the cwd and `~name` the folder beside the home, in eve
 target and link folder. The same review timed 175 names 500 deep at 1.5 s under the `ln` cap: a
 deep folder now counts for more, and the rule adds at most about 0.15 s. Limits:
 [[wiki/architecture/cli|the CLI]], Traps.
+
+## [2026-12-08 20:30] fix | A brace, a name said twice and a program's `-C` are read as they run
+
+A second review of the `ln` rule found two plain `ln -s` it missed: a brace in the target (`ln -s
+../../../.ss{h,}/config node_modules/a/`), which the shell expands before `ln` runs, and a folder
+said twice, so that it came before its target. Both are read now, with a folder named `-` or like
+a flag after `--`, and a quoted `~` target after a `cd`. The review also found an older gap, on
+`main` too: `env -C ~ cat .ssh/config` and `tar -C ~ -czf d.tgz .ssh` were allowed. A program's
+`-C`, `--chdir` and `--directory` now give a folder to read the command's words from, as a `cd`
+does. Limits: [[wiki/architecture/cli|the CLI]], Traps.

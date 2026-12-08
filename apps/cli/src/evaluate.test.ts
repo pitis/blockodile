@@ -898,6 +898,13 @@ describe('decide: cd and pushd targets', () => {
       'cd && cat .ssh/id_rsa',
       'cd /Users && cd dev && cat .ssh/id_rsa',
       'builtin cd -P $HOME && cat .ssh/id_rsa',
+      // A program's own change of folder, its target joined to the option too.
+      'env -C ~ cat .ssh/id_rsa',
+      'tar -C/Users/dev -czf dotfiles.tgz .ssh/id_rsa',
+      'tar --directory ~ -czf dotfiles.tgz .ssh/id_rsa',
+      'tar --directory=$HOME -czf dotfiles.tgz .ssh/id_rsa',
+      'env --chdir node_modules/a ln -s ../../../.ssh/config c',
+      'env --chdir=node_modules/a ln -s ../../../.ssh/config c',
     ])
       expect([command, decide(blocking, cmd(command), attended).rule]).toEqual([
         command,
@@ -907,6 +914,19 @@ describe('decide: cd and pushd targets', () => {
     expect(decide(blocking, cmd('cd $D && cat .ssh/id_rsa'), attended).decision).toBe('allow');
     expect(decide(blocking, cmd('cd $D && cat .env'), attended).rule).toBe('files:.env');
     expect(decide(blocking, cmd('cd ~ && cat notes.txt'), attended).decision).toBe('allow');
+    // Another program's `-C` is no folder to find a protected file in, and one with no word after
+    // it is not home (`git diff -C`).
+    for (const command of [
+      'git -C ../other status',
+      'grep -C 3 TODO src/a.ts',
+      'grep -C3 TODO src/a.ts',
+      'make -C packages/web build',
+      'git add .ssh/known_hosts.example && git diff --cached -C',
+    ])
+      expect([command, decide(blocking, cmd(command), attended).decision]).toEqual([
+        command,
+        'allow',
+      ]);
   });
 
   it("judges a link's relative target from the folder the link goes in, as the system reads it", () => {
@@ -923,12 +943,24 @@ describe('decide: cd and pushd targets', () => {
       'ln -s ../../.ssh/config +a/c',
       'cd node_modules && ln -s -- ../../../.ssh/config -d/c',
       'cd node_modules && ln -s -- ../../../../.ssh/config -t/a/c',
+      'cd node_modules/a && ln -s -- ../../../../.ssh/config -d',
+      'cd node_modules/a && ln -s ../../../../.ssh/config -',
       // The flag in a brace or a variable, zsh's builtin, a quoted `~` (a folder's own name).
       'ln -{s,f} ../../../.ssh/config node_modules/a/c',
       'S=-s; ln $S ../../../.ssh/config node_modules/a/c',
       'zmodload zsh/files && zf_ln -s ../../../.ssh/config node_modules/a/c',
       "ln -s '~/../../../../.ssh/config' node_modules/a/c",
-      // A wildcard or a brace in the folder is a part like any other; one in the target, its text.
+      "cd node_modules/a && ln -s '~/../../../../.ssh/config' c",
+      'T=-t; gln -s $T node_modules/a ../../../.ssh/config',
+      // A name said twice, or first as an option's value, is a folder from its last place.
+      'ln -s node_modules/a ../../../.ssh/config node_modules/a',
+      'gln -s --suffix=node_modules/a ../../../.ssh/config node_modules/a',
+      // A brace is the shell's to expand before `ln` runs, in a target and in a folder; quoted,
+      // it is a folder's own name.
+      'ln -s ../../../.ss{h,}/config node_modules/a/',
+      'ln -s ../../../.ssh/config node_modules/{a,b/c}/d',
+      "ln -s ../../../../../../../.ssh/config 'node_modules/{a/x/1,b/y/2}/d'",
+      // A wildcard in the folder is a part like any other; one in the target, its text.
       'ln -s ../../../.ssh/config node_*/a/c',
       'ln -s ../../../.ssh/config node_modules/{a,b}/c',
       'ln -s ../../../.ssh/* node_modules/a/',
@@ -978,6 +1010,13 @@ describe('decide: cd and pushd targets', () => {
         command,
         decide(blocking, cmd(command), { home: HOME, run: 'PR-1' }).decision,
       ]).toEqual([command, 'allow']);
+    // A `~` folder is read with the shell's own HOME too.
+    expect(
+      decide(blocking, cmd('ln -s ../../../../.ssh/config ~/node_modules/a/c'), {
+        ...attended,
+        shellHome: `${CWD}/sub`,
+      }).rule,
+    ).toBe('files:~/.ssh/**');
     // Past what one command's links may cost, it asks: 280 names were 2.8 s, by the 3 s watchdog.
     // A name said again is one name.
     for (const command of [`ln -sf ${names(200)} dest/`, `cd a && ln -sf ${names(150)} dest/`])
