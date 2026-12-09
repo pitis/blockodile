@@ -20,7 +20,7 @@ sources: []
 - [[wiki/architecture/autopilot-mod|Autopilot as a Claude Code mod]]: the experiment in `mods/autopilot/`: a pane of your issues, a queue, background runs in worktrees under a guard; opened with `/blockodile` (Claude Code reserves `/autopilot`) and other traps.
 - [[wiki/architecture/desktop-sidebar|The sidebar]]: each project with its Board first, then the chats of its tickets, reviews and fix rounds whose runs started, above its sessions (by its folder's repository), what a ticket's row says and needs from you, "Other tickets".
 - [[wiki/architecture/desktop-queue|The Queue page]]: every ticket Blockodile holds, in every project, grouped by what it needs from you; the switch, the at-once limits and the copied ticket.
-- [[wiki/architecture/desktop-welcome|The welcome guide]]: the first run's page: Herdr installed, a project added, Autopilot set up, each ticked or with its button; ⌘K Welcome guide shows it again.
+- [[wiki/architecture/desktop-welcome|The welcome guide]]: the first run's page: Herdr installed, Blockodile installed, a project added, Autopilot set up, each ticked or with its button; ⌘K Welcome guide shows it again.
 - [[wiki/architecture/desktop-project-page|A project's page]]: what a project's +, its name and its Board row show in place of the blocks: its board, ▶ Start that takes you to the ticket's run, and a box where Claude adds or changes the project's GitHub tickets.
 - [[wiki/architecture/desktop-grid|The window's grid]]: its blocks on a 12×6 grid, keys (split, focus, swap, resize, fullscreen, close), the ⌘K palette, motion.
 - [[wiki/architecture/desktop-layouts|The window's layouts]]: layout templates (Pane's Terminal + shell by default, Chat + terminal, Chat + shell), a session's Chat tab and model chip (no Board tab), the folded shell, a grid per session, saved layouts.
@@ -55,6 +55,7 @@ sources: []
 - [[wiki/decisions/2026-12-02-run-effort-and-turbo-cache|A kind of run's own effort]]: `runEffortByKind` (`fix=high`; `bug` a ticket typed or labelled Bug), checked strictly as it reaches claude's command line; a shared `TURBO_CACHE_DIR` was dropped, since Turbo 2.8+ already shares a clone's cache with its worktrees.
 - [[wiki/decisions/2026-12-02-mit-license|Blockodile is MIT-licensed]]: the owner's choice for when the repo goes public, over Apache-2.0 and GPL-3.0.
 - [[wiki/decisions/2026-12-06-install-without-sudo|Install without sudo, with an opt-in Lock]]: `blockodile apply` as you, the hook merged into each agent's own settings, runs carrying it in `--settings`; the old root install is the Lock; the limits.
+- [[wiki/decisions/2026-12-06-brew-install|brew install]]: a cask in `pitis/homebrew-tap`; the app carries the CLI and the engine, its window takes its PATH from your login shell, Welcome installs with a click; `make release` by hand. Unsigned, nothing published yet, and Install fails with Homebrew's own Node (open, the owner's call).
 
 ## Artifacts
 

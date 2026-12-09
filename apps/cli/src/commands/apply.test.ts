@@ -470,6 +470,9 @@ it('keeps a working runtime when a re-apply brings a node that cannot run', asyn
   expect(await run()).toBe(0);
   const node = join(dir(), 'node');
   const before = sha(readFileSync(node));
+  // The install is left as it was, its CLI too: the window calls an install older by its files.
+  const cli = join(dir(), 'lib', 'blockodile.mjs');
+  writeFileSync(cli, 'an older build');
   const fake = join(root, 'fake-node');
   writeFileSync(fake, '#!/bin/sh\nexit 134\n');
   chmodSync(fake, 0o755);
@@ -483,6 +486,7 @@ it('keeps a working runtime when a re-apply brings a node that cannot run', asyn
   }
   expect(err).toHaveBeenCalledWith(expect.stringContaining("this node can't run from"));
   expect(sha(readFileSync(node))).toBe(before);
+  expect(readFileSync(cli, 'utf8')).toBe('an older build');
   expect(execFileSync(node, ['-e', 'process.stdout.write("ok")'], { encoding: 'utf8' })).toBe('ok');
   expect(readdirSync(dir()).filter((f) => f.includes('.tmp'))).toEqual([]);
 });

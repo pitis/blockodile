@@ -79,9 +79,20 @@ pub fn default_agent(installed: &[Launcher]) -> Option<&Launcher> {
 /// interactive shell may reach for the terminal the window was started from), and stopped after
 /// `LOGIN_WAIT`. None if the shell can't say.
 pub fn login_path() -> Option<String> {
+    // Asked once: a window launchd started asks before it opens (`startup_path` in main.rs), and
+    // the chat's read takes that answer.
+    static SAID: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let ask = || {
+        let shell = std::env::var_os("SHELL").filter(|s| !s.is_empty())?;
+        login_path_of(&shell, LOGIN_WAIT)
+    };
+    SAID.get_or_init(ask).clone()
+}
+
+/// `login_path` for `shell`, given `wait` to answer.
+fn login_path_of(shell: &std::ffi::OsStr, wait: Duration) -> Option<String> {
     use std::process::{Command, Stdio};
     const MARK: &str = "__blockodile_path__";
-    let shell = std::env::var_os("SHELL").filter(|s| !s.is_empty())?;
     let mut c = Command::new(shell);
     let script = format!("echo {MARK}; printenv PATH");
     c.args(["-ilc", &script])
@@ -93,7 +104,7 @@ pub fn login_path() -> Option<String> {
     let (tx, rx) = std::sync::mpsc::channel();
     // shortcut: a job the startup files leave holding the output keeps this thread until it ends.
     std::thread::spawn(move || tx.send(child.wait_with_output()));
-    let Ok(out) = rx.recv_timeout(LOGIN_WAIT) else {
+    let Ok(out) = rx.recv_timeout(wait) else {
         // SAFETY: a signal to the shell's own session (setsid made its id the group's).
         unsafe { libc::kill(-pid, libc::SIGKILL) };
         return None;
@@ -212,6 +223,38 @@ pub fn parse(text: &str) -> Result<Option<Launcher>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_login_shell_says_its_path_or_is_given_up_on() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("blockodile-login-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let shell = |name: &str, script: &str| {
+            let at = dir.join(name);
+            std::fs::write(&at, format!("#!/bin/sh\n{script}\n")).unwrap();
+            std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o755)).unwrap();
+            at
+        };
+        let says = "echo __blockodile_path__\necho /a/bin:/b";
+        let wait = Duration::from_secs(5);
+        // Startup files may print before the mark.
+        let noisy = shell("noisy", &format!("echo /not/this\n{says}"));
+        assert_eq!(
+            login_path_of(noisy.as_os_str(), wait),
+            Some("/a/bin:/b".into())
+        );
+        let fails = shell("fails", &format!("{says}\nexit 1"));
+        assert_eq!(login_path_of(fails.as_os_str(), wait), None);
+        // A shell that hangs is stopped: the window opens before it, without it.
+        let hangs = shell("hangs", &format!("{says}\nsleep 30"));
+        let started = std::time::Instant::now();
+        assert_eq!(
+            login_path_of(hangs.as_os_str(), Duration::from_millis(300)),
+            None
+        );
+        assert!(started.elapsed() < wait, "waited for a shell that hangs");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn without_a_file_the_docs_agents_launch_and_a_file_is_read_back() {

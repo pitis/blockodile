@@ -23,7 +23,7 @@ Blockodile guards every coding agent on your Mac with one policy: core's `DEFAUL
 this Mac's `~/.blockodile/rules.json`. The hook enforces it on every action:
 [[wiki/architecture/cli|the CLI]]. The window's Rules panel shows the two as "The default" and
 "Yours", with the hook's latest decisions: [[wiki/architecture/desktop-dock|the dock]]. What comes
-next (a Homebrew cask):
+next (the first release, on the owner's go): [[wiki/decisions/2026-12-06-brew-install|brew install]],
 `docs/superpowers/specs/2026-12-02-local-agentic-ide-design.md`.
 
 ## The default policy

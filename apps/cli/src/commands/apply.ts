@@ -499,7 +499,6 @@ function recording(
  * the system sees it). Returns the wrapper's path as written.
  */
 function runtime(at: string, real: string, fix: string, put: Put): string {
-  put(join(at, 'lib', 'blockodile.mjs'), readFileSync(realpathSync(process.argv[1]!)), 0o644);
   // Copied, not referenced: a node under nvm or Homebrew can be upgraded away (or is user-writable,
   // under the Lock). A node that links a shared lib (Homebrew) crashes when copied, and an agent
   // reads a crash as an allow: the copy is run first, and only one that runs replaces the working runtime.
@@ -513,6 +512,8 @@ function runtime(at: string, real: string, fix: string, put: Put): string {
       );
     }
   });
+  // After the node: a refused one leaves the install as it was, so the window still calls it older.
+  put(join(at, 'lib', 'blockodile.mjs'), readFileSync(realpathSync(process.argv[1]!)), 0o644);
   const wrapper = join(at, 'bin', 'blockodile');
   put(wrapper, wrapperScript(real, fix), 0o755);
   return wrapper;

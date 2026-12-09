@@ -827,11 +827,12 @@ impl Desktop {
         }
         let cli = self.cli.clone();
         cx.spawn(async move |this, cx| {
-            let (out, status) = (cx.background_executor())
+            let (out, status, older) = (cx.background_executor())
                 .spawn(async move {
                     (
                         cli.herdr_command().arg("--version").output(),
                         installed_status(),
+                        install::outdated(),
                     )
                 })
                 .await;
@@ -839,7 +840,7 @@ impl Desktop {
                 .map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
             let _ = this.update(cx, |this, cx| {
                 this.setup_herdr = Some(setup::herdr(printed.as_deref()));
-                this.setup_policy = Some(install::health(&status));
+                this.setup_policy = Some(install::health(&status, older));
                 this.setup_lock = install::lock(&status);
                 if say {
                     let rows = this.setup_rows();
@@ -887,8 +888,8 @@ impl Desktop {
             .map(|_| 3 + herdr)
     }
 
-    /// Installs Blockodile (#196): `apply` as you, no password, with this checkout's CLI and the
-    /// Node on your PATH; then the repo copy's queue and config moved in (`agent install --from`)
+    /// Installs Blockodile (#196): `apply` as you, no password, with this app's CLI (run from a
+    /// checkout: the one it built) and the Node on your PATH; then the repo copy's queue and config moved in (`agent install --from`)
     /// and the window switched to the installed engine.
     pub(crate) fn install_blockodile(&mut self, cx: &mut Context<Self>) {
         if self.installing {
@@ -902,7 +903,7 @@ impl Desktop {
         if let Some(why) = unapproved(self.autopilot.as_ref().map(|s| &s.guards), false) {
             return self.show(why.into(), true, cx);
         }
-        // A window opened from the Dock has launchd's PATH until the login shell's is read.
+        // `agent_path` (the login shell's PATH, which `apply` runs on) is None until its read lands.
         let Some(path) = self.agent_path.clone() else {
             let why = "Still reading your PATH: try Install again in a moment";
             return self.show(why.into(), true, cx);
@@ -917,14 +918,7 @@ impl Desktop {
             return self.show(why, true, cx);
         }
         // The repo copy this window drives moves in; an installed one has nothing to move.
-        let from = (!self.cli.autopilot.starts_with(install::dir()))
-            .then(|| {
-                self.cli
-                    .autopilot
-                    .parent()
-                    .map(std::path::Path::to_path_buf)
-            })
-            .flatten();
+        let from = self.cli.repo_copy();
         self.installing = true;
         self.show("Installing Blockodile…".into(), false, cx);
         cx.spawn(async move |this, cx| {
@@ -2360,7 +2354,10 @@ fn run_install(
         ));
     }
     notes.extend(install::notes(&String::from_utf8_lossy(&out.stdout)));
-    Ok((install::health(&installed_status()), notes))
+    Ok((
+        install::health(&installed_status(), install::outdated()),
+        notes,
+    ))
 }
 
 #[cfg(test)]
@@ -2968,7 +2965,11 @@ mod tests {
         };
         let none = crate::model::Guards::default();
         assert_eq!(unapproved(Some(&none), true), None);
-        assert_eq!(unapproved(None, false), None, "a Mac with no engine yet may Install");
+        assert_eq!(
+            unapproved(None, false),
+            None,
+            "a Mac with no engine yet may Install"
+        );
         assert!(
             unapproved(None, true).is_some(),
             "no current snapshot: nothing says the files root would run were approved"
@@ -2997,7 +2998,10 @@ mod tests {
         );
         let label = |l| lock_says(l).0;
         use install::Lock::*;
-        assert_eq!([Off, On, Stale].map(label), ["Lock", "Unlock", "Lock again"]);
+        assert_eq!(
+            [Off, On, Stale].map(label),
+            ["Lock", "Unlock", "Lock again"]
+        );
     }
 
     #[test]

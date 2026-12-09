@@ -919,6 +919,12 @@ impl Desktop {
                     eprintln!(
                         "launchers: the login shell didn't say its PATH; the window's is used"
                     );
+                    // Nothing shows the stderr of a window launchd started, and its PATH may be a
+                    // guess (`startup_path`).
+                    if std::os::unix::process::parent_id() == 1 {
+                        let why = "Your login shell didn't say its PATH: what it adds (claude, node) may not be found";
+                        this.show(why.into(), true, cx);
+                    }
                 }
                 this.agent_path = path.or_else(|| std::env::var("PATH").ok());
                 cx.notify();
@@ -6882,15 +6888,47 @@ impl Desktop {
     }
 }
 
+/// The PATH this window and all it starts run with, None to keep the one it was given. `saved`
+/// (`make app` saves the builder's) wins. Else, for a window launchd started (`launchd`, the PATH
+/// it gave), the login shell's; when that shell can't say, Homebrew's folders before launchd's,
+/// unless they're on it (the login item's PATH was a login shell's: its order stands). A window a
+/// shell started (`make desktop`) keeps that shell's.
+fn startup_path(
+    saved: Option<std::ffi::OsString>,
+    login: impl FnOnce() -> Option<String>,
+    launchd: Option<std::ffi::OsString>,
+) -> Option<std::ffi::OsString> {
+    if saved.is_some() {
+        return saved;
+    }
+    let launchd = launchd?;
+    Some(login().map(Into::into).unwrap_or_else(|| {
+        let brew = std::path::Path::new("/opt/homebrew/bin");
+        if std::env::split_paths(&launchd).any(|p| p == brew) {
+            return launchd;
+        }
+        let mut path = std::ffi::OsString::from("/opt/homebrew/bin:/usr/local/bin:");
+        path.push(launchd);
+        path
+    }))
+}
+
 fn main() {
     // launchd drops PATH from the app's LSEnvironment and gives its own, with no Homebrew: no herdr,
-    // and macOS's bash 3.2 for Autopilot. `make app` saves the login shell's under this name too.
+    // and macOS's bash 3.2 for Autopilot. `make app` saves the login shell's under this name too; a
+    // window not built on this Mac asks the login shell (`startup_path`), before it opens.
     // Taken out once read: the login item would keep it (`login::env`, BLOCKODILE_*) over the login
     // shell's fresh PATH, and every process started here would get it.
     let saved = std::env::var_os("BLOCKODILE_PATH").filter(|p| !p.is_empty());
-    // SAFETY: the first thing main does, before gpui or anything else starts a thread.
+    // launchd's own child: the Dock, Finder, `open` or the login item started this window.
+    let launchd = (std::os::unix::process::parent_id() == 1)
+        .then(|| std::env::var_os("PATH"))
+        .flatten();
+    let path = startup_path(saved, launchers::login_path, launchd);
+    // SAFETY: before gpui starts a thread. `login_path`'s own only waits for the shell it started,
+    // and never reads the environment.
     unsafe {
-        if let Some(path) = saved {
+        if let Some(path) = path {
             std::env::set_var("PATH", path);
         }
         std::env::remove_var("BLOCKODILE_PATH");
@@ -8223,5 +8261,32 @@ mod tests {
             "JetBrains Mono"
         );
         assert_eq!(pick_font(&installed(&["Helvetica"])), "Menlo");
+    }
+
+    #[test]
+    fn a_release_reads_the_login_shells_path_else_adds_homebrews() {
+        let os = |s: &str| Some(std::ffi::OsString::from(s));
+        let never = || -> Option<String> { panic!("the login shell isn't asked") };
+        // `make app` saved the builder's PATH: it wins.
+        assert_eq!(
+            startup_path(os("/saved"), never, os("/usr/bin")),
+            os("/saved")
+        );
+        assert_eq!(startup_path(os("/saved"), never, None), os("/saved"));
+        // A shell started this window (`make desktop`): its PATH stands.
+        assert_eq!(startup_path(None, never, None), None);
+        // launchd started it: the login shell's PATH,
+        assert_eq!(
+            startup_path(None, || Some("/login/bin".into()), os("/usr/bin:/bin")),
+            os("/login/bin")
+        );
+        // or, when that shell can't say, Homebrew's folders before launchd's.
+        assert_eq!(
+            startup_path(None, || None, os("/usr/bin:/bin")),
+            os("/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin")
+        );
+        // The login item's PATH was a login shell's (`login::env`): its order stands.
+        let login_item = "/nvm/bin:/opt/homebrew/bin:/usr/bin";
+        assert_eq!(startup_path(None, || None, os(login_item)), os(login_item));
     }
 }

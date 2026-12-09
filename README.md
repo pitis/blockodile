@@ -18,6 +18,28 @@ Mac. Free and MIT-licensed.
 
 How the parts fit, and how to work on them: `CLAUDE.md`.
 
+## Install
+
+```sh
+brew install pitis/tap/blockodile
+```
+
+On an Apple Silicon Mac with macOS 13 or newer, that puts the window in `/Applications` and `blockodile` on your
+PATH, and brings `jq`, bash, `herdr` and Node with it. It installs the latest release on this repo's Releases page;
+before the first one is out, build from source (below).
+
+- **Blockodile isn't signed yet.** The first time you open it, macOS blocks it: open System Settings → Privacy &
+  Security and click Open Anyway.
+- **Then the Welcome guide's "Install Blockodile" step** installs the policy hook and the agent with one click, no
+  password. Until then no run starts. After a `brew upgrade`, Settings → General offers Install again: it brings
+  your copy up to the new app's.
+- **Install needs a Node 24 or newer that isn't Homebrew's** (nvm's, fnm's or nodejs.org's), first on your login
+  shell's PATH. Blockodile keeps its own copy of the Node it runs the hook with, and Homebrew's can't be copied:
+  with only that one, Install stops and says to install the official Node.
+
+From source: clone this repo, `pnpm install`, then `make app` builds the same app into `/Applications` (it needs
+Rust, pnpm and a Node 24 that isn't Homebrew's: the build runs `apply`, which copies it).
+
 ## Autopilot
 
 Autopilot picks up your tickets and review requests and works each one in its own headless
