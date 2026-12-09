@@ -17,7 +17,7 @@ sources:
     packages/core/src/extension.ts,
     apps/desktop/src/install.rs,
     apps/desktop/src/settings_view.rs,
-    scripts/make-app.sh,
+    scripts/bundle-app.sh,
     docs/superpowers/plans/2026-12-03-browser-extension.md,
   ]
 ---
@@ -105,7 +105,7 @@ Settings → Browser extension (`settings_view.rs`) shows the folder (`install::
 Copy, whether it's built, whether Chrome's host is registered (the manifest file exists), and the
 steps: open `chrome://extensions` and turn on Developer mode, Load unpacked and paste the folder
 (⌘⇧G), pin Blockodile. The folder is the app bundle's `Contents/Resources/extension`, which
-`make-app.sh` builds and copies, else this checkout's `apps/extension/.output/chrome-mv3`. The path
+`bundle-app.sh` builds and copies, else this checkout's `apps/extension/.output/chrome-mv3`. The path
 stays the same across updates, so the extension needn't be loaded again, but Chrome picks up a
 changed unpacked folder only after Reload on `chrome://extensions` or a restart of Chrome.
 

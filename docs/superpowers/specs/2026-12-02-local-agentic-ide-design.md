@@ -1,6 +1,6 @@
 # Blockodile, a local agentic IDE: what comes next — design
 
-2026-12-02. Status: draft for the owner's approval. Part 2 built (2026-12-03). Part 1 built (2026-12-06).
+2026-12-02. Status: draft for the owner's approval. Part 2 built (2026-12-03). Part 1 built (2026-12-06). Part 3 built (2026-12-09), first release on the owner's go.
 
 ## Intent
 

@@ -13,8 +13,12 @@ developer's Mac.** **The default policy** (core's
 locally by the hook, which logs its asks, warns and blocks on the Mac. Built: shared logic in
 `@blockodile/core` (policy evaluators, secret scanning), the `blockodile` CLI (hooks, `apply`, and
 the agent's commands), steering by comments (`talk`), the desktop window and the browser
-extension, and installing without `sudo` (an opt-in Lock behind the admin password). **Next**
-(`docs/superpowers/specs/2026-12-02-local-agentic-ide-design.md`): a Homebrew cask.
+extension, installing without `sudo` (an opt-in Lock behind the admin password), and the Homebrew
+cask (`brew install pitis/tap/blockodile`: the app carries the CLI and the engine; unsigned, and
+nothing is released yet). **Next**
+(`docs/superpowers/specs/2026-12-02-local-agentic-ide-design.md`): the first release, on the
+owner's go, once Install works with Homebrew's Node
+(`docs/vault/wiki/decisions/2026-12-06-brew-install.md`).
 
 **This repo is `pitis/blockodile`, the product's home.**
 Blockodile builds itself: a ticket here can be ▶ Started in the window like any other, in a clone
@@ -29,7 +33,7 @@ a tab of its Herdr session; the desktop window (`apps/desktop`) shows them. Each
 item of yours gets a note on its ticket or PR, and your next reply there resumes it (README, "Steering by comments"). `blockodile apply`
 installs the engine in `<install dir>/lib/agent/`; installed, it keeps your config in
 `~/.config/blockodile/config.env` and its state in `~/.local/state/blockodile/` (a repo copy keeps them beside
-itself), and the window drives it when it's there. The window is an optional viewer.
+itself), and the window drives it when it's there, else the copy its own app bundle carries. The window is an optional viewer.
 
 - **The website** (`apps/web`, Next.js static export, the one React app): blockodile.app's
   one page, a scroll film in the desktop window (the IDE) of an agent stopped by the default policy
@@ -167,7 +171,9 @@ recurses forever).
 
 `pnpm dev` · `pnpm quality:check` · `make check` (all of the gate: `test/run.sh`, the window's
 tests when it or the engine changed, quality:check) · `make desktop` · `make app` (the window in
-/Applications, from the main checkout).
+/Applications, from the main checkout) · `make release` (by hand, from `main`: the app onto GitHub
+Releases and its cask into `pitis/homebrew-tap`; `make release-dry` builds both and uploads
+nothing).
 
 ## Traps
 

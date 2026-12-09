@@ -3,10 +3,11 @@ type: architecture
 project: blockodile
 tags: [desktop, welcome, first-run, health]
 created: 2026-11-13
-updated: 2026-12-03
+updated: 2026-12-09
 sources:
   [
     apps/desktop/src/welcome.rs,
+    apps/desktop/src/install.rs,
     apps/desktop/src/project_page.rs,
     apps/desktop/src/main.rs,
     apps/desktop/src/setup.rs,
@@ -21,8 +22,10 @@ sources:
 # The welcome guide
 
 A first-run page in place of the blocks, like [[wiki/architecture/desktop-queue|the Queue
-page]] (`Page::Welcome`). Its three steps (Herdr installed, a project added, Autopilot set up) are
-the ones the owner agreed to, 2026-11-13 ("yes, those steps seem good").
+page]] (`Page::Welcome`). Its four steps: Herdr installed, Blockodile installed, a project added,
+Autopilot set up. Three are the ones the owner agreed to, 2026-11-13 ("yes, those steps seem
+good"); "Install Blockodile" came with
+[[wiki/decisions/2026-12-06-brew-install|brew install]], 2026-12-09.
 
 ## When it shows
 
@@ -41,7 +44,7 @@ the ones the owner agreed to, 2026-11-13 ("yes, those steps seem good").
 
 Each step is ticked (lime), still open (with why, in red, when something said so, and the button
 that does it), or not known yet (a clock). Each draw reads what the window already holds: Health's
-last herdr check and the last Herdr and Autopilot reads. herdr is checked
+last herdr and Policy hook checks and the last Herdr and Autopilot reads. herdr is checked
 again when the guide or Settings opens, on ⌘K Check health again, and each time the window comes
 back to the front while the guide shows and herdr isn't found (`welcome_back`): a Herdr installed
 from a terminal ticks its step when you return.
@@ -49,11 +52,14 @@ from a terminal ticks its step when you return.
 | Step                 | Done when                                                                                  | Its button                                                          |
 | -------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------- |
 | Install Herdr        | Health's Terminals check passes (`setup::herdr`, at least 0.9.0); else its reason shows    | Copy install command (`setup::INSTALL_HERDR`, pasted by the person) |
+| Install Blockodile | Health's Policy hook row is Ok (`install::health`); else its reason shows ("Not installed", an older build, …) | Install (`install_blockodile`, as Settings → General's: `apply` with the app's own CLI, no password) |
 | Add a project        | Herdr has a project workspace open, or the sidebar keeps one Herdr dropped                 | New project… (the folder panel)                                     |
 | Set up Autopilot     | Autopilot's tickets tracker in force is set (`Snapshot::tracker`); unreadable: its reason | Settings → Tracker (`open_setting("tickets")`)                      |
 
 Commands are copied, never run: a button doesn't pipe a remote script into a shell unseen
-(Health's rule). Whether a new user has `blockodile` on PATH (the install puts it in `<install dir>/bin`) is
+(Health's rule). Install runs nothing remote: the CLI the app carries. Where Install changes
+nothing (no Claude Code on the Mac, a rules.json that can't be read) its step stays open with
+Health's reason, and the button still shows. Whether a new user has `blockodile` on PATH (the install puts it in `<install dir>/bin`) is
 **unverified**.
 
 Not yet: "Add a project" shows as open, not "not known", before Herdr's first read. On screen
