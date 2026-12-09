@@ -47,7 +47,9 @@ Autopilot picks up your tickets and review requests and works each one in its ow
 writes the change with tests, opens the pull request and asks for reviewers. It also reviews the pull requests
 people ask you to review. You approve what it flags, answer what it can't decide, and merge.
 
-Tickets come from **Jira, Linear or GitHub (issues or a Projects board)**. Code lives on **GitHub, GitLab,
+Tickets come from **Jira, Linear or GitHub (issues or a Projects board)**, each project its own
+(`TRACKER_BY_REPO`, or its page in the window's Settings) or the Mac's one (`TICKETS`); Jira works through
+Claude Code's own Atlassian connection when no token is set. Code lives on **GitHub, GitLab,
 Gitea/Forgejo or Bitbucket Cloud**. Everything else is plain bash, `jq` and [Herdr](https://herdr.dev).
 
 ## How it works
@@ -304,7 +306,7 @@ a design system rule), more tools to `EXTRA_ALLOWED_TOOLS`, more lanes to the en
 - **Settings in `settings.json`.** Autopilot's own settings can also live in the desktop window's
   `~/.config/blockodile/settings.json` (or `BLOCKODILE_SETTINGS`), under `"autopilot"`, on top of `config.env`
   (tokens, and the URLs and logins they are sent with, stay there): `tickets`, `codeHost`, `workspace`,
-  `repos`, `reviewAuthors`, `reviewers`, `branchPrefix`, `maxTickets`, `maxReviews`, `tickEvery`, `runModel`,
+  `repos`, `trackerByRepo`, `reviewAuthors`, `reviewers`, `branchPrefix`, `maxTickets`, `maxReviews`, `tickEvery`, `runModel`,
   `runEffort`, `runEffortByKind`, `runMinutes`, `runMinutesByRepo`, `prScreenshots`, `reviewRules`, `reviewRulesByRepo`, `permissionMode`, `contextWindowTokens`, `screenWithClaude`, the lists `extraAllowedTools` and
   `extraDeniedTools`, and the trackers' `jiraJql`, `jiraBoard`, `jiraStartStatus`, `jiraReviewStatus`, `jiraMergedStatus`,
   `linearFilter` (its JSON as a string), `linearTeam`, `linearStartStatus`, `linearReviewStatus`, `linearMergedStatus`,

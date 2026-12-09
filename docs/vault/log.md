@@ -102,3 +102,11 @@ can't start), which the cask depends on. Open, the owner's call:
 [[wiki/decisions/2026-12-06-brew-install|brew install]]. The PR's review found that before
 Install the app's engine took brew's plain wrapper for the hook: it now asks your install's, so
 runs wait; and that an engine-only release went unnoticed: Health now compares every file.
+
+## [2026-12-09 14:55] build | A tracker per project
+
+Each project's tickets come from its own tracker (`trackerByRepo`, the project page's Tickets from
+chips and Jira project / Linear team key), else the Mac's `tickets`; the owner's ask after a change
+for localsetup changed blockodile's too. Jira works without a token through Claude Code's own
+Atlassian connection (`providers/mcp.sh`). Each Board shows only its project's tickets; New project
+opens its page on Tickets from (#6). [[wiki/decisions/2026-12-09-tracker-per-project|The decision]].

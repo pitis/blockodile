@@ -1,6 +1,6 @@
-//! A project's own page in Settings (#154): its folder, its repository, whether Autopilot works on
-//! its tickets, and its own time limit and review rules. Nothing new is stored: each row reads and
-//! writes a setting of Autopilot's that is kept by project (`repos`, `runMinutesByRepo`,
+//! A project's own page in Settings (#154): its folder, its repository, where its tickets come from
+//! (#6), and its own time limit and review rules. Nothing new is stored: each row reads and writes a
+//! setting of Autopilot's that is kept by project (`trackerByRepo`, `repos`, `runMinutesByRepo`,
 //! `reviewRulesByRepo`), so a change waits for the owner's approval as any of them does.
 
 use gpui::prelude::FluentBuilder;
@@ -18,7 +18,10 @@ use crate::{AMBER, BRIGHT, DIM, Desktop, HOVER, LIME, RED, c, model};
 pub(crate) enum Row {
     Folder,
     Repository,
-    Tickets,
+    /// Tickets from: GitHub, Jira, Linear or Off.
+    Source,
+    /// Its Jira project's or Linear team's key.
+    Key,
     Minutes,
     Rules,
 }
@@ -29,12 +32,37 @@ pub(crate) fn rows(github: bool) -> &'static [Row] {
         true => &[
             Row::Folder,
             Row::Repository,
-            Row::Tickets,
+            Row::Source,
+            Row::Key,
             Row::Minutes,
             Row::Rules,
         ],
         false => &[Row::Folder],
     }
+}
+
+/// Tickets from's chips: the word trackerByRepo has for each, and its label.
+pub(crate) const SOURCES: [(&str, &str); 4] = [
+    ("github", "GitHub"),
+    ("jira", "Jira"),
+    ("linear", "Linear"),
+    ("off", "Off"),
+];
+
+/// The chip lit for a project whose tickets come from `tracker` (`model::project_tracker`): its
+/// tracker's word, or off where none comes. GitHub's are read from the repos listed only.
+fn source_of<'a>(tracker: &'a str, repos: &str, repo: &str) -> &'a str {
+    match tracker.split(':').next().unwrap_or("") {
+        "github" if !model::listed(repos, repo) => "off",
+        t @ ("github" | "jira" | "linear") => t,
+        _ => "off",
+    }
+}
+
+/// ↵ on Tickets from: the chip after `now`, round again.
+fn next_source(now: &str) -> &'static str {
+    let at = SOURCES.iter().position(|s| s.0 == now).unwrap_or(0);
+    SOURCES[(at + 1) % SOURCES.len()].0
 }
 
 /// A by-project setting: its key, what its entries are joined with, and the mark between a
@@ -115,6 +143,7 @@ struct InForce {
     repos: String,
     minutes: String,
     rules: String,
+    trackers: String,
 }
 
 /// Each of them as it is in force: settings.json's where it is set there (approved or still
@@ -135,7 +164,15 @@ fn in_force(autopilot: &Value, s: &model::Snapshot) -> Result<InForce, String> {
         repos: read("repos", Some(&s.repos))?,
         minutes: read(MINUTES.0, s.run_minutes_by_repo.as_deref())?,
         rules: read(RULES.0, s.review_rules_by_repo.as_deref())?,
+        trackers: read("trackerByRepo", s.tracker_by_repo.as_deref())?,
     })
+}
+
+impl InForce {
+    /// Where `repo`'s tickets come from: its own tracker, else the Mac's.
+    fn tracker_of(&self, repo: &str) -> &str {
+        model::project_tracker(&self.tracker, &self.trackers, repo)
+    }
 }
 
 /// The name a project's own entries go by: `repos`'s spelling of `repo`, where it is listed.
@@ -150,59 +187,9 @@ fn name_in<'a>(repos: &'a str, repo: &str) -> Option<&'a str> {
         .filter(plain)
 }
 
-/// Whether Autopilot works on `repo`'s tickets: a tracker is set, and the repository is listed or
-/// none is (with none listed it works in every one).
-fn works_on(tracker: &str, repos: &str, repo: &str) -> bool {
-    !tracker.is_empty() && (repos.trim().is_empty() || model::listed(repos, repo))
-}
-
-/// What a click on the tickets' switch does.
-#[derive(Debug, PartialEq)]
-enum Flip {
-    /// What the Board's Show GitHub issues does: GitHub as the tracker, the repository listed.
-    On,
-    /// Its repository out of `repos`.
-    Off,
-    /// On because no repository is listed: nothing to take out.
-    Every,
-    /// Off under Jira or Linear: Show GitHub issues has nothing to write there.
-    OtherTracker,
-}
-
-fn flip(tracker: &str, repos: &str, repo: &str) -> Flip {
-    match works_on(tracker, repos, repo) {
-        true if repos.trim().is_empty() => Flip::Every,
-        true => Flip::Off,
-        false if model::issues_off(tracker, repos, repo) => Flip::On,
-        false => Flip::OtherTracker,
-    }
-}
-
-/// `repos` without `repo`, a list kept a list. Refused for the only one listed: with none,
-/// Autopilot takes tickets from every repository.
-fn repos_without(autopilot: &Value, repos: &str, repo: &str) -> Result<Value, String> {
-    let other = |r: &str| !r.eq_ignore_ascii_case(repo);
-    let left: Value = match autopilot.get("repos") {
-        Some(Value::Array(a)) => (a.iter())
-            .filter(|r| r.as_str().is_none_or(other))
-            .cloned()
-            .collect(),
-        _ => {
-            let left: Vec<&str> = repos.split_whitespace().filter(|r| other(r)).collect();
-            left.join(" ").into()
-        }
-    };
-    match word(Some(&left)).is_empty() {
-        true => Err(format!(
-            "Nothing changed: {repo} is the only repository listed, and with none Autopilot works \
-             in every one. Clear the tracker in Settings → Tracker to stop its tickets"
-        )),
-        false => Ok(left),
-    }
-}
-
-/// What is typed for a project's row, as the setting takes it: whole minutes (0: no limit), or
-/// rules on one line that can't be read as the separator. Empty: none of its own.
+/// What is typed for a project's row, as the setting takes it: whole minutes (0: no limit), rules
+/// on one line that can't be read as the separator (empty: none of its own), or a Jira project's or
+/// Linear team's key, in capitals.
 fn typed(row: Row, text: &str) -> Result<String, String> {
     let t = text.trim();
     if crate::modules::hides(t) {
@@ -219,6 +206,10 @@ fn typed(row: Row, text: &str) -> Result<String, String> {
         Row::Rules if format!(" {t} ").contains(" | ") => {
             Err("\" | \" separates projects there: write the rules without it".into())
         }
+        Row::Key => match t.to_ascii_uppercase() {
+            k if model::tracker_key(&k) => Ok(k),
+            _ => Err("Its key, as ABC in ABC-12: capitals, digits and _, a capital first".into()),
+        },
         _ => Ok(t.to_string()),
     }
 }
@@ -242,6 +233,24 @@ impl Desktop {
         if let Some(page) = self.settings.as_mut() {
             page.open_project(w);
         }
+    }
+
+    /// A new project's page, on where its tickets come from (#6).
+    pub(crate) fn ask_tickets(
+        &mut self,
+        w: String,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_project_settings(w, window, cx);
+        let at = rows(true)
+            .iter()
+            .position(|x| *x == Row::Source)
+            .unwrap_or(0);
+        if let Some(page) = self.settings.as_mut() {
+            (page.row, page.inside) = (at, true);
+        }
+        cx.notify();
     }
 
     /// The project page shown is of a project still in the window: its workspace.
@@ -292,57 +301,80 @@ impl Desktop {
                 None => self.show("Its folder isn't known yet".into(), true, cx),
             },
             (Row::Repository, Some((_, url))) => self.open_web(&url, cx),
-            (Row::Tickets, Some((repo, _))) => self.toggle_tickets(&w, repo, cx),
+            // The chip after the one lit, or after the one last picked for its key.
+            (Row::Source, Some((repo, _))) => {
+                let lit = (self.fresh().ok())
+                    .map(|n| source_of(n.tracker_of(&repo), &n.repos, &repo).to_string());
+                let picked = (self.settings.as_ref()).and_then(|p| p.picking.map(String::from));
+                self.pick_source(next_source(&picked.or(lit).unwrap_or_default()), cx)
+            }
+            (Row::Key, Some((repo, _))) => self.type_key(&repo, None, cx),
             (_, Some((repo, _))) => self.type_own(row, &repo, cx),
             _ => {}
         }
         cx.notify();
     }
 
-    /// The switch: on writes what the Board's Show GitHub issues writes, off takes only this
-    /// repository out of `repos`.
-    fn toggle_tickets(&mut self, w: &str, repo: String, cx: &mut Context<Self>) {
-        // One at a time: a second would be dropped by `turn_on_issues` with nothing said.
+    /// A chip of Tickets from, clicked or ↵'d: GitHub and Off are written at once (`set_tracker`),
+    /// Jira and Linear open the field of the key.
+    pub(crate) fn pick_source(&mut self, choice: &'static str, cx: &mut Context<Self>) {
+        let Some(w) = (self.settings.as_ref()).and_then(|p| self.shown_project(p)) else {
+            return;
+        };
+        let Some((repo, _)) = self.project_web(&w) else {
+            return;
+        };
+        let at = |r: Row| rows(true).iter().position(|x| *x == r).unwrap_or(0);
+        let Some(page) = self.settings.as_mut() else {
+            return;
+        };
+        // Typed in another row: its text would go unsaved.
+        if page.editing.is_some() && page.row != at(Row::Key) {
+            let why = "↵ saves what you're typing, Esc leaves it";
+            return self.show(why.into(), true, cx);
+        }
+        if choice == "jira" || choice == "linear" {
+            return self.type_key(&repo, Some(choice), cx);
+        }
+        (page.row, page.inside, page.editing, page.picking) = (at(Row::Source), true, None, None);
+        // One at a time: a second would be dropped by `set_tracker` with nothing said.
         if self.tickets_turning_on() {
             let why = "Still setting up the last one: try again in a moment";
             return self.show(why.into(), true, cx);
         }
-        let now = match self.fresh() {
-            Ok(now) => now,
-            Err(why) => return self.show(why, true, cx),
+        let folder = self.project_folder(&w).unwrap_or_default().to_string();
+        self.set_tracker(repo, folder, choice.into(), cx);
+        cx.notify();
+    }
+
+    /// Opens the field of the key for `choice` (jira or linear), else for the tracker the project's
+    /// tickets come from, on the key it has.
+    fn type_key(&mut self, repo: &str, choice: Option<&'static str>, cx: &mut Context<Self>) {
+        let now = self.fresh().ok();
+        let tracker = now.as_ref().map_or("", |n| n.tracker_of(repo));
+        let has = match tracker.split(':').next() {
+            Some("jira") => Some("jira"),
+            Some("linear") => Some("linear"),
+            _ => None,
         };
-        match flip(&now.tracker, &now.repos, &repo) {
-            Flip::On => {
-                let folder = self.project_folder(w).unwrap_or_default().to_string();
-                self.turn_on_issues(repo, folder, cx)
-            }
-            Flip::Every => {
-                let why = "No repository is listed, so Autopilot works in every one: list the \
-                           ones it may work in, in Settings → Tracker";
-                self.show(why.into(), true, cx)
-            }
-            // The whole value to type: Tracker's field starts from settings.json's alone.
-            Flip::OtherTracker => {
-                let (tracker, all) = (&now.tracker, format!("{} {repo}", now.repos));
-                let why = format!(
-                    "Tickets come from {tracker}: set repos to \"{}\" in Settings → Tracker",
-                    all.trim()
-                );
-                self.show(why, true, cx)
-            }
-            Flip::Off => {
-                let left = (self.settings.as_ref())
-                    .and_then(|p| p.autopilot.as_ref().ok())
-                    .map(|a| repos_without(a, &now.repos, &repo));
-                match left {
-                    Some(Ok(left)) => {
-                        self.write_autopilot("repos", left, cx);
-                    }
-                    Some(Err(why)) => self.show(why, true, cx),
-                    None => {}
-                }
-            }
+        let Some(choice) = choice.or(has) else {
+            let why = "Choose Jira or Linear in Tickets from first";
+            return self.show(why.into(), true, cx);
+        };
+        let key = (tracker.strip_prefix(choice))
+            .and_then(|k| k.strip_prefix(':'))
+            .unwrap_or_default()
+            .to_string();
+        let at = rows(true).iter().position(|x| *x == Row::Key).unwrap_or(0);
+        if let Some(page) = self.settings.as_mut() {
+            (page.row, page.inside) = (at, true);
+            (page.editing, page.picking) = (Some(key), Some(choice));
         }
+        let what = match choice {
+            "jira" => "its Jira project's key (ABC in ABC-12)",
+            _ => "its Linear team's key (ENG in ENG-12)",
+        };
+        self.show(format!("Type {what}, then ↵"), false, cx);
     }
 
     /// Why a project's own time limit and rules can't be set while `repos` doesn't name it.
@@ -352,10 +384,9 @@ impl Desktop {
                 "List {repo} in Settings → Tracker's repos first: its own settings go by the name \
                  it has there"
             ),
-            false => {
-                "Switch its tickets on first: its own settings go by the name repos has for it"
-                    .into()
-            }
+            false => "Choose GitHub, Jira or Linear in Tickets from first: its own settings go \
+                       by the name repos has for it"
+                .into(),
         }
     }
 
@@ -382,12 +413,37 @@ impl Desktop {
     pub(crate) fn save_own(&mut self, row: usize, text: &str, cx: &mut Context<Self>) -> bool {
         let shown = (self.settings.as_ref()).and_then(|p| {
             let (w, row) = (self.shown_project(p)?, *self.project_rows(p).get(row)?);
-            Some((self.project_web(&w)?.0, row))
+            Some((self.project_web(&w)?.0, row, w))
         });
-        let Some((repo, row)) = shown else {
+        let Some((repo, row, w)) = shown else {
             self.show("That project closed: nothing saved".into(), true, cx);
             return false;
         };
+        if row == Row::Key {
+            let Some(kind) = self.settings.as_ref().and_then(|p| p.picking) else {
+                let why = "Choose Jira or Linear in Tickets from first";
+                self.show(why.into(), true, cx);
+                return true;
+            };
+            let key = match typed(row, text) {
+                Ok(key) => key,
+                Err(why) => {
+                    self.show(why, true, cx);
+                    return false;
+                }
+            };
+            if self.tickets_turning_on() {
+                let why = "Still setting up the last one: try again in a moment";
+                self.show(why.into(), true, cx);
+                return false;
+            }
+            if let Some(p) = self.settings.as_mut() {
+                p.picking = None;
+            }
+            let folder = self.project_folder(&w).unwrap_or_default().to_string();
+            self.set_tracker(repo, folder, format!("{kind}:{key}"), cx);
+            return true;
+        }
         let now = match typed(row, text).and_then(|v| Ok((v, self.fresh()?))) {
             Ok(now) => now,
             Err(why) => {
@@ -512,10 +568,13 @@ impl Desktop {
             Some(None) => "Its repository isn't in repos yet".to_string(),
             Some(Some(_)) => of.to_string(),
         };
-        // Under another tracker a ticket's project is its key, not the repository.
-        let other = (now.as_ref().ok())
-            .map(|n| n.tracker.as_str())
-            .filter(|t| !t.is_empty() && *t != "github");
+        let tracker = now.as_ref().ok().map(|n| n.tracker_of(&repo));
+        let lit = now
+            .as_ref()
+            .ok()
+            .map(|n| source_of(n.tracker_of(&repo), &n.repos, &repo));
+        // Under the Mac's whole Jira or Linear a ticket's project is its key, not the repository.
+        let other = tracker.filter(|t| matches!(*t, "jira" | "linear"));
         let scope = |page: &str| match other {
             Some(t) => format!(
                 " For its reviews and fix rounds: a {t} ticket's run goes by its project key, in \
@@ -523,22 +582,62 @@ impl Desktop {
             ),
             None => String::new(),
         };
-        let tickets = now.as_ref().ok().map(|n| {
-            let on = works_on(&n.tracker, &n.repos, &repo);
-            let says = match (n.tracker.is_empty(), n.repos.trim().is_empty()) {
-                (true, _) => {
-                    "Off: no tracker is set. Switching on sets GitHub's and lists this \
-                              repository; Autopilot then works only in the repositories listed."
-                }
-                (false, true) => {
-                    "On, as for every repository: none is listed. List the ones it \
-                                  may work in, in Settings → Tracker."
-                }
-                _ => "Its issues show on the board, and runs and reviews may start here.",
-            };
-            (on, says)
+        let source = now.as_ref().ok().map_or(String::new(), |n| {
+            let t = n.tracker_of(&repo);
+            match (
+                source_of(t, &n.repos, &repo),
+                model::own_tracker(&n.trackers, &repo),
+            ) {
+                ("off", _) if t == "github" => format!(
+                    "GitHub's, which are the issues of the repositories in repos only, and {repo} \
+                     isn't one: GitHub lists it."
+                ),
+                (_, Some(_)) => "This project's own: the other projects keep theirs.".into(),
+                _ if t.is_empty() => "None yet. Choosing one gives this project its own: the \
+                                      other projects keep theirs."
+                    .into(),
+                _ => "Settings → Tracker's, as for every project without its own. Choosing one \
+                      gives this project its own."
+                    .into(),
+            }
         });
-        let busy = tickets.is_none() || self.tickets_turning_on();
+        let busy = now.is_err() || self.tickets_turning_on();
+        let chips = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(4.))
+            .children((SOURCES.iter().enumerate()).map(|(n, &(word, label))| {
+                let id = SharedString::from(format!("settings-project-source-{n}"));
+                crate::button(id, label, lit == Some(word), true)
+                    .when(busy, |d| d.opacity(0.4))
+                    .on_click(
+                        cx.listener(move |this, _: &ClickEvent, _, cx| this.pick_source(word, cx)),
+                    )
+            }));
+        // While its field is open, the key typed is for the tracker picked.
+        let typing_key = page.editing.is_some() && on(Row::Key);
+        let kind = (page.picking.filter(|_| typing_key))
+            .or(lit.filter(|l| matches!(*l, "jira" | "linear")));
+        let (key_name, key_says) = match kind {
+            Some("linear") => (
+                "Linear team",
+                "Its tickets are this Linear team's: ENG in ENG-12.",
+            ),
+            Some(_) => (
+                "Jira project",
+                "Its tickets are this Jira project's: ABC in ABC-12.",
+            ),
+            None => (
+                "Jira project or Linear team",
+                "Choose Jira or Linear in Tickets from first.",
+            ),
+        };
+        let key = (tracker.and_then(|t| t.split_once(':'))).map(|(_, k)| k.to_string());
+        let no_key = match kind {
+            Some(_) => "None: Settings → Tracker's whole board",
+            None => "—",
+        };
         list.child(row(
             Row::Repository,
             setting(
@@ -571,15 +670,20 @@ impl Desktop {
                     .child(why.clone()),
             )
         })
+        // A row of chips takes no click of its own (each chip does), as Settings' others.
+        .child(setting(
+            &format!("{name}'s tickets from"),
+            &source,
+            on(Row::Source),
+            chips,
+        ))
         .child(row(
-            Row::Tickets,
+            Row::Key,
             setting(
-                &format!("Work on {name}'s tickets"),
-                tickets.map_or("", |t| t.1),
-                on(Row::Tickets),
-                // Not known, or being set up: dim, as the Queue's switch is.
-                crate::switch("settings-project-tickets", tickets.is_some_and(|t| t.0))
-                    .when(busy, |d| d.opacity(0.4)),
+                key_name,
+                key_says,
+                on(Row::Key),
+                value(Row::Key, key, no_key),
             ),
         ))
         .child(row(
@@ -819,11 +923,15 @@ mod tests {
         let s = snapshot(json!({
             "tracker": "jira", "repos": "a/B c/d",
             "runMinutesByRepo": "a/B=5", "reviewRulesByRepo": "a/B: brief",
+            "trackerByRepo": "a/B=jira:AB",
         }));
         let file = json!({"tickets": "github", "runMinutesByRepo": "a/B=60", "repos": null});
         let now = in_force(&file, &s).unwrap();
-        let all = [now.tracker, now.repos, now.minutes, now.rules];
-        assert_eq!(all, ["github", "a/B c/d", "a/B=60", "a/B: brief"]);
+        let all = [now.tracker, now.repos, now.minutes, now.rules, now.trackers];
+        assert_eq!(
+            all,
+            ["github", "a/B c/d", "a/B=60", "a/B: brief", "a/B=jira:AB"]
+        );
         // A list in the file reads as jq's word joins it; "" there is set, to none.
         let now = in_force(
             &json!({"repos": ["a/b", "c/d"], "runMinutesByRepo": ""}),
@@ -859,13 +967,15 @@ mod tests {
         };
         assert!(!sourced(&fresh), "no approval yet");
         // Not sourced: only what the file itself holds can be told.
-        let mut s = snapshot(json!({"runMinutesByRepo": "", "reviewRulesByRepo": ""}));
+        let mut s = snapshot(json!({
+            "runMinutesByRepo": "", "reviewRulesByRepo": "", "trackerByRepo": "",
+        }));
         s.guards = waits(&["/x/config.env"]);
         let all = json!({
             "tickets": "github", "repos": "a/b", "runMinutesByRepo": "a/b=1",
-            "reviewRulesByRepo": "",
+            "reviewRulesByRepo": "", "trackerByRepo": "a/b=off",
         });
-        assert!(in_force(&all, &s).is_ok(), "all four are the file's");
+        assert!(in_force(&all, &s).is_ok(), "all five are the file's");
         let why = in_force(&json!({"tickets": "github", "repos": "a/b"}), &s).unwrap_err();
         assert!(why.contains("Approve Autopilot's changes first"), "{why}");
         // An older autopilot.sh, sourced, that doesn't say the two.
@@ -901,55 +1011,41 @@ mod tests {
     }
 
     #[test]
-    fn the_tickets_switch_is_on_with_a_tracker_set_and_the_repo_listed_or_none_listed() {
-        assert!(works_on("github", "a/b c/d", "A/B"), "any letter case");
-        assert!(!works_on("github", "c/d", "a/b"));
-        assert!(!works_on("", "a/b", "a/b"), "no tracker: nothing is taken");
-        assert!(
-            works_on("github", " ", "a/b"),
-            "none listed: every repository"
-        );
-        assert_eq!(flip("", "", "a/b"), Flip::On);
-        assert_eq!(flip("github", "c/d", "a/b"), Flip::On);
-        assert_eq!(flip("github", "c/d a/b", "A/B"), Flip::Off);
-        assert_eq!(flip("jira", "a/b", "a/b"), Flip::Off, "its reviews stop");
+    fn the_chip_lit_is_where_the_projects_tickets_come_from() {
+        assert_eq!(source_of("jira:LS", "", "a/b"), "jira");
+        assert_eq!(source_of("linear:ENG", "c/d", "a/b"), "linear");
+        assert_eq!(source_of("jira", "", "a/b"), "jira", "the Mac's whole Jira");
+        assert_eq!(source_of("github", "c/d A/B", "a/b"), "github");
         assert_eq!(
-            flip("github", "", "a/b"),
-            Flip::Every,
-            "nothing to take out"
+            source_of("github", "c/d", "a/b"),
+            "off",
+            "GitHub's issues are the listed repos' only"
         );
-        assert_eq!(flip("jira", "c/d", "a/b"), Flip::OtherTracker);
+        assert_eq!(source_of("github", "", "a/b"), "off");
+        assert_eq!(source_of("off", "a/b", "a/b"), "off");
+        assert_eq!(source_of("", "a/b", "a/b"), "off", "no tracker");
+        let all: Vec<&str> = SOURCES.iter().map(|s| s.0).collect();
+        assert_eq!(all, ["github", "jira", "linear", "off"]);
+        assert_eq!(next_source("github"), "jira");
+        assert_eq!(next_source("off"), "github", "round again");
     }
 
     #[test]
-    fn switching_a_projects_tickets_off_takes_only_its_repo_out() {
-        let list = json!({"repos": ["a/b", "C/D", "e/f"]});
-        assert_eq!(
-            repos_without(&list, "a/b C/D e/f", "c/d"),
-            Ok(json!(["a/b", "e/f"])),
-            "a list kept a list"
-        );
-        let word = json!({"repos": "a/b C/D e/f"});
-        assert_eq!(
-            repos_without(&word, "a/b C/D e/f", "c/d"),
-            Ok(json!("a/b e/f"))
-        );
-        // Not in the file yet: what Autopilot sourced comes along, as the file's would hide it.
-        assert_eq!(
-            repos_without(&Value::Null, "a/b c/d", "c/d"),
-            Ok(json!("a/b"))
-        );
+    fn a_jira_project_or_linear_team_is_its_key_in_capitals() {
+        assert_eq!(typed(Row::Key, " ls "), Ok("LS".into()));
+        assert_eq!(typed(Row::Key, "ABC_2"), Ok("ABC_2".into()));
+        assert!(typed(Row::Key, "").is_err());
         assert!(
-            repos_without(&json!({"repos": "a/b"}), "a/b", "a/b").is_err(),
-            "the only one: none listed means every repository"
+            typed(Row::Key, "LS-12").is_err(),
+            "the project's, not a ticket's"
         );
-        assert!(repos_without(&json!({"repos": ["a/b"]}), "a/b", "A/B").is_err());
+        assert!(typed(Row::Key, "2AB").is_err());
     }
 
     #[test]
     fn a_folder_with_no_github_repository_has_only_itself_to_show() {
         assert_eq!(rows(false), [Row::Folder]);
-        assert_eq!(rows(true).len(), 5);
-        assert_eq!(rows(true)[2], Row::Tickets);
+        assert_eq!(rows(true).len(), 6);
+        assert_eq!(rows(true)[2..4], [Row::Source, Row::Key]);
     }
 }

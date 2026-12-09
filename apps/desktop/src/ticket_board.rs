@@ -252,10 +252,22 @@ impl Desktop {
         .then_some(repo.as_str())
     }
 
-    /// Show GitHub issues: asks GitHub for the repo's own name and Autopilot for what it reads now,
-    /// then writes `model::issues_on`'s object into settings.json at once. A guard (#38): Autopilot
-    /// stops until the Approve strip, and the board is read once that's approved.
+    /// Show GitHub issues: the project's tickets from GitHub (`set_tracker`).
     pub(crate) fn turn_on_issues(&mut self, repo: String, folder: String, cx: &mut Context<Self>) {
+        self.set_tracker(repo, folder, "github".into(), cx)
+    }
+
+    /// A project's tickets from `choice` (github, off, jira:KEY or linear:KEY): asks GitHub for the
+    /// repo's own name, which Autopilot matches a GitHub issue's against, and Autopilot for what it
+    /// reads now, then writes `model::tracker_on`'s object into settings.json at once. A guard
+    /// (#38): Autopilot stops until the Approve strip, and the board is read once that's approved.
+    pub(crate) fn set_tracker(
+        &mut self,
+        repo: String,
+        folder: String,
+        choice: String,
+        cx: &mut Context<Self>,
+    ) {
         if std::mem::replace(&mut self.tickets.turning_on, true) {
             return;
         }
@@ -272,7 +284,8 @@ impl Desktop {
                     if s.guards.waiting() {
                         return Err("Approve Autopilot's changes first, then try again".into());
                     }
-                    Ok::<_, String>((name, s.tracker, s.repos))
+                    let trackers = s.tracker_by_repo.unwrap_or_default();
+                    Ok::<_, String>((name, trackers, s.repos))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -283,15 +296,22 @@ impl Desktop {
                         .repos
                         .insert(folder, Some(Ok((name.clone(), true))));
                 }
-                let done = read.and_then(|(repo, tracker, repos)| {
+                let done = read.and_then(|(repo, trackers, repos)| {
                     let now = crate::settings_view::read_autopilot()?;
-                    let Some(auto) = model::issues_on(&now, &tracker, &repos, &repo)? else {
-                        return Ok((format!("{repo}'s issues are set up already"), false));
+                    let from = match choice.split_once(':') {
+                        Some(("jira", key)) => format!("Jira's {key}"),
+                        Some((_, key)) => format!("Linear's {key}"),
+                        None if choice == "github" => "GitHub".into(),
+                        None => "nowhere".into(),
+                    };
+                    let Some(auto) = model::tracker_on(&now, &trackers, &repos, &repo, &choice)?
+                    else {
+                        return Ok((format!("{repo}'s tickets come from {from} already"), false));
                     };
                     settings::set(&settings::path(), &["autopilot"], auto)?;
                     let said = format!(
-                        "{repo}'s GitHub issues are set up. Autopilot stops until you approve the \
-                         change, then the board reads them"
+                        "{repo}'s tickets come from {from} now, the other projects' as before. \
+                         Autopilot stops until you approve the change"
                     );
                     Ok((said, true))
                 });
@@ -322,7 +342,7 @@ impl Desktop {
         let repos = (self.autopilot.as_ref()).map_or("", |s| s.repos.as_str());
         let mut note = Vec::new();
         if tracker.is_empty() {
-            note.push("Sets GitHub as Autopilot's tracker: while it's on, it starts the issues assigned to you.".to_string());
+            note.push("Sets this project's tickets to come from GitHub: Autopilot then starts its issues assigned to you.".to_string());
         }
         if !model::listed(repos, repo) {
             note.push(format!(

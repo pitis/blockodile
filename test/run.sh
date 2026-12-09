@@ -2087,6 +2087,9 @@ pp_items() { ls "$AUTOPILOT_STATE/items" | sed 's/\.json$//' | grep -v '^pr-' | 
 pp_cfg; "$A" scan >/dev/null 2>&1
 eq "each project's tickets come from its own tracker: GitHub's, and acme/ls's Jira project" "ABC-1 ABC-2 acme-web-4" "$(pp_items)"
 has "that Jira project's own, through Claude Code's connection" '"jql":"project = \"ABC\" AND (assignee = currentUser()' "$(calls)"
+rm -rf "$AUTOPILOT_STATE/items"; pp_cfg 'TRACKER_BY_REPO="acme/ls=jira:ABC Acme/API=off"'; "$A" scan >/dev/null 2>&1
+eq "a project's own goes by GitHub's name in any letter case, as the window reads it" "ABC-1 ABC-2 acme-web-4" "$(pp_items)"
+pp_cfg
 eq "its tickets are that project's" "acme/ls|acme/ls|" \
   "$(for i in ABC-1 ABC-2 acme-web-4; do jq -r '.repo // ""' "$AUTOPILOT_STATE/items/$i.json"; done | paste -sd'|' -)"
 prompt="$("$A" prompt ABC-1)"

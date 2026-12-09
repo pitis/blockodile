@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [autopilot, settings, guards, security]
 created: 2026-11-01
-updated: 2026-12-03
+updated: 2026-12-09
 sources:
   [
     autopilot.sh,
@@ -37,7 +37,8 @@ the owner from stopping one. The menu bar's `limits.env` still wins over the lim
 (`# settings.json`, and the hook's cases). Editing autopilot.sh and the hook trips the guards:
 `trust-guards` after pulling.
 
-Keys: `tickets`, `codeHost`, `workspace`, `repos`, `reviewAuthors`, `reviewers`, `branchPrefix`,
+Keys: `tickets`, `trackerByRepo` (each project's own tracker: `owner/repo=github`, `=off`,
+`=jira:KEY` or `=linear:KEY`, checked as its own kind, `trackers`), `codeHost`, `workspace`, `repos`, `reviewAuthors`, `reviewers`, `branchPrefix`,
 `maxTickets`, `maxReviews`, `tickEvery`, `runModel`, `runEffort`, `runEffortByKind`, `runMinutes`, `runMinutesByRepo`, `prScreenshots`, `reviewRules`, `reviewRulesByRepo`, `permissionMode`,
 `contextWindowTokens`, `screenWithClaude` (a boolean becomes 1 or 0, an array space-joined words),
 the lists `extraAllowedTools` and `extraDeniedTools` (bash arrays), and the trackers' (words):

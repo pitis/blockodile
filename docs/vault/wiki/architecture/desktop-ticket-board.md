@@ -65,8 +65,11 @@ holds tasks written here: the two aren't joined.
   project here, picked at launch, gets "Pick a project's session or ticket to see its tickets." over
   empty columns.
 - `branch::read_repo`: the project's folder's origin remote, once per folder, tells which tickets are
-  this project's (`model::ticket_in_repo`). GitHub's keys name a repo; Jira's and Linear's don't, so
-  they show in every project. A repo renamed since the clone reads as having no tickets until its
+  this project's (`model::ticket_in_repo`, tested). A ticket of a project's own Jira project or Linear
+  team carries that project's repository (`repo`, autopilot.sh's `tagged`) and shows only there;
+  GitHub's keys name a repo; the Mac's own Jira or Linear tickets name none and show in every project
+  without a tracker of its own (`trackerByRepo`), never in one with its own
+  ([[wiki/decisions/2026-12-09-tracker-per-project|a tracker per project]]). A repo renamed since the clone reads as having no tickets until its
   remote is updated: **unverified** whether that happens to the owner. Show GitHub issues asks GitHub
   for its name and keeps that for the folder, so a renamed repo's tickets match after a click. When
   git can't say (no origin, not a repository, a folder away), the Board shows git's words in place of
@@ -80,7 +83,8 @@ and only one of the two settings GitHub needs (repos showed only after that was 
 
 - **Show GitHub issues** (`issues_card`) stands in for the board when the project's origin is on GitHub
   (`branch::on_github`: the host after any `user:token@` says github, so an ssh alias counts), the setup
-  is missing (`model::issues_off`: no tracker, or GitHub's without the repo in repos), nothing of it is
+  is missing (`model::issues_off` on the project's own tracker, else the Mac's: none, or GitHub's without
+  the repo in repos), nothing of it is
   on the board, and no approval waits (`model::issues_offered`). A read that failed for another reason
   says that instead. No tracker with the repo already in repos (reviews only) gets it too.
 - **The tracker and repos come from bash:** `autopilot.sh json` says `tracker` and `repos` as it sourced
@@ -94,10 +98,10 @@ and only one of the two settings GitHub needs (repos showed only after that was 
   none of a settings.json awaiting approval, so its repos would be config.env's alone, and a second
   click (or one right after a Settings edit) would write repos without the ones waiting there; Approve
   would then trust the loss.
-- It writes settings.json's `autopilot` object once (`model::issues_on`): `tickets: "github"` when there's
-  none, and the repo added to `repos`, a list kept a list. With no repos in settings.json, what Autopilot
-  read comes along, as settings.json's would hide config.env's. Another tracker, or both set already,
-  writes nothing. Then the Approve strip (a guard): Autopilot stops until then, and the message says
+- It writes settings.json's `autopilot` object once (`set_tracker`, `model::tracker_on`, as the project
+  page's GitHub chip does): the project's own `trackerByRepo` entry `owner/repo=github`, never the Mac's
+  `tickets`, and the repo added to `repos`, a list kept a list. With no repos in settings.json, what Autopilot
+  read comes along, as settings.json's would hide config.env's. Both set already writes nothing. Then the Approve strip (a guard): Autopilot stops until then, and the message says
   so. The board reads after the approval. The card hides while a read runs, so it doesn't come back
   between Approve and the read that follows. From then on repos live in settings.json, where config.env's
   don't count: the card says so when config.env had some.

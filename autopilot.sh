@@ -292,7 +292,7 @@ tracker_of() {
 # project's tracker is GitHub (a project on Jira, or off, lists none); `tagged`, a ticket of a project's own Jira project
 # or Linear team with that project's repo.
 OURS_JQ='def pairs: [$map | splits(" +") | select(test("=")) | {repo: sub("=.*"; ""), t: sub("^[^=]*="; "")}];
-  def ours: (.key // "") as $k | ($k | test("#") | not) or ((first(pairs[] | select(.repo == ($k | sub("#.*"; ""))) | .t) // $def) == "github");
+  def ours: (.key // "") as $k | ($k | test("#") | not) or ((first(pairs[] | select((.repo | ascii_downcase) == ($k | sub("#.*"; "") | ascii_downcase)) | .t) // $def) == "github");
   def tagged: (.key // "") as $k | (if $k | test("#") then null
     else first(pairs[] | select((.t | test(":")) and (.t | sub("^[^:]*:"; "")) == ($k | sub("-[^-]*$"; ""))) | .repo) // null end) as $r
     | if $r then . + {repo: $r} else . end;'

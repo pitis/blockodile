@@ -195,28 +195,53 @@ pub fn issues_offered(
     github && !shown && !waiting && issues_off(tracker, repos, repo)
 }
 
-/// settings.json's `autopilot` object (`now`) as Show GitHub issues leaves it, given the tracker and
-/// repos Autopilot reads (`autopilot.sh json`): GitHub as the tracker when there's none, and `repo`
-/// added to repos, a list kept a list. With no repos there, what Autopilot reads comes along, as
-/// settings.json's would hide config.env's. None: nothing to change.
-pub fn issues_on(
+/// settings.json's `autopilot` object (`now`) with `repo`'s tickets from `choice` (github, off,
+/// jira:KEY or linear:KEY), given the trackers and repos Autopilot reads (`autopilot.sh json`): its
+/// own entry in trackerByRepo, once, in its place, and `repo` added to repos where its tickets need it
+/// (GitHub's are read from the repos listed; a list says where Autopilot works), a list kept a list.
+/// What Autopilot reads comes along, as settings.json's would hide config.env's. The Mac's tracker
+/// and the other projects' stay as they are. None: nothing to change.
+pub fn tracker_on(
     now: &Value,
-    tracker: &str,
+    trackers: &str,
     repos: &str,
     repo: &str,
+    choice: &str,
 ) -> Result<Option<Value>, String> {
     let mut auto = match now {
         Value::Null => serde_json::Map::new(),
         Value::Object(o) => o.clone(),
         _ => return Err("settings.json: autopilot isn't an object: fix it by hand first".into()),
     };
-    if !issues_off(tracker, repos, repo) {
+    let entry = format!("{repo}={choice}");
+    let (mut placed, mut list) = (false, Vec::new());
+    for e in trackers.split_whitespace() {
+        let mine = (e.split_once('=')).is_some_and(|(r, _)| r.eq_ignore_ascii_case(repo));
+        match mine {
+            false => list.push(e),
+            true if !placed => {
+                placed = true;
+                list.push(&entry);
+            }
+            // A second entry of its own goes: Autopilot goes by the first.
+            true => {}
+        }
+    }
+    if !placed {
+        list.push(&entry);
+    }
+    let new = list.join(" ");
+    let unlisted = !listed(repos, repo)
+        && match choice {
+            "github" => true,
+            "off" => false,
+            _ => !repos.trim().is_empty(),
+        };
+    if new == trackers.split_whitespace().collect::<Vec<_>>().join(" ") && !unlisted {
         return Ok(None);
     }
-    if tracker.is_empty() {
-        auto.insert("tickets".into(), "github".into());
-    }
-    if !listed(repos, repo) {
+    auto.insert("trackerByRepo".into(), new.into());
+    if unlisted {
         let list = match &now["repos"] {
             Value::Array(a) => a.iter().cloned().chain([repo.into()]).collect(),
             _ => format!("{repos} {repo}").trim_start().into(),
@@ -5254,34 +5279,63 @@ mod tests {
     }
 
     #[test]
-    fn turning_issues_on_adds_the_repo_and_keeps_what_was_listed() {
-        let on = |now: Value, tracker: &str, repos: &str| {
-            issues_on(&now, tracker, repos, "pitis/hush").unwrap()
+    fn a_projects_tickets_come_from_its_own_tracker_and_the_others_keep_theirs() {
+        use serde_json::json;
+        let on = |now: Value, trackers: &str, repos: &str, choice: &str| {
+            tracker_on(&now, trackers, repos, "pitis/hush", choice).unwrap()
         };
-        let json = |v: Value| Some(v);
         assert_eq!(
-            on(Value::Null, "", ""),
-            json(serde_json::json!({"tickets": "github", "repos": "pitis/hush"})),
-            "nothing set"
+            on(Value::Null, "", "", "github"),
+            Some(json!({"trackerByRepo": "pitis/hush=github", "repos": "pitis/hush"})),
+            "GitHub's issues are read from the repos listed; the Mac's tracker stays as it is"
         );
         assert_eq!(
-            on(serde_json::json!({"maxTickets": 2}), "github", "a/b c/d"),
-            json(serde_json::json!({"maxTickets": 2, "repos": "a/b c/d pitis/hush"})),
-            "the repos Autopilot reads come along: settings.json's would hide config.env's"
+            on(
+                json!({"maxTickets": 2}),
+                "a/b=jira:AB",
+                "a/b c/d",
+                "jira:HU"
+            ),
+            Some(json!({
+                "maxTickets": 2,
+                "trackerByRepo": "a/b=jira:AB pitis/hush=jira:HU",
+                "repos": "a/b c/d pitis/hush",
+            })),
+            "listed where a list says where Autopilot works; what Autopilot reads comes along"
         );
         assert_eq!(
-            on(serde_json::json!({"repos": ["a/b"]}), "github", "a/b"),
-            json(serde_json::json!({"repos": ["a/b", "pitis/hush"]})),
-            "a list stays a list"
+            on(Value::Null, "", "", "linear:ENG"),
+            Some(json!({"trackerByRepo": "pitis/hush=linear:ENG"})),
+            "none listed: still every repository"
         );
         assert_eq!(
-            on(Value::Null, "", "pitis/hush"),
-            json(serde_json::json!({"tickets": "github"})),
-            "listed for reviews: only the tracker"
+            on(
+                json!({"repos": ["a/b"]}),
+                "Pitis/Hush=github a/b=off pitis/hush=off",
+                "a/b",
+                "github"
+            ),
+            Some(
+                json!({"trackerByRepo": "pitis/hush=github a/b=off", "repos": ["a/b", "pitis/hush"]})
+            ),
+            "in its place, once; a list kept a list"
         );
-        assert_eq!(on(Value::Null, "github", "Pitis/Hush"), None, "on already");
-        assert_eq!(on(Value::Null, "jira", ""), None, "another tracker's");
-        assert!(issues_on(&Value::from("x"), "", "", "pitis/hush").is_err());
+        assert_eq!(
+            on(Value::Null, "pitis/hush=github", "a/b", "off"),
+            Some(json!({"trackerByRepo": "pitis/hush=off"})),
+            "off: its tickets stop, its reviews don't"
+        );
+        assert_eq!(
+            on(Value::Null, "pitis/hush=jira:HU", "", "jira:HU"),
+            None,
+            "already"
+        );
+        assert_eq!(
+            on(Value::Null, "pitis/hush=github", "Pitis/Hush", "github"),
+            None,
+            "already, listed in another case"
+        );
+        assert!(tracker_on(&Value::from("x"), "", "", "pitis/hush", "off").is_err());
     }
 
     #[test]

@@ -637,6 +637,8 @@ pub struct Page {
     pub editing: Option<String>,
     /// Launchers: the launcher the field was opened on (none: the + row); a save lands only on it.
     pub launcher: Option<launchers::Launcher>,
+    /// A project's page: the tracker picked on Tickets from whose key is typed (jira or linear).
+    pub picking: Option<&'static str>,
     /// Autopilot: settings.json's "autopilot" object as read when Settings opened and after each
     /// write, or why the file can't be read.
     pub autopilot: Result<serde_json::Value, String>,
@@ -674,6 +676,7 @@ impl Page {
     fn open(&mut self, tab: Tab) {
         (self.tab, self.row, self.inside) = (tab, 0, false);
         (self.recording, self.editing, self.project) = (false, None, None);
+        self.picking = None;
         self.find.clear();
     }
 
@@ -1056,6 +1059,7 @@ impl Desktop {
             recording: false,
             editing: None,
             launcher: None,
+            picking: None,
             autopilot: read_autopilot(),
             opened: self.palettes,
         });
@@ -2391,6 +2395,7 @@ mod tests {
             recording: false,
             editing: None,
             launcher: None,
+            picking: None,
             autopilot: Ok(serde_json::Value::Null),
             opened: 0,
         }
