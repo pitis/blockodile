@@ -276,11 +276,15 @@ ticket_sources() {
   [ -z "$gh" ] || [ "$TICKETS" = github ] || echo github
 }
 
-# A ticket key's tracker, as ticket_sources says it: GitHub's for owner/repo#12; for ABC-12 the project's whose own Jira
+# A ticket key's tracker, as ticket_sources says it: GitHub's for owner/repo#12 where that project's tickets come from
+# GitHub (as `ours` reads it: its own, else TICKETS), none where they don't; for ABC-12 the project's whose own Jira
 # project or Linear team is ABC; else TICKETS.
 tracker_of() {
-  local pair t
-  case "$1" in *#*) echo github; return ;; esac
+  local pair t="$TICKETS" r repo="${1%%#*}"
+  if [[ "$1" == *#* ]]; then
+    for pair in $TRACKER_BY_REPO; do r="${pair%%=*}"; [ "${r,,}" != "${repo,,}" ] || { t="${pair#*=}"; break; }; done
+    [ "$t" != github ] || echo github; return
+  fi
   for pair in $TRACKER_BY_REPO; do
     t="${pair#*=}"
     [[ "$t" == *:* && "${t#*:}" == "${1%-*}" ]] && { echo "${t%%:*} ${t#*:} ${pair%%=*}"; return; }
@@ -304,7 +308,11 @@ provider() {
   local kind="$1" name scope=""; shift
   if [ "$kind" != tickets ]; then name="$CODE_HOST"
   elif [[ "${1:-}" =~ ^(list|board|key)$ ]]; then read -r name scope _ <<<"${SOURCE:-$TICKETS}"
-  else read -r name scope _ <<<"$(tracker_of "${2:-}")"; fi
+  else
+    read -r name scope _ <<<"$(tracker_of "${2:-}")"
+    [ -n "$name" ] || [ -z "${2:-}" ] || {
+      echo "no tracker has ${2}: its project's tickets come from elsewhere now (Settings → the project → Tickets from)" >&2; return 1; }
+  fi
   [ -n "$name" ] || return 0
   [[ "$name" =~ ^[a-z0-9-]+$ ]] && [ -x "$HERE/providers/$kind/$name.sh" ] || {
     log "no $kind provider \"$name\""
@@ -356,23 +364,27 @@ enqueue_tickets() {
   return "$failed"
 }
 
-# Every source's board, a ticket of a project's own Jira project or Linear team saying whose (repo). Any source failing
-# fails it, saying why.
-# shortcut: the sources are read one after another, and one through Claude Code's connection takes ~10 s; read them at
-# once if the Board is felt to be slow.
+# Every source's board, a ticket of a project's own Jira project or Linear team saying whose (repo). One that fails
+# says why on stderr and in autopilot.log, and the others still answer: it fails only with none answering.
+# shortcut: a failing source's projects show an empty Board, the reason only in autopilot.log; carry it to the window
+# if that is felt. And the sources are read one after another, one through Claude Code's connection taking ~10 s:
+# read them at once if the Board is felt to be slow.
 board_all() {
-  local src out
+  local src out answered=""
   while read -r src <&3; do
     [ -n "$src" ] || continue
-    out="$(SOURCE="$src" PROVIDER_ERR=/dev/stderr provider tickets board "$1")" || return 1
-    [ -z "$out" ] || jq -c --arg map "$TRACKER_BY_REPO" --arg def "$TICKETS" "$OURS_JQ"'select(ours) | tagged' <<<"$out" || return 1
+    if out="$(SOURCE="$src" PROVIDER_ERR=/dev/stderr provider tickets board "$1" 2> >(tee -a "$STATE/autopilot.log" >&2))" \
+      && { [ -z "$out" ] || jq -c --arg map "$TRACKER_BY_REPO" --arg def "$TICKETS" "$OURS_JQ"'select(ours) | tagged' <<<"$out"; }; then
+      answered=1
+    else log "board: $src couldn't be read"; fi
   done 3<<<"$(ticket_sources)"
+  [ -n "$answered" ]
 }
 
-# A ticket link (`run <link>`, which the window's ▶ Start copied ticket sends): the first tracker of ticket_sources to
-# know it reads its key (GitHub's first: it asks nothing to say no), or each says why not (on stderr, for the caller). A
-# ticket new to Autopilot gets the record a scan writes (rank 0), whether or not the provider's list offers it. Prints
-# the item's id.
+# A ticket link (`run <link>`, which the window's ▶ Start copied ticket sends): the first tracker in use, by name, to
+# know it reads its key (GitHub's first: it asks nothing to say no), or each says why not (on stderr, for the caller);
+# it's a ticket only where that tracker is its key's own (`tracker_of`). A ticket new to Autopilot gets the record a scan
+# writes (rank 0), whether or not the provider's list offers it. Prints the item's id.
 link_item() {
   local key="" t id f tmp name err own repo
   [ -n "$(ticket_sources)" ] || { echo "no ticket tracker: set TICKETS in config.env" >&2; return 1; }
@@ -385,7 +397,8 @@ link_item() {
   rm -f "$err"
   [[ "$key" =~ ^[A-Za-z0-9._/#-]{1,120}$ ]] || { echo "$name gave a malformed key for $1" >&2; return 1; }
   read -r own _ repo <<<"$(tracker_of "$key")"
-  [ "$own" = "$name" ] || { echo "$key is in no project's own $name project: choose it on the project's page (Settings → the project → Tickets from)" >&2; return 1; }
+  [ "$own" = "$name" ] || {
+    echo "$key is no ticket of a project on $name: choose $name on its project's page (Settings → the project → Tickets from)" >&2; return 1; }
   id="$(id_for "$key")"; f="$(item "$id")"
   [ -f "$f" ] && { echo "$id"; return 0; }
   t="$(provider tickets show "$key" | jq -c --arg id "$id" --arg k "$key" --arg t "$(now)" --arg repo "$repo" \
@@ -588,13 +601,16 @@ drop_closed() {
 }
 
 # Waiting reviews and fix rounds whose PR was merged or closed in the meantime are dropped, and waiting tickets
-# whose ticket was closed; never one whose session you took over (its pid is your shell).
+# whose ticket was closed; never one whose session you took over (its pid is your shell). A ticket found open isn't
+# asked again for an hour: through Claude Code's connection each question is a run of its own, and a start asks again.
 prune_closed() {
-  local id state
-  for id in $(ids_where '.kind=="ticket" and .pid == null and (.status=="queued" or .status=="flagged" or .status=="paused")'); do
+  local id state hour
+  hour="$(date -u -v-1H +%FT%TZ 2>/dev/null || date -u -d '1 hour ago' +%FT%TZ)"
+  for id in $(ids_where '.kind=="ticket" and .pid == null and (.status=="queued" or .status=="flagged" or .status=="paused")
+      and (.openSeen // "") < "'"$hour"'"'); do
     case "$(ticket_done "$id")" in
       true) drop_closed "$id" held ;;
-      false) ;;
+      false) put "$id" --arg t "$(now)" '.openSeen=$t' ;;
       *) break ;;  # the tracker isn't answering: the rest wait for the next check rather than hold the tick
     esac
   done
@@ -917,8 +933,9 @@ source_text() {
   esac
 }
 
-# The project an item belongs to, as the by-project settings name it. A review or a fix round knows its repo; a
-# ticket's key starts with it (owner/repo#12) or its tracker's project (ABC-12).
+# The project an item belongs to, as the by-project settings name it. A review, a fix round and a ticket of a
+# project's own Jira project or Linear team know their repo; any other ticket's key starts with it (owner/repo#12) or
+# its tracker's project (ABC-12).
 project_of() {
   local project; project="$(get "$1" .repo)"
   if [ -z "$project" ]; then
@@ -1799,7 +1816,8 @@ main() {
     json) json ;;
     ended) mark_ended ;;
     board) [ -n "$(ticket_sources)" ] || { echo "no ticket tracker: set TICKETS in config.env" >&2; exit 1; }
-      out="$(board_all "${2:-}")" || exit 1; jq -cs . <<<"$out" ;;
+      # A ticket two sources list (the Mac's own Jira board and a project's own Jira project) once, as the first says it.
+      out="$(board_all "${2:-}")" || exit 1; jq -cs 'to_entries | unique_by(.value.key) | sort_by(.key) | map(.value)' <<<"$out" ;;
     ticket-text) [ -n "$(ticket_sources)" ] && [ -n "${2:-}" ] || { echo "usage: ticket-text <key>, with a ticket tracker" >&2; exit 1; }
       out="$(PROVIDER_ERR=/dev/stderr provider tickets show "$2")" || exit 1; jq -r '.text // empty' <<<"$out" ;;
     move) [ -n "$(ticket_sources)" ] && [ -n "${2:-}" ] && [ -n "${3:-}" ] || { echo "usage: move <key> <status>, with a ticket tracker" >&2; exit 1; }

@@ -110,3 +110,11 @@ chips and Jira project / Linear team key), else the Mac's `tickets`; the owner's
 for localsetup changed blockodile's too. Jira works without a token through Claude Code's own
 Atlassian connection (`providers/mcp.sh`). Each Board shows only its project's tickets; New project
 opens its page on Tickets from (#6). [[wiki/decisions/2026-12-09-tracker-per-project|The decision]].
+
+## [2026-12-09 16:10] review | A tracker per project (PR #11)
+
+Five reviews; fixed: one failing tracker no longer empties every Board, a Jira note with no time
+from the connection says so instead of taking the Mac's (which could resume a run with its own
+note), a connection call gets one turn and says why it failed, waiting tickets are asked about at
+most once an hour, a GitHub issue of a project not on GitHub has no tracker, Linear keys take `_`,
+and choosing GitHub no longer narrows an empty repos list.

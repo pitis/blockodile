@@ -197,10 +197,11 @@ pub fn issues_offered(
 
 /// settings.json's `autopilot` object (`now`) with `repo`'s tickets from `choice` (github, off,
 /// jira:KEY or linear:KEY), given the trackers and repos Autopilot reads (`autopilot.sh json`): its
-/// own entry in trackerByRepo, once, in its place, and `repo` added to repos where its tickets need it
-/// (GitHub's are read from the repos listed; a list says where Autopilot works), a list kept a list.
-/// What Autopilot reads comes along, as settings.json's would hide config.env's. The Mac's tracker
-/// and the other projects' stay as they are. None: nothing to change.
+/// own entry in trackerByRepo, once, in its place, and `repo` added to repos where a list says where
+/// Autopilot works (none listed is every repository), a list kept a list. What Autopilot reads comes
+/// along, as settings.json's would hide config.env's, so another's entry it can't read is refused:
+/// written on, it would stop Autopilot. The Mac's tracker and the other projects' stay as they are.
+/// None: nothing to change.
 pub fn tracker_on(
     now: &Value,
     trackers: &str,
@@ -218,6 +219,11 @@ pub fn tracker_on(
     for e in trackers.split_whitespace() {
         let mine = (e.split_once('=')).is_some_and(|(r, _)| r.eq_ignore_ascii_case(repo));
         match mine {
+            false if !tracker_pair(e) => {
+                return Err(format!(
+                    "Autopilot can't read {e} in its projects' trackers: fix TRACKER_BY_REPO in config.env first"
+                ));
+            }
             false => list.push(e),
             true if !placed => {
                 placed = true;
@@ -231,12 +237,7 @@ pub fn tracker_on(
         list.push(&entry);
     }
     let new = list.join(" ");
-    let unlisted = !listed(repos, repo)
-        && match choice {
-            "github" => true,
-            "off" => false,
-            _ => !repos.trim().is_empty(),
-        };
+    let unlisted = choice != "off" && !repos.trim().is_empty() && !listed(repos, repo);
     if new == trackers.split_whitespace().collect::<Vec<_>>().join(" ") && !unlisted {
         return Ok(None);
     }
@@ -1442,8 +1443,9 @@ pub fn project_tracker<'a>(tracker: &'a str, trackers: &'a str, repo: &str) -> &
     own_tracker(trackers, repo).unwrap_or(tracker)
 }
 
-/// Whether a ticket belongs to the Board's project's repository: the project its own Jira project
-/// or Linear team is (`repo`), else its GitHub key's (owner/repo#123, GitHub's letter case against
+/// Whether a ticket belongs to the Board's project's repository: the project whose own Jira project
+/// or Linear team it is in (the ticket's `repo`, as the engine tags it), else its GitHub key's
+/// (owner/repo#123, GitHub's letter case against
 /// the remote's). The Mac's Jira or Linear tickets belong to none: they show in every project
 /// without a tracker of its own in `trackers`.
 pub fn ticket_in_repo(t: &BoardTicket, repo: Option<&str>, trackers: &str) -> bool {
@@ -5286,8 +5288,18 @@ mod tests {
         };
         assert_eq!(
             on(Value::Null, "", "", "github"),
-            Some(json!({"trackerByRepo": "pitis/hush=github", "repos": "pitis/hush"})),
-            "GitHub's issues are read from the repos listed; the Mac's tracker stays as it is"
+            Some(json!({"trackerByRepo": "pitis/hush=github"})),
+            "none listed: still every repository, the others' reviews too; the Mac's tracker stays as it is"
+        );
+        assert_eq!(
+            on(Value::Null, "", "a/b", "github"),
+            Some(json!({"trackerByRepo": "pitis/hush=github", "repos": "a/b pitis/hush"})),
+            "listed where a list says where Autopilot works"
+        );
+        assert!(
+            tracker_on(&Value::Null, "a/b=jira:ab", "", "pitis/hush", "off")
+                .is_err_and(|e| e.contains("a/b=jira:ab")),
+            "another's entry Autopilot can't read isn't written on: it would stop Autopilot"
         );
         assert_eq!(
             on(

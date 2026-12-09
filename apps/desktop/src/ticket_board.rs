@@ -196,7 +196,8 @@ impl Desktop {
         model::project_tracker(tracker, self.trackers(), repo)
     }
 
-    /// Show GitHub issues, or a project's switch, is asking GitHub and Autopilot before it writes.
+    /// Show GitHub issues, or a project's Tickets from, is asking GitHub and Autopilot before it
+    /// writes.
     pub(crate) fn tickets_turning_on(&self) -> bool {
         self.tickets.turning_on
     }
@@ -252,15 +253,12 @@ impl Desktop {
         .then_some(repo.as_str())
     }
 
-    /// Show GitHub issues: the project's tickets from GitHub (`set_tracker`).
-    pub(crate) fn turn_on_issues(&mut self, repo: String, folder: String, cx: &mut Context<Self>) {
-        self.set_tracker(repo, folder, "github".into(), cx)
-    }
-
     /// A project's tickets from `choice` (github, off, jira:KEY or linear:KEY): asks GitHub for the
     /// repo's own name, which Autopilot matches a GitHub issue's against, and Autopilot for what it
-    /// reads now, then writes `model::tracker_on`'s object into settings.json at once. A guard
-    /// (#38): Autopilot stops until the Approve strip, and the board is read once that's approved.
+    /// reads now, then writes `model::tracker_on`'s object into settings.json at once, from the
+    /// trackers and repos in force (settings.json's, approved or still waiting, else config.env's).
+    /// A guard (#38): Autopilot stops until the Approve strip, and the board is read once that's
+    /// approved.
     pub(crate) fn set_tracker(
         &mut self,
         repo: String,
@@ -278,14 +276,7 @@ impl Desktop {
                 .background_executor()
                 .spawn(async move {
                     let name = branch::github_name(&repo, Path::new(&dir))?;
-                    let s = cli.autopilot_snapshot()?;
-                    // Bash applies none of a settings.json awaiting approval, so its repos would be
-                    // config.env's alone, and writing from them would drop the ones waiting there.
-                    if s.guards.waiting() {
-                        return Err("Approve Autopilot's changes first, then try again".into());
-                    }
-                    let trackers = s.tracker_by_repo.unwrap_or_default();
-                    Ok::<_, String>((name, trackers, s.repos))
+                    Ok::<_, String>((name, cli.autopilot_snapshot()?))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -296,8 +287,12 @@ impl Desktop {
                         .repos
                         .insert(folder, Some(Ok((name.clone(), true))));
                 }
-                let done = read.and_then(|(repo, trackers, repos)| {
+                let done = read.and_then(|(repo, s)| {
                     let now = crate::settings_view::read_autopilot()?;
+                    // Bash applies none of a settings.json awaiting approval: what waits there is
+                    // written on, else what Autopilot read from config.env.
+                    let n = crate::project_settings::in_force(&now, &s)?;
+                    let (trackers, repos) = (n.trackers, n.repos);
                     let from = match choice.split_once(':') {
                         Some(("jira", key)) => format!("Jira's {key}"),
                         Some((_, key)) => format!("Linear's {key}"),
@@ -326,7 +321,7 @@ impl Desktop {
                     }
                     Err(why) => this.show(why, true, cx),
                 }
-                // A project's Settings page, open on it: its switch shows what was written.
+                // A project's Settings page, open on it: Tickets from shows what was written.
                 if let Some(p) = this.settings.as_mut() {
                     p.autopilot = crate::settings_view::read_autopilot();
                 }
@@ -383,7 +378,7 @@ impl Desktop {
                 button("board-issues-on", label, true, !busy).on_click(cx.listener(
                     move |this, _: &ClickEvent, _, cx| {
                         let folder = this.tickets.folder.clone().unwrap_or_default();
-                        this.turn_on_issues(on.clone(), folder, cx)
+                        this.set_tracker(on.clone(), folder, "github".into(), cx)
                     },
                 )),
             )

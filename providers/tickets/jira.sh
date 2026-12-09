@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Jira Cloud tickets: Atlassian's REST API v3 with a token, else the Atlassian connection Claude Code already has (its
 # MCP, through ../mcp.sh), which answers the same.
-# Config: JIRA_TOKEN (id.atlassian.com → API tokens) with JIRA_URL (https://you.atlassian.net) and JIRA_EMAIL, or none;
+# Config: JIRA_TOKEN (id.atlassian.com → API tokens) with JIRA_URL (https://you.atlassian.net) and JIRA_EMAIL, or none
+#         (JIRA_URL then only where the connection reaches several sites);
 #         JIRA_JQL, JIRA_START_STATUS, JIRA_REVIEW_STATUS, JIRA_BOARD (optional, with a token: `board`, the window's
 #         Board tab). TICKETS_SCOPE, from autopilot.sh: a project's own Jira project (DEV in DEV-12), which `list` and
 #         `board` keep to.
@@ -37,11 +38,12 @@ else
   MCP_SERVICE=Atlassian MCP_ELSE=", or set JIRA_TOKEN"
   . "$(dirname "$0")/../mcp.sh"
   ATL=mcp.atlassian.com
-  # The site: JIRA_URL's, else the first the connection reaches, found once.
+  # The site: JIRA_URL's, else the one the connection reaches, found once.
   if [ -n "${JIRA_URL:-}" ]; then base="${JIRA_URL%/}"
   elif [ -s "$MCP_HOME/jira-site" ]; then base="$(cat "$MCP_HOME/jira-site")"
   else
-    base="$(mcp_tool $ATL getAccessibleAtlassianResources '{}' | jq -r '.[0].url // empty')" || exit 1
+    base="$(mcp_tool $ATL getAccessibleAtlassianResources '{}' | jq -r '[.[]?.url // empty] | join(" and ")')" || exit 1
+    [[ "$base" != *" and "* ]] || die "the Atlassian connection reaches $base: set JIRA_URL to the one to use"
     [[ "$base" =~ ^https://[A-Za-z0-9.-]+$ ]] || die "the Atlassian connection reaches no Jira site"
     echo "$base" > "$MCP_HOME/jira-site"
   fi
@@ -50,15 +52,21 @@ else
   search() { call searchJiraIssuesUsingJql '{jql: $q, fields: ($f | split(",")), maxResults: 50}' --arg q "$1" --arg f "$2" \
     | jq -c '{issues: (.issues.nodes? // .issues)}'; }
   issue() { call getJiraIssue '{issueIdOrKey: $k, fields: ($f | split(",")), responseContentFormat: "adf"}' --arg k "$1" --arg f "$2" \
-    | jq -c '.issues.nodes?[0] // .'; }
+    | jq -ec 'if .issues then .issues.nodes[0] else . end'; }  # none found: fails
   transitions() { call getTransitionsForJiraIssue '{issueIdOrKey: $k}' --arg k "$1"; }
   transition_id() { call transitionJiraIssue '{issueIdOrKey: $k, transition: {id: $id}}' --arg k "$1" --arg id "$2" >/dev/null; }
-  # Its time, or now where the answer has none.
+  # Nothing where the answer has no time: post_note then says no reply there will be read, as by the Mac's clock the
+  # note itself could pass for one.
   add_comment() {
     call addCommentToJiraIssue '{issueIdOrKey: $k, commentBody: ($b | tojson), contentFormat: "adf"}' --arg k "$1" --argjson b "$2" \
-      | jq -Rsc --arg now "$(date -u +%FT%TZ)" '(try fromjson catch null) as $r | if ($r | type) == "object" and $r.created then $r else {created: $now} end'
+      | jq -Rsc '(try fromjson catch null) | objects | select(.created)'
   }
-  my_id() { mcp_tool $ATL atlassianUserInfo '{}' | jq -r .account_id; }
+  # Found once, as each call is a run of its own.
+  my_id() {
+    [ -s "$MCP_HOME/jira-me" ] || mcp_tool $ATL atlassianUserInfo '{}' | jq -er '.account_id | strings' > "$MCP_HOME/jira-me" \
+      || { rm -f "$MCP_HOME/jira-me"; return 1; }
+    cat "$MCP_HOME/jira-me"
+  }
   comments() { issue "$1" comment | jq -c '.fields.comment // {comments: []}'; }
 fi
 

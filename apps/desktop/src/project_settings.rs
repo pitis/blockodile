@@ -60,6 +60,11 @@ fn source_of<'a>(tracker: &'a str, repos: &str, repo: &str) -> &'a str {
 }
 
 /// ↵ on Tickets from: the chip after `now`, round again.
+/// Where row `r` is on a GitHub project's page.
+fn row_at(r: Row) -> usize {
+    rows(true).iter().position(|x| *x == r).unwrap_or(0)
+}
+
 fn next_source(now: &str) -> &'static str {
     let at = SOURCES.iter().position(|s| s.0 == now).unwrap_or(0);
     SOURCES[(at + 1) % SOURCES.len()].0
@@ -138,17 +143,17 @@ fn sourced(g: &model::Guards) -> bool {
 
 /// The settings a project's page goes by, each as it is in force.
 #[derive(Debug, PartialEq)]
-struct InForce {
+pub(crate) struct InForce {
     tracker: String,
-    repos: String,
+    pub(crate) repos: String,
     minutes: String,
     rules: String,
-    trackers: String,
+    pub(crate) trackers: String,
 }
 
 /// Each of them as it is in force: settings.json's where it is set there (approved or still
 /// waiting), else what Autopilot sourced from config.env. An error where that can't be told.
-fn in_force(autopilot: &Value, s: &model::Snapshot) -> Result<InForce, String> {
+pub(crate) fn in_force(autopilot: &Value, s: &model::Snapshot) -> Result<InForce, String> {
     let read = |key: &str, from_config: Option<&str>| match autopilot.get(key) {
         Some(v) if !v.is_null() => Ok(word(Some(v))),
         _ if !sourced(&s.guards) => {
@@ -177,7 +182,8 @@ impl InForce {
 
 /// The name a project's own entries go by: `repos`'s spelling of `repo`, where it is listed.
 /// Autopilot matches a project letter for letter against GitHub's own name, which a clone's
-/// remote needn't have (a rename, another letter case); switching its tickets on writes GitHub's.
+/// remote needn't have (a rename, another letter case); choosing where its tickets come from writes
+/// GitHub's.
 // shortcut: a `repos` typed by hand in another letter case than GitHub's is taken as it is;
 // compare without case in autopilot.sh's run_limit and review_rules if that bites.
 fn name_in<'a>(repos: &'a str, repo: &str) -> Option<&'a str> {
@@ -243,12 +249,8 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         self.open_project_settings(w, window, cx);
-        let at = rows(true)
-            .iter()
-            .position(|x| *x == Row::Source)
-            .unwrap_or(0);
         if let Some(page) = self.settings.as_mut() {
-            (page.row, page.inside) = (at, true);
+            (page.row, page.inside) = (row_at(Row::Source), true);
         }
         cx.notify();
     }
@@ -324,19 +326,19 @@ impl Desktop {
         let Some((repo, _)) = self.project_web(&w) else {
             return;
         };
-        let at = |r: Row| rows(true).iter().position(|x| *x == r).unwrap_or(0);
         let Some(page) = self.settings.as_mut() else {
             return;
         };
         // Typed in another row: its text would go unsaved.
-        if page.editing.is_some() && page.row != at(Row::Key) {
+        if page.editing.is_some() && page.row != row_at(Row::Key) {
             let why = "↵ saves what you're typing, Esc leaves it";
             return self.show(why.into(), true, cx);
         }
         if choice == "jira" || choice == "linear" {
             return self.type_key(&repo, Some(choice), cx);
         }
-        (page.row, page.inside, page.editing, page.picking) = (at(Row::Source), true, None, None);
+        (page.row, page.inside, page.editing, page.picking) =
+            (row_at(Row::Source), true, None, None);
         // One at a time: a second would be dropped by `set_tracker` with nothing said.
         if self.tickets_turning_on() {
             let why = "Still setting up the last one: try again in a moment";
@@ -365,9 +367,8 @@ impl Desktop {
             .and_then(|k| k.strip_prefix(':'))
             .unwrap_or_default()
             .to_string();
-        let at = rows(true).iter().position(|x| *x == Row::Key).unwrap_or(0);
         if let Some(page) = self.settings.as_mut() {
-            (page.row, page.inside) = (at, true);
+            (page.row, page.inside) = (row_at(Row::Key), true);
             (page.editing, page.picking) = (Some(key), Some(choice));
         }
         let what = match choice {
@@ -470,8 +471,8 @@ impl Desktop {
         }
     }
 
-    /// The page: the folder, then for a GitHub repository its link, the switch for its tickets and
-    /// its own time limit and review rules.
+    /// The page: the folder, then for a GitHub repository its link, where its tickets come from
+    /// (and its Jira project or Linear team), and its own time limit and review rules.
     pub(crate) fn project_page(&self, page: &Page, cx: &mut Context<Self>) -> Div {
         let Some(w) = self.shown_project(page) else {
             return note("This project has no session open now.");

@@ -19,7 +19,7 @@ sources:
 
 # A tracker per project
 
-2026-12-09. Status: built on `feat/tracker-per-project` (closes #6). The owner, after setting
+2026-12-09. Status: PR #11 (closes #6), reviewed and its findings fixed; waiting for the owner. The owner, after setting
 Settings → Tracker to Jira for localsetup changed blockodile's tickets too: each project has its
 own ticket manager. And: use the connection the user already has (Claude Code's MCP connector, or
 a CLI), never a pasted token.
@@ -42,6 +42,14 @@ a CLI), never a pasted token.
 - **Each Board shows only its project's tickets**; the Mac's own Jira or Linear tickets show only in
   projects without a tracker of their own.
 - **#6's wizard is the project page**: New project opens it on Tickets from.
+- **From the review (PR #11):** the Board reads every source and a failing one no longer empties
+  the others' (the Mac's own Jira without a token has no board); a `#` key goes to GitHub only where
+  its project's tickets come from GitHub, and a key no tracker has fails saying so; a connection
+  call gets one turn, so nothing its answer says can make another call; a Jira note whose answer
+  has no time prints none (by the Mac's clock it could pass for your reply); a waiting ticket is
+  asked whether it's done at most once an hour, as each question through the connection is a
+  `claude -p` run (a start asks again); choosing GitHub with no repos listed lists none, as empty
+  is every repository.
 
 ## Not done
 

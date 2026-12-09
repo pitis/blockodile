@@ -35,8 +35,12 @@ holds tasks written here: the two aren't joined.
   PR that closes it (`closedByPullRequestsReferences`) is In Review with no ▶, and a check doesn't take
   it: the owner saw issues in To do with their PRs open. A card's status on a Project
   board is left as the board says. Jira: To Do, then in
-  a second read what's going and what got done in 14 days, so those can't crowd To Do out of the page.
-  Linear: what's not finished, and what finished in 14 days. Fixtures only, both.
+  a second read what's going and what got done in 14 days, so those can't crowd To Do out of the page;
+  a project's own Jira project is a search of it (Claude Code's connection has no board API).
+  Linear: what's not finished, and what finished in 14 days. Fixtures only, both. Every source in
+  use is read (`board_all`): one that fails says why on stderr and in autopilot.log and its projects'
+  Boards are empty, the others' still come; only none answering fails the read. A ticket two sources
+  list shows once, as the first says it (`test/run.sh`, "a tracker per project").
 - Read when the tab or the panel opens (when a project's page opens, only if a read is due:
   `open_page`), by **Refresh** in the tab's header, by Check GitHub, after a
   move, and once at the first selection so it's there before it's opened (the panel's To Do count). What's on screen stays until the new
@@ -87,8 +91,9 @@ and only one of the two settings GitHub needs (repos showed only after that was 
   the repo in repos), nothing of it is
   on the board, and no approval waits (`model::issues_offered`). A read that failed for another reason
   says that instead. No tracker with the repo already in repos (reviews only) gets it too.
-- **The tracker and repos come from bash:** `autopilot.sh json` says `tracker` and `repos` as it sourced
-  them. The window's `config_value` misreads `export REPOS=`, `REPOS+=` and values over several lines,
+- **The tracker and repos come from bash:** `autopilot.sh json` says `tracker`, `repos` and
+  `trackerByRepo` as it sourced them, and the click writes from what is in force (`in_force`:
+  settings.json's where set there, else those). The window's `config_value` misreads `export REPOS=`, `REPOS+=` and values over several lines,
   harmless for a chip but not for a write.
 - The click asks GitHub for the repo's own name first (`branch::github_name`, `gh repo view`): the
   provider's `key` compares REPOS with letter case, and a hand-typed remote (`Pitis/Hush`) would leave ▶

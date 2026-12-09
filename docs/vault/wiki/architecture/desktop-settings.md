@@ -223,8 +223,12 @@ project": this page is the one that is.
   writes: a run gets the value written, another repository whose name it starts doesn't.
 - **The same value again writes nothing** (`change`, tested), wherever the entry is listed.
 - **config.env's entries come along.** A setting in force is settings.json's when it is set there,
-  else what Autopilot sourced (`in_force`): `autopilot.sh json` says `runMinutesByRepo` and
-  `reviewRulesByRepo` beside `tracker` and `repos` (the snapshot's fields; `test/run.sh`).
+  else what Autopilot sourced (`in_force`): `autopilot.sh json` says `runMinutesByRepo`,
+  `reviewRulesByRepo` and `trackerByRepo` beside `tracker` and `repos` (the snapshot's fields;
+  `test/run.sh`). Tickets from writes from the same (`set_tracker`), so a change waiting for
+  approval is written on, not refused; another project's entry Autopilot can't read (a hand-typed
+  config.env one) is refused rather than copied into settings.json, where it would stop Autopilot
+  (`model::tracker_on`, tested).
 - **While config.env isn't sourced, nothing is written from it** (`sourced`, tested): before the
   first approval, and while config.env itself waits for one, `json` reports its lists as empty,
   and a write would hide its other projects. The page says "Approve Autopilot's changes first"

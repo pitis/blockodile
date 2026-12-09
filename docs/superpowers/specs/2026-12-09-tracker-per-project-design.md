@@ -37,7 +37,7 @@ Atlassian MCP, or a CLI): Blockodile uses that, never a token pasted in.
 
 ## Approaches
 
-1. **Claude Code's MCP connection** (chosen): no new login; about 10 s and under a cent a call, so a CLI or token,
-   where set, goes first (a token: the REST API as today).
+1. **Claude Code's MCP connection** (chosen): no new login; about 10 s and under a cent a call, so a token, where
+   set, goes first (the REST API as today). A CLI isn't built (Not done, above).
 2. **Atlassian's REST API with a pasted token** (today's only way): fast, but it is the token the owner refused.
 3. **Calling the MCP server directly:** its OAuth tokens belong to claude.ai; not reachable.

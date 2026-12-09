@@ -155,6 +155,25 @@ eq "with no project, the board says what to set" "jira.sh: set this project's Ji
 TICKETS_SCOPE='ABC) OR (1=1' fails_ok "a project key is only a key" p tickets jira list
 eq "a call Claude Code made otherwise than asked fails" "jira.sh: searchJiraIssuesUsingJql: Claude Code didn't make the call asked for" "$(FAKE_MCP_TWIST=1 p tickets jira list 2>&1)"
 eq "the connection's own error, said" "jira.sh: getJiraIssue: Issue does not exist" "$(FAKE_MCP_ERROR='Issue does not exist' p tickets jira show ABC-9 2>&1)"
+: > "$FAKE_LOG"; p tickets jira list >/dev/null
+has "one turn: nothing the answer says can make another call" "--max-turns 1 " "$(calls)"
+eq "another tool called fails" "jira.sh: searchJiraIssuesUsingJql: Claude Code didn't make the call asked for" "$(FAKE_MCP_CALLS=other p tickets jira list 2>&1)"
+eq "so does the call made twice" "jira.sh: searchJiraIssuesUsingJql: Claude Code didn't make the call asked for" "$(FAKE_MCP_CALLS=two p tickets jira list 2>&1)"
+eq "Claude Code failing says why" "jira.sh: searchJiraIssuesUsingJql: Claude Code couldn't make the call: Credit balance is too low" \
+  "$(FAKE_MCP_FAIL='Credit balance is too low' p tickets jira list 2>&1)"
+echo mcp__gone__ > "$AUTOPILOT_STATE/mcp/mcp.atlassian.com"
+eq "no call made says what Claude Code said instead" "jira.sh: searchJiraIssuesUsingJql: Claude Code made no call: The Atlassian tools need you to sign in again." \
+  "$(FAKE_MCP_CALLS=none p tickets jira list 2>&1)"
+p tickets jira list >/dev/null
+eq "and the connection's name is found again, as it may have been added again under another" "mcp__claude_ai_Atlassian_Rovo__" "$(cat "$AUTOPILOT_STATE/mcp/mcp.atlassian.com")"
+eq "an answer kept outside its session's folder by .. isn't read" "jira.sh: searchJiraIssuesUsingJql: the answer was kept where Claude Code keeps none" \
+  "$(CLAUDE_CONFIG_DIR="$T/claude" FAKE_MCP_BIG=escape p tickets jira list 2>&1)"
+rm -rf "$T/claude"
+eq "a comment whose answer has no time prints none: by the Mac's clock the note could pass for your reply" "" \
+  "$(FAKE_MCP_COMMENT='Comment added.' p tickets jira comment ABC-1 hi)"
+FAKE_MCP_NO_ISSUE=1 fails_ok "a ticket the connection finds none of is no answer" p tickets jira done ABC-9
+rm -f "$AUTOPILOT_STATE/mcp/jira-me"; : > "$FAKE_LOG"; p tickets jira replies ABC-1 2026-11-14T09:00:00Z >/dev/null; p tickets jira replies ABC-1 2026-11-14T09:00:00Z >/dev/null
+eq "who you are is asked once" 1 "$(grep -c 'mcp atlassianUserInfo' "$FAKE_LOG")"
 eq "an answer Claude Code kept in its session's folder, as it keeps a long one, is read there" "ABC-1 ABC-2" \
   "$(CLAUDE_CONFIG_DIR="$T/claude" FAKE_MCP_BIG=session p tickets jira list | jq -r .key | paste -sd' ' -)"
 eq "and the session Claude Code kept of the call is gone" "" "$(ls "$T/claude/projects/"*/ 2>/dev/null)"
@@ -165,6 +184,11 @@ rm -rf "$AUTOPILOT_STATE/mcp"
 eq "no Atlassian connection: says where to add one" \
   "jira.sh: Claude Code has no connection to mcp.atlassian.com: add Atlassian in Claude's connectors, or set JIRA_TOKEN" \
   "$(FAKE_MCP_NONE=1 p tickets jira list 2>&1)"
+eq "one that needs you: says so" "jira.sh: Claude Code's connection to mcp.atlassian.com says \"! Needs authentication\": sign in to it again (claude, then /mcp)" \
+  "$(FAKE_MCP_STATUS='! Needs authentication' p tickets jira list 2>&1)"
+eq "Claude Code failing to list them says why" "jira.sh: claude mcp list failed: Invalid API key" "$(FAKE_MCP_LIST_FAIL='Invalid API key' p tickets jira list 2>&1)"
+eq "several sites: says to choose one" "jira.sh: the Atlassian connection reaches https://a.atlassian.net and https://b.atlassian.net: set JIRA_URL to the one to use" \
+  "$(FAKE_MCP_SITES='[{"url": "https://a.atlassian.net"}, {"url": "https://b.atlassian.net"}]' p tickets jira list 2>&1)"
 rm -rf "$AUTOPILOT_STATE/mcp"
 
 echo "# tickets: linear"
@@ -226,7 +250,9 @@ has "the board order is applied to all a page holds" 'issues(filter: $f, first: 
 has "a project's own team (TICKETS_SCOPE) keeps the list to that team" '"team":{"key":{"eq":"ENG"}}' "$(calls)"
 : > "$FAKE_LOG"; TICKETS_SCOPE=ENG LINEAR_TEAM=OPS p tickets linear board >/dev/null
 has "and is the board's team" '"variables":{"k":"ENG"}' "$(calls)"
-TICKETS_SCOPE='ENG"}' fails_ok "a team key of letters and digits only" p tickets linear list
+: > "$FAKE_LOG"; TICKETS_SCOPE=ENG_2 p tickets linear list >/dev/null
+has "a team key may have a _, as the window and settings.json take it" '"team":{"key":{"eq":"ENG_2"}}' "$(calls)"
+TICKETS_SCOPE='ENG"}' fails_ok "a team key of capitals, digits and _ only" p tickets linear list
 
 echo "# tickets: github issues"
 cfg 'REPOS="acme/web acme/api"'
@@ -1181,6 +1207,9 @@ item1() { jq "$@" "$T/state/items/ABC-1.json" > "$T/x" && mv "$T/x" "$T/state/it
 item1 '.status = "queued" | .kind = "ticket" | .key = "ABC-1" | del(.pid, .note)'; : > "$FAKE_LOG"
 "$A" scan >/dev/null 2>&1
 eq "an open ticket stays queued" "queued" "$(jq -r .status "$T/state/items/ABC-1.json")"
+: > "$FAKE_LOG"; "$A" scan >/dev/null 2>&1
+hasnt "and isn't asked again within the hour: through Claude Code's connection each question is a run" "ABC-1?fields=status" "$(calls)"
+item1 'del(.openSeen)'
 jq '.id = "ABC-2" | .key = "ABC-2"' "$T/state/items/ABC-1.json" > "$T/state/items/ABC-2.json"; : > "$FAKE_LOG"
 FAKE_CURL_FAIL=/rest/api/3/issue/ FAKE_JIRA_CATEGORY=done "$A" scan >/dev/null 2>&1
 eq "a tracker that can't say keeps it" "queued" "$(jq -r .status "$T/state/items/ABC-1.json")"
@@ -2105,6 +2134,24 @@ has "a GitHub key from GitHub" "gh issue view 4" "$(calls)"
 has "and a Jira ticket moves in Jira" "mcp transitionJiraIssue" "$(calls)"
 board="$(FAKE_ISSUES="$T/pp-list.json" "$A" board | jq -r '.[] | "\(.key)@\(.repo // "")"' | sort -u | paste -sd' ' -)"
 eq "the board has every project's, each Jira ticket saying whose; no GitHub issue of a project on Jira" "ABC-3@acme/ls ABC-4@acme/ls acme/web#5@" "$board"
+pp_cfg 'TICKETS=jira' 'TRACKER_BY_REPO="acme/ls=jira:ABC acme/web=github"'
+board="$(FAKE_ISSUES="$T/pp-list.json" "$A" board 2>/dev/null | jq -r '.[] | "\(.key)@\(.repo // "")"' | paste -sd' ' -)"
+eq "the Mac's own Jira through the connection has no board: the projects' own still show" "ABC-3@acme/ls ABC-4@acme/ls acme/web#5@" "$board"
+pp_cfg 'TRACKER_BY_REPO="acme/ls=jira:ABC acme/x=linear:ENG"'
+eq "a tracker that fails leaves the others' tickets on the Board" 3 "$(FAKE_ISSUES="$T/pp-list.json" "$A" board 2>/dev/null | jq length)"
+pp_cfg 'TICKETS=' 'TRACKER_BY_REPO="acme/x=linear:ENG"'
+out="$("$A" board 2>&1)"; r=$?
+eq "none answering fails it" 1 "$r"; has "saying why" "LINEAR_API_KEY" "$out"
+pp_cfg 'TICKETS=' 'TRACKER_BY_REPO="acme/ls=jira:ABC acme/web=jira:ABC"'
+eq "a ticket two sources list is on the Board once" "ABC-3@acme/ls ABC-4@acme/ls" \
+  "$("$A" board 2>/dev/null | jq -r '.[] | "\(.key)@\(.repo // "")"' | paste -sd' ' -)"
+pp_cfg 'TICKETS='
+out="$("$A" move XYZ-1 Done 2>&1)"; r=$?
+eq "a key no tracker has fails, saying so" "1|no tracker has XYZ-1" "$r|$(grep -o 'no tracker has XYZ-1' <<<"$out")"
+pp_cfg
+out="$("$A" move 'acme/ls#8' Done 2>&1)"; r=$?
+eq "a GitHub issue of a project on Jira has no tracker either" "1|no tracker has acme/ls#8" "$r|$(grep -o 'no tracker has acme/ls#8' <<<"$out")"
+has "nor is it a ticket to run" "acme/ls#8 is no ticket of a project on github" "$("$A" run https://github.com/acme/ls/issues/8 2>&1)"
 : > "$FAKE_LOG"; out="$("$A" run https://acme.atlassian.net/browse/ABC-7 2>&1)"
 eq "a Jira link is that project's ticket, with GitHub the Mac's tracker" "sent to herdr: run ABC-7|acme/ls" "$out|$(jq -r .repo "$AUTOPILOT_STATE/items/ABC-7.json" 2>/dev/null)"
 has "a link no tracker knows says what each said" "github.sh:" "$("$A" run https://example.com/ABC-7 2>&1)"

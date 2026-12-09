@@ -9,7 +9,7 @@ DEFAULT_FILTER='{"assignee": {"isMe": {"eq": true}}, "state": {"type": {"eq": "u
 FILTER="${LINEAR_FILTER:-$DEFAULT_FILTER}"
 # TICKETS_SCOPE, from autopilot.sh: a project's own team (ENG in ENG-123), which `list` keeps to and `board` shows.
 if [ -n "${TICKETS_SCOPE:-}" ]; then
-  [[ "$TICKETS_SCOPE" =~ ^[A-Z][A-Z0-9]{0,19}$ ]] || die "bad Linear team key"
+  [[ "$TICKETS_SCOPE" =~ ^[A-Z][A-Z0-9_]{0,19}$ ]] || die "bad Linear team key"
   FILTER="$(jq -c --arg k "$TICKETS_SCOPE" '. + {team: {key: {eq: $k}}}' <<<"$FILTER")" || die "LINEAR_FILTER isn't JSON"
   LINEAR_TEAM="$TICKETS_SCOPE"
 fi
