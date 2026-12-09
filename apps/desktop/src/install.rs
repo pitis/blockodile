@@ -1,5 +1,5 @@
 //! Installing Blockodile from the window (#196): `blockodile apply` as you, no password, with the
-//! CLI this checkout built and the Node on the user's PATH (the owner, 2026-11-15: the Mac's own
+//! CLI this app carries (run from a checkout: the one it built) and the Node on the user's PATH (the owner, 2026-11-15: the Mac's own
 //! Node, not one shipped in the app); the opt-in Lock (`apply --lock`) as root behind macOS's own
 //! password dialog. What runs and what it said, here; running it, in `settings_view.rs`.
 
@@ -14,13 +14,53 @@ pub fn dir() -> PathBuf {
     }
 }
 
-/// The CLI this checkout built (`make app` builds it), which `apply` installs with the engine beside
-/// it, as the window already runs this checkout's engine.
+/// The CLI `apply` installs, with the engine beside it: this app bundle's own (`bundle-app.sh`),
+/// else the one this checkout built.
 pub fn bundle() -> PathBuf {
-    PathBuf::from(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../cli/dist/blockodile.mjs"
-    ))
+    bundle_of(std::env::current_exe().ok().as_deref())
+}
+
+/// `<exe>/../../Resources/lib`: where an app bundle carries the CLI and the engine, laid out as
+/// `apply` installs them.
+fn carried(exe: Option<&Path>) -> Option<PathBuf> {
+    Some(exe?.parent()?.parent()?.join("Resources/lib"))
+}
+
+/// `bundle` for the binary at `exe`.
+fn bundle_of(exe: Option<&Path>) -> PathBuf {
+    (carried(exe).map(|lib| lib.join("blockodile.mjs")))
+        .filter(|f| f.is_file())
+        .unwrap_or_else(|| {
+            PathBuf::from(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../cli/dist/blockodile.mjs"
+            ))
+        })
+}
+
+/// The engine the app bundle at `exe` carries: the window drives it until you install your own.
+pub fn bundled_engine(exe: Option<&Path>) -> Option<PathBuf> {
+    (carried(exe).map(|lib| lib.join("agent"))).filter(|d| d.join("autopilot.sh").is_file())
+}
+
+/// Whether the installed CLI isn't the one this app carries.
+pub fn older(installed: &[u8], app: &[u8]) -> bool {
+    installed != app
+}
+
+/// Whether your install isn't this app's CLI: a `brew upgrade` replaces the app, never your
+/// install. A window run from a checkout carries no CLI and says nothing.
+pub fn outdated() -> bool {
+    let app =
+        carried(std::env::current_exe().ok().as_deref()).map(|lib| lib.join("blockodile.mjs"));
+    match (
+        app.map(std::fs::read),
+        std::fs::read(dir().join("lib/blockodile.mjs")),
+    ) {
+        (Some(Ok(app)), Ok(installed)) => older(&installed, &app),
+        // No install to compare: its status says so (`health`).
+        _ => false,
+    }
 }
 
 /// Where `apply` registers the browser extension's native-messaging host with your Chrome.
@@ -73,11 +113,13 @@ const UNREADABLE: &str = "blockodile status can't be read: Install again, or run
 pub const NO_CLAUDE: &str = "Claude Code isn't on this Mac: the hook is read from its settings";
 
 /// Health's Policy hook row from the installed CLI's `status --json`: Ok(None) when there is no
-/// CLI, Err when it's there but its status failed (a broken install).
-pub fn health(status: &Result<Option<String>, String>) -> Result<String, String> {
+/// CLI, Err when it's there but its status failed (a broken install). `older` (`outdated`): an
+/// install that answers is still an older build.
+pub fn health(status: &Result<Option<String>, String>, older: bool) -> Result<String, String> {
     let status = match status {
         Err(why) => return Err(format!("{FAILED}{why}")),
         Ok(None) => return Err(NOT_INSTALLED.into()),
+        Ok(Some(_)) if older => return Err(OLDER.into()),
         Ok(Some(s)) => s,
     };
     let s: serde_json::Value = serde_json::from_str(status).map_err(|_| UNREADABLE.to_string())?;
@@ -260,7 +302,7 @@ mod tests {
     use super::*;
 
     fn said(json: &str) -> Result<String, String> {
-        health(&Ok(Some(json.into())))
+        health(&Ok(Some(json.into())), false)
     }
 
     #[test]
@@ -282,9 +324,9 @@ mod tests {
 
     #[test]
     fn health_says_what_the_installed_cli_says() {
-        assert_eq!(health(&Ok(None)), Err(NOT_INSTALLED.into()));
+        assert_eq!(health(&Ok(None), false), Err(NOT_INSTALLED.into()));
         assert_eq!(
-            health(&Err("runtime missing".into())),
+            health(&Err("runtime missing".into()), false),
             Err("blockodile status failed: runtime missing".into()),
             "a broken install isn't one that isn't there"
         );
@@ -333,7 +375,7 @@ mod tests {
     #[test]
     fn install_is_offered_only_where_it_ends_the_problem() {
         let offered = |json: &str| offers(&said(json));
-        assert!(offers(&health(&Ok(None))));
+        assert!(offers(&health(&Ok(None), false)));
         assert!(offered(
             r#"{"userHook":"missing","agents":["claude-code"]}"#
         ));
@@ -350,7 +392,7 @@ mod tests {
         assert_eq!(said(none), Err(NO_CLAUDE.into()));
         assert!(!offered(none));
         assert!(
-            offers(&health(&Err("runtime missing".into()))),
+            offers(&health(&Err("runtime missing".into()), false)),
             "a broken install: apply rewrites node, bundle and wrapper"
         );
         assert!(offers(&said("not json")), "an old CLI's status");
@@ -511,6 +553,49 @@ mod tests {
             contents.join("Resources/extension")
         );
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_cli_and_engine_are_the_bundles_else_the_checkouts() {
+        let root = std::env::temp_dir().join(format!("blockodile-bundle-{}", std::process::id()));
+        let contents = root.join("Blockodile.app/Contents");
+        let exe = contents.join("MacOS/blockodile");
+        let checkout = "cli/dist/blockodile.mjs";
+        assert!(
+            bundle_of(Some(&exe)).ends_with(checkout),
+            "no bundle: the checkout's"
+        );
+        assert!(bundle_of(None).ends_with(checkout));
+        assert_eq!(bundled_engine(Some(&exe)), None);
+        assert_eq!(bundled_engine(None), None);
+        let lib = contents.join("Resources/lib");
+        std::fs::create_dir_all(lib.join("agent")).unwrap();
+        assert_eq!(
+            bundled_engine(Some(&exe)),
+            None,
+            "a folder without autopilot.sh"
+        );
+        std::fs::write(lib.join("blockodile.mjs"), "").unwrap();
+        std::fs::write(lib.join("agent/autopilot.sh"), "").unwrap();
+        assert_eq!(bundle_of(Some(&exe)), lib.join("blockodile.mjs"));
+        assert_eq!(bundled_engine(Some(&exe)), Some(lib.join("agent")));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn an_install_unlike_the_apps_cli_is_older() {
+        assert!(!older(b"a", b"a"));
+        assert!(older(b"a", b"b"));
+        let on = Ok(Some(r#"{"userHook":"on","locked":false}"#.to_string()));
+        assert_eq!(health(&on, false), Ok("Applied".into()));
+        assert_eq!(health(&on, true), Err(OLDER.into()));
+        assert!(offers(&health(&on, true)));
+        // No install, or a broken one, keeps its own words.
+        assert_eq!(health(&Ok(None), true), Err(NOT_INSTALLED.into()));
+        assert_eq!(
+            health(&Err("runtime missing".into()), true),
+            Err("blockodile status failed: runtime missing".into())
+        );
     }
 
     #[test]

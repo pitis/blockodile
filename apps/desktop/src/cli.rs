@@ -74,9 +74,10 @@ impl Cli {
     }
 
     fn with(env: &dyn Fn(&str) -> Option<String>) -> Self {
-        // The engine `blockodile apply` installed beside the CLI, when there is one.
+        // The engine `blockodile apply` installed beside the CLI, else the one this app carries.
         let installed = crate::install::dir().join("lib/agent");
-        let installed = installed.join("autopilot.sh").exists().then_some(installed);
+        let installed = (installed.join("autopilot.sh").exists().then_some(installed))
+            .or_else(|| crate::install::bundled_engine(std::env::current_exe().ok().as_deref()));
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
             .unwrap_or_default();
@@ -89,6 +90,13 @@ impl Cli {
             herdr_session: model::config_value("HERDR_SESSION", &config)
                 .unwrap_or_else(|| "autopilot".into()),
         }
+    }
+
+    /// The repo copy this window drives, whose config.env and .state Install moves in. None for an
+    /// engine in the installed layout (yours, or this app's own): its files are in your home.
+    pub fn repo_copy(&self) -> Option<PathBuf> {
+        let dir = self.autopilot.parent()?;
+        (!dir.join("../blockodile.mjs").exists()).then(|| dir.to_path_buf())
     }
 
     /// Where the window keeps its grids (`layouts.rs`), beside Autopilot's state of the same session.
@@ -506,6 +514,21 @@ mod tests {
         assert_eq!(c, PathBuf::from("/home/me/.config/blockodile/config.env"));
         assert_eq!(s, PathBuf::from("/home/me/.local/state/blockodile"));
         std::fs::remove_dir_all(&inst).unwrap();
+    }
+
+    #[test]
+    fn only_a_repo_copy_has_files_to_move_in() {
+        let root = std::env::temp_dir().join(format!("blockodile-cli-copy-{}", std::process::id()));
+        // The installed layout (your install, or the app bundle's engine): the CLI beside its folder.
+        std::fs::create_dir_all(root.join("lib/agent")).unwrap();
+        std::fs::write(root.join("lib/blockodile.mjs"), "").unwrap();
+        let at = |dir: PathBuf| Cli {
+            autopilot: dir.join("autopilot.sh"),
+            ..cli()
+        };
+        assert_eq!(at(root.join("lib/agent")).repo_copy(), None);
+        assert_eq!(at(root.join("lib")).repo_copy(), Some(root.join("lib")));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
