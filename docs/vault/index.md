@@ -23,7 +23,7 @@ sources: []
 - [[wiki/architecture/desktop-welcome|The welcome guide]]: the first run's page: Herdr installed, a project added, Autopilot set up, each ticked or with its button; ⌘K Welcome guide shows it again.
 - [[wiki/architecture/desktop-project-page|A project's page]]: what a project's +, its name and its Board row show in place of the blocks: its board, ▶ Start that takes you to the ticket's run, and a box where Claude adds or changes the project's GitHub tickets.
 - [[wiki/architecture/desktop-grid|The window's grid]]: its blocks on a 12×6 grid, keys (split, focus, swap, resize, fullscreen, close), the ⌘K palette, motion.
-- [[wiki/architecture/desktop-layouts|The window's layouts]]: layout templates (Pane's Terminal + shell by default, Chat + terminal, Chat + shell), the Board · Claude · Chat tabs, the folded shell, a grid per session, saved layouts.
+- [[wiki/architecture/desktop-layouts|The window's layouts]]: layout templates (Pane's Terminal + shell by default, Chat + terminal, Chat + shell), a session's Chat tab and model chip (no Board tab), the folded shell, a grid per session, saved layouts.
 - [[wiki/architecture/desktop-terminal|The terminal block]]: Herdr's `terminal session control` stream, keys and ⌘V paste, and what Herdr's stream leaves out.
 - [[wiki/architecture/desktop-run-page|A run's page]]: an Autopilot item's page: its actions, why it stopped and what to do, its worktrees and branches, what it did with times.
 - [[wiki/architecture/desktop-projects|The window's projects]]: New project, each project's folder (`projects.json`), the projects herdr dropped kept in the sidebar, Show in folder and Copy path.

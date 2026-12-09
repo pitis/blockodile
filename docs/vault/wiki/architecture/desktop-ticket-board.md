@@ -39,7 +39,7 @@ holds tasks written here: the two aren't joined.
   Linear: what's not finished, and what finished in 14 days. Fixtures only, both.
 - Read when the tab or the panel opens (when a project's page opens, only if a read is due:
   `open_page`), by **Refresh** in the tab's header, by Check GitHub, after a
-  move, and once at the first selection so the tab's count shows. What's on screen stays until the new
+  move, and once at the first selection so it's there before it's opened (the panel's To Do count). What's on screen stays until the new
   read lands. Asked for during a read, that read's answer is dropped and it reads again
   (`board_again`): its answer may predate a move, and would put the card back with nothing saying so.
 - **Also while the tab or a project's page is in front of you, when tickets may have moved**:

@@ -98,18 +98,18 @@ impl Desktop {
         (self.grid.blocks.get(self.grid.focus)).is_some_and(|(b, _)| *b == Block::Chat)
     }
 
-    /// Reads the chat's transcript again, while a chat block is in the shown grid: its Claude
+    /// Reads the chat's transcript again, while a chat block is in the shown grid or a Claude runs
+    /// in the session (its terminal's header says its model and effort: `header_status`): its Claude
     /// session (herdr's `agent_session`), found once, then what was appended since.
-    // shortcut: read on the UI thread (a 16 MiB tail at first, then appends only); move it to a
-    // background read if a first open ever stutters.
+    // shortcut: read on the UI thread (a 16 MiB tail each time a session is shown, then appends
+    // only: 29 to 41 ms on this Mac's largest, 2026-12-07); move it to a background read if showing
+    // one ever stutters.
     pub(crate) fn sync_chat(&mut self, cx: &mut Context<Self>) {
         self.sync_start_status(cx);
         self.sync_board_repo(cx);
         self.sync_changes(cx);
-        let session = (self.grid.blocks.iter().any(|(b, _)| *b == Block::Chat))
-            .then(|| self.chat_session())
-            .flatten();
-        let Some(id) = session else {
+        let read = self.claude_runs() || self.grid.blocks.iter().any(|(b, _)| *b == Block::Chat);
+        let Some(id) = self.chat_session().filter(|_| read) else {
             self.chat = None;
             return;
         };
@@ -532,11 +532,30 @@ impl Desktop {
             .collect()
     }
 
-    /// The shown session is a Claude's: its terminal's tab says so (`chat_tabs`).
-    pub(crate) fn claude_shown(&self) -> bool {
+    /// Herdr names the shown session's agent Claude: one runs there now.
+    fn claude_runs(&self) -> bool {
         self.chat_pane()
             .is_some_and(|p| p.agent.as_deref() == Some("claude"))
-            || (self.selected.as_ref()).is_some_and(|s| self.is_agent(s))
+    }
+
+    /// A running Claude's status for its terminal's header (`header_says`), once its model or effort
+    /// is read: before a session's first reply, or without Herdr's Claude hook, there is none to say.
+    pub(crate) fn header_status(&self) -> Option<&chat::Status> {
+        let claude = self.claude_runs();
+        (self.chat.as_ref().map(|(_, r)| &r.status))
+            .filter(|s| claude && (s.model.is_some() || s.effort.is_some()))
+    }
+
+    /// The shown Claude's model chip in its terminal's header (`terminal_block`): the message box's.
+    pub(crate) fn claude_chip(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let tip = self.menu.is_none().then_some(SWITCH);
+        model_chip(self.header_status(), tip, cx)
+    }
+
+    /// The shown session is a Claude's, running or just started by the window: its terminal's tab
+    /// is Chat (`chat_tabs`).
+    pub(crate) fn claude_shown(&self) -> bool {
+        self.claude_runs() || (self.selected.as_ref()).is_some_and(|s| self.is_agent(s))
     }
 
     pub(crate) fn chat_block(&self, cx: &mut Context<Self>) -> Div {
@@ -724,7 +743,8 @@ impl Desktop {
     }
 }
 
-/// ThinkRail's model chip, in the message box under what's typed: the model and effort the chat's
+/// ThinkRail's model chip, in the message box under what's typed and in a Claude's terminal header
+/// (`claude_chip`): the model and effort the chat's
 /// Claude runs on (none read yet: "Model"), or a plain shell's would start on (`tip` says which);
 /// a click opens its menu of the ⌘K rows (switch them, or start it).
 fn model_chip(
