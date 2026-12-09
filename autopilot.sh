@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Autopilot: picks up tickets and review requests and works each one in its own headless Claude Code session.
-# Usage: autopilot.sh tick|scan|refresh|json|board [all]|ticket-text <key>|move <key> <status>|status|doctor|clone|tail <id>|run <id>|run <ticket link>|next|fix-pr <repo>#<n>
+# Usage: autopilot.sh tick|scan|refresh|json|board [all]|check <tracker> <repo>|ticket-text <key>|move <key> <status>|status|doctor|clone|tail <id>|run <id>|run <ticket link>|next|fix-pr <repo>#<n>
 #        |cancel <id>|pause [<id>]|resume|unpause <id>|continue <id>|reply <id>|retry <id>|skip <id>|approve <id>|prompt <id>
 #        |focus <id>|takeover <id>|herdr|trust-guards|install|uninstall|ended|mentions-on|mentions-off
 set -uo pipefail
@@ -1825,6 +1825,13 @@ main() {
     board) [ -n "$(ticket_sources)" ] || { echo "no ticket tracker: set TICKETS in config.env" >&2; exit 1; }
       # A ticket two sources list (the Mac's own Jira board and a project's own Jira project) once, as the first says it.
       out="$(board_all "${2:-}")" || exit 1; jq -cs 'to_entries | unique_by(.value.key) | sort_by(.key) | map(.value)' <<<"$out" ;;
+    check)  # check <tracker> <owner/repo>: what that tracker would put on the project's Board (the window's New project asks
+            # before it's chosen): how many can start, how many of them are yours. GitHub's: that repository's issues.
+      [[ "${2:-}" =~ ^(github|(jira|linear):[A-Z][A-Z0-9_]{0,19})$ && "${3:-}" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] \
+        || { echo "usage: check github|jira:KEY|linear:KEY <owner/repo>" >&2; exit 1; }
+      src="${2/:/ }"; [ "$2" != github ] || src="github $3"
+      out="$(SOURCE="$src $3" PROVIDER_ERR=/dev/stderr provider tickets board)" || exit 1
+      jq -cs 'map(select(.ready)) | {todo: length, mine: map(select(.mine)) | length}' <<<"$out" ;;
     ticket-text) [ -n "$(ticket_sources)" ] && [ -n "${2:-}" ] || { echo "usage: ticket-text <key>, with a ticket tracker" >&2; exit 1; }
       out="$(PROVIDER_ERR=/dev/stderr provider tickets show "$2")" || exit 1; jq -r '.text // empty' <<<"$out" ;;
     move) [ -n "$(ticket_sources)" ] && [ -n "${2:-}" ] && [ -n "${3:-}" ] || { echo "usage: move <key> <status>, with a ticket tracker" >&2; exit 1; }

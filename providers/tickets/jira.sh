@@ -143,7 +143,7 @@ case "${1:-}" in
     transition "$2" "$3" ;;
   board)  # the team's board (JIRA_BOARD: the number in its link, .../boards/<n>): its issues whose status is in the To Do
           # category, or with `all` what's not done and what got done in the last two weeks, by rank. `ready`: ▶ can start
-          # it. `done`: it's finished. A board with sprints would list its backlog and future sprints too (per Jira's API docs), so it
+          # it. `done`: it's finished. `mine`: it's assigned to you. A board with sprints would list its backlog and future sprints too (per Jira's API docs), so it
           # is cut to the active sprint (openSprints: started, not completed). That is a Scrum board, or a team-managed one
           # (whose type reads "simple") that answers for its active sprints; a Kanban board has none.
           # A project's own Jira project (TICKETS_SCOPE): a search of that project, by priority, in place of a board, as
@@ -163,12 +163,13 @@ case "${1:-}" in
                   && sprint=' AND sprint in openSprints()' ;;
       esac
     fi
+    me="$(my_id)" || exit 1
     for jql in "${queries[@]}"; do
       if [ -n "$SCOPE" ]; then r="$(search "$(in_scope "$jql ORDER BY priority DESC, created ASC")" summary,issuetype,status,assignee)" || exit 1
       else board_get "/issue?jql=$(urlenc "$jql$sprint")&fields=summary,issuetype,status,assignee&maxResults=50"; fi
       jq -e '.issues | arrays' <<<"$r" >/dev/null 2>&1 || die "board ${JIRA_BOARD:-$SCOPE}: Jira's answer has no issues"
-      jq -c --arg b "$base" '.issues[] | {key, title: .fields.summary, url: ($b + "/browse/" + .key), type: (.fields.issuetype.name // ""),
-        status: (.fields.status.name // ""), assignee: (.fields.assignee.displayName // ""),
+      jq -c --arg b "$base" --arg me "$me" '.issues[] | {key, title: .fields.summary, url: ($b + "/browse/" + .key), type: (.fields.issuetype.name // ""),
+        status: (.fields.status.name // ""), assignee: (.fields.assignee.displayName // ""), mine: (.fields.assignee.accountId == $me),
         ready: (.fields.status.statusCategory.key == "new"), done: (.fields.status.statusCategory.key == "done")}' <<<"$r"
     done ;;
   *) die "usage: list | board [all] | move <key> <status> | show <key> | done <key> | key <link> | start <key> | review <key> | merged <key> <status> | comment <key> <text> | replies <key> <since>" ;;

@@ -66,6 +66,8 @@ fails_ok "a malformed key is refused" p tickets jira show 'ABC-1?x=$(id)'
 : > "$FAKE_LOG"
 eq "the board lists what's to do on it, unassigned too" "ABC-3||To Do ABC-4|Ana|Selected" \
   "$(JIRA_BOARD=7 p tickets jira board | jq -r '[.key, .assignee, .status] | join("|")' | paste -sd' ' -)"
+eq "each saying whether it's yours, by your account" "ABC-3:false ABC-4:true" \
+  "$(JIRA_BOARD=7 p tickets jira board | jq -r '"\(.key):\(.mine)"' | paste -sd' ' -)"
 has "in the board's own order, To Do in its active sprint only, with status and assignee" \
   "/rest/agile/1.0/board/7/issue?jql=statusCategory%20%3D%20%22To%20Do%22%20AND%20sprint%20in%20openSprints%28%29&fields=summary,issuetype,status,assignee&maxResults=50" "$(calls)"
 has "the type comes from the board itself" "GET https://acme.atlassian.net/rest/agile/1.0/board/7 " "$(calls)"
@@ -150,6 +152,8 @@ has "by its key, before the rest of the query" '"jql":"project = \"ABC\" AND (as
 : > "$FAKE_LOG"
 eq "board: that project's tickets, what can start and what's done" "ABC-3|To Do|true|false ABC-4|Selected|true|false" \
   "$(TICKETS_SCOPE=ABC p tickets jira board | jq -r '[.key, .status, .ready, .done] | join("|")' | paste -sd' ' -)"
+eq "and whose are yours, by the connection's account" "ABC-3:false ABC-4:true" \
+  "$(TICKETS_SCOPE=ABC p tickets jira board | jq -r '"\(.key):\(.mine)"' | paste -sd' ' -)"
 has "a search of the project, as the connection has no board API" '"jql":"project = \"ABC\" AND (statusCategory = \"To Do\") ORDER BY priority DESC, created ASC"' "$(calls)"
 eq "with no project, the board says what to set" "jira.sh: set this project's Jira project (Settings → the project → Tickets from)" "$(p tickets jira board 2>&1)"
 TICKETS_SCOPE='ABC) OR (1=1' fails_ok "a project key is only a key" p tickets jira list
@@ -224,6 +228,8 @@ fails_ok "and any while your workspace can't be read" env FAKE_CURL_FAIL=organiz
 fails_ok "and one with more after the key" p tickets linear key https://linear.app/acme/issue/ENG-3x
 eq "the board lists the team's Todo in the board's order, anyone's" "ENG-9|Ana|Todo ENG-8||Todo" \
   "$(LINEAR_TEAM=ENG p tickets linear board | jq -r '[.key, .assignee, .status] | join("|")' | paste -sd' ' -)"
+eq "each saying whether it's yours" "ENG-9:true ENG-8:false" "$(LINEAR_TEAM=ENG p tickets linear board | jq -r '"\(.key):\(.mine)"' | paste -sd' ' -)"
+eq "a team key with a _ has a board too" 2 "$(TICKETS_SCOPE=ENG_2 p tickets linear board | jq -s length)"
 has "in the team's active cycle only" '"f":{"team":{"id":{"eq":"team-1"}},"state":{"type":{"eq":"unstarted"}},"cycle":{"id":{"eq":"cyc-1"}}}' "$(calls)"
 : > "$FAKE_LOG"; FAKE_LINEAR_TEAMS='[{"id": "team-1", "activeCycle": null}]' LINEAR_TEAM=ENG p tickets linear board >/dev/null
 hasnt "a team with no cycle running, all its Todo" '"cycle"' "$(calls)"
@@ -288,6 +294,12 @@ eq "the board needs repos or a Projects board" "github.sh: set REPOS (config.env
 cfg 'REPOS=acme/loose'
 eq "with only REPOS, the board is their open issues, anyone's" "acme/loose#31|Open|me|bug acme/loose#32|Open||" \
   "$(p tickets github board | jq -r '[.key, .status, .assignee, .type] | join("|")' | paste -sd' ' -)"
+eq "each saying whether it's yours, by your login" "acme/loose#31:true acme/loose#32:false" \
+  "$(p tickets github board | jq -r '"\(.key):\(.mine)"' | paste -sd' ' -)"
+cfg
+: > "$FAKE_LOG"; TICKETS_SCOPE=acme/web p tickets github board >/dev/null
+has "a project's own repository (TICKETS_SCOPE) is the board's, whatever REPOS has" "gh issue list --repo acme/web" "$(calls)"
+TICKETS_SCOPE='acme/web --x' fails_ok "a repository is only a repository" p tickets github board
 
 echo "# tickets: github projects"
 cfg 'GITHUB_PROJECT=acme/3'
@@ -312,6 +324,7 @@ cfg 'GITHUB_PROJECT=acme/3'
 fails_ok "without REPOS no issue link is read" p tickets github key https://github.com/acme/web/issues/4
 eq "the board lists the project's Todo issues in its order, anyone's" "acme/web#4|me|Todo acme/web#5|someone|Todo" \
   "$(p tickets github board | jq -r '[.key, .assignee, .status] | join("|")' | paste -sd' ' -)"
+eq "each saying whether it's yours" "acme/web#4:true acme/web#5:false" "$(p tickets github board | jq -r '"\(.key):\(.mine)"' | paste -sd' ' -)"
 day() { jq -nr --argjson d "$1" 'now + $d * 86400 | strftime("%Y-%m-%d")'; }
 jq --arg now "$(day -3)" --arg old "$(day -30)" '.items |= [.[0] + {sprint: {title: "Now", startDate: $now, duration: 14}},
   .[1] + {sprint: {title: "Before", startDate: $old, duration: 14}}, (.[1] | .content.number = 7 | .content.url = "https://github.com/acme/web/issues/7")]' \
@@ -807,7 +820,7 @@ rm -rf "$T/state/tick.lock" "$T/state/limits.env"
 eq "json is valid and lists every item" 3 "$("$A" json | jq '.items | length')"
 eq "board gives the window the team's board" '["ABC-3","ABC-4"]' "$("$A" board | jq -c 'map(.key)')"
 eq "each ticket with what the window shows and ▶ starts" \
-  '{"key":"ABC-3","title":"Rate-limit the CSV export","url":"https://acme.atlassian.net/browse/ABC-3","type":"Story","status":"To Do","assignee":"","ready":true,"done":false}' \
+  '{"key":"ABC-3","title":"Rate-limit the CSV export","url":"https://acme.atlassian.net/browse/ABC-3","type":"Story","status":"To Do","assignee":"","mine":false,"ready":true,"done":false}' \
   "$("$A" board | jq -c '.[0]')"
 eq "a board Jira won't show says what to check" "jira.sh: couldn't read board 7: check JIRA_BOARD and JIRA_TOKEN" \
   "$(FAKE_CURL_FAIL=/rest/agile "$A" board 2>&1 | tail -1)"
@@ -2181,6 +2194,12 @@ for bad in '"acme/ls=jira:abc"' '"acme/ls=jira:ABC;id"' '"acme=github"' '"acme/l
   pp_cfg; has "and $bad isn't read" "can't be read" "$("$A" doctor 2>&1)"
 done
 rm -f "$BLOCKODILE_SETTINGS"; unset FAKE_GH_ISSUES_SEARCH
+pp_cfg
+eq "check: what a tracker would give a project's Board, before it's chosen" '{"todo":2,"mine":1}' "$("$A" check jira:ABC acme/ls)"
+eq "GitHub's: that repository's issues" '{"todo":2,"mine":1}' "$("$A" check github acme/web)"
+eq "one that can't answer says why" "linear.sh: set LINEAR_API_KEY in config.env" "$("$A" check linear:ENG acme/x 2>&1)"
+fails_ok "a key is only a key" "$A" check 'jira:ABC;id' acme/ls
+fails_ok "a repository only a repository" "$A" check jira:ABC 'acme/ls --x'
 
 echo
 [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
