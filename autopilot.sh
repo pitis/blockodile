@@ -68,9 +68,11 @@ if [ -f "$AUTOPILOT_CONFIG" ]; then
   if [ -f "$GUARD_MANIFEST" ] && grep -qxF "$(sha256 "$AUTOPILOT_CONFIG")" "$GUARD_MANIFEST"; then . "$AUTOPILOT_CONFIG"; else CONFIG_UNTRUSTED=1; fi
 fi
 # The installed Blockodile CLI, by its path, never one found on PATH: a folder of yours on PATH could hold one that
-# always says the policy is applied. Installed, the one beside this engine; a repo copy, your own install's. Its hook
-# rides in every run's settings (run_settings), and its files are guard files (guard_sums).
-if [ -n "$INSTALLED" ]; then BLOCKODILE_BIN="${BLOCKODILE_BIN:-$(cd "$HERE/../.." && pwd -P)/bin/blockodile}"
+# always says the policy is applied. Installed by blockodile apply (its Node copy is there), the one beside this engine;
+# a repo copy, your own install's. So is the engine an app bundle carries: the bin/blockodile beside it is brew's plain
+# wrapper (the PATH's node, the caller's whole environment), never a hook. The CLI's hook rides in every run's
+# settings (run_settings), and its files are guard files (guard_sums).
+if [ -n "$INSTALLED" ] && [ -x "$HERE/../../node" ]; then BLOCKODILE_BIN="${BLOCKODILE_BIN:-$(cd "$HERE/../.." && pwd -P)/bin/blockodile}"
 else BLOCKODILE_BIN="${BLOCKODILE_BIN:-$HOME/$([ "$(uname)" = Darwin ] && echo "Library/Application Support/Blockodile" || echo .local/share/blockodile)/bin/blockodile}"; fi
 # Autopilot's settings in the window's settings.json, its "autopilot" object (the owner's choice, 2026-11-01), on
 # top of config.env; tokens, and the URLs and logins they are sent with, stay there. A run could write that file, so only the version you trusted is read (its
@@ -1636,6 +1638,8 @@ install() {
     echo "*/$((TICK_EVERY / 60)) * * * * $BASH $SELF tick >> $STATE/cron.log 2>&1"
     return
   fi
+  # A new account has no LaunchAgents folder (macOS's user template has none).
+  mkdir -p "$(dirname "$PLIST")"
   cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

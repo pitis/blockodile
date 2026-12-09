@@ -41,10 +41,10 @@ ditto apps/extension/.output/chrome-mv3 "$APP/Contents/Resources/extension"
 # HOME moves the install; BLOCKODILE_HOME the state, which the CLI reads from your real home whatever HOME
 # says; BLOCKODILE_ROOT every system path: nothing of yours is read or written.
 mkdir -p "$S/home" "$S/root"
-HOME="$S/home" BLOCKODILE_HOME="$S/home/.blockodile" BLOCKODILE_ROOT="$S/root" node "$CLI" apply >"$S/apply.log" 2>&1 \
-  || { cat "$S/apply.log"; echo "apply failed"; exit 1; }
+# SUDO_USER too: the CLI takes the home from it before HOME (home.ts).
+env -u SUDO_USER HOME="$S/home" BLOCKODILE_HOME="$S/home/.blockodile" BLOCKODILE_ROOT="$S/root" node "$CLI" apply \
+  >"$S/apply.log" 2>&1 || { cat "$S/apply.log"; echo "apply failed"; exit 1; }
 ditto "$S/home/Library/Application Support/Blockodile/lib" "$APP/Contents/Resources/lib"
-[ -f "$APP/Contents/Resources/lib/agent/autopilot.sh" ] || { cat "$S/apply.log"; echo "apply installed no engine"; exit 1; }
 
 # The cask's `binary`: brew links it onto your PATH. Node is the PATH's (the cask depends on Homebrew's).
 cat >"$APP/Contents/Resources/bin/blockodile" <<'EOF'
@@ -70,7 +70,8 @@ plutil -insert NSHighResolutionCapable -bool true "$P"
 if [ -z "$RELEASE" ]; then
   # What the login item keeps (login.rs), read from the interactive login shell the way login_path does:
   # a window opened from Finder has launchd's PATH, with no Homebrew or cargo folder. A release has none
-  # of this: its window asks the login shell of the Mac it runs on (main.rs).
+  # of this: its window asks the login shell of the Mac it runs on for PATH alone (main.rs); LANG, LC_*
+  # and CLAUDE_CONFIG_DIR are what launchd gives it.
   out="$(perl -e 'alarm 20; exec @ARGV' "${SHELL:-/bin/zsh}" -ilc \
     'echo __blockodile_env__; for k in PATH SHELL LANG LC_ALL LC_CTYPE CLAUDE_CONFIG_DIR; do printf "%s=%s\n" "$k" "$(printenv "$k")"; done; echo __overrides__; env | sed -nE "s/^((AUTOPILOT|BLOCKODILE)_[A-Z_]*)=.*/\1/p"' \
     </dev/null 2>/dev/null)"
@@ -92,4 +93,5 @@ fi
 plutil -lint "$P"
 
 codesign --force --sign - --timestamp=none "$APP"
-codesign --verify --strict "$APP" && echo "signature ok (ad hoc)"
+codesign --verify --strict "$APP"
+echo "signature ok (ad hoc)"

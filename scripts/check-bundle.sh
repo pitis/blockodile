@@ -4,7 +4,7 @@
 # nothing of yours is read or written. --release: the bundle is for another Mac.
 set -euo pipefail
 
-APP="${1:?usage: check-bundle.sh <Blockodile.app> [--release]}"
+APP="$(cd "${1:?usage: check-bundle.sh <Blockodile.app> [--release]}" && pwd -P)"
 R="$APP/Contents/Resources"
 fail() { echo "check-bundle: $*" >&2; exit 1; }
 
@@ -17,14 +17,15 @@ S="$(mktemp -d)"
 trap 'rm -rf "$S"' EXIT
 mkdir -p "$S/home" "$S/root"
 # HOME moves the install and the agents' settings; BLOCKODILE_HOME the state, which the CLI reads from
-# your real home whatever HOME says; BLOCKODILE_ROOT every system path.
-cli() { HOME="$S/home" BLOCKODILE_HOME="$S/home/.blockodile" BLOCKODILE_ROOT="$S/root" "$R/bin/blockodile" "$@"; }
+# your real home whatever HOME says; BLOCKODILE_ROOT every system path; SUDO_USER, which it reads before HOME.
+# Run through a link, as brew's `binary` puts it on your PATH: the wrapper finds the bundle from there.
+ln -s "$R/bin/blockodile" "$S/blockodile"
+cli() { env -u SUDO_USER HOME="$S/home" BLOCKODILE_HOME="$S/home/.blockodile" BLOCKODILE_ROOT="$S/root" "$S/blockodile" "$@"; }
 
 status="$(cli status --json)" || fail "status --json failed"
 case "$status" in *'"userHook"'*) ;; *) fail "status --json has no userHook: $status" ;; esac
 
 out="$(cli apply 2>&1)" || fail "apply failed: $out"
-case "$out" in *'no Autopilot engine'*) fail "apply found no engine beside the bundle's CLI" ;; esac
 [ -f "$S/home/Library/Application Support/Blockodile/lib/agent/autopilot.sh" ] || fail "apply installed no engine: $out"
 
 # A release has no builder's PATH in it: the window asks your login shell (main.rs).

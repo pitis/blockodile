@@ -1788,9 +1788,19 @@ AUTOPILOT_IN_HERDR=1 "$A" _continue >/dev/null 2>&1
 eq "on, the queue goes in order again" "running/null" "$(st acme-web-22)"
 rm -f "$AUTOPILOT_STATE/limits.env"
 
+echo "# the agent's launchd job"
+# A new account's Library has no LaunchAgents folder (macOS's user template). launchctl is a fake first on PATH:
+# the real one would load the job into this Mac's own session.
+mkdir -p "$T/lc" "$T/fresh"; printf '#!/bin/sh\n' > "$T/lc/launchctl"; chmod +x "$T/lc/launchctl"
+PATH="$T/lc:$PATH" HOME="$T/fresh" "$A" install >/dev/null 2>&1
+[ -f "$T/fresh/Library/LaunchAgents/dev.autopilot.tick.plist" ] && ok "install makes the LaunchAgents folder a new account lacks" \
+  || bad "install makes the LaunchAgents folder a new account lacks"
+
 echo "# installed"
 # blockodile apply puts the engine in lib/agent, beside the CLI's bundle: your config and state live in your home.
 mkdir -p "$T/inst/lib/agent" "$T/home" "$T/repo-copy"; touch "$T/inst/lib/blockodile.mjs"
+# apply's own Node copy, beside the CLI: what tells an install from an app bundle, which carries the same layout.
+printf '#!/bin/sh\n' > "$T/inst/node"; chmod +x "$T/inst/node"
 cp -R "$ROOT/autopilot.sh" "$ROOT/hooks" "$ROOT/prompts" "$ROOT/providers" "$T/inst/lib/agent/"
 cp -R "$ROOT/autopilot.sh" "$ROOT/hooks" "$ROOT/prompts" "$ROOT/providers" "$T/repo-copy/"
 inst() { env -u AUTOPILOT_CONFIG -u AUTOPILOT_STATE HOME="$T/home" "$@"; }
@@ -1801,6 +1811,11 @@ eq "protect-autopilot refuses a write to the installed CLI" 2 "$?"
 has "installed, it asks the CLI beside it" "($(cd "$T/inst" && pwd -P)/bin/blockodile)" "$(inst env -u BLOCKODILE_BIN "$T/inst/lib/agent/autopilot.sh" doctor 2>&1)"
 mine="$T/home/$([ "$(uname)" = Darwin ] && echo "Library/Application Support/Blockodile" || echo .local/share/blockodile)/bin/blockodile"
 has "a repo copy asks your own install's" "($mine)" "$(inst env -u BLOCKODILE_BIN "$T/repo-copy/autopilot.sh" doctor 2>&1)"
+# The app bundle's bin/blockodile is brew's plain wrapper (the PATH's node, the caller's environment): never the hook a run carries.
+mkdir -p "$T/app/lib/agent" "$T/app/bin"; touch "$T/app/lib/blockodile.mjs"
+printf '#!/bin/sh\n' > "$T/app/bin/blockodile"; chmod +x "$T/app/bin/blockodile"
+cp -R "$ROOT/autopilot.sh" "$ROOT/hooks" "$ROOT/prompts" "$ROOT/providers" "$T/app/lib/agent/"
+has "an app bundle's engine asks your own install's too" "($mine)" "$(inst env -u BLOCKODILE_BIN "$T/app/lib/agent/autopilot.sh" doctor 2>&1)"
 [ -d "$T/home/.local/state/blockodile/items" ] && ok "the installed engine keeps its state in your home" || bad "the installed engine keeps its state in your home"
 [ ! -e "$T/inst/lib/agent/.state" ] && ok "never in the install folder" || bad "never in the install folder"
 has "its config is yours too" "$T/home/.config/blockodile/config.env" "$(inst "$T/inst/lib/agent/autopilot.sh" doctor 2>&1)"

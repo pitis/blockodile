@@ -93,7 +93,8 @@ green and mint, a deliberate difference the owner reversed. On screen **unverifi
   `unpause`, `pause`, `resume`, `takeover`, `next`; `run` also takes a ticket link), without any inherited `HERDR_*` (with `HERDR_ENV`, autopilot.sh
   would run a command in the window's process instead of sending it to Herdr). Found at
   `AUTOPILOT_HOME`, else the installed engine, else the one the app bundle carries
-  (`install::bundled_engine`: in the installed layout, so its config and state are in your home),
+  (`install::bundled_engine`: in the installed layout, so its config and state are in your home;
+  it asks your install's CLI, so runs wait until you install),
   else two levels above the crate, for a window run from a checkout (`cli::paths`, `Cli::with`).
   `make app` doesn't pin `AUTOPILOT_HOME`: a pin would keep the window on a repo copy after
   Install moved the queue out.
@@ -103,8 +104,8 @@ green and mint, a deliberate difference the owner reversed. On screen **unverifi
   24+ and run as the binary it names (`process.execPath`: a shim needs HOME) (the owner,
   2026-11-15: the Mac's own, not one shipped in the app, which would be 112 MB) and the CLI the
   app bundle carries (`Contents/Resources/lib/blockodile.mjs`, the engine beside it in
-  `lib/agent/`; run from a checkout: its `apps/cli/dist` build). An install that isn't that CLI
-  byte for byte shows in Health as "Installed from an older build: Install updates it"
+  `lib/agent/`; run from a checkout: its `apps/cli/dist` build). An install that isn't what the
+  app carries, file for file, shows in Health as "Installed from an older build: Install updates it"
   (`install::outdated`). The bundle, the window's PATH at start and the release:
   [[wiki/decisions/2026-12-06-brew-install|brew install]]. Safety's **Lock** (`run_as_root`) is the one that asks: `osascript`'s `do
   shell script … with administrator privileges` runs `/usr/bin/env -i PATH=<login PATH>

@@ -1,6 +1,6 @@
 //! The welcome guide (#68): on the first run, in place of the blocks, the four things Blockodile
-//! needs (Herdr installed, Blockodile installed, a project added, Autopilot set up: the steps the
-//! owner agreed to), each ticked once it's done, or with why not and the button that does it. Leaving it for the
+//! needs (Herdr installed, Blockodile installed, a project added, Autopilot set up: three the
+//! owner agreed to, Install Blockodile from the brew-install plan), each ticked once it's done, or with why not and the button that does it. Leaving it for the
 //! selection or another page (Done, Escape, a session, the Queue, a project's page) marks it seen;
 //! ⌘K Welcome guide shows it again.
 
@@ -135,10 +135,14 @@ impl Desktop {
         }
     }
 
-    /// Back in the window with the guide up and herdr not found yet: checked again, so a herdr just
-    /// installed from a terminal ticks its step.
+    /// Back in the window with the guide up and herdr or Blockodile not found yet: checked again, so
+    /// one just installed from a terminal ticks its step.
     pub(crate) fn welcome_back(&mut self, cx: &mut Context<Self>) {
-        if self.page == Some(Page::Welcome) && !matches!(self.setup_herdr, Some(Ok(_))) {
+        let found = matches!(
+            (&self.setup_herdr, &self.setup_policy),
+            (Some(Ok(_)), Some(Ok(_)))
+        );
+        if self.page == Some(Page::Welcome) && !found {
             self.check_setup(false, cx);
         }
     }

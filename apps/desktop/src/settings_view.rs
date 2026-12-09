@@ -903,7 +903,7 @@ impl Desktop {
         if let Some(why) = unapproved(self.autopilot.as_ref().map(|s| &s.guards), false) {
             return self.show(why.into(), true, cx);
         }
-        // A window opened from the Dock has launchd's PATH until the login shell's is read.
+        // `agent_path` (the login shell's PATH, which `apply` runs on) is None until its read lands.
         let Some(path) = self.agent_path.clone() else {
             let why = "Still reading your PATH: try Install again in a moment";
             return self.show(why.into(), true, cx);

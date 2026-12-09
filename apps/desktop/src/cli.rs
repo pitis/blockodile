@@ -58,6 +58,14 @@ fn paths(
     )
 }
 
+/// The engine in the installed layout this window drives: the one `blockodile apply` put in
+/// `install`, beside the CLI, else the one the app bundle at `exe` carries. None: a checkout's.
+fn engine(install: &Path, exe: Option<&Path>) -> Option<PathBuf> {
+    let installed = install.join("lib/agent");
+    (installed.join("autopilot.sh").exists().then_some(installed))
+        .or_else(|| crate::install::bundled_engine(exe))
+}
+
 impl Cli {
     pub fn from_env() -> Self {
         Self::with(&|k| std::env::var(k).ok().filter(|v| !v.is_empty()))
@@ -74,10 +82,10 @@ impl Cli {
     }
 
     fn with(env: &dyn Fn(&str) -> Option<String>) -> Self {
-        // The engine `blockodile apply` installed beside the CLI, else the one this app carries.
-        let installed = crate::install::dir().join("lib/agent");
-        let installed = (installed.join("autopilot.sh").exists().then_some(installed))
-            .or_else(|| crate::install::bundled_engine(std::env::current_exe().ok().as_deref()));
+        let installed = engine(
+            &crate::install::dir(),
+            std::env::current_exe().ok().as_deref(),
+        );
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
             .unwrap_or_default();
@@ -514,6 +522,26 @@ mod tests {
         assert_eq!(c, PathBuf::from("/home/me/.config/blockodile/config.env"));
         assert_eq!(s, PathBuf::from("/home/me/.local/state/blockodile"));
         std::fs::remove_dir_all(&inst).unwrap();
+    }
+
+    #[test]
+    fn the_window_drives_your_install_else_the_engine_its_app_carries() {
+        let root = std::env::temp_dir().join(format!("blockodile-engine-{}", std::process::id()));
+        let exe = root.join("Blockodile.app/Contents/MacOS/blockodile");
+        let install = root.join("mine");
+        let engine_at = |lib: PathBuf| {
+            std::fs::create_dir_all(lib.join("agent")).unwrap();
+            std::fs::write(lib.join("agent/autopilot.sh"), "").unwrap();
+            lib.join("agent")
+        };
+        // Neither: a checkout's (`paths`).
+        assert_eq!(engine(&install, Some(&exe)), None);
+        // A Mac that never installed (brew, before Welcome's Install): the app's own.
+        let carried = engine_at(root.join("Blockodile.app/Contents/Resources/lib"));
+        assert_eq!(engine(&install, Some(&exe)), Some(carried));
+        let mine = engine_at(install.join("lib"));
+        assert_eq!(engine(&install, Some(&exe)), Some(mine));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

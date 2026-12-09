@@ -79,7 +79,8 @@ Connections, Launchers). **The list is a deliberate difference from the docs.**
 - **Policy hook** (`install::health`): the installed CLI's `status --json` (your own
   folder's), "Applied", "Applied and locked", "Applied; the Lock is from an older build: Lock again
   in Settings → Safety", "Not applied", "disableAllHooks is on in ~/.claude/settings.json: Install
-  turns it off", or "Not installed". While Install would end it, a row after herdr's fix offers
+  turns it off", "Installed from an older build: Install updates it" (your install isn't what the app
+  carries, `install::outdated`), or "Not installed". While Install would end it, a row after herdr's fix offers
   **Install Blockodile** (no password), as do the sidebar row of a continued run waiting on it (an
   amber Install chip, `Needs::Install`, for the waits an apply ends: not installed, an older
   install; a ticket waiting on its first run has no row) and ⌘K. See [[wiki/architecture/desktop|the window]], "Installing".

@@ -24,7 +24,7 @@ sources:
 
 # brew install: the app carries the CLI and the engine
 
-**Status:** built 2026-12-09 on `feat/brew-install`. **Nothing is published**: the tap repo, the
+**Status:** built 2026-12-09 on `feat/brew-install` (PR #10). **Nothing is published**: the tap repo, the
 first release and the first `brew install` each wait for the owner's go, and one finding below is
 the owner's to settle first.
 
@@ -71,32 +71,48 @@ passwd home, so a scratch run sets `BLOCKODILE_HOME` too.
   (`../blockodile.mjs` beside it), so it keeps config in `~/.config/blockodile/` and state in
   `~/.local/state/blockodile/` (tried: `status` from the bundle wrote only there). Install moves
   files in only from a repo copy (`Cli::repo_copy`): the bundle's engine has none.
-- **An older install** (`install::outdated`): when the app carries a CLI and your installed
-  `lib/blockodile.mjs` isn't that file byte for byte, Health's Policy hook row says "Installed from
-  an older build: Install updates it". A `brew upgrade` or `make app` replaces the app, never your
-  install. A missing or broken install keeps its own words.
+- **Until you install, runs wait.** The bundle's `bin/blockodile` is brew's plain wrapper (the
+  PATH's node, the caller's environment, any exit status), so the engine takes the CLI beside it
+  only where `apply`'s own `node` copy is there too (`autopilot.sh`, `BLOCKODILE_BIN`); the
+  bundle's engine asks your install's, and says "Blockodile isn't installed" until there is one,
+  which Install ends. Found by the PR's review: the first build let runs start with that wrapper
+  as their hook.
+- **An older install** (`install::outdated`): when your install's `lib/` misses a file of the
+  app's `Resources/lib/` (the CLI and the engine) or has other bytes for it, Health's Policy hook
+  row says "Installed from an older build: Install updates it", so a release that changes the
+  engine alone is offered too. A `brew upgrade` or `make app` replaces the app, never your
+  install. A missing or broken install keeps its own words. `apply` writes the CLI after checking
+  the Node it copies, so a refused Node leaves the install older, not half new.
 - **Its PATH** (`startup_path` in `main.rs`): `BLOCKODILE_PATH` from `make app`'s `LSEnvironment`
   wins. Else, only when launchd started the window (parent pid 1: the Dock, Finder, `open`, the
   login item), the login shell's PATH, read before the window opens (`launchers::login_path`, 10 s
-  at most), or `/opt/homebrew/bin:/usr/local/bin:` before launchd's when that shell can't say. A
-  window a shell started (`make desktop`, the demo) keeps the PATH it was given.
+  at most, asked once: the chat's read takes the same answer), or `/opt/homebrew/bin:/usr/local/bin:`
+  before launchd's when that shell can't say, unless they're on it already (the login item's PATH
+  was a login shell's). The window then says "Your login shell didn't say its PATH: what it adds
+  (claude, node) may not be found". A window a shell started (`make desktop`, the demo) keeps the
+  PATH it was given. Apps launchd starts have `SHELL` (seen 2026-12-09 on Ghostty and Slack, parent
+  pid 1).
 - **Welcome** has a second step, "Install Blockodile" (see
   [[wiki/architecture/desktop-welcome|the welcome guide]]).
 
 ## The release (`scripts/release.sh [--dry-run]`)
 
-Refuses, before building or uploading anything: a tree with changes, a tag `v<version>` here or on
-`origin`, a branch other than `main`, a `main` that isn't `origin/main`, a GitHub release of that
-version, a tap that can't be cloned, and a cask already at that version. Then it builds (touching
-`src/main.rs`: the shared target dir may hold another worktree's binary), bundles with `--release`,
+Refuses, before building or uploading anything: a tree with changes, files git ignores in `hooks/`
+or `prompts/` (`engineFiles` ships every plain file there: a `.DS_Store`), a tag `v<version>` here
+or on `origin`, a HEAD that isn't `origin/main`, a GitHub release of that version, a tap that
+can't be cloned, and a cask already at that version. Then it builds (touching `src/main.rs`: the
+shared target dir may hold another worktree's binary; `--locked`), bundles with `--release`,
 checks, zips with `ditto -c -k --keepParent`, fills `packaging/homebrew/blockodile.rb`
-(`@VERSION@`, `@SHA256@`), creates the release at the built commit, and pushes
-`Casks/blockodile.rb` to the tap. If that push fails the release is already up: it keeps its temp
-folder and says to commit the cask by hand. `make release-dry` stops after the cask is filled.
+(`@VERSION@`, `@SHA256@`), refuses if HEAD moved during the build (the main checkout is shared),
+creates the release at the commit it checked, and pushes `Casks/blockodile.rb` to the tap. If
+writing or pushing the cask fails the release is already up: it keeps its temp folder and says to
+commit the cask by hand. `make release-dry` stops after the cask is filled. `make app` touches
+`src/main.rs` too.
 
 Checked 2026-12-09: the dry run's cask has the zip's sha256; `ruby -c` and `brew style` pass; the
 unzipped app verifies and passes `check-bundle.sh --release`; the dirty-tree, tag and branch
-refusals each stop before building.
+refusals each stopped before building (the branch refusal is now the HEAD one). `check-bundle.sh`
+runs the CLI through a link, as brew does: a wrapper without `realpath` fails it (tried).
 
 ## Open: Install fails with Homebrew's Node (the owner's call)
 
@@ -124,8 +140,10 @@ down on 2026-11-15 (112 MB). The options:
 - **A `make app` window drives its own engine**, never the checkout's: a repo copy nobody installed
   shows in `make desktop`, and moves in with `blockodile agent install --from <folder>`.
 - **A release's window reads the login shell before it opens**, so a slow shell start delays it.
+  It takes PATH alone: `LANG`, `LC_*` and `CLAUDE_CONFIG_DIR` (which `make app` saves) are
+  launchd's, so a `CLAUDE_CONFIG_DIR` set in your shell isn't the one the chat reads.
 - **"Older" means different.** Health compares bytes, so an install newer than the app is called
-  older too, and Install would put the app's CLI back.
+  older too, and Install would put the app's files back.
 - **`make app` and `make release` run `apply`** (for the bundle's `lib/`, and in the check), so they
   too need a Node that can be copied: not Homebrew's.
 - **Not tried:** `brew install` itself (no tap, no release), the app opened from the Dock, macOS's

@@ -33,7 +33,7 @@ a tab of its Herdr session; the desktop window (`apps/desktop`) shows them. Each
 item of yours gets a note on its ticket or PR, and your next reply there resumes it (README, "Steering by comments"). `blockodile apply`
 installs the engine in `<install dir>/lib/agent/`; installed, it keeps your config in
 `~/.config/blockodile/config.env` and its state in `~/.local/state/blockodile/` (a repo copy keeps them beside
-itself), and the window drives it when it's there, else the copy its own app bundle carries. The window is an optional viewer.
+itself), and the window drives it when it's there, else the copy its own app bundle carries (whose runs wait for an install; a window run from a checkout: that checkout's). The window is an optional viewer.
 
 - **The website** (`apps/web`, Next.js static export, the one React app): blockodile.app's
   one page, a scroll film in the desktop window (the IDE) of an agent stopped by the default policy

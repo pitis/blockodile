@@ -919,6 +919,12 @@ impl Desktop {
                     eprintln!(
                         "launchers: the login shell didn't say its PATH; the window's is used"
                     );
+                    // Nothing shows the stderr of a window launchd started, and its PATH may be a
+                    // guess (`startup_path`).
+                    if std::os::unix::process::parent_id() == 1 {
+                        let why = "Your login shell didn't say its PATH: what it adds (claude, node) may not be found";
+                        this.show(why.into(), true, cx);
+                    }
                 }
                 this.agent_path = path.or_else(|| std::env::var("PATH").ok());
                 cx.notify();
@@ -6883,9 +6889,10 @@ impl Desktop {
 }
 
 /// The PATH this window and all it starts run with, None to keep the one it was given. `saved`
-/// (`make app` saves the builder's) wins. Else, for a window launchd started (`launchd`, its PATH:
-/// no shell gave it one), the login shell's, or Homebrew's folders before launchd's when that shell
-/// can't say. A window a shell started (`make desktop`) keeps that shell's.
+/// (`make app` saves the builder's) wins. Else, for a window launchd started (`launchd`, the PATH
+/// it gave), the login shell's; when that shell can't say, Homebrew's folders before launchd's,
+/// unless they're on it (the login item's PATH was a login shell's: its order stands). A window a
+/// shell started (`make desktop`) keeps that shell's.
 fn startup_path(
     saved: Option<std::ffi::OsString>,
     login: impl FnOnce() -> Option<String>,
@@ -6896,6 +6903,10 @@ fn startup_path(
     }
     let launchd = launchd?;
     Some(login().map(Into::into).unwrap_or_else(|| {
+        let brew = std::path::Path::new("/opt/homebrew/bin");
+        if std::env::split_paths(&launchd).any(|p| p == brew) {
+            return launchd;
+        }
         let mut path = std::ffi::OsString::from("/opt/homebrew/bin:/usr/local/bin:");
         path.push(launchd);
         path
@@ -8261,6 +8272,7 @@ mod tests {
             startup_path(os("/saved"), never, os("/usr/bin")),
             os("/saved")
         );
+        assert_eq!(startup_path(os("/saved"), never, None), os("/saved"));
         // A shell started this window (`make desktop`): its PATH stands.
         assert_eq!(startup_path(None, never, None), None);
         // launchd started it: the login shell's PATH,
@@ -8273,5 +8285,8 @@ mod tests {
             startup_path(None, || None, os("/usr/bin:/bin")),
             os("/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin")
         );
+        // The login item's PATH was a login shell's (`login::env`): its order stands.
+        let login_item = "/nvm/bin:/opt/homebrew/bin:/usr/bin";
+        assert_eq!(startup_path(None, || None, os(login_item)), os(login_item));
     }
 }

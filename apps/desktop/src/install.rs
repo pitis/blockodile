@@ -43,24 +43,33 @@ pub fn bundled_engine(exe: Option<&Path>) -> Option<PathBuf> {
     (carried(exe).map(|lib| lib.join("agent"))).filter(|d| d.join("autopilot.sh").is_file())
 }
 
-/// Whether the installed CLI isn't the one this app carries.
-pub fn older(installed: &[u8], app: &[u8]) -> bool {
-    installed != app
+/// Whether your install isn't what this app carries, the CLI and the engine file for file: a
+/// `brew upgrade` replaces the app, never your install, and a release may change the engine
+/// alone. A window run from a checkout carries nothing and says nothing.
+pub fn outdated() -> bool {
+    outdated_of(std::env::current_exe().ok().as_deref(), &dir())
 }
 
-/// Whether your install isn't this app's CLI: a `brew upgrade` replaces the app, never your
-/// install. A window run from a checkout carries no CLI and says nothing.
-pub fn outdated() -> bool {
-    let app =
-        carried(std::env::current_exe().ok().as_deref()).map(|lib| lib.join("blockodile.mjs"));
-    match (
-        app.map(std::fs::read),
-        std::fs::read(dir().join("lib/blockodile.mjs")),
-    ) {
-        (Some(Ok(app)), Ok(installed)) => older(&installed, &app),
-        // No install to compare: its status says so (`health`).
-        _ => false,
-    }
+/// `outdated` for the binary at `exe` and the install in `install`.
+fn outdated_of(exe: Option<&Path>, install: &Path) -> bool {
+    let installed = install.join("lib");
+    // No install to compare: its status says so (`health`).
+    installed.join("blockodile.mjs").is_file()
+        && carried(exe).is_some_and(|app| differs(&app, &installed))
+}
+
+/// Whether a file under `app` is missing from `installed`, or isn't the same bytes there.
+fn differs(app: &Path, installed: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(app) else {
+        return false;
+    };
+    entries.flatten().any(|e| {
+        let (app, installed) = (e.path(), installed.join(e.file_name()));
+        match app.is_dir() {
+            true => differs(&app, &installed),
+            false => std::fs::read(&app).ok() != std::fs::read(&installed).ok(),
+        }
+    })
 }
 
 /// Where `apply` registers the browser extension's native-messaging host with your Chrome.
@@ -71,7 +80,7 @@ pub fn chrome_host() -> PathBuf {
     )
 }
 
-/// The built browser extension, for Chrome's Load unpacked: the app bundle's copy (`make-app.sh`),
+/// The built browser extension, for Chrome's Load unpacked: the app bundle's copy (`bundle-app.sh`),
 /// else this checkout's build.
 pub fn extension_dir() -> PathBuf {
     extension_dir_of(std::env::current_exe().ok().as_deref())
@@ -583,9 +592,38 @@ mod tests {
     }
 
     #[test]
-    fn an_install_unlike_the_apps_cli_is_older() {
-        assert!(!older(b"a", b"a"));
-        assert!(older(b"a", b"b"));
+    fn an_install_unlike_what_the_app_carries_is_older() {
+        let root = std::env::temp_dir().join(format!("blockodile-older-{}", std::process::id()));
+        let exe = root.join("Blockodile.app/Contents/MacOS/blockodile");
+        let app = root.join("Blockodile.app/Contents/Resources");
+        let install = root.join("mine");
+        let put = |at: &Path, cli: &str, hook: &str| {
+            std::fs::create_dir_all(at.join("lib/agent/hooks")).unwrap();
+            std::fs::write(at.join("lib/blockodile.mjs"), cli).unwrap();
+            std::fs::write(at.join("lib/agent/hooks/guard.sh"), hook).unwrap();
+        };
+        put(&app, "cli", "hook");
+        // No install to compare: its status says so.
+        assert!(!outdated_of(Some(&exe), &install));
+        put(&install, "cli", "hook");
+        assert!(!outdated_of(Some(&exe), &install), "the same files");
+        // What only your install has (nothing today) doesn't make it older.
+        std::fs::write(install.join("lib/agent/yours"), "").unwrap();
+        assert!(!outdated_of(Some(&exe), &install));
+        put(&install, "an older cli", "hook");
+        assert!(outdated_of(Some(&exe), &install));
+        // A release that changed the engine alone: the CLI is the same bytes.
+        put(&install, "cli", "an older hook");
+        assert!(outdated_of(Some(&exe), &install));
+        std::fs::remove_file(install.join("lib/agent/hooks/guard.sh")).unwrap();
+        // A file the app has and you don't.
+        assert!(outdated_of(Some(&exe), &install));
+        // A window run from a checkout carries nothing to compare.
+        let built = root.join("target/release/blockodile");
+        assert!(!outdated_of(Some(&built), &install));
+        assert!(!outdated_of(None, &install));
+        std::fs::remove_dir_all(&root).unwrap();
+
         let on = Ok(Some(r#"{"userHook":"on","locked":false}"#.to_string()));
         assert_eq!(health(&on, false), Ok("Applied".into()));
         assert_eq!(health(&on, true), Err(OLDER.into()));

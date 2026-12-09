@@ -224,8 +224,9 @@ On screen: **unverified**.
       folder it was compiled in (`Cli::from_env`'s `CARGO_MANIFEST_DIR`), maybe a removed
       worktree.
 
-    The PATH is the one at the time it was turned on: after changing it, turn it off and on
-    again.
+    The PATH written is the one at the time it was turned on. Without `BLOCKODILE_PATH` (a
+    release), the window launchd starts reads the login shell's again at each start
+    (`startup_path`), and keeps the written one when that shell can't say.
   - **Refused in the demo** (`BLOCKODILE_DEMO`, which `demo/run.sh` exports): its state,
     config and Claude config go when it quits, and a login item using them would show "all done"
     forever.

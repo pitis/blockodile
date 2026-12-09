@@ -31,7 +31,7 @@ desktop:
 # The CLI too: the app carries it and the engine (scripts/bundle-app.sh), checked before it replaces the app.
 app:
 	pnpm turbo run build --filter=@blockodile/cli
-	cd apps/desktop && CARGO_TARGET_DIR=$(CARGO_TARGET_DIR) cargo build --release
+	cd apps/desktop && touch src/main.rs && CARGO_TARGET_DIR=$(CARGO_TARGET_DIR) cargo build --release
 	CARGO_TARGET_DIR=$(CARGO_TARGET_DIR) scripts/make-app.sh
 
 # A release, by hand (there is no CI): the app for another Mac on this repo's GitHub Releases, and its cask in

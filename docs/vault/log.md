@@ -94,9 +94,11 @@ does. Limits: [[wiki/architecture/cli|the CLI]], Traps.
 ## [2026-12-09 02:25] feat | brew install: the app carries the CLI and the engine
 
 Part 3 of the local-IDE spec, built and not released. `scripts/bundle-app.sh` puts the CLI and the
-engine in the app as `apply` installs them, and the window takes its CLI, engine and PATH from
-there; Health says when your install is older than the app; Welcome has an "Install Blockodile"
+engine in the app as `apply` installs them, and the window takes its CLI and engine from there
+and its PATH from your login shell; Health says when your install is older than the app; Welcome has an "Install Blockodile"
 step; `make release` zips the app onto GitHub Releases and writes the cask in
 `pitis/homebrew-tap`. Found while checking: `apply` fails with Homebrew's own Node (a copy of it
 can't start), which the cask depends on. Open, the owner's call:
-[[wiki/decisions/2026-12-06-brew-install|brew install]].
+[[wiki/decisions/2026-12-06-brew-install|brew install]]. The PR's review found that before
+Install the app's engine took brew's plain wrapper for the hook: it now asks your install's, so
+runs wait; and that an engine-only release went unnoticed: Health now compares every file.
