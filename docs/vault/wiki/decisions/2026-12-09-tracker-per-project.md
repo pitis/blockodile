@@ -50,8 +50,10 @@ a CLI), never a pasted token.
   call gets one turn, so nothing its answer says can make another call; a Jira note whose answer
   has no time prints none (by the Mac's clock it could pass for your reply); a waiting ticket is
   asked whether it's done at most once an hour, as each question through the connection is a
-  `claude -p` run (a start asks again); choosing GitHub with no repos listed lists none, as empty
-  is every repository.
+  `claude -p` run (a start asks again). Choosing GitHub still lists the repository even with none
+  listed (GitHub's Board reads only the repos listed, and fails with none): the page says Autopilot
+  then works only in the repositories listed. The review's fix (list none) left that Board failing,
+  found in the owner's retest and put back.
 
 ## Not done
 

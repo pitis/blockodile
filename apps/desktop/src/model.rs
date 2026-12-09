@@ -198,7 +198,8 @@ pub fn issues_offered(
 /// settings.json's `autopilot` object (`now`) with `repo`'s tickets from `choice` (github, off,
 /// jira:KEY or linear:KEY), given the trackers and repos Autopilot reads (`autopilot.sh json`): its
 /// own entry in trackerByRepo, once, in its place, and `repo` added to repos where a list says where
-/// Autopilot works (none listed is every repository), a list kept a list. What Autopilot reads comes
+/// Autopilot works, and for GitHub's always (its Board reads the repos listed: with none, Autopilot
+/// then works only there), a list kept a list. What Autopilot reads comes
 /// along, as settings.json's would hide config.env's, so another's entry it can't read is refused:
 /// written on, it would stop Autopilot. The Mac's tracker and the other projects' stay as they are.
 /// None: nothing to change.
@@ -237,7 +238,9 @@ pub fn tracker_on(
         list.push(&entry);
     }
     let new = list.join(" ");
-    let unlisted = choice != "off" && !repos.trim().is_empty() && !listed(repos, repo);
+    // GitHub's Board reads the repos listed: none listed, it lists this one (the page says so).
+    let unlisted =
+        choice != "off" && !listed(repos, repo) && (choice == "github" || !repos.trim().is_empty());
     if new == trackers.split_whitespace().collect::<Vec<_>>().join(" ") && !unlisted {
         return Ok(None);
     }
@@ -5288,8 +5291,9 @@ mod tests {
         };
         assert_eq!(
             on(Value::Null, "", "", "github"),
-            Some(json!({"trackerByRepo": "pitis/hush=github"})),
-            "none listed: still every repository, the others' reviews too; the Mac's tracker stays as it is"
+            Some(json!({"trackerByRepo": "pitis/hush=github", "repos": "pitis/hush"})),
+            "GitHub's Board reads the repos listed, so none listed lists it (the page says Autopilot \
+             then works only there); the Mac's tracker stays as it is"
         );
         assert_eq!(
             on(Value::Null, "", "a/b", "github"),

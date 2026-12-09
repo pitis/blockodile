@@ -602,6 +602,14 @@ impl Desktop {
                     .into(),
             }
         });
+        // Choosing GitHub lists the repository (`model::tracker_on`): the first listed narrows them.
+        let source = match now.as_ref().ok() {
+            Some(n) if n.repos.trim().is_empty() && lit != Some("github") => format!(
+                "{source} GitHub lists {repo} in repos: Autopilot then works only in the \
+                 repositories listed."
+            ),
+            _ => source,
+        };
         let busy = now.is_err() || self.tickets_turning_on();
         let chips = div()
             .flex()
