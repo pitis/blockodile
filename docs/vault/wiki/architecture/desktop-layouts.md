@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [desktop, gpui, herdr, grid, layouts]
 created: 2026-11-02
-updated: 2026-12-03
+updated: 2026-12-07
 sources:
   [
     apps/desktop/src/layouts.rs,
@@ -44,11 +44,26 @@ The layout templates, the grid each sidebar session keeps, and how they're saved
   of the agent's tab, which would stop the session moving in the sidebar: `SharesTab`), opened in
   the session's folder. Every plain shell opens there (`shell_args` passes `--cwd`), Add Shell
   command's included (a folder gone, as a removed worktree's, is left out: Herdr's default then).
-  **Tabs** (Pane's, `chat_tabs`, `show_tab`; Board first, `header_tabs`, the owner: "the board should be the first tab in any new session"): the
-  terminal's header has Board and Claude (Terminal for another agent or a shell: `claude_shown`)
-  while the chat block isn't on the grid, and the chat's header the terminal's tab while the
-  terminal isn't; a tab's block takes the shown one's place (`swap`), and with that one not on the
-  grid, or already on it, it's focused or split in (`show_block`). The chat view (`chat_block`) has
+  **Tabs** (Pane's, `chat_tabs`, `show_tab`, `header_tabs`): the terminal's header has one, Chat
+  for a Claude (Terminal for another agent or a shell: `claude_shown`), while the chat block isn't
+  on the grid, and the chat's header the terminal's tab while the terminal isn't (named Terminal
+  while the chat view's own Chat tab is beside it); a tab's block takes the shown one's place (`swap`), and
+  with that one not on the grid, or already on it, it's focused or split in (`show_block`).
+  **No Board tab on a session** (the owner, 2026-12-07: "you already have a board button in the
+  project", over 2026-11-11's "the board should be the first tab in any new session"): the
+  sidebar's Board row is the way to it. ⌘K Team board still shows it in the chat block, its tab
+  there only as its own label (`tab_shown`). After its Chat tab a running Claude's own pane has its
+  model chip (`claude_chip`: the message box's, with its menu) in place of its name and LIVE ("it
+  already says claude live… i would have imagined you can see faster the model and effort"), once
+  its model or effort is read (`header_status`): before a session's first reply, after `/clear`,
+  and without Herdr's Claude hook, the name and LIVE stay. A ticket's run and a DISCONNECTED pane
+  keep theirs beside the chip; another agent and a shell have no chip (`header_says`). A pane the
+  window started Claude in counts as a Claude's only until Herdr names an agent there
+  (`started_claude`), so a Claude quit is a Terminal again. For the chip the transcript is read
+  while a Claude runs in the session shown, chat block or not (`sync_chat`), each time one is
+  shown: measured 2026-12-07 in a release build, that read of this Mac's three largest (33 to 54
+  MiB, a 16 MiB tail of each) takes 29 to 41 ms. Not checked: what Herdr does with a prompt half
+  typed in Claude's own input when a chip row types `/model` there. The chat view (`chat_block`) has
   no tab of its own: Claude's own screen is the chat (the owner, 2026-11-09, on the first build of
   this, whose sessions all showed a bare shell prompt and a Chat tab with the old view: "I TOLD YOU
   THE ISSUE IS THE CHAT ITSELF, ITS NOT THE NORMAL TERMINAL ONE"); it shows a Chat tab only while

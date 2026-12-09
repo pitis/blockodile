@@ -136,6 +136,26 @@ describe('decide: words of a command as files', () => {
       ]);
   });
 
+  it('expands ~+ to the cwd and ~name to that home, as the shell does', () => {
+    for (const command of [
+      'cat ~+/../.ssh/config',
+      'cat ~dev/.ssh/config',
+      'cd ~+/a && cat ../../.ssh/config',
+      'cd ~dev && cat .ssh/config',
+      'ln -s ../../../.ssh/config ~+/node_modules/a/c',
+    ])
+      expect([command, decide(blocking, cmd(command), attended).rule]).toEqual([
+        command,
+        'files:~/.ssh/**',
+      ]);
+    // Another user's home is not this one; `~-` and `~1` are the shell's own state, as a `$VAR`.
+    for (const command of ['ls ~+/src ~dev/project/src', 'cat ~other/.ssh/config', 'echo ~- ~1'])
+      expect([
+        command,
+        decide(blocking, cmd(command), { home: HOME, run: 'PR-1' }).decision,
+      ]).toEqual([command, 'allow']);
+  });
+
   it('protects ~/.blockodile with an empty list', () => {
     const o = decide(policy(), cmd('cp ~/.blockodile/rules.json /tmp'), attended);
     expect([o.decision, o.rule]).toEqual(['block', 'files:~/.blockodile/**']);
@@ -291,6 +311,12 @@ describe('decide: globs and braces in a command', () => {
     expect(run('cat ~/.ss?/id_rsa').rule).toBe('files:~/.ssh/**');
   });
 
+  it("reads a link's target from the real folder its link goes in", () => {
+    mkdirSync(join(dir, 'home/a/b'), { recursive: true });
+    symlinkSync(join(dir, 'home/a/b'), join(dir, 'project/out'));
+    expect(run('ln -s ../../.ssh/config out/c').rule).toBe('files:~/.ssh/**');
+  });
+
   it("gives a bundled option's value the shell's expansions and the real path", () => {
     symlinkSync('.env', join(dir, 'project/link-to-env'));
     for (const command of [
@@ -333,9 +359,41 @@ describe('decide: globs and braces in a command', () => {
     expect(run('ls *.md', 'docs').decision).toBe('allow');
   });
 
+  // 250 alternatives × 20 folders × 100 parts: a word that walks its own 10,000 and all the decision spares.
+  const spender = () => {
+    const deep = 's/'.repeat(100);
+    for (let i = 0; i < 20; i++)
+      mkdirSync(join(dir, 'project', `d${i}`, deep), { recursive: true });
+    return `d*/${deep}x{1..250}`;
+  };
+
   it('blocks a zsh ** word by its text even when the walk gives up', () => {
     for (let i = 0; i < 10_001; i++) writeFileSync(join(dir, 'home', `f${i}`), '');
-    expect(run('cat ~/**/.ssh/id_rsa').rule).toBe('files:~/.ssh/**');
+    const spent = spender();
+    expect(run(`cat ${spent} ~/**/x`).rule, 'nothing to spare: 10,001 entries is a cap').toBe(
+      'files:glob',
+    );
+    expect(run(`cat ${spent} ~/**/.ssh/id_rsa`).rule).toBe('files:~/.ssh/**');
+  });
+
+  it('walks a word past its own 10,000 on what the decision spares', () => {
+    for (let i = 0; i < 12_000; i++) writeFileSync(join(dir, 'project', `f${i}`), '');
+    expect(run('ls **/package.json').decision).toBe('allow');
+    expect(run("rg -n x --glob '**/package.json'").decision, 'quoted, for the program').toBe(
+      'allow',
+    );
+  });
+
+  it("lists a folder once for all of a word's alternatives and readings", () => {
+    for (let i = 0; i < 6_000; i++) writeFileSync(join(dir, 'project', `f${i}`), '');
+    // Seven alternatives, each reading the folder for `**` and for `*.x`: 84,000 entries listed each time.
+    expect(run("prettier --check '**/*.{js,jsx,ts,tsx,json,css,md}'").decision).toBe('allow');
+  });
+
+  it('never starves a cheap word: one that spent the budget before it changes nothing', () => {
+    const spent = spender();
+    expect(run('cat .e*').rule).toBe('files:.env');
+    expect(run(`cat ${spent} .e*`).rule, 'only the walk finds .env behind .e*').toBe('files:.env');
   });
 
   it('asks with files:glob when an expansion is too big', () => {
@@ -345,12 +403,70 @@ describe('decide: globs and braces in a command', () => {
     expect(run('ls ../docs/*').rule).toBe('files:glob');
   });
 
+  it('looks one level into an install for a ** with one part after it, and no deeper', () => {
+    for (const install of ['node_modules', '.pnpm-store', '.git']) {
+      mkdirSync(join(dir, 'project', install, 'pkg'), { recursive: true });
+      writeFileSync(join(dir, 'project', install, 'pkg/.env.local'), '');
+      // `?env.local` selects no protected name by its text (read as `xenv.local`): only a walk finds the file.
+      expect([install, run('cat **/?env.local').decision], 'deeper: the shortcut').toEqual([
+        install,
+        'allow',
+      ]);
+      expect([install, run('cat **/pkg/?env.local').rule], 'two parts: walked').toEqual([
+        install,
+        'files:.env.*',
+      ]);
+      expect([install, run(`cat ${install}/**/?env.local`).rule], 'named: walked').toEqual([
+        install,
+        'files:.env.*',
+      ]);
+      writeFileSync(join(dir, 'project', install, '.env.local'), '');
+      expect([install, run('cat **/?env.local').rule], 'one level in').toEqual([
+        install,
+        'files:.env.*',
+      ]);
+      rmSync(join(dir, 'project', install), { recursive: true });
+    }
+    mkdirSync(join(dir, 'project/node_modules/pkg'), { recursive: true });
+    writeFileSync(join(dir, 'project/node_modules/pkg/.env'), '');
+    expect(run('cat **/.e?v').rule, 'a protected name is caught by its text').toBe('files:.env');
+  });
+
+  it('walks an install when a link in it may lead out', () => {
+    mkdirSync(join(dir, 'project/node_modules/a'), { recursive: true });
+    symlinkSync(join(dir, 'home'), join(dir, 'project/node_modules/a/h'));
+    expect(run('cat **/h/.ssh/id_rsa').rule, 'a named link two levels in').toBe('files:~/.ssh/**');
+    expect(run('cat ***/.ssh/id_rsa').rule, '*** follows every link').toBe('files:~/.ssh/**');
+    symlinkSync(join(dir, 'home/.ssh'), join(dir, 'project/node_modules/a/keys'));
+    expect(run('cat ***/id_rsa').rule, 'with one part after it too').toBe('files:~/.ssh/**');
+    // zsh 5.9 and bash 5.3 (globstar) match nothing here: `**` walks through no link.
+    expect(run('cat **/id_rsa').decision).toBe('allow');
+    // The shortcut's cost: a link to a protected file, two levels into an install, behind one part.
+    symlinkSync(join(dir, 'home/.ssh/id_rsa'), join(dir, 'project/node_modules/a/c'));
+    expect(run('cat **/c').decision, 'not seen').toBe('allow');
+    expect(run('cat **/a/c').rule, 'seen behind two parts').toBe('files:~/.ssh/**');
+    expect(run('cat node_modules/a/c').rule, 'and when named').toBe('files:~/.ssh/**');
+  });
+
+  it('walks a ** that ends its word', () => {
+    mkdirSync(join(dir, 'project/sub/deep'), { recursive: true });
+    writeFileSync(join(dir, 'project/sub/deep/.env.local'), '');
+    expect(run('cat sub/**').rule).toBe('files:.env.*');
+  });
+
+  it('keeps a last `.` part: `**/.` is each folder itself', () => {
+    rmSync(join(dir, 'home/.ssh/id_rsa'));
+    symlinkSync(join(dir, 'home/.ssh'), join(dir, 'project/keys'));
+    expect(run('ls k*/**/.').rule).toBe('files:~/.ssh/**');
+  });
+
   it('counts every step of a walk, not only the folders it reads', () => {
-    for (let i = 0; i < 20; i++) mkdirSync(join(dir, 'project', `d${i}`));
     const start = DateTime.now();
-    // 256 alternatives × 20 folders × 1900 `./` parts, each a stat, would outlast the watchdog.
-    const o = run(`cat ${'{,}'.repeat(8)}*/${'./'.repeat(1900)}x`);
+    // Each step a stat and no folder read: uncounted, they would outlast the watchdog.
+    const o = run(`cat ${spender()}`);
     expect([o.decision, o.rule]).toEqual(['ask', 'files:glob']);
+    // A chain of `.` parts is no step at all.
+    expect(run(`cat */${'./'.repeat(1900)}x{1..3}`).decision).toBe('allow');
     expect(DateTime.now().diff(start).as('milliseconds')).toBeLessThan(1500);
   });
 });
@@ -782,6 +898,13 @@ describe('decide: cd and pushd targets', () => {
       'cd && cat .ssh/id_rsa',
       'cd /Users && cd dev && cat .ssh/id_rsa',
       'builtin cd -P $HOME && cat .ssh/id_rsa',
+      // A program's own change of folder, its target joined to the option too.
+      'env -C ~ cat .ssh/id_rsa',
+      'tar -C/Users/dev -czf dotfiles.tgz .ssh/id_rsa',
+      'tar --directory ~ -czf dotfiles.tgz .ssh/id_rsa',
+      'tar --directory=$HOME -czf dotfiles.tgz .ssh/id_rsa',
+      'env --chdir node_modules/a ln -s ../../../.ssh/config c',
+      'env --chdir=node_modules/a ln -s ../../../.ssh/config c',
     ])
       expect([command, decide(blocking, cmd(command), attended).rule]).toEqual([
         command,
@@ -791,6 +914,126 @@ describe('decide: cd and pushd targets', () => {
     expect(decide(blocking, cmd('cd $D && cat .ssh/id_rsa'), attended).decision).toBe('allow');
     expect(decide(blocking, cmd('cd $D && cat .env'), attended).rule).toBe('files:.env');
     expect(decide(blocking, cmd('cd ~ && cat notes.txt'), attended).decision).toBe('allow');
+    // Another program's `-C` is no folder to find a protected file in, and one with no word after
+    // it is not home (`git diff -C`).
+    for (const command of [
+      'git -C ../other status',
+      'grep -C 3 TODO src/a.ts',
+      'grep -C3 TODO src/a.ts',
+      'make -C packages/web build',
+      'git add .ssh/known_hosts.example && git diff --cached -C',
+    ])
+      expect([command, decide(blocking, cmd(command), attended).decision]).toEqual([
+        command,
+        'allow',
+      ]);
+  });
+
+  it("judges a link's relative target from the folder the link goes in, as the system reads it", () => {
+    const names = (n: number) => Array.from({ length: n }, (_, i) => `s${i}/f.ts`).join(' ');
+    for (const command of [
+      'ln -s ../../../.ssh/config node_modules/a/c',
+      'mkdir -p a/b && /bin/ln -sf ../../../.ssh/config a/b',
+      'cd a/b && ln -s ../../../../.ssh/config x/y',
+      'ln -s ../../.ssh/config ~/project/sub/key',
+      'cd a/b && ln -s ../../../../.ssh/config $PWD/x/y',
+      'f() { ln -s ../../../../.ssh/config x/y; }; cd a/b && f',
+      'for f in x; do LN -s ../../../.ssh/config node_modules/a/c; done',
+      "echo app/[slug]/x/c; ln -s ../../../../.ssh/config 'app/[slug]/x/c'",
+      'ln -s ../../.ssh/config +a/c',
+      'cd node_modules && ln -s -- ../../../.ssh/config -d/c',
+      'cd node_modules && ln -s -- ../../../../.ssh/config -t/a/c',
+      'cd node_modules/a && ln -s -- ../../../../.ssh/config -d',
+      'cd node_modules/a && ln -s ../../../../.ssh/config -',
+      // The flag in a brace or a variable, zsh's builtin, a quoted `~` (a folder's own name).
+      'ln -{s,f} ../../../.ssh/config node_modules/a/c',
+      'S=-s; ln $S ../../../.ssh/config node_modules/a/c',
+      'zmodload zsh/files && zf_ln -s ../../../.ssh/config node_modules/a/c',
+      "ln -s '~/../../../../.ssh/config' node_modules/a/c",
+      "cd node_modules/a && ln -s '~/../../../../.ssh/config' c",
+      'T=-t; gln -s $T node_modules/a ../../../.ssh/config',
+      // A name said twice, or first as an option's value, is a folder from its last place.
+      'ln -s node_modules/a ../../../.ssh/config node_modules/a',
+      'gln -s --suffix=node_modules/a ../../../.ssh/config node_modules/a',
+      // A brace is the shell's to expand before `ln` runs, in a target and in a folder; quoted,
+      // it is a folder's own name.
+      'ln -s ../../../.ss{h,}/config node_modules/a/',
+      'ln -s ../../../.ssh/config node_modules/{a,b/c}/d',
+      "ln -s ../../../../../../../.ssh/config 'node_modules/{a/x/1,b/y/2}/d'",
+      // A wildcard in the folder is a part like any other; one in the target, its text.
+      'ln -s ../../../.ssh/config node_*/a/c',
+      'ln -s ../../../.ssh/config node_modules/{a,b}/c',
+      'ln -s ../../../.ssh/* node_modules/a/',
+      // GNU's: the folder first, joined to its option, and options after the names.
+      'gln -s -t node_modules/a ../../../.ssh/config',
+      'gln -s --target-directory=sub ../../.ssh/config',
+      'gln -s -tsub ../../.ssh/config',
+      'gln -s -tdist/a ../../../.ssh/config',
+      'gln -s ../../../.ssh/config node_modules/a/c --backup=none',
+    ])
+      expect([command, decide(blocking, cmd(command), attended).rule]).toEqual([
+        command,
+        'files:~/.ssh/**',
+      ]);
+    for (const command of [
+      // Where the link goes, the same words name nothing protected.
+      'ln -s ../../../.ssh/config c',
+      'ln -s ../../.ssh/config node_modules/a/c',
+      'ln -s ../shared/config.json app/config.json',
+      'echo ln -s ../../../.ssh/config node_modules/a/c',
+      // A flag after the names is no folder, nor is the program's own name.
+      'gln -s ../../.ssh/config a/b/c -f',
+      'gln -s -t a/b/c ../../.ssh/config',
+      // Only the ln's own words are read from its folder: `~` here.
+      'ln -s ~/dotfiles/vimrc ~/.vimrc && cat .ssh/known_hosts.example',
+      // A folder in a variable leaves the name checks, as a cd to one does.
+      'ln -s ../../../.ssh/config $D/c',
+      // An absolute target is the same from anywhere, a hard link's source is the cwd's, and a
+      // wildcard is walked from the cwd alone.
+      'ln -sf "$PWD/.ssh/known_hosts" ~/kh',
+      'ln .ssh/known_hosts.example ~/kh-example',
+      'ln -s **/*.md ~/notes/',
+      'ln -s .ss*/config ~/x',
+      Array.from({ length: 16 }, (_, i) => `ln -s ../dotfiles/f${i} d${i}/f`).join(' && '),
+      `ln -sf ${names(60)} dest/`,
+    ])
+      expect([command, decide(blocking, cmd(command), attended).decision]).toEqual([
+        command,
+        'allow',
+      ]);
+    // In a run: a target comes before its link, so its own folder (`~`) is not where the link goes.
+    for (const command of [
+      'ln -s ~/claude-settings.json .claude/settings.json',
+      'ln -sf "$PWD"/bin/* ~/.local/bin/',
+    ])
+      expect([
+        command,
+        decide(blocking, cmd(command), { home: HOME, run: 'PR-1' }).decision,
+      ]).toEqual([command, 'allow']);
+    // A `~` folder is read with the shell's own HOME too.
+    expect(
+      decide(blocking, cmd('ln -s ../../../../.ssh/config ~/node_modules/a/c'), {
+        ...attended,
+        shellHome: `${CWD}/sub`,
+      }).rule,
+    ).toBe('files:~/.ssh/**');
+    // Past what one command's links may cost, it asks: 280 names were 2.8 s, by the 3 s watchdog.
+    // A name said again is one name.
+    for (const command of [`ln -sf ${names(200)} dest/`, `cd a && ln -sf ${names(150)} dest/`])
+      expect(decide(blocking, cmd(command), attended).rule).toBe('files:glob');
+    expect(decide(blocking, cmd(`ln -s ${'a '.repeat(3000)}b`), attended).decision).toBe('allow');
+    // A deep folder's reads cost more, so fewer of them fit: 175 names 90 deep were 0.2 s.
+    // And to resolve, whatever is read from it.
+    const deep = (count: number, parts = 90) =>
+      Array.from({ length: count }, (_, i) => `${'d/'.repeat(parts)}f${i}`).join(' ');
+    for (const command of [`ln -sf ${deep(120)} dest/`, `ln -s t ${deep(34, 500)}`])
+      expect(decide(blocking, cmd(command), attended).rule).toBe('files:glob');
+    expect(decide(blocking, cmd(`ln -sf ${deep(44)} dest/`), attended).decision).toBe('allow');
+  });
+
+  it('asks past the folders it will read a command from', () => {
+    const command = 'cd a && cd b && cd c && cd d && cd e && cd f && ls';
+    expect(decide(blocking, cmd(command), attended).rule).toBe('files:glob');
   });
 });
 

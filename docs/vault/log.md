@@ -39,3 +39,54 @@ may not touch Blockodile's install, its PATH link or the other agents' hook file
 and paused runs); `apply` says "no agents found" and why a settings file couldn't be opened; the
 Lock waits for a current snapshot. [[wiki/architecture/cli|the CLI]].
 
+## [2026-12-07 15:10] fix | `**/name` in a command no longer asks in an ordinary repo
+
+`rg --glob '**/package.json'` asked ("files:glob") in a 4,500-file repo: the walk that checks what
+a glob word matches read every folder afresh for each reading, went through `node_modules`, and
+stopped at 10,000 per word. Now a word has 50,000 more to draw on, listings are kept for the
+decision, and a `**` with one part after it looks one level into an install. Four reviewers; what
+the shortcut does not see, the timings and what still asks:
+[[wiki/architecture/cli|the CLI]], Traps.
+
+## [2026-12-07 15:35] feat | A session's header: Chat and its model, no Board tab
+
+The owner, on a Claude session's header ("Board 6 · Claude · claude LIVE"): the board has its row
+in the sidebar, "Claude" is said twice, and the model and effort would say more. Now the header is
+one Chat tab and the model chip (once a model is read; the name and LIVE until then); the Board's
+tab shows only over a board asked for by ⌘K. The transcript is read while a Claude runs in the
+session shown, 29 to 41 ms each time one is shown on the largest here:
+[[wiki/architecture/desktop-layouts|the window's layouts]], Tabs.
+
+## [2026-12-07 23:30] fix | An ln can't plant a way round the install shortcut
+
+The owner would not take the install shortcut as it stood. Tried on the branch's build: `ln -s
+../../../../secret/key node_modules/a/b/c`, then `cat **/c`, read a file a path rule protects
+(`main` blocked the second). Now a symbolic `ln`'s own names are read from the folder its link
+may go in, as the system reads a relative target, so the first is blocked. Five reviews in three
+rounds: the first build read every word of the command from there (a `cat` beside an `ln` into
+`~` was blocked, eleven links asked); the second walked the `ln`'s wildcards from the link's
+folder and took 2.8 s on one `ln` of 280 names; the third looked each read up on disk (2.7 s for
+44 deep names) and missed `ln -{s,f}`. Now the names before a name, by their text, from that
+name's folders, under a cap, with a hidden flag counted as there. What still plants a link unseen, and two older gaps found on the way (a folder-wide search
+follows a planted link; a `cd` to a wildcard folder):
+[[wiki/architecture/cli|the CLI]], Traps.
+
+## [2026-12-08 18:50] fix | `~+` and `~name` are read as the shell reads them
+
+A fourth review, of the `ln` rule's last form, found `ln -s ../../../.ssh/config
+~+/node_modules/a/c` allowed. The cause was older than the rule: the hook expanded `~`, `$HOME`
+and `$PWD` only, so `cat ~+/../.ssh/config` and `cat ~dev/.ssh/config` were allowed on `main` and
+read the key. Now `~+` is the cwd and `~name` the folder beside the home, in every word, `cd`
+target and link folder. The same review timed 175 names 500 deep at 1.5 s under the `ln` cap: a
+deep folder now counts for more, and the rule adds at most about 0.15 s. Limits:
+[[wiki/architecture/cli|the CLI]], Traps.
+
+## [2026-12-08 20:30] fix | A brace, a name said twice and a program's `-C` are read as they run
+
+A second review of the `ln` rule found two plain `ln -s` it missed: a brace in the target (`ln -s
+../../../.ss{h,}/config node_modules/a/`), which the shell expands before `ln` runs, and a folder
+said twice, so that it came before its target. Both are read now, with a folder named `-` or like
+a flag after `--`, and a quoted `~` target after a `cd`. The review also found an older gap, on
+`main` too: `env -C ~ cat .ssh/config` and `tar -C ~ -czf d.tgz .ssh` were allowed. A program's
+`-C`, `--chdir` and `--directory` now give a folder to read the command's words from, as a `cd`
+does. Limits: [[wiki/architecture/cli|the CLI]], Traps.

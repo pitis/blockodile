@@ -1282,6 +1282,10 @@ impl Desktop {
                     .map(|p| (p.pane_id.clone(), p.agent_status.clone()))
                     .collect();
                 (self.herdr, self.herdr_error) = (s, None);
+                // Herdr names an agent there now: its word from here on (a Claude quit is a shell again).
+                (self.started_claude).retain(|p| {
+                    !(self.herdr.panes.iter()).any(|x| &x.pane_id == p && x.agent.is_some())
+                });
                 if read >= self.projects_from {
                     self.projects_seen(cx);
                 }
@@ -5349,15 +5353,29 @@ fn fold_room(g: &Grid<Block>) -> Option<(usize, usize)> {
 
 /// Whether a header tab shows (`chat_tabs`): the terminal's (`tab` none), Chat (`Some(false)`) or
 /// Board (`Some(true)`), in the terminal's header or the chat block's (`terminal`), with the terminal
-/// on the grid `beside` the chat block and the `board` shown in it. The chat view has its tab only in
+/// on the grid `beside` the chat block and the `board` shown in it. The Board's tab is only its own
+/// label while it's shown (⌘K Team board): the sidebar's Board row is the way to it (the owner,
+/// 2026-12-07: "you already have a board button in the project"). The chat view has its tab only in
 /// its own header, while it shows the chat or sits beside the terminal (laid out on purpose, so the
 /// board is never a dead end): Claude's own screen is the chat (the owner, 2026-11-09: "the issue is
 /// the chat itself").
 fn tab_shown(tab: Option<bool>, terminal: bool, beside: bool, board: bool) -> bool {
     match tab {
         None => terminal || !beside,
-        Some(b) => b || (!terminal && (!board || beside)),
+        Some(true) => !terminal && board,
+        Some(false) => !terminal && (!board || beside),
     }
+}
+
+/// What the terminal's header says after its tabs (`terminal_block`): a Claude's model chip, and
+/// whether its session's name and state. The chip is for a running Claude whose model is read
+/// (`status`: `header_status`), with no chat block on the grid (`tabs`: its message box has the chip
+/// then, and two would share an id). Beside it its own `live` `pane` isn't named again: its row
+/// names it and LIVE is every connected pane's (the owner, 2026-12-07: "it already says claude
+/// live… i would have imagined you can see faster the model and effort").
+fn header_says(tabs: bool, status: bool, pane: bool, live: bool) -> (bool, bool) {
+    let chip = tabs && status;
+    (chip, !(chip && pane && live))
 }
 
 /// `fold_room`, while its bar block is folded: as last `set` by hand for its kind (true: a terminal
@@ -6442,9 +6460,11 @@ impl Desktop {
             _ => badge,
         };
         let live = badge == "LIVE";
-        // Pane's tabs, unless the chat is on the grid beside it (its header has Board and Chat then;
-        // the terminal keeps its icon).
+        // Pane's tabs, unless the chat is on the grid beside it (its header has Chat then; the
+        // terminal keeps its icon).
         let tabs = !(self.grid.blocks.iter()).any(|(b, _)| *b == Block::Chat);
+        let pane = matches!(self.selected, Some(Sel::Pane(_)));
+        let (chip, named) = header_says(tabs, self.header_status().is_some(), pane, live);
         let header = div()
             .flex()
             .flex_1()
@@ -6453,12 +6473,14 @@ impl Desktop {
             .gap(px(8.))
             .when(tabs, |d| d.children(self.chat_tabs(true, cx)))
             .when(!tabs, |d| d.child(terminal_icon()))
-            .child(
-                (div().min_w_0().truncate())
-                    .when(tabs, |d| d.text_color(c(DIM)))
-                    .child(title),
-            )
-            .when(!badge.is_empty(), |d| {
+            .when(named, |d| {
+                d.child(
+                    (div().min_w_0().truncate())
+                        .when(tabs, |d| d.text_color(c(DIM)))
+                        .child(title),
+                )
+            })
+            .when(named && !badge.is_empty(), |d| {
                 d.child(
                     div()
                         .flex_none()
@@ -6469,6 +6491,10 @@ impl Desktop {
                         .bg(c(if live { 0x1a2309 } else { LINE }))
                         .child(badge),
                 )
+            })
+            // It gives way, clipped, before the fold button does in a narrow block.
+            .when(chip, |d| {
+                d.child(div().min_w_0().overflow_hidden().child(self.claude_chip(cx)))
             })
             .child(div().flex_1())
             .children(self.terminal.as_ref().map(|t| {
@@ -8063,36 +8089,58 @@ mod tests {
     }
 
     #[test]
-    fn every_header_has_a_tab_to_leave_by_and_the_terminal_s_never_offers_the_chat() {
-        // (terminal, beside, board): the terminal's header shows tabs only with no chat block on
-        // the grid, so it has no terminal beside it.
+    fn a_shown_board_has_a_tab_to_leave_by_and_the_terminal_s_header_only_its_own() {
+        // (terminal, beside, board): the terminal's header is the Session block's, so the terminal
+        // is always on the grid beside whatever else is.
         for (terminal, beside, board) in [
-            (true, false, false),
-            (true, false, true),
+            (true, true, false),
+            (true, true, true),
             (false, false, false),
             (false, false, true),
             (false, true, false),
             (false, true, true),
         ] {
             let on = if terminal { None } else { Some(board) };
-            let others = [None, Some(false), Some(true)]
+            let leaves = [None, Some(false), Some(true)]
                 .into_iter()
-                .filter(|&t| t != on);
-            assert!(
-                others
-                    .into_iter()
-                    .any(|t| tab_shown(t, terminal, beside, board)),
-                "{terminal} {beside} {board}: a dead end"
-            );
-            assert!(!(terminal && tab_shown(Some(false), terminal, beside, board)));
+                .any(|t| t != on && tab_shown(t, terminal, beside, board));
+            // Only the terminal's own header, and a chat laid out beside the terminal, lead nowhere.
+            let stays = terminal || (beside && !board);
+            assert_eq!(leaves, !stays, "{terminal} {beside} {board}: a dead end");
         }
         assert!(
             !tab_shown(Some(false), false, false, true),
-            "the board in the terminal's place: Board · Claude"
+            "the board in the terminal's place: Board · Chat, the terminal's"
         );
         assert!(
             tab_shown(Some(false), false, true, true),
             "a chat laid out beside it keeps its tab"
+        );
+    }
+
+    #[test]
+    fn a_claude_s_own_pane_says_its_model_in_its_header_not_its_name_and_live_again() {
+        // (tabs, a running Claude's model read, its own pane, live) -> (the chip, name and state)
+        assert_eq!(header_says(true, true, true, true), (true, false));
+        assert_eq!(
+            header_says(true, false, true, true),
+            (false, true),
+            "no model read yet, a Claude quit there, a shell: as before"
+        );
+        assert_eq!(
+            header_says(false, true, true, true),
+            (false, true),
+            "beside the chat block, whose message box has the chip"
+        );
+        assert_eq!(
+            header_says(true, true, true, false),
+            (true, true),
+            "DISCONNECTED is said"
+        );
+        assert_eq!(
+            header_says(true, true, false, true),
+            (true, true),
+            "a ticket's number, title and status"
         );
     }
 

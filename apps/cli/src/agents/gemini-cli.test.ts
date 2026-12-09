@@ -458,14 +458,38 @@ describe('Gemini CLI grep_search includes walked at every depth', () => {
   it('keeps a hit found before the walk cap: a cap never turns a block into an ask', async () => {
     const big = realpathSync(mkdtempSync(join(tmpdir(), 'cap-')));
     try {
+      // Past 1,000 matches the walk is cut short.
+      mkdirSync(join(big, 'd'));
+      for (let j = 0; j < 1_100; j++) writeFileSync(join(big, 'd', `f${j}.local`), '');
+      expect(await grep(big, '*.local')).toMatchObject({ decision: 'ask', rule: 'files:glob' });
       writeFileSync(join(big, '.env.local'), 'x');
-      for (let i = 0; i < 120; i++) {
-        mkdirSync(join(big, `d${i}`));
-        for (let j = 0; j < 100; j++) writeFileSync(join(big, `d${i}`, `f${j}`), '');
-      }
       expect(await grep(big, '*.local')).toMatchObject({ decision: 'block', rule: 'files:.env*' });
     } finally {
       rmSync(big, { recursive: true, force: true });
+    }
+  });
+
+  it('walks an include that ends in **, down to a protected folder', async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'last-')));
+    try {
+      mkdirSync(join(dir, 'sub/a/secrets'), { recursive: true });
+      writeFileSync(join(dir, 'sub/a/secrets/key'), 'x');
+      const { decide } = await import('../evaluate.js');
+      const n = geminiCli.normalise(
+        'BeforeTool',
+        {
+          ...fx('beforetool-shell'),
+          cwd: dir,
+          tool_name: 'read_many_files',
+          tool_input: { include: ['sub/**'] },
+        },
+        {},
+      )!;
+      expect(
+        decide(policy({ protectedFiles: ['secrets/**'] }), n, { home: '/h', run: null }),
+      ).toMatchObject({ decision: 'block', rule: 'files:secrets/**' });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 
