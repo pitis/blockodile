@@ -20,7 +20,7 @@ sources:
 # A tracker per project
 
 2026-12-09. Status: PR #11 (closes #6), reviewed and its findings fixed; waiting for the owner. The owner, after setting
-Settings → Tracker to Jira for localsetup changed blockodile's tickets too: each project has its
+Settings → Tracker to Jira for a work project changed blockodile's tickets too: each project has its
 own ticket manager. And: use the connection the user already has (Claude Code's MCP connector, or
 a CLI), never a pasted token.
 

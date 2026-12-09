@@ -1307,8 +1307,8 @@ mod tests {
         assert_eq!(typed(Row::Key, "ABC_2"), Ok("ABC_2".into()));
         assert!(typed(Row::Key, "").is_err());
         assert_eq!(
-            typed(Row::Key, "may-12"),
-            Ok("MAY".into()),
+            typed(Row::Key, "abc-12"),
+            Ok("ABC".into()),
             "a ticket's: its project's"
         );
         assert!(typed(Row::Key, "2AB").is_err());
@@ -1318,8 +1318,8 @@ mod tests {
     fn a_board_s_or_a_ticket_s_link_gives_its_key() {
         for (link, key) in [
             (
-                "https://chatlyn.atlassian.net/jira/software/projects/MAY/boards/",
-                "MAY",
+                "https://acme.atlassian.net/jira/software/projects/ABC/boards/",
+                "ABC",
             ),
             (
                 "https://acme.atlassian.net/jira/software/c/projects/ABC/boards/7?selectedIssue=XY-1",

@@ -107,7 +107,7 @@ runs wait; and that an engine-only release went unnoticed: Health now compares e
 
 Each project's tickets come from its own tracker (`trackerByRepo`, the project page's Tickets from
 chips and Jira project / Linear team key), else the Mac's `tickets`; the owner's ask after a change
-for localsetup changed blockodile's too. Jira works without a token through Claude Code's own
+for a work project changed blockodile's too. Jira works without a token through Claude Code's own
 Atlassian connection (`providers/mcp.sh`). Each Board shows only its project's tickets; New project
 opens its page on Tickets from (#6). [[wiki/decisions/2026-12-09-tracker-per-project|The decision]].
 
@@ -126,3 +126,12 @@ New project opens a sheet: where its tickets come from, the key read from a past
 link, checked before it's saved ("Jira's MAY: 14 to do, 3 of them yours"), and Save and approve.
 Each Board starts on Mine (assigned to you, or Autopilot's), with Everyone beside it.
 [[wiki/architecture/desktop-settings|Settings]], [[wiki/architecture/desktop-ticket-board|The ticket board]].
+
+## [2026-12-09 19:00] review | New project's sheet and Mine (PR #11)
+
+Two reviews of the sheet. Fixed: Save and approve could approve a run's settings.json change
+written back with its own (now only what it wrote, alone, still in the file); a check in flight
+raced a second choice and said ✓ before the save; the sheet's chips saved on a click; a link's
+workspace (acme-2) read as its key; `check` while an approval waits paused Autopilot; a Board
+whose who-you-are failed was empty. Run on the owner's own Jira project through the connection:
+it read, with their tickets marked; the first who-you-are call flaked once, then was kept.

@@ -255,17 +255,23 @@ project": this page is the one that is.
 - **A new project opens a sheet** (#6): New project (sidebar, ⌘K, Welcome) opens the project's
   page as a sheet (`Page::setup`, `rows(_, true)`) once Herdr made its workspace (`open_project`'s
   `ask`, `ask_tickets`): "New project: <name>", Tickets from and its key, Later and Save and
-  approve; a kept project's + doesn't. Any other page drops it (`Page::open`, tested). Saved, it
-  offers Open its Board and More settings (the whole page). Its save is approved at once when
-  settings.json's change is all that waits (`Guards::only_settings`, `approve_own`, tested); else
-  the strip at the top asks, as for any change. The owner, retesting: "idk how i can select the
+  approve; a kept project's + doesn't. Any other page drops it (`Page::open`, tested). Its chips
+  only pick; Save and approve (or ↵ in the key) saves. Saved, it offers Open its Board and More
+  settings (the whole page). Its save is approved at once only when nothing waited before it was
+  written, and then only while settings.json's Autopilot entry is all that waits, nothing dropped,
+  and the file still holds exactly what it wrote (`model::approvable`, `approve_own`, tested);
+  else the strip at the top asks, as for any change. PR #11's review found the first version
+  would have approved a run's own settings.json change written back with it. The owner, retesting: "idk how i can select the
   jira from MAY" with the board's link in hand, then asked for an easier onboarding (2026-12-09).
 - **The key takes a link** (`model::key_in`, tested): ABC, ABC-12, a Jira board's or ticket's link
   (…/projects/MAY/boards, …/browse/MAY-12), a Linear team's or issue's. While it's typed its chip is
   lit and Tickets from says what ↵ will save.
 - **Every tracker but Off is read before it's saved** (`check_then_set`, `autopilot.sh check
-  <tracker> <repo>`): the page says "Jira's MAY: 14 to do, 3 of them yours", or why it couldn't be
-  read, and then nothing is saved.
+  <tracker> <repo>`): the page says "Jira's ABC: 14 to do, 3 of them yours", or why it couldn't be
+  read, and then nothing is saved. On the owner's own Jira project through Claude Code's
+  connection: about 14 s (2026-12-09). One read at a time (`Check::Busy`); an answer the page no
+  longer waits for (Later, another page) saves nothing; ✓ only once `set_tracker` wrote. While an
+  approval waits it saves unread: Autopilot refuses `check` then, and a refused command pauses it.
 - **Two projects on one repository share its entries**, and the Repository row says who else is
   on it: the settings are the repository's.
 - **Known limit.** A `repos` typed by hand in another letter case than GitHub's is taken as it is.

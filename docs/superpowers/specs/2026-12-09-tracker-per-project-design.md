@@ -4,7 +4,7 @@
 
 ## Why
 
-The owner set Jira in Settings → Tracker for one project (localsetup, `ChatlynCom/localsetup`), and blockodile's Board
+The owner set Jira in Settings → Tracker for one project (a work repository), and blockodile's Board
 switched to Jira too: `TICKETS` was one setting for every project. Their words: "each project should have its own
 ticket manager." They also said, earlier and again now, that a Jira user already has a connection (Claude Code's
 Atlassian MCP, or a CLI): Blockodile uses that, never a token pasted in.

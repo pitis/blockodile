@@ -5320,15 +5320,15 @@ mod tests {
     #[test]
     fn a_project_with_its_own_tracker_shows_only_its_own_tickets() {
         let mut jira = board_ticket("LS-3", "Todo");
-        jira.repo = Some("chatlyn/localsetup".into());
+        jira.repo = Some("acme/ls".into());
         let (mac, gh) = (
             board_ticket("ABC-1", "Todo"),
             board_ticket("pitis/web#1", "Todo"),
         );
-        let own = "Chatlyn/LocalSetup=jira:LS pitis/api=off";
+        let own = "Acme/LS=jira:LS pitis/api=off";
         let shown = |t: &BoardTicket, repo| ticket_in_repo(t, repo, own);
         assert!(
-            shown(&jira, Some("chatlyn/localsetup")),
+            shown(&jira, Some("acme/ls")),
             "its own Jira project's"
         );
         assert!(!shown(&jira, Some("pitis/web")), "not in another project");
@@ -5338,7 +5338,7 @@ mod tests {
             "the Mac's Jira where a project has none of its own"
         );
         assert!(
-            !shown(&mac, Some("chatlyn/localsetup")),
+            !shown(&mac, Some("acme/ls")),
             "never where it has"
         );
         assert!(!shown(&mac, Some("pitis/api")), "nor where it's off");
@@ -5346,19 +5346,19 @@ mod tests {
         assert_eq!(
             board_open_count(
                 &[jira.clone(), mac.clone()],
-                Some("chatlyn/localsetup"),
+                Some("acme/ls"),
                 own
             ),
             1
         );
-        assert_eq!(own_tracker(own, "chatlyn/localsetup"), Some("jira:LS"));
+        assert_eq!(own_tracker(own, "acme/ls"), Some("jira:LS"));
         assert_eq!(own_tracker(own, "pitis/web"), None);
         assert_eq!(project_tracker("github", own, "pitis/web"), "github");
         assert_eq!(project_tracker("github", own, "pitis/api"), "off");
         let read = parse_board(
-            r#"[{"key":"LS-3","title":"t","url":"u","status":"To Do","assignee":"","repo":"chatlyn/localsetup"}]"#,
+            r#"[{"key":"LS-3","title":"t","url":"u","status":"To Do","assignee":"","repo":"acme/ls"}]"#,
         );
-        assert_eq!(read.unwrap()[0].repo.as_deref(), Some("chatlyn/localsetup"));
+        assert_eq!(read.unwrap()[0].repo.as_deref(), Some("acme/ls"));
         // No Show GitHub issues for a project whose tickets come from elsewhere.
         let unset = Some(Err("github.sh: set REPOS (config.env) or repos".to_string()));
         let tracker = project_tracker("", "pitis/hush=jira:H", "pitis/hush");
