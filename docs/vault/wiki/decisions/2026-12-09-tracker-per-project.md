@@ -44,7 +44,9 @@ a CLI), never a pasted token.
 - **#6's wizard is the project page**: New project opens it on Tickets from.
 - **From the review (PR #11):** the Board reads every source and a failing one no longer empties
   the others' (the Mac's own Jira without a token has no board); a `#` key goes to GitHub only where
-  its project's tickets come from GitHub, and a key no tracker has fails saying so; a connection
+  its project's tickets come from GitHub, and a key no tracker has fails saying so (a waiting
+  ticket queued before its project's tickets came from elsewhere is dropped, "Its project's tickets
+  come from elsewhere now"); a connection
   call gets one turn, so nothing its answer says can make another call; a Jira note whose answer
   has no time prints none (by the Mac's clock it could pass for your reply); a waiting ticket is
   asked whether it's done at most once an hour, as each question through the connection is a

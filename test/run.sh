@@ -2152,6 +2152,12 @@ pp_cfg
 out="$("$A" move 'acme/ls#8' Done 2>&1)"; r=$?
 eq "a GitHub issue of a project on Jira has no tracker either" "1|no tracker has acme/ls#8" "$r|$(grep -o 'no tracker has acme/ls#8' <<<"$out")"
 has "nor is it a ticket to run" "acme/ls#8 is no ticket of a project on github" "$("$A" run https://github.com/acme/ls/issues/8 2>&1)"
+jq -n '{id: "acme-ls-8", kind: "ticket", key: "acme/ls#8", title: "Moved to Jira", status: "queued", queued: "2026-12-01T00:00:00Z", rank: 0}' \
+  > "$AUTOPILOT_STATE/items/acme-ls-8.json"
+"$A" scan >/dev/null 2>&1
+eq "one queued before its project's tickets came from elsewhere is dropped, saying so" "skipped|Its project's tickets come from elsewhere now" \
+  "$(jq -r '[.status, .note] | join("|")' "$AUTOPILOT_STATE/items/acme-ls-8.json")"
+rm "$AUTOPILOT_STATE/items/acme-ls-8.json"
 : > "$FAKE_LOG"; out="$("$A" run https://acme.atlassian.net/browse/ABC-7 2>&1)"
 eq "a Jira link is that project's ticket, with GitHub the Mac's tracker" "sent to herdr: run ABC-7|acme/ls" "$out|$(jq -r .repo "$AUTOPILOT_STATE/items/ABC-7.json" 2>/dev/null)"
 has "a link no tracker knows says what each said" "github.sh:" "$("$A" run https://example.com/ABC-7 2>&1)"

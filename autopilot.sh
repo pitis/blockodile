@@ -604,10 +604,17 @@ drop_closed() {
 # whose ticket was closed; never one whose session you took over (its pid is your shell). A ticket found open isn't
 # asked again for an hour: through Claude Code's connection each question is a run of its own, and a start asks again.
 prune_closed() {
-  local id state hour
+  local id state hour key
   hour="$(date -u -v-1H +%FT%TZ 2>/dev/null || date -u -d '1 hour ago' +%FT%TZ)"
   for id in $(ids_where '.kind=="ticket" and .pid == null and (.status=="queued" or .status=="flagged" or .status=="paused")
       and (.openSeen // "") < "'"$hour"'"'); do
+    # Queued before its project's tickets came from elsewhere: no tracker has it now.
+    key="$(get "$id" .key)"
+    if [ -n "$key" ] && [ -z "$(tracker_of "$key")" ]; then
+      put "$id" --arg t "$(now)" --arg n "Its project's tickets come from elsewhere now" 'if (.pid // null) == null
+        and (.status | IN("queued", "flagged", "paused")) then .status="skipped" | .note=$n | .finished=$t else . end'
+      log "$id dropped: no tracker has it now"; continue
+    fi
     case "$(ticket_done "$id")" in
       true) drop_closed "$id" held ;;
       false) put "$id" --arg t "$(now)" '.openSeen=$t' ;;

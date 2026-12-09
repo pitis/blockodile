@@ -116,5 +116,6 @@ opens its page on Tickets from (#6). [[wiki/decisions/2026-12-09-tracker-per-pro
 Five reviews; fixed: one failing tracker no longer empties every Board, a Jira note with no time
 from the connection says so instead of taking the Mac's (which could resume a run with its own
 note), a connection call gets one turn and says why it failed, waiting tickets are asked about at
-most once an hour, a GitHub issue of a project not on GitHub has no tracker, Linear keys take `_`,
+most once an hour, a GitHub issue of a project not on GitHub has no tracker (one already queued is
+dropped, saying so), Linear keys take `_`,
 and choosing GitHub no longer narrows an empty repos list.
