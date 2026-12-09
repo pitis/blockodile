@@ -6500,7 +6500,12 @@ impl Desktop {
             })
             // It gives way, clipped, before the fold button does in a narrow block.
             .when(chip, |d| {
-                d.child(div().min_w_0().overflow_hidden().child(self.claude_chip(cx)))
+                d.child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .child(self.claude_chip(cx)),
+                )
             })
             .child(div().flex_1())
             .children(self.terminal.as_ref().map(|t| {
@@ -7367,6 +7372,7 @@ mod tests {
             repos: String::new(),
             run_minutes_by_repo: None,
             review_rules_by_repo: None,
+            tracker_by_repo: None,
             guards: model::Guards::default(),
             warn: None,
         };

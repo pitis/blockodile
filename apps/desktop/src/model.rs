@@ -47,6 +47,10 @@ pub struct Snapshot {
     pub run_minutes_by_repo: Option<String>,
     #[serde(default)]
     pub review_rules_by_repo: Option<String>,
+    /// TRACKER_BY_REPO as sourced: each project's own tracker (`owner/repo=jira:ABC`, `=linear:ENG`,
+    /// `=github`, `=off`), which the Board and a project's Settings page go by. None, as above.
+    #[serde(default)]
+    pub tracker_by_repo: Option<String>,
     #[serde(default)]
     pub guards: Guards,
     /// What your own Claude Code sessions lack (autopilot.sh's `policy_warn`): a warning, never a
@@ -173,6 +177,7 @@ pub fn issues_off(tracker: &str, repos: &str, repo: &str) -> bool {
 /// of its columns: the setup is missing, nothing of the repo is on the board, and nothing else is to
 /// be said first: an approval or a read `waiting`, the first read, or a read that failed for another
 /// reason than a missing setting.
+/// `tracker`: the project's (`project_tracker`), `trackers`: every project's own.
 pub fn issues_offered(
     board: &Option<Result<Vec<BoardTicket>, String>>,
     repo: &str,
@@ -180,9 +185,10 @@ pub fn issues_offered(
     waiting: bool,
     tracker: &str,
     repos: &str,
+    trackers: &str,
 ) -> bool {
     let shown = match board {
-        Some(Ok(t)) => t.iter().any(|t| ticket_in_repo(&t.key, Some(repo))),
+        Some(Ok(t)) => t.iter().any(|t| ticket_in_repo(t, Some(repo), trackers)),
         Some(Err(e)) => board_unset(e).is_none(),
         None => true,
     };
@@ -512,6 +518,9 @@ pub struct BoardTicket {
     /// The links of the PRs that close it, where the tracker says (GitHub's loose issues).
     #[serde(default)]
     pub prs: Vec<String>,
+    /// The project whose own Jira project or Linear team it is from (autopilot.sh's `tagged`).
+    #[serde(default)]
+    pub repo: Option<String>,
 }
 
 pub fn parse_board(json: &str) -> Result<Vec<BoardTicket>, String> {
@@ -1365,13 +1374,58 @@ pub struct Lane {
     pub done: bool,
 }
 
-/// Whether a ticket belongs to the Board's project's repository. GitHub's keys say which
-/// (owner/repo#123, GitHub's letter case against the remote's); Jira's and Linear's belong to none, so
-/// they show in every project.
-pub fn ticket_in_repo(key: &str, repo: Option<&str>) -> bool {
-    match key.split_once('#') {
-        Some((of, _)) => repo.is_some_and(|r| of.eq_ignore_ascii_case(r)),
-        None => true,
+/// A Jira project's or Linear team's key, as autopilot.sh's settings_shell takes it: ABC in ABC-12.
+pub fn tracker_key(k: &str) -> bool {
+    let mut c = k.chars();
+    c.next().is_some_and(|f| f.is_ascii_uppercase())
+        && k.len() <= 20
+        && c.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// One entry of TRACKER_BY_REPO as settings_shell takes it: owner/repo=github, off, jira:KEY or
+/// linear:KEY.
+pub fn tracker_pair(p: &str) -> bool {
+    let name = |s: &str| {
+        !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+    };
+    let Some((repo, t)) = p.split_once('=') else {
+        return false;
+    };
+    let repo_ok = repo
+        .split_once('/')
+        .is_some_and(|(o, n)| name(o) && name(n));
+    let t_ok = match t.split_once(':') {
+        Some(("jira" | "linear", k)) => tracker_key(k),
+        Some(_) => false,
+        None => matches!(t, "github" | "off"),
+    };
+    repo_ok && t_ok
+}
+
+/// A project's own tracker in TRACKER_BY_REPO (`trackers`): github, off, jira:ABC or linear:ENG.
+pub fn own_tracker<'a>(trackers: &'a str, repo: &str) -> Option<&'a str> {
+    (trackers.split_whitespace())
+        .filter_map(|p| p.split_once('='))
+        .find(|(r, _)| r.eq_ignore_ascii_case(repo))
+        .map(|(_, t)| t)
+}
+
+/// Where a project's tickets come from: its own tracker, else the Mac's (TICKETS).
+pub fn project_tracker<'a>(tracker: &'a str, trackers: &'a str, repo: &str) -> &'a str {
+    own_tracker(trackers, repo).unwrap_or(tracker)
+}
+
+/// Whether a ticket belongs to the Board's project's repository: the project its own Jira project
+/// or Linear team is (`repo`), else its GitHub key's (owner/repo#123, GitHub's letter case against
+/// the remote's). The Mac's Jira or Linear tickets belong to none: they show in every project
+/// without a tracker of its own in `trackers`.
+pub fn ticket_in_repo(t: &BoardTicket, repo: Option<&str>, trackers: &str) -> bool {
+    let of = (t.repo.as_deref()).or_else(|| t.key.split_once('#').map(|(of, _)| of));
+    match of {
+        Some(of) => repo.is_some_and(|r| of.eq_ignore_ascii_case(r)),
+        None => repo.is_none_or(|r| own_tracker(trackers, r).is_none()),
     }
 }
 
@@ -1384,9 +1438,9 @@ pub fn ticket_short(key: &str) -> String {
 }
 
 /// How many of the project's tickets aren't finished.
-pub fn board_open_count(tickets: &[BoardTicket], repo: Option<&str>) -> usize {
+pub fn board_open_count(tickets: &[BoardTicket], repo: Option<&str>, trackers: &str) -> usize {
     (tickets.iter())
-        .filter(|t| !t.done && ticket_in_repo(&t.key, repo))
+        .filter(|t| !t.done && ticket_in_repo(t, repo, trackers))
         .count()
 }
 
@@ -1401,6 +1455,7 @@ pub fn board_lanes(
     items: &[Item],
     repo: Option<&str>,
     find: &str,
+    trackers: &str,
 ) -> Vec<Lane> {
     let lane = |name: &str, status: &str, ready, done| Lane {
         name: name.into(),
@@ -1419,7 +1474,7 @@ pub fn board_lanes(
     let mut seen: [Vec<String>; 2] = Default::default();
     let mut extra = 0;
     let find = find.trim().to_lowercase();
-    for t in tickets.iter().filter(|t| ticket_in_repo(&t.key, repo)) {
+    for t in tickets.iter().filter(|t| ticket_in_repo(t, repo, trackers)) {
         let on = holding(items, &t.key).is_some_and(run_going);
         let at = if on {
             extra + 1
@@ -2403,8 +2458,11 @@ mod tests {
             let json = format!(r#"{{"paused":false,"nextTick":"","items":[]{more}}}"#);
             serde_json::from_str(&json).unwrap()
         };
-        let s = read(r#","runMinutesByRepo":"a/b=60","reviewRulesByRepo":"a/b: brief""#);
+        let s = read(
+            r#","runMinutesByRepo":"a/b=60","reviewRulesByRepo":"a/b: brief","trackerByRepo":"a/b=jira:AB""#,
+        );
         assert_eq!(s.run_minutes_by_repo.as_deref(), Some("a/b=60"));
+        assert_eq!(s.tracker_by_repo.as_deref(), Some("a/b=jira:AB"));
         assert_eq!(s.review_rules_by_repo.as_deref(), Some("a/b: brief"));
         // An older autopilot.sh: not said, which isn't the same as none.
         assert_eq!(read("").run_minutes_by_repo, None);
@@ -3849,6 +3907,7 @@ mod tests {
                 std::slice::from_ref(&run),
                 Some("r"),
                 "",
+                "",
             );
             let lane = lanes.iter().find(|l| !l.tickets.is_empty()).unwrap();
             lane.name.clone()
@@ -4579,12 +4638,19 @@ mod tests {
             ready,
             done: false,
             prs: vec![],
+            repo: None,
         };
         let (todo, doing) = (
             card("acme/web#4", "Todo", true),
             card("acme/web#5", "QA", false),
         );
-        let lanes = board_lanes(&[todo.clone(), doing.clone()], &[], Some("acme/web"), "");
+        let lanes = board_lanes(
+            &[todo.clone(), doing.clone()],
+            &[],
+            Some("acme/web"),
+            "",
+            "",
+        );
         let labels = |rows: Vec<(String, CardRow)>| -> Vec<String> {
             rows.into_iter().map(|(label, _)| label).collect()
         };
@@ -4828,25 +4894,30 @@ mod tests {
 
     #[test]
     fn the_board_shows_only_the_selected_project() {
-        assert!(ticket_in_repo("pitis/web#1", Some("pitis/web")));
+        let k = |key: &str| board_ticket(key, "Todo");
+        assert!(ticket_in_repo(&k("pitis/web#1"), Some("pitis/web"), ""));
         assert!(
-            ticket_in_repo("Pitis/Web#1", Some("pitis/web")),
+            ticket_in_repo(&k("Pitis/Web#1"), Some("pitis/web"), ""),
             "the case differs"
         );
-        assert!(!ticket_in_repo("pitis/web#1", Some("pitis/web-admin")));
+        assert!(!ticket_in_repo(
+            &k("pitis/web#1"),
+            Some("pitis/web-admin"),
+            ""
+        ));
         assert!(
-            !ticket_in_repo("pitis/web#1", None),
+            !ticket_in_repo(&k("pitis/web#1"), None, ""),
             "a folder with no repository"
         );
         assert!(
-            ticket_in_repo("ABC-3", None),
-            "Jira's and Linear's belong to none"
+            ticket_in_repo(&k("ABC-3"), None, ""),
+            "the Mac's Jira and Linear belong to none"
         );
         let t = [board_ticket("a/b#1", "Todo"), board_ticket("c/d#2", "Todo")];
-        let lanes = board_lanes(&t, &[], Some("c/d"), "");
+        let lanes = board_lanes(&t, &[], Some("c/d"), "", "");
         assert_eq!(lanes[0].tickets.len(), 1);
         assert_eq!(lanes[0].tickets[0].key, "c/d#2");
-        assert_eq!(board_open_count(&t, Some("c/d")), 1);
+        assert_eq!(board_open_count(&t, Some("c/d"), ""), 1);
         assert_eq!(ticket_short("c/d#2"), "#2");
         assert_eq!(ticket_short("ABC-3"), "ABC-3");
     }
@@ -4861,7 +4932,7 @@ mod tests {
             board_ticket("r#5", "in review"),
             board_ticket("r#6", "Blocked"),
         ];
-        let lanes = board_lanes(&t, &[], Some("r"), "");
+        let lanes = board_lanes(&t, &[], Some("r"), "", "");
         let got: Vec<(&str, usize)> = (lanes.iter())
             .map(|l| (l.name.as_str(), l.tickets.len()))
             .collect();
@@ -4877,12 +4948,12 @@ mod tests {
             ],
             "a column in another case is the same column"
         );
-        assert_eq!(board_open_count(&t, Some("r")), 5);
+        assert_eq!(board_open_count(&t, Some("r"), ""), 5);
     }
 
     #[test]
     fn a_dropped_card_gets_the_trackers_own_name_for_the_column() {
-        let lanes = |t: &[BoardTicket]| board_lanes(t, &[], None, "");
+        let lanes = |t: &[BoardTicket]| board_lanes(t, &[], None, "", "");
         let by_name = |l: &[Lane], n: &str| l.iter().find(|x| x.name == n).unwrap().status.clone();
         let jira = [board_ticket("A-1", "To Do"), board_ticket("A-2", "Closed")];
         let jira = [
@@ -4944,14 +5015,14 @@ mod tests {
         };
         let t = [board_ticket("r#1", "Todo")];
         for status in ["running", "queued", "paused"] {
-            let got = lane_keys(&board_lanes(&t, &[held(status)], Some("r"), ""));
+            let got = lane_keys(&board_lanes(&t, &[held(status)], Some("r"), "", ""));
             assert_eq!(
                 got[1],
                 ("In Progress".to_string(), vec!["r#1".to_string()]),
                 "{status}"
             );
         }
-        let got = lane_keys(&board_lanes(&t, &[held("done")], Some("r"), ""));
+        let got = lane_keys(&board_lanes(&t, &[held("done")], Some("r"), "", ""));
         assert_eq!(
             got[0],
             ("To do".to_string(), vec!["r#1".to_string()]),
@@ -4966,12 +5037,12 @@ mod tests {
             board_ticket("r#2", "In Review"),
         ];
         t[1].labels = "Bug".into();
-        let got = lane_keys(&board_lanes(&t, &[], Some("r"), " bug "));
+        let got = lane_keys(&board_lanes(&t, &[], Some("r"), " bug ", ""));
         assert_eq!(got.len(), 4);
         assert_eq!(got[0].1, Vec::<String>::new());
         assert_eq!(got[2].1, ["r#2"], "by label, in any case");
         assert_eq!(
-            lane_keys(&board_lanes(&t, &[], Some("r"), "ABOUT R#1"))[0].1,
+            lane_keys(&board_lanes(&t, &[], Some("r"), "ABOUT R#1", ""))[0].1,
             ["r#1"]
         );
     }
@@ -4984,7 +5055,7 @@ mod tests {
             board_ticket("r#3", "Todo"),
             board_ticket("r#4", "In Review"),
         ];
-        let l = board_lanes(&t, &[], Some("r"), "");
+        let l = board_lanes(&t, &[], Some("r"), "", "");
         let step = |p, dx, dy| board_step(&l, p, dx, dy);
         assert_eq!(
             step(None, 1, 0).as_deref(),
@@ -5082,6 +5153,62 @@ mod tests {
     }
 
     #[test]
+    fn a_project_with_its_own_tracker_shows_only_its_own_tickets() {
+        let mut jira = board_ticket("LS-3", "Todo");
+        jira.repo = Some("chatlyn/localsetup".into());
+        let (mac, gh) = (
+            board_ticket("ABC-1", "Todo"),
+            board_ticket("pitis/web#1", "Todo"),
+        );
+        let own = "Chatlyn/LocalSetup=jira:LS pitis/api=off";
+        let shown = |t: &BoardTicket, repo| ticket_in_repo(t, repo, own);
+        assert!(
+            shown(&jira, Some("chatlyn/localsetup")),
+            "its own Jira project's"
+        );
+        assert!(!shown(&jira, Some("pitis/web")), "not in another project");
+        assert!(!shown(&jira, None), "nor in a folder with no repository");
+        assert!(
+            shown(&mac, Some("pitis/web")),
+            "the Mac's Jira where a project has none of its own"
+        );
+        assert!(
+            !shown(&mac, Some("chatlyn/localsetup")),
+            "never where it has"
+        );
+        assert!(!shown(&mac, Some("pitis/api")), "nor where it's off");
+        assert!(shown(&gh, Some("pitis/web")));
+        assert_eq!(
+            board_open_count(
+                &[jira.clone(), mac.clone()],
+                Some("chatlyn/localsetup"),
+                own
+            ),
+            1
+        );
+        assert_eq!(own_tracker(own, "chatlyn/localsetup"), Some("jira:LS"));
+        assert_eq!(own_tracker(own, "pitis/web"), None);
+        assert_eq!(project_tracker("github", own, "pitis/web"), "github");
+        assert_eq!(project_tracker("github", own, "pitis/api"), "off");
+        let read = parse_board(
+            r#"[{"key":"LS-3","title":"t","url":"u","status":"To Do","assignee":"","repo":"chatlyn/localsetup"}]"#,
+        );
+        assert_eq!(read.unwrap()[0].repo.as_deref(), Some("chatlyn/localsetup"));
+        // No Show GitHub issues for a project whose tickets come from elsewhere.
+        let unset = Some(Err("github.sh: set REPOS (config.env) or repos".to_string()));
+        let tracker = project_tracker("", "pitis/hush=jira:H", "pitis/hush");
+        assert!(!issues_offered(
+            &unset,
+            "pitis/hush",
+            true,
+            false,
+            tracker,
+            "",
+            "pitis/hush=jira:H"
+        ));
+    }
+
+    #[test]
     fn the_offer_waits_for_what_the_board_has_to_say_first() {
         let t = |key: &str| BoardTicket {
             key: key.into(),
@@ -5089,7 +5216,7 @@ mod tests {
         };
         let unset = || Some(Err("github.sh: set REPOS (config.env) or repos".to_string()));
         let offered = |board, github, waiting| {
-            issues_offered(&board, "pitis/hush", github, waiting, "github", "")
+            issues_offered(&board, "pitis/hush", github, waiting, "github", "", "")
         };
         assert!(offered(unset(), true, false), "a setting missing");
         assert!(offered(
@@ -5113,7 +5240,15 @@ mod tests {
         assert!(!offered(unset(), true, true), "an approval or a read waits");
         assert!(!offered(unset(), false, false), "not on GitHub");
         assert!(
-            !issues_offered(&unset(), "pitis/hush", true, false, "github", "pitis/hush"),
+            !issues_offered(
+                &unset(),
+                "pitis/hush",
+                true,
+                false,
+                "github",
+                "pitis/hush",
+                ""
+            ),
             "set up"
         );
     }
@@ -5324,6 +5459,7 @@ mod tests {
             repos: String::new(),
             run_minutes_by_repo: None,
             review_rules_by_repo: None,
+            tracker_by_repo: None,
             guards: Guards::default(),
             warn: None,
         };

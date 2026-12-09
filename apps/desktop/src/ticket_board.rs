@@ -183,6 +183,19 @@ impl Desktop {
         self.tickets.repos.get(folder)?.as_ref()
     }
 
+    /// Every project's own tracker, as Autopilot sourced it (`model::own_tracker`).
+    pub(crate) fn trackers(&self) -> &str {
+        (self.autopilot.as_ref())
+            .and_then(|s| s.tracker_by_repo.as_deref())
+            .unwrap_or("")
+    }
+
+    /// Where `repo`'s tickets come from: its own tracker, else the Mac's.
+    pub(crate) fn tracker_of(&self, repo: &str) -> &str {
+        let tracker = (self.autopilot.as_ref()).map_or("", |s| s.tracker.as_str());
+        model::project_tracker(tracker, self.trackers(), repo)
+    }
+
     /// Show GitHub issues, or a project's switch, is asking GitHub and Autopilot before it writes.
     pub(crate) fn tickets_turning_on(&self) -> bool {
         self.tickets.turning_on
@@ -226,8 +239,17 @@ impl Desktop {
         let (repo, github) = self.repo_of(self.tickets.folder.as_ref()?)?;
         let s = self.autopilot.as_ref()?;
         let waiting = self.approval().is_some() || self.board_reading;
-        model::issues_offered(&self.board, repo, *github, waiting, &s.tracker, &s.repos)
-            .then_some(repo.as_str())
+        let tracker = self.tracker_of(repo);
+        model::issues_offered(
+            &self.board,
+            repo,
+            *github,
+            waiting,
+            tracker,
+            &s.repos,
+            self.trackers(),
+        )
+        .then_some(repo.as_str())
     }
 
     /// Show GitHub issues: asks GitHub for the repo's own name and Autopilot for what it reads now,
@@ -296,8 +318,8 @@ impl Desktop {
 
     /// In place of a board with nothing of the project's: one button that sets its GitHub issues up.
     fn issues_card(&self, repo: &str, cx: &mut Context<Self>) -> AnyElement {
-        let (tracker, repos) =
-            (self.autopilot.as_ref()).map_or(("", ""), |s| (s.tracker.as_str(), s.repos.as_str()));
+        let tracker = self.tracker_of(repo);
+        let repos = (self.autopilot.as_ref()).map_or("", |s| s.repos.as_str());
         let mut note = Vec::new();
         if tracker.is_empty() {
             note.push("Sets GitHub as Autopilot's tracker: while it's on, it starts the issues assigned to you.".to_string());
@@ -375,9 +397,13 @@ impl Desktop {
 
     pub(crate) fn lanes(&self) -> Vec<Lane> {
         match &self.board {
-            Some(Ok(t)) => {
-                model::board_lanes(t, self.items(), self.board_repo(), &self.tickets.find)
-            }
+            Some(Ok(t)) => model::board_lanes(
+                t,
+                self.items(),
+                self.board_repo(),
+                &self.tickets.find,
+                self.trackers(),
+            ),
             _ => Vec::new(),
         }
     }
@@ -424,7 +450,11 @@ impl Desktop {
     /// The Board's tab with its count: the project's open tickets, once the board is read.
     pub(crate) fn board_tab(&self, on: bool) -> gpui::Stateful<Div> {
         let count = match &self.board {
-            Some(Ok(t)) => Some(model::board_open_count(t, self.board_repo())),
+            Some(Ok(t)) => Some(model::board_open_count(
+                t,
+                self.board_repo(),
+                self.trackers(),
+            )),
             _ => None,
         };
         tab("Board", count, on)
@@ -572,7 +602,7 @@ impl Desktop {
                                 "Pick a project's session or ticket to see its tickets.".to_string()
                             }
                             // Setup missing where the card isn't offered: a host that doesn't say github.
-                            (_, Some(r)) if self.approval().is_none() && !self.board_reading && self.autopilot.as_ref().is_some_and(|s| model::issues_off(&s.tracker, &s.repos, r)) => format!(
+                            (_, Some(r)) if self.approval().is_none() && !self.board_reading && self.autopilot.as_ref().is_some_and(|s| model::issues_off(self.tracker_of(r), &s.repos, r)) => format!(
                                 "No tickets from {r}. If it's on GitHub, add it to repos in Settings → Tracker."
                             ),
                             (_, Some(r)) => format!("No tickets from {r}."),

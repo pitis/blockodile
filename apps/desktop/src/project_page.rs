@@ -521,12 +521,22 @@ impl Desktop {
             }
             Some(Ok((repo, github))) => github.then(|| repo.clone()),
         };
-        if let Some(why) = talk_refusal(&tracker, repo.as_deref()) {
+        // The project's own tracker where it has one.
+        let tracker = repo
+            .as_deref()
+            .map_or(tracker.as_str(), |r| self.tracker_of(r));
+        if let Some(why) = talk_refusal(tracker, repo.as_deref()) {
             return self.show(why, true, cx);
         }
         let repo = repo.unwrap_or_default();
         let board = match &self.board {
-            Some(Ok(t)) => board_text(&model::board_lanes(t, self.items(), Some(&repo), "")),
+            Some(Ok(t)) => board_text(&model::board_lanes(
+                t,
+                self.items(),
+                Some(&repo),
+                "",
+                self.trackers(),
+            )),
             Some(Err(e)) => format!("(it couldn't be read: {e})"),
             None => "(not read yet)".into(),
         };

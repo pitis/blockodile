@@ -42,7 +42,10 @@ impl Desktop {
     /// can read by its key. A review's or a fix round's spec is its pull request: not shown here.
     /// With no tracker set there is nothing to read it from: the project's SPEC.md files show.
     pub(crate) fn spec_ticket(&self) -> Option<&Item> {
-        let tracked = (self.autopilot.as_ref()).is_some_and(|s| !s.tracker.is_empty());
+        let tracked = (self.autopilot.as_ref()).is_some_and(|s| {
+            !s.tracker.is_empty()
+                || (self.trackers().split_whitespace()).any(|p| !p.ends_with("=off"))
+        });
         (self.selected_item()).filter(|i| tracked && !i.is_review() && i.key.is_some())
     }
 
