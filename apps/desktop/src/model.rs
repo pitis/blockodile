@@ -71,6 +71,19 @@ pub struct Guards {
     pub dropped: bool,
 }
 
+/// A new project's Save and approve may approve what waits: only `file`'s Autopilot settings
+/// (autopilot.sh's `settings_sum` entry), nothing dropped, and they are still exactly what it
+/// wrote (`wrote`, read back as `now`). A run's key beside them, or any other file, is left to the
+/// strip at the top.
+pub fn approvable(
+    g: &Guards,
+    file: &str,
+    wrote: &serde_json::Value,
+    now: &serde_json::Value,
+) -> bool {
+    !g.fresh && !g.dropped && g.changed == [format!("{file}#autopilot")] && wrote == now
+}
+
 /// The sum the Approve button sends: of what it first showed, kept across reads. The list can read
 /// the same after a file on it changes again, and a click must be refused then, not approve the
 /// newest version it never showed. The window drops it after a refusal, to take up what's there now.
@@ -83,14 +96,6 @@ pub fn approving(shown: Option<String>, guards: &Guards) -> Option<String> {
 impl Guards {
     pub fn waiting(&self) -> bool {
         self.fresh || !self.changed.is_empty()
-    }
-
-    /// All that waits is settings.json's Autopilot settings (autopilot.sh's `settings_sum`): what
-    /// a new project's Save and approve wrote, and nothing it didn't show.
-    pub fn only_settings(&self) -> bool {
-        !self.fresh
-            && !self.changed.is_empty()
-            && (self.changed.iter()).all(|c| c.ends_with("settings.json#autopilot"))
     }
 
     /// What the approval covers, all of it: a cut end could hide a file from the owner about to
@@ -1442,19 +1447,31 @@ pub fn checked(out: &str) -> Result<(u64, u64), String> {
 /// …/browse/ABC-12, linear.app/…/team/ENG/…, …/issue/ENG-123/…).
 pub fn key_in(text: &str) -> Option<String> {
     let t = text.trim();
-    let words: Vec<&str> = t.split(['/', '?', '&', '=', '#']).collect();
-    let after = (words.windows(2))
-        .find(|w| matches!(w[0], "projects" | "team"))
-        .map(|w| w[1]);
-    let ticket = || {
-        words.iter().find_map(|w| {
-            let (k, n) = w.rsplit_once('-')?;
-            (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).then_some(k)
-        })
+    let ticket = |w: &str| {
+        let (k, n) = w.rsplit_once('-')?;
+        (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).then(|| k.to_string())
     };
-    let k = match t.contains("://") {
-        true => after.or_else(ticket)?,
-        false => ticket().unwrap_or(t),
+    let k = match t.split_once("://") {
+        None => ticket(t).unwrap_or_else(|| t.to_string()),
+        // A link: the segment after projects/team in its path, else its projectKey, else the
+        // ticket after browse/issue or in selectedIssue. Never its host or workspace.
+        Some((_, rest)) => {
+            let rest = rest.split('#').next().unwrap_or_default();
+            let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
+            let path: Vec<&str> = path.split('/').collect();
+            let after = |names: &[&str]| {
+                (path.windows(2))
+                    .find(|w| names.contains(&w[0]) && !w[1].is_empty())
+                    .map(|w| w[1])
+            };
+            let param = |name: &str| {
+                (query.split('&')).find_map(|p| p.strip_prefix(name)?.strip_prefix('='))
+            };
+            (after(&["projects", "team"]).or_else(|| param("projectKey")))
+                .map(String::from)
+                .or_else(|| after(&["browse", "issue"]).and_then(ticket))
+                .or_else(|| param("selectedIssue").and_then(ticket))?
+        }
     };
     let k = k.to_ascii_uppercase();
     tracker_key(&k).then_some(k)
@@ -5118,28 +5135,34 @@ mod tests {
     }
 
     #[test]
-    fn save_and_approve_approves_only_its_own_change() {
-        let g = |changed: &[&str], fresh| Guards {
+    fn save_and_approve_approves_only_what_it_wrote() {
+        let file = "/Users/a/.blockodile/settings.json";
+        let entry = format!("{file}#autopilot");
+        let g = |changed: &[&str], fresh, dropped| Guards {
             fresh,
+            dropped,
             changed: changed.iter().map(|c| c.to_string()).collect(),
             ..Guards::default()
         };
-        assert!(g(&["/Users/a/.blockodile/settings.json#autopilot"], false).only_settings());
+        let wrote = serde_json::json!({"trackerByRepo": "a/b=jira:MAY"});
+        let ok = |g: &Guards, now: &serde_json::Value| approvable(g, file, &wrote, now);
+        assert!(ok(&g(&[&entry], false, false), &wrote));
+        let run = serde_json::json!({"trackerByRepo": "a/b=jira:MAY", "permissionMode": "bypassPermissions"});
         assert!(
-            !g(
-                &[
-                    "/Users/a/.blockodile/settings.json#autopilot",
-                    "autopilot.sh"
-                ],
-                false
-            )
-            .only_settings()
+            !ok(&g(&[&entry], false, false), &run),
+            "a run's key beside it"
         );
+        assert!(!ok(&g(&[&entry, "autopilot.sh"], false, false), &wrote));
+        assert!(!ok(
+            &g(&["hooks/x-settings.json#autopilot"], false, false),
+            &wrote
+        ));
         assert!(
-            !g(&["/Users/a/.blockodile/settings.json#autopilot"], true).only_settings(),
+            !ok(&g(&[&entry], true, false), &wrote),
             "no record: all of it"
         );
-        assert!(!g(&[], false).only_settings());
+        assert!(!ok(&g(&[&entry], false, true), &wrote), "a dropped guard");
+        assert!(!ok(&g(&[], false, false), &wrote));
     }
 
     #[test]

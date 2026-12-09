@@ -68,6 +68,8 @@ eq "the board lists what's to do on it, unassigned too" "ABC-3||To Do ABC-4|Ana|
   "$(JIRA_BOARD=7 p tickets jira board | jq -r '[.key, .assignee, .status] | join("|")' | paste -sd' ' -)"
 eq "each saying whether it's yours, by your account" "ABC-3:false ABC-4:true" \
   "$(JIRA_BOARD=7 p tickets jira board | jq -r '"\(.key):\(.mine)"' | paste -sd' ' -)"
+eq "who you are unread, the board still comes, not saying" "ABC-3:null ABC-4:null" \
+  "$(FAKE_CURL_FAIL=myself JIRA_BOARD=7 p tickets jira board 2>/dev/null | jq -r '"\(.key):\(.mine)"' | paste -sd' ' -)"
 has "in the board's own order, To Do in its active sprint only, with status and assignee" \
   "/rest/agile/1.0/board/7/issue?jql=statusCategory%20%3D%20%22To%20Do%22%20AND%20sprint%20in%20openSprints%28%29&fields=summary,issuetype,status,assignee&maxResults=50" "$(calls)"
 has "the type comes from the board itself" "GET https://acme.atlassian.net/rest/agile/1.0/board/7 " "$(calls)"
@@ -296,6 +298,8 @@ eq "with only REPOS, the board is their open issues, anyone's" "acme/loose#31|Op
   "$(p tickets github board | jq -r '[.key, .status, .assignee, .type] | join("|")' | paste -sd' ' -)"
 eq "each saying whether it's yours, by your login" "acme/loose#31:true acme/loose#32:false" \
   "$(p tickets github board | jq -r '"\(.key):\(.mine)"' | paste -sd' ' -)"
+eq "your login unread, the board still comes, not saying" "acme/loose#31:null acme/loose#32:null" \
+  "$(FAKE_GH_FAIL='api user' p tickets github board 2>/dev/null | jq -r '"\(.key):\(.mine)"' | paste -sd' ' -)"
 cfg
 : > "$FAKE_LOG"; TICKETS_SCOPE=acme/web p tickets github board >/dev/null
 has "a project's own repository (TICKETS_SCOPE) is the board's, whatever REPOS has" "gh issue list --repo acme/web" "$(calls)"

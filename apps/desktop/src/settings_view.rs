@@ -2397,7 +2397,7 @@ mod tests {
         let mut p = page(Tab::Project, 0);
         (p.setup, p.check) = (
             true,
-            Some(crate::project_settings::Check::Reading("x".into())),
+            Some(crate::project_settings::Check::Failed("x".into())),
         );
         p.open_project("w2".into());
         assert!(!p.setup && p.check.is_none());

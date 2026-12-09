@@ -3279,7 +3279,7 @@ impl Desktop {
                         if let Some(s) = this.autopilot.as_mut() {
                             s.guards = model::Guards::default();
                         }
-                        this.approving = None;
+                        (this.approving, this.tickets.approve_own) = (None, None);
                         // Reads were refused while this waited. Autopilot's switch stays as it is:
                         // turning it on starts work, which an approval didn't ask for. What you
                         // started yourself was held back by the approval, and goes now.

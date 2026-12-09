@@ -163,13 +163,13 @@ case "${1:-}" in
                   && sprint=' AND sprint in openSprints()' ;;
       esac
     fi
-    me="$(my_id)" || exit 1
+    me="$(my_id)" || me=""  # unread: the board still comes, `mine` unsaid
     for jql in "${queries[@]}"; do
       if [ -n "$SCOPE" ]; then r="$(search "$(in_scope "$jql ORDER BY priority DESC, created ASC")" summary,issuetype,status,assignee)" || exit 1
       else board_get "/issue?jql=$(urlenc "$jql$sprint")&fields=summary,issuetype,status,assignee&maxResults=50"; fi
       jq -e '.issues | arrays' <<<"$r" >/dev/null 2>&1 || die "board ${JIRA_BOARD:-$SCOPE}: Jira's answer has no issues"
       jq -c --arg b "$base" --arg me "$me" '.issues[] | {key, title: .fields.summary, url: ($b + "/browse/" + .key), type: (.fields.issuetype.name // ""),
-        status: (.fields.status.name // ""), assignee: (.fields.assignee.displayName // ""), mine: (.fields.assignee.accountId == $me),
+        status: (.fields.status.name // ""), assignee: (.fields.assignee.displayName // ""), mine: (if $me == "" then null else .fields.assignee.accountId == $me end),
         ready: (.fields.status.statusCategory.key == "new"), done: (.fields.status.statusCategory.key == "done")}' <<<"$r"
     done ;;
   *) die "usage: list | board [all] | move <key> <status> | show <key> | done <key> | key <link> | start <key> | review <key> | merged <key> <status> | comment <key> <text> | replies <key> <since>" ;;

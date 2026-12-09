@@ -16,6 +16,7 @@ use gpui::{
 
 use crate::bar_panel::{CARD, LIME_EDGE, RADIUS};
 use crate::model::{self, Action, BoardTicket, Lane};
+use crate::project_settings::Check;
 use crate::{
     AMBER, BG, BRIGHT, Cmd, DIM, DIM_ON_SEL, Desktop, FG, FOCUS, Ghost, GridKey, HOVER, LIME, LINE,
     LINE2, PANEL, RED, SIDE, Sel, branch, button, c, empty, mark, settings,
@@ -75,6 +76,12 @@ fn tab(label: &'static str, count: Option<usize>, on: bool) -> gpui::Stateful<Di
         .children(count.map(|n| div().text_color(c(LIME)).child(n.to_string())))
 }
 
+/// A project's Board shows Mine, as each starts: what Autopilot works by itself is yours. With no
+/// project there is no switch, so Everyone.
+fn mine_of(folder: Option<&String>, everyone: &HashSet<String>) -> bool {
+    folder.is_some_and(|f| !everyone.contains(f))
+}
+
 /// Where a project's tickets come from, as `trackerByRepo` says it (github, off, jira:ABC), in words.
 pub(crate) fn from_words(choice: &str) -> String {
     match choice.split_once(':') {
@@ -102,9 +109,9 @@ pub struct TicketBoard {
     turning_on: bool,
     /// The projects' folders whose Board shows Everyone's tickets; the others', Mine.
     everyone: HashSet<String>,
-    /// A new project's sheet saved where its tickets come from: its approval is given once a
-    /// snapshot shows it waiting (`approve_own`).
-    pub(crate) approve_own: bool,
+    /// What a new project's sheet wrote, nothing else waiting then: approved once a snapshot shows
+    /// it waiting and still the file's (`approve_own`, `model::approvable`).
+    pub(crate) approve_own: Option<serde_json::Value>,
     picked: Option<String>,
     /// The ticket whose details show.
     open: Option<String>,
@@ -285,6 +292,7 @@ impl Desktop {
         if std::mem::replace(&mut self.tickets.turning_on, true) {
             return;
         }
+        let asked = (repo.clone(), choice.clone());
         let cli = self.cli.clone();
         let dir = folder.clone();
         cx.spawn(async move |this, cx| {
@@ -305,6 +313,9 @@ impl Desktop {
                 }
                 let done = read.and_then(|(repo, s)| {
                     let now = crate::settings_view::read_autopilot()?;
+                    // Approved with it only where nothing waited before: else what waits would be
+                    // written on, and approved unseen.
+                    let alone = !s.guards.waiting();
                     // Bash applies none of a settings.json awaiting approval: what waits there is
                     // written on, else what Autopilot read from config.env.
                     let n = crate::project_settings::in_force(&now, &s)?;
@@ -312,18 +323,39 @@ impl Desktop {
                     let from = from_words(&choice);
                     let Some(auto) = model::tracker_on(&now, &trackers, &repos, &repo, &choice)?
                     else {
-                        return Ok((format!("{repo}'s tickets come from {from} already"), false));
+                        return Ok((format!("{repo}'s tickets come from {from} already"), None));
                     };
-                    settings::set(&settings::path(), &["autopilot"], auto)?;
+                    settings::set(&settings::path(), &["autopilot"], auto.clone())?;
                     let said = format!(
                         "{repo}'s tickets come from {from} now, the other projects' as before. \
                          Autopilot stops until you approve the change"
                     );
-                    Ok((said, true))
+                    Ok((said, Some((auto, alone))))
                 });
+                // A project's Settings page, open on it: Tickets from shows what was written, and
+                // the sheet's check line that it was saved, if it still waits for this one.
+                if let Some(p) = this.settings.as_mut() {
+                    p.autopilot = crate::settings_view::read_autopilot();
+                    if let Some(Check::Busy { repo, choice, says }) = &p.check
+                        && (repo, choice) == (&asked.0, &asked.1)
+                    {
+                        p.check = Some(match &done {
+                            Ok(_) => Check::Saved(says.clone()),
+                            Err(why) => Check::Failed(why.clone()),
+                        });
+                    }
+                }
                 match done {
                     Ok((said, wrote)) => {
-                        this.tickets.approve_own = wrote && approve;
+                        this.tickets.approve_own = (wrote.as_ref())
+                            .filter(|(_, alone)| approve && *alone)
+                            .map(|(auto, _)| auto.clone());
+                        // Not approved with it: something else waited before it was written.
+                        let said = match approve && wrote.as_ref().is_some_and(|(_, a)| !a) {
+                            true => format!("{said}, with what already waits there"),
+                            false => said,
+                        };
+                        let wrote = wrote.is_some();
                         this.show(said, false, cx);
                         // The snapshot brings the approval; with nothing written, the board is due.
                         this.refresh(cx);
@@ -332,10 +364,6 @@ impl Desktop {
                         }
                     }
                     Err(why) => this.show(why, true, cx),
-                }
-                // A project's Settings page, open on it: Tickets from shows what was written.
-                if let Some(p) = this.settings.as_mut() {
-                    p.autopilot = crate::settings_view::read_autopilot();
                 }
                 cx.notify()
             });
@@ -438,9 +466,8 @@ impl Desktop {
         model::board_lanes(&t, items, self.board_repo(), find, self.trackers())
     }
 
-    /// The Board shows Mine, as a project's starts: what Autopilot works by itself is yours.
     fn mine_shown(&self) -> bool {
-        (self.tickets.folder.as_ref()).is_none_or(|f| !self.tickets.everyone.contains(f))
+        mine_of(self.tickets.folder.as_ref(), &self.tickets.everyone)
     }
 
     /// Mine | Everyone, on the Board's header, for its project.
@@ -1310,6 +1337,14 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_project_s_board_starts_on_mine_and_no_project_s_shows_everyone() {
+        let everyone: HashSet<String> = ["/b".to_string()].into();
+        assert!(mine_of(Some(&"/a".to_string()), &everyone));
+        assert!(!mine_of(Some(&"/b".to_string()), &everyone));
+        assert!(!mine_of(None, &everyone), "no switch to turn it back");
+    }
 
     #[test]
     fn a_claude_s_header_reads_chat_with_no_board_until_the_board_is_shown() {

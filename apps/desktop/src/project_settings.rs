@@ -43,11 +43,16 @@ pub(crate) fn rows(github: bool, setup: bool) -> &'static [Row] {
     }
 }
 
-/// What `autopilot.sh check` said of a tracker about to be saved: asking, saved with what it read,
-/// or why it couldn't read it (then nothing is saved).
+/// What `autopilot.sh check` said of a tracker about to be saved: asking or saving, saved with what
+/// it read, or why it couldn't read or save it (then nothing is saved).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Check {
-    Reading(String),
+    /// Read, then saved: for which project and choice, and what's said meanwhile.
+    Busy {
+        repo: String,
+        choice: String,
+        says: String,
+    },
     Saved(String),
     Failed(String),
 }
@@ -329,15 +334,31 @@ impl Desktop {
         cx.notify();
     }
 
-    /// A chip of Tickets from, clicked or ↵'d: GitHub and Off are written at once (`set_tracker`),
-    /// Jira and Linear open the field of the key.
+    /// The project page shown: its repository and folder, while it's still in the window.
+    fn shown_repo(&self) -> Option<(String, String)> {
+        let w = (self.settings.as_ref()).and_then(|p| self.shown_project(p))?;
+        let (repo, _) = self.project_web(&w)?;
+        Some((
+            repo,
+            self.project_folder(&w).unwrap_or_default().to_string(),
+        ))
+    }
+
+    /// A tracker is being read or saved from the page: one at a time, as a second would race it.
+    fn checking(&self) -> bool {
+        (self.settings.as_ref()).is_some_and(|p| matches!(p.check, Some(Check::Busy { .. })))
+    }
+
+    /// A chip of Tickets from, clicked or ↵'d: GitHub and Off are read and written at once
+    /// (`check_then_set`), on the sheet only picked for Save and approve; Jira and Linear open the
+    /// field of the key.
     pub(crate) fn pick_source(&mut self, choice: &'static str, cx: &mut Context<Self>) {
-        let Some(w) = (self.settings.as_ref()).and_then(|p| self.shown_project(p)) else {
+        let Some((repo, folder)) = self.shown_repo() else {
             return;
         };
-        let Some((repo, _)) = self.project_web(&w) else {
-            return;
-        };
+        if self.checking() {
+            return self.show("Still reading the last one: a moment".into(), true, cx);
+        }
         let Some(page) = self.settings.as_mut() else {
             return;
         };
@@ -351,12 +372,15 @@ impl Desktop {
         }
         (page.row, page.inside, page.editing, page.picking) =
             (row_at(page.setup, Row::Source), true, None, None);
+        if page.setup {
+            (page.picking, page.check) = (Some(choice), None);
+            return cx.notify();
+        }
         // One at a time: a second would be dropped by `set_tracker` with nothing said.
         if self.tickets_turning_on() {
             let why = "Still setting up the last one: try again in a moment";
             return self.show(why.into(), true, cx);
         }
-        let folder = self.project_folder(&w).unwrap_or_default().to_string();
         self.check_then_set(repo, folder, choice.into(), cx);
         cx.notify();
     }
@@ -364,6 +388,7 @@ impl Desktop {
     /// Saves where `repo`'s tickets come from (`set_tracker`) once `autopilot.sh check` has read
     /// what that tracker would put on its Board: how many can start, how many of them are yours,
     /// said on the page. One it can't read isn't saved, and the page says why. Off is saved at once.
+    /// A read the page no longer waits for (Later, another page, another project) saves nothing.
     fn check_then_set(
         &mut self,
         repo: String,
@@ -371,22 +396,37 @@ impl Desktop {
         choice: String,
         cx: &mut Context<Self>,
     ) {
-        let approve = self.settings.as_ref().is_some_and(|p| p.setup);
         let from = crate::ticket_board::from_words(&choice);
-        let says = |check| {
-            move |this: &mut Self| {
-                if let Some(p) = this.settings.as_mut() {
-                    p.check = Some(check);
-                }
+        let busy = |repo: &str, choice: &str, says: String| Check::Busy {
+            repo: repo.into(),
+            choice: choice.into(),
+            says,
+        };
+        let says = |this: &mut Self, check| {
+            if let Some(p) = this.settings.as_mut() {
+                p.check = Some(check);
             }
         };
         if choice == "off" {
-            says(Check::Saved(format!(
-                "{repo}'s tickets come from nowhere now."
-            )))(self);
+            let check = busy(
+                &repo,
+                &choice,
+                format!("{repo}'s tickets come from nowhere now."),
+            );
+            says(self, check);
+            let approve = self.settings.as_ref().is_some_and(|p| p.setup);
             return self.set_tracker(repo, folder, choice, approve, cx);
         }
-        says(Check::Reading(format!("Reading {from}…")))(self);
+        // Autopilot reads no tracker while an approval waits, and a command it refuses pauses it:
+        // saved unread then, as before the check.
+        if self.approval().is_some() {
+            let says_ =
+                format!("{from}, saved unread: its tickets show once you approve at the top.");
+            says(self, busy(&repo, &choice, says_));
+            return self.set_tracker(repo, folder, choice, false, cx);
+        }
+        let asked = busy(&repo, &choice, format!("Reading {from}…"));
+        says(self, asked.clone());
         let (cli, args) = (
             self.cli.clone(),
             ["check", &choice, &repo].map(String::from),
@@ -397,15 +437,26 @@ impl Desktop {
                 .await
                 .and_then(|out| model::checked(&out));
             let _ = this.update(cx, |this, cx| {
-                match read {
-                    Ok((todo, mine)) => {
-                        let read = format!("{from}: {todo} to do, {mine} of them yours.");
-                        says(Check::Saved(read))(this);
-                        this.set_tracker(repo, folder, choice, approve, cx);
+                let page = this.settings.as_ref();
+                if page.and_then(|p| p.check.as_ref()) != Some(&asked) {
+                    return;
+                }
+                let approve = page.is_some_and(|p| p.setup);
+                let check = match read {
+                    Err(why) => Check::Failed(format!("{from} couldn't be read: {why}")),
+                    Ok(_) if this.tickets_turning_on() => {
+                        Check::Failed("Still setting up the last one: try again in a moment".into())
                     }
-                    Err(why) => {
-                        says(Check::Failed(format!("{from} couldn't be read: {why}")))(this)
-                    }
+                    Ok((todo, mine)) => busy(
+                        &repo,
+                        &choice,
+                        format!("{from}: {todo} to do, {mine} of them yours."),
+                    ),
+                };
+                let save = matches!(check, Check::Busy { .. });
+                says(this, check);
+                if save {
+                    this.set_tracker(repo, folder, choice, approve, cx);
                 }
                 cx.notify()
             });
@@ -413,15 +464,24 @@ impl Desktop {
         .detach();
     }
 
-    /// A new project's Save and approve: once a snapshot shows the change it wrote waiting, approves
-    /// it where nothing else waits; else the strip at the top asks, as for any change.
+    /// A new project's Save and approve: once a snapshot shows what it wrote waiting, approves it
+    /// where that is all that waits and the file still holds it (`model::approvable`); else the
+    /// strip at the top asks, as for any change.
     pub(crate) fn approve_own(&mut self, cx: &mut Context<Self>) {
-        let Some(g) = self.approval().filter(|_| self.tickets.approve_own) else {
+        if self.approval().is_none() {
+            return;
+        }
+        let Some(wrote) = self.tickets.approve_own.take() else {
             return;
         };
-        let (only, sum) = (g.only_settings(), g.sum.clone());
-        self.tickets.approve_own = false;
-        match only {
+        let Some(g) = self.approval() else {
+            return;
+        };
+        let file = crate::settings::path().display().to_string();
+        let now = crate::settings_view::read_autopilot();
+        let ok = now.is_ok_and(|now| model::approvable(g, &file, &wrote, &now));
+        let sum = g.sum.clone();
+        match ok {
             true => self.act(crate::model::Action::TrustGuards, Some(sum), cx),
             false => {
                 let why = "Saved. Approve it at the top: what waits there is more than this change";
@@ -430,17 +490,29 @@ impl Desktop {
         }
     }
 
-    /// The sheet's Save and approve: the key typed is saved as ↵ saves it.
+    /// The sheet's Save and approve: the key typed is saved as ↵ saves it, GitHub or Off as picked.
     fn save_sheet(&mut self, cx: &mut Context<Self>) {
-        let Some(text) = self.settings.as_ref().and_then(|p| p.editing.clone()) else {
-            let why = "Choose where its tickets come from: GitHub and Off save at once, Jira and \
-                       Linear once their key is typed";
-            return self.show(why.into(), true, cx);
+        let Some(p) = self.settings.as_ref() else {
+            return;
         };
-        if self.save_own(row_at(true, Row::Key), &text, cx)
-            && let Some(p) = self.settings.as_mut()
-        {
-            p.editing = None;
+        match (p.editing.clone(), p.picking) {
+            (Some(text), _) => {
+                if self.save_own(row_at(true, Row::Key), &text, cx)
+                    && let Some(p) = self.settings.as_mut()
+                {
+                    p.editing = None;
+                }
+            }
+            (None, Some(choice @ ("github" | "off"))) => {
+                let Some((repo, folder)) = self.shown_repo() else {
+                    return;
+                };
+                if self.checking() || self.tickets_turning_on() {
+                    return self.show("Still saving the last one: a moment".into(), true, cx);
+                }
+                self.check_then_set(repo, folder, choice.into(), cx);
+            }
+            _ => self.show("Choose where its tickets come from first".into(), true, cx),
         }
         cx.notify();
     }
@@ -529,7 +601,7 @@ impl Desktop {
                     return false;
                 }
             };
-            if self.tickets_turning_on() {
+            if self.tickets_turning_on() || self.checking() {
                 let why = "Still setting up the last one: try again in a moment";
                 self.show(why.into(), true, cx);
                 return false;
@@ -709,14 +781,16 @@ impl Desktop {
         // While its field is open, the key typed is for the tracker picked: its chip is lit, and
         // nothing changes until ↵.
         let typing_key = page.editing.is_some() && on(Row::Key);
-        let picked = page.picking.filter(|_| typing_key);
+        let picked = page.picking.filter(|_| typing_key || page.setup);
         let source = match picked.filter(|p| Some(*p) != lit) {
             Some("linear") => "Linear's, once ↵ saves its team below.".to_string(),
-            Some(_) => "Jira's, once ↵ saves its project below.".to_string(),
+            Some("jira") => "Jira's, once ↵ saves its project below.".to_string(),
+            Some("github") => format!("GitHub's: the issues of {repo}, once saved."),
+            Some(_) => "None, once saved.".to_string(),
             None => source,
         };
         let lit = picked.or(lit);
-        let busy = now.is_err() || self.tickets_turning_on();
+        let busy = now.is_err() || self.tickets_turning_on() || self.checking();
         let chips = div()
             .flex()
             .flex_none()
@@ -775,7 +849,7 @@ impl Desktop {
         );
         let checked = page.check.as_ref().map(|check| {
             let (color, says) = match check {
-                Check::Reading(s) => (DIM, s.clone()),
+                Check::Busy { says, .. } => (DIM, says.clone()),
                 Check::Saved(s) => (LIME, format!("✓ {s}")),
                 Check::Failed(s) => (RED, s.clone()),
             };
@@ -869,7 +943,8 @@ impl Desktop {
                 button("settings-sheet-more", "More settings", false).on_click(cx.listener(
                     |this, _: &ClickEvent, _, cx| {
                         if let Some(p) = this.settings.as_mut() {
-                            (p.setup, p.row, p.check) = (false, 0, None);
+                            (p.setup, p.row, p.inside, p.check) = (false, 0, false, None);
+                            (p.picking, p.editing) = (None, None);
                         }
                         cx.notify()
                     },
@@ -1257,6 +1332,27 @@ mod tests {
             assert_eq!(typed(Row::Key, link), Ok(key.into()), "{link}");
         }
         assert!(typed(Row::Key, "https://acme.atlassian.net/jira/your-work").is_err());
+        for (link, key) in [
+            ("https://linear.app/acme-2/issue/ENG-1/fix", "ENG"),
+            (
+                "https://acme.atlassian.net/secure/RapidBoard.jspa?rapidView=7&projectKey=ABC",
+                "ABC",
+            ),
+            (
+                "https://acme.atlassian.net/jira/software/c/projects/ABC/issues?jql=x#top",
+                "ABC",
+            ),
+        ] {
+            assert_eq!(typed(Row::Key, link), Ok(key.into()), "{link}");
+        }
+        assert!(
+            typed(
+                Row::Key,
+                "https://acme.atlassian.net/jira/projects?selectedProjectType=software"
+            )
+            .is_err(),
+            "the list of projects, not one"
+        );
     }
 
     #[test]
