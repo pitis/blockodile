@@ -28,7 +28,7 @@ desktop:
 	cd apps/desktop && CARGO_TARGET_DIR=$(CARGO_TARGET_DIR) cargo run --release
 
 # The window in /Applications, built from this checkout: after a merge, `git pull && make app`.
-# The CLI too: the window's Install runs this checkout's build of it (install.rs).
+# The CLI too: the app carries it and the engine (scripts/bundle-app.sh), checked before it replaces the app.
 app:
 	pnpm turbo run build --filter=@blockodile/cli
 	cd apps/desktop && CARGO_TARGET_DIR=$(CARGO_TARGET_DIR) cargo build --release
