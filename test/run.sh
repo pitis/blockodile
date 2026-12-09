@@ -118,6 +118,55 @@ eq "a list view's link, and a Jira under a path" "ABC-5|ABC-6" \
   "$(p tickets jira key https://acme.atlassian.net/jira/software/projects/ABC/issues/ABC-5)|$(p tickets jira key https://acme.atlassian.net/jira/browse/ABC-6)"
 eq "a ticket's own link wins over another ticket it names" "ABC-1" "$(p tickets jira key 'https://acme.atlassian.net/browse/ABC-1?selectedIssue=XYZ-9')"
 
+echo "# tickets: jira through Claude Code's own Atlassian connection (no token)"
+cfg
+rm -rf "$AUTOPILOT_STATE/mcp"
+eq "list: the same tickets as the REST API gives, on the site the connection has" \
+  'ABC-1|Story|https://acme.atlassian.net/browse/ABC-1 ABC-2|Bug|https://acme.atlassian.net/browse/ABC-2' \
+  "$(p tickets jira list | jq -r '[.key, .type, .url] | join("|")' | paste -sd' ' -)"
+has "the connection is the one Claude Code names for Atlassian's server" "claude mcp list" "$(calls)"
+has "asked once for its search, on that site" 'mcp searchJiraIssuesUsingJql {"cloudId":"acme.atlassian.net","jql":"assignee = currentUser() AND statusCategory = \"To Do\" ORDER BY priority DESC, created ASC"' "$(calls)"
+has "with no tool of Claude Code's own, only that one, and nothing approved by itself" \
+  '--permission-mode default --tools  --allowedTools mcp__claude_ai_Atlassian_Rovo__searchJiraIssuesUsingJql' "$(calls)"
+hasnt "and never in a folder of the owner's" "claude cwd $ROOT" "$(calls)"
+: > "$FAKE_LOG"; p tickets jira list >/dev/null
+hasnt "the connection's name and the site are found once" "claude mcp list" "$(calls)"
+hasnt "" "getAccessibleAtlassianResources" "$(calls)"
+eq "show: the text, as from the REST API" $'Add a CSV export\nto the contacts page.' "$(p tickets jira show ABC-1 | jq -r .text | sed -n '3,4p')"
+has "asking for the description as ADF" '"responseContentFormat":"adf"' "$(calls)"
+eq "done: by its status's category" "false|true" "$(p tickets jira done ABC-1)|$(FAKE_JIRA_CATEGORY=done p tickets jira done ABC-1)"
+: > "$FAKE_LOG"; p tickets jira start ABC-1
+has "start moves it to In Progress, by its transition" 'mcp transitionJiraIssue {"cloudId":"acme.atlassian.net","issueIdOrKey":"ABC-1","transition":{"id":"21"}}' "$(calls)"
+eq "merged, as through the REST API" "moved from In Review" "$(p tickets jira merged ABC-1 'Merged to Main')"
+: > "$FAKE_LOG"
+eq "comment prints its time, in UTC" "2026-11-14T10:00:00Z" "$(p tickets jira comment ABC-1 "Opened PR 7")"
+has "comment posts ADF" '"contentFormat":"adf"' "$(calls)"
+eq "replies: mine after the time" "use a semicolon|edited later" "$(p tickets jira replies ABC-1 2026-11-14T09:00:00Z | jq -r .text | paste -sd'|' -)"
+eq "key: a link on the connection's site" "ABC-7" "$(p tickets jira key https://acme.atlassian.net/browse/ABC-7)"
+fails_ok "and not one on another" p tickets jira key https://evil.atlassian.net/browse/ABC-7
+: > "$FAKE_LOG"
+eq "list keeps to a project's own Jira project" "ABC-1" "$(TICKETS_SCOPE=ABC p tickets jira list | jq -r .key | head -1)"
+has "by its key, before the rest of the query" '"jql":"project = \"ABC\" AND (assignee = currentUser() AND statusCategory = \"To Do\") ORDER BY priority DESC, created ASC"' "$(calls)"
+: > "$FAKE_LOG"
+eq "board: that project's tickets, what can start and what's done" "ABC-3|To Do|true|false ABC-4|Selected|true|false" \
+  "$(TICKETS_SCOPE=ABC p tickets jira board | jq -r '[.key, .status, .ready, .done] | join("|")' | paste -sd' ' -)"
+has "a search of the project, as the connection has no board API" '"jql":"project = \"ABC\" AND (statusCategory = \"To Do\") ORDER BY priority DESC, created ASC"' "$(calls)"
+eq "with no project, the board says what to set" "jira.sh: set this project's Jira project (Settings → the project → Tickets from)" "$(p tickets jira board 2>&1)"
+TICKETS_SCOPE='ABC) OR (1=1' fails_ok "a project key is only a key" p tickets jira list
+eq "a call Claude Code made otherwise than asked fails" "jira.sh: searchJiraIssuesUsingJql: Claude Code didn't make the call asked for" "$(FAKE_MCP_TWIST=1 p tickets jira list 2>&1)"
+eq "the connection's own error, said" "jira.sh: getJiraIssue: Issue does not exist" "$(FAKE_MCP_ERROR='Issue does not exist' p tickets jira show ABC-9 2>&1)"
+eq "an answer Claude Code kept in its session's folder, as it keeps a long one, is read there" "ABC-1 ABC-2" \
+  "$(CLAUDE_CONFIG_DIR="$T/claude" FAKE_MCP_BIG=session p tickets jira list | jq -r .key | paste -sd' ' -)"
+eq "and the session Claude Code kept of the call is gone" "" "$(ls "$T/claude/projects/"*/ 2>/dev/null)"
+eq "but never one kept elsewhere" "jira.sh: searchJiraIssuesUsingJql: the answer was kept where Claude Code keeps none" \
+  "$(CLAUDE_CONFIG_DIR="$T/claude" FAKE_MCP_BIG="$T/claude/projects/other/big.txt" p tickets jira list 2>&1)"
+rm -rf "$T/claude"
+rm -rf "$AUTOPILOT_STATE/mcp"
+eq "no Atlassian connection: says where to add one" \
+  "jira.sh: Claude Code has no connection to mcp.atlassian.com: add Atlassian in Claude's connectors, or set JIRA_TOKEN" \
+  "$(FAKE_MCP_NONE=1 p tickets jira list 2>&1)"
+rm -rf "$AUTOPILOT_STATE/mcp"
+
 echo "# tickets: linear"
 cfg 'LINEAR_API_KEY=k'
 eq "list sorts by priority, none last" "ENG-3 ENG-5 ENG-7" "$(p tickets linear list | jq -r .key | paste -sd' ' -)"
