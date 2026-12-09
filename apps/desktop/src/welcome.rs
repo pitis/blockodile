@@ -1,5 +1,6 @@
-//! The welcome guide (#68): on the first run, in place of the blocks, the three things Blockodile
-//! needs (Herdr installed, a project added, Autopilot set up: the steps the owner agreed to), each ticked once it's done, or with why not and the button that does it. Leaving it for the
+//! The welcome guide (#68): on the first run, in place of the blocks, the four things Blockodile
+//! needs (Herdr installed, Blockodile installed, a project added, Autopilot set up: the steps the
+//! owner agreed to), each ticked once it's done, or with why not and the button that does it. Leaving it for the
 //! selection or another page (Done, Escape, a session, the Queue, a project's page) marks it seen;
 //! ⌘K Welcome guide shows it again.
 
@@ -45,6 +46,7 @@ pub fn first_run() -> bool {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Fix {
     CopyInstall,
+    Install,
     NewProject,
     Tracker,
 }
@@ -61,19 +63,21 @@ struct Step {
     fix: Fix,
 }
 
-/// The guide's steps, in order: `herdr` is Health's check (None: still checking), `projects` the
-/// sidebar's count, `tracker` Autopilot's tickets setting as in force (None: not read yet; empty:
-/// none set; an error: Autopilot couldn't be read).
+/// The guide's steps, in order: `herdr` and `policy` are Health's checks (None: still checking;
+/// `policy` its Policy hook row), `projects` the sidebar's count, `tracker` Autopilot's tickets
+/// setting as in force (None: not read yet; empty: none set; an error: Autopilot couldn't be read).
 fn steps(
     herdr: Option<Result<(), &str>>,
+    policy: Option<Result<&str, &str>>,
     projects: usize,
     tracker: Option<Result<&str, &str>>,
-) -> [Step; 3] {
+) -> [Step; 4] {
     let done = |r: Option<Result<bool, &str>>| {
         let why = r.and_then(Result::err).map(String::from);
         (r.map(|r| r.unwrap_or(false)), why)
     };
     let (herdr, herdr_why) = done(herdr.map(|r| r.map(|()| true)));
+    let (policy, policy_why) = done(policy.map(|r| r.map(|_| true)));
     let (tracker, tracker_why) = done(tracker.map(|r| r.map(|t| !t.trim().is_empty())));
     [
         Step {
@@ -83,6 +87,14 @@ fn steps(
             why: herdr_why,
             button: "Copy install command",
             fix: Fix::CopyInstall,
+        },
+        Step {
+            name: "Install Blockodile",
+            what: "The hook that stops what an agent shouldn't do, and the agent. No password.",
+            done: policy,
+            why: policy_why,
+            button: "Install",
+            fix: Fix::Install,
         },
         Step {
             name: "Add a project",
@@ -142,6 +154,7 @@ impl Desktop {
         };
         match fix {
             Fix::CopyInstall => copy(setup::INSTALL_HERDR, self, cx),
+            Fix::Install => self.install_blockodile(cx),
             Fix::NewProject => self.new_project(cx),
             Fix::Tracker => self.open_setting("tickets", window, cx),
         }
@@ -157,7 +170,9 @@ impl Desktop {
             (None, Some(e)) => Some(Err(e.as_str())),
             (None, None) => None,
         };
-        let all = steps(herdr, projects, tracker);
+        let policy = (self.setup_policy.as_ref())
+            .map(|r| r.as_ref().map(String::as_str).map_err(String::as_str));
+        let all = steps(herdr, policy, projects, tracker);
         let left = all.iter().filter(|s| s.done != Some(true)).count();
         let header = div()
             .flex()
@@ -247,7 +262,7 @@ impl Desktop {
                 .px(px(16.))
                 .pb(px(12.))
                 .child(div().py(px(12.)).text_color(c(FG)).child(
-                    "Three things and Blockodile is ready. Each ticks itself once it's done.",
+                    "Four things and Blockodile is ready. Each ticks itself once it's done.",
                 ))
                 .children(rows)
                 .child(
@@ -274,12 +289,19 @@ mod tests {
 
     #[test]
     fn each_step_is_done_unknown_or_has_its_fix() {
-        let none = steps(Some(Err("herdr isn't installed")), 0, Some(Ok("")));
+        let not_installed = Some(Err(crate::install::NOT_INSTALLED));
+        let none = steps(
+            Some(Err("herdr isn't installed")),
+            not_installed,
+            0,
+            Some(Ok("")),
+        );
         let fixes: Vec<_> = none.iter().map(|s| (s.done, s.fix)).collect();
         assert_eq!(
             fixes,
             [
                 (Some(false), Fix::CopyInstall),
+                (Some(false), Fix::Install),
                 (Some(false), Fix::NewProject),
                 (Some(false), Fix::Tracker),
             ],
@@ -290,19 +312,38 @@ mod tests {
             Some("herdr isn't installed"),
             "Health's reason"
         );
-        let all = steps(Some(Ok(())), 2, Some(Ok("github")));
+        let all = steps(Some(Ok(())), Some(Ok("Applied")), 2, Some(Ok("github")));
         assert!(all.iter().all(|s| s.done == Some(true) && s.why.is_none()));
-        let unread = steps(None, 0, None);
+        let unread = steps(None, None, 0, None);
         assert_eq!(unread[0].done, None, "herdr still answering");
-        assert_eq!(unread[2].done, None, "Autopilot not read yet: not known");
-        let blank = steps(None, 0, Some(Ok("  ")));
-        assert_eq!(blank[2].done, Some(false), "blank is no tracker");
-        let broken = steps(None, 0, Some(Err("autopilot.sh json failed")));
+        assert_eq!(unread[3].done, None, "Autopilot not read yet: not known");
+        let blank = steps(None, None, 0, Some(Ok("  ")));
+        assert_eq!(blank[3].done, Some(false), "blank is no tracker");
+        let broken = steps(None, None, 0, Some(Err("autopilot.sh json failed")));
         assert_eq!(
-            (broken[2].done, broken[2].why.as_deref()),
+            (broken[3].done, broken[3].why.as_deref()),
             (Some(false), Some("autopilot.sh json failed")),
             "Autopilot that can't be read is not done, and says why: not a clock forever"
         );
+    }
+
+    #[test]
+    fn install_blockodile_is_a_step_ticked_by_health() {
+        let step = |policy: Option<Result<&str, &str>>| {
+            let s = &steps(None, policy, 0, None)[1];
+            (s.name, s.done, s.fix, s.why.clone())
+        };
+        assert_eq!(
+            step(Some(Err(crate::install::NOT_INSTALLED))),
+            (
+                "Install Blockodile",
+                Some(false),
+                Fix::Install,
+                Some("Not installed".into())
+            )
+        );
+        assert_eq!(step(Some(Ok("Applied"))).1, Some(true));
+        assert_eq!(step(None).1, None, "Health still checking");
     }
 
     #[test]

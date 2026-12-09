@@ -888,8 +888,8 @@ impl Desktop {
             .map(|_| 3 + herdr)
     }
 
-    /// Installs Blockodile (#196): `apply` as you, no password, with this checkout's CLI and the
-    /// Node on your PATH; then the repo copy's queue and config moved in (`agent install --from`)
+    /// Installs Blockodile (#196): `apply` as you, no password, with this app's CLI (run from a
+    /// checkout: the one it built) and the Node on your PATH; then the repo copy's queue and config moved in (`agent install --from`)
     /// and the window switched to the installed engine.
     pub(crate) fn install_blockodile(&mut self, cx: &mut Context<Self>) {
         if self.installing {
