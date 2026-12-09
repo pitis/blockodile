@@ -55,6 +55,15 @@ a CLI), never a pasted token.
   then works only in the repositories listed. The review's fix (list none) left that Board failing,
   found in the owner's retest and put back.
 
+- **New project, made easier** (the owner's retest, 2026-12-09: the page wanted MAY and they had
+  the board's link; then "make the whole onboarding of a new project easier … in the board, i
+  should be able to also see only my tickets, or have a switch"; built in this PR on their "no, in
+  this PR"): New project opens a sheet asking only where its tickets come from; the key field takes
+  a board's or ticket's link; each choice is read before it's saved (`autopilot.sh check`), and
+  saying what it found; Save and approve approves it when nothing else waits; the Board has Mine |
+  Everyone, Mine first. ThinkRail (JetBrains) was read for this: it has no issue tracker, only a
+  "your own" filter on its PR list.
+
 ## Not done
 
 - A tracker's CLI (acli, Linear's) and Linear through an MCP connection: Linear still needs

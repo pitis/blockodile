@@ -1262,6 +1262,7 @@ impl Desktop {
                     self.projects.hidden.remove(id);
                 }
                 (self.autopilot, self.autopilot_error) = (Some(s), None);
+                self.approve_own(cx);
                 // Saved now, not at Herdr's next read: a restart meanwhile would hide it again.
                 if !back.is_empty() {
                     self.save_projects(cx);

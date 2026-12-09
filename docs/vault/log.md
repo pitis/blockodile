@@ -119,3 +119,10 @@ note), a connection call gets one turn and says why it failed, waiting tickets a
 most once an hour, a GitHub issue of a project not on GitHub has no tracker (one already queued is
 dropped, saying so), and Linear keys take `_`. Choosing GitHub still lists its repository in an
 empty repos list (GitHub's Board needs it), now saying so on the page.
+
+## [2026-12-09 18:40] feature | New project's sheet, and Mine on the Board
+
+New project opens a sheet: where its tickets come from, the key read from a pasted board or ticket
+link, checked before it's saved ("Jira's MAY: 14 to do, 3 of them yours"), and Save and approve.
+Each Board starts on Mine (assigned to you, or Autopilot's), with Everyone beside it.
+[[wiki/architecture/desktop-settings|Settings]], [[wiki/architecture/desktop-ticket-board|The ticket board]].

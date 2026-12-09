@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [desktop, tickets, board, autopilot]
 created: 2026-11-07
-updated: 2026-12-03
+updated: 2026-12-09
 sources:
   [
     apps/desktop/src/ticket_board.rs,
@@ -85,6 +85,11 @@ The owner, on hush with no tracker set: "why cant i see the github issues from h
 for issues so hard to see?". The tab said "set TICKETS in config.env": a file, not a place in the app,
 and only one of the two settings GitHub needs (repos showed only after that was fixed).
 
+- **Mine | Everyone** on the header (`mine_switch`): Mine, as every project's Board starts, shows
+  what's assigned to you (each provider's `mine`: Jira by your account, GitHub by your login,
+  Linear by its `isMe`) and what Autopilot has, as you started it (`model::yours`, tested); an
+  engine that doesn't say `mine` shows all. The owner asked for "only my tickets, or a switch, like
+  in Jira" (2026-12-09). Kept per project while the window is open, not saved.
 - **Show GitHub issues** (`issues_card`) stands in for the board when the project's origin is on GitHub
   (`branch::on_github`: the host after any `user:token@` says github, so an ssh alias counts), the setup
   is missing (`model::issues_off` on the project's own tracker, else the Mac's: none, or GitHub's without

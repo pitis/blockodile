@@ -639,6 +639,11 @@ pub struct Page {
     pub launcher: Option<launchers::Launcher>,
     /// A project's page: the tracker picked on Tickets from whose key is typed (jira or linear).
     pub picking: Option<&'static str>,
+    /// A project's page as the sheet New project opens: only where its tickets come from, and a
+    /// save there is approved too where nothing else waits (`Guards::only_settings`).
+    pub setup: bool,
+    /// A project's page: what `autopilot.sh check` said of the tracker last saved there.
+    pub check: Option<crate::project_settings::Check>,
     /// Autopilot: settings.json's "autopilot" object as read when Settings opened and after each
     /// write, or why the file can't be read.
     pub autopilot: Result<serde_json::Value, String>,
@@ -676,7 +681,7 @@ impl Page {
     fn open(&mut self, tab: Tab) {
         (self.tab, self.row, self.inside) = (tab, 0, false);
         (self.recording, self.editing, self.project) = (false, None, None);
-        self.picking = None;
+        (self.picking, self.setup, self.check) = (None, false, None);
         self.find.clear();
     }
 
@@ -1060,6 +1065,8 @@ impl Desktop {
             editing: None,
             launcher: None,
             picking: None,
+            setup: false,
+            check: None,
             autopilot: read_autopilot(),
             opened: self.palettes,
         });
@@ -2385,6 +2392,17 @@ fn run_install(
 mod tests {
     use super::*;
 
+    #[test]
+    fn another_page_is_never_a_new_project_s_sheet() {
+        let mut p = page(Tab::Project, 0);
+        (p.setup, p.check) = (
+            true,
+            Some(crate::project_settings::Check::Reading("x".into())),
+        );
+        p.open_project("w2".into());
+        assert!(!p.setup && p.check.is_none());
+    }
+
     fn page(tab: Tab, row: usize) -> Page {
         Page {
             tab,
@@ -2396,6 +2414,8 @@ mod tests {
             editing: None,
             launcher: None,
             picking: None,
+            setup: false,
+            check: None,
             autopilot: Ok(serde_json::Value::Null),
             opened: 0,
         }

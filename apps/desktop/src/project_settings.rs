@@ -26,9 +26,11 @@ pub(crate) enum Row {
     Rules,
 }
 
-/// The page's rows: a folder with no GitHub repository has only itself to show.
-pub(crate) fn rows(github: bool) -> &'static [Row] {
+/// The page's rows: a folder with no GitHub repository has only itself to show. A new project's
+/// sheet (`setup`) asks only where its tickets come from.
+pub(crate) fn rows(github: bool, setup: bool) -> &'static [Row] {
     match github {
+        true if setup => &[Row::Source, Row::Key],
         true => &[
             Row::Folder,
             Row::Repository,
@@ -39,6 +41,15 @@ pub(crate) fn rows(github: bool) -> &'static [Row] {
         ],
         false => &[Row::Folder],
     }
+}
+
+/// What `autopilot.sh check` said of a tracker about to be saved: asking, saved with what it read,
+/// or why it couldn't read it (then nothing is saved).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Check {
+    Reading(String),
+    Saved(String),
+    Failed(String),
 }
 
 /// Tickets from's chips: the word trackerByRepo has for each, and its label.
@@ -59,12 +70,12 @@ fn source_of<'a>(tracker: &'a str, repos: &str, repo: &str) -> &'a str {
     }
 }
 
-/// ↵ on Tickets from: the chip after `now`, round again.
-/// Where row `r` is on a GitHub project's page.
-fn row_at(r: Row) -> usize {
-    rows(true).iter().position(|x| *x == r).unwrap_or(0)
+/// Where row `r` is on a GitHub project's page, or its sheet.
+fn row_at(setup: bool, r: Row) -> usize {
+    rows(true, setup).iter().position(|x| *x == r).unwrap_or(0)
 }
 
+/// ↵ on Tickets from: the chip after `now`, round again.
 fn next_source(now: &str) -> &'static str {
     let at = SOURCES.iter().position(|s| s.0 == now).unwrap_or(0);
     SOURCES[(at + 1) % SOURCES.len()].0
@@ -212,10 +223,9 @@ fn typed(row: Row, text: &str) -> Result<String, String> {
         Row::Rules if format!(" {t} ").contains(" | ") => {
             Err("\" | \" separates projects there: write the rules without it".into())
         }
-        Row::Key => match t.to_ascii_uppercase() {
-            k if model::tracker_key(&k) => Ok(k),
-            _ => Err("Its key, as ABC in ABC-12: capitals, digits and _, a capital first".into()),
-        },
+        Row::Key => model::key_in(t).ok_or_else(|| {
+            "Its key (ABC in ABC-12), or a link to its board or one of its tickets".into()
+        }),
         _ => Ok(t.to_string()),
     }
 }
@@ -250,7 +260,8 @@ impl Desktop {
     ) {
         self.open_project_settings(w, window, cx);
         if let Some(page) = self.settings.as_mut() {
-            (page.row, page.inside) = (row_at(Row::Source), true);
+            page.setup = true;
+            (page.row, page.inside) = (row_at(true, Row::Source), true);
         }
         cx.notify();
     }
@@ -264,7 +275,7 @@ impl Desktop {
     /// The rows of the project page shown: none for a project that left the window.
     pub(crate) fn project_rows(&self, page: &Page) -> &'static [Row] {
         match self.shown_project(page) {
-            Some(w) => rows(self.project_web(&w).is_some()),
+            Some(w) => rows(self.project_web(&w).is_some(), page.setup),
             None => &[],
         }
     }
@@ -294,7 +305,8 @@ impl Desktop {
             return;
         };
         let web = self.project_web(&w);
-        let Some(&row) = rows(web.is_some()).get(row) else {
+        let setup = self.settings.as_ref().is_some_and(|p| p.setup);
+        let Some(&row) = rows(web.is_some(), setup).get(row) else {
             return;
         };
         match (row, web) {
@@ -330,7 +342,7 @@ impl Desktop {
             return;
         };
         // Typed in another row: its text would go unsaved.
-        if page.editing.is_some() && page.row != row_at(Row::Key) {
+        if page.editing.is_some() && page.row != row_at(page.setup, Row::Key) {
             let why = "↵ saves what you're typing, Esc leaves it";
             return self.show(why.into(), true, cx);
         }
@@ -338,14 +350,98 @@ impl Desktop {
             return self.type_key(&repo, Some(choice), cx);
         }
         (page.row, page.inside, page.editing, page.picking) =
-            (row_at(Row::Source), true, None, None);
+            (row_at(page.setup, Row::Source), true, None, None);
         // One at a time: a second would be dropped by `set_tracker` with nothing said.
         if self.tickets_turning_on() {
             let why = "Still setting up the last one: try again in a moment";
             return self.show(why.into(), true, cx);
         }
         let folder = self.project_folder(&w).unwrap_or_default().to_string();
-        self.set_tracker(repo, folder, choice.into(), cx);
+        self.check_then_set(repo, folder, choice.into(), cx);
+        cx.notify();
+    }
+
+    /// Saves where `repo`'s tickets come from (`set_tracker`) once `autopilot.sh check` has read
+    /// what that tracker would put on its Board: how many can start, how many of them are yours,
+    /// said on the page. One it can't read isn't saved, and the page says why. Off is saved at once.
+    fn check_then_set(
+        &mut self,
+        repo: String,
+        folder: String,
+        choice: String,
+        cx: &mut Context<Self>,
+    ) {
+        let approve = self.settings.as_ref().is_some_and(|p| p.setup);
+        let from = crate::ticket_board::from_words(&choice);
+        let says = |check| {
+            move |this: &mut Self| {
+                if let Some(p) = this.settings.as_mut() {
+                    p.check = Some(check);
+                }
+            }
+        };
+        if choice == "off" {
+            says(Check::Saved(format!(
+                "{repo}'s tickets come from nowhere now."
+            )))(self);
+            return self.set_tracker(repo, folder, choice, approve, cx);
+        }
+        says(Check::Reading(format!("Reading {from}…")))(self);
+        let (cli, args) = (
+            self.cli.clone(),
+            ["check", &choice, &repo].map(String::from),
+        );
+        cx.spawn(async move |this, cx| {
+            let read = (cx.background_executor())
+                .spawn(async move { cli.autopilot(&args) })
+                .await
+                .and_then(|out| model::checked(&out));
+            let _ = this.update(cx, |this, cx| {
+                match read {
+                    Ok((todo, mine)) => {
+                        let read = format!("{from}: {todo} to do, {mine} of them yours.");
+                        says(Check::Saved(read))(this);
+                        this.set_tracker(repo, folder, choice, approve, cx);
+                    }
+                    Err(why) => {
+                        says(Check::Failed(format!("{from} couldn't be read: {why}")))(this)
+                    }
+                }
+                cx.notify()
+            });
+        })
+        .detach();
+    }
+
+    /// A new project's Save and approve: once a snapshot shows the change it wrote waiting, approves
+    /// it where nothing else waits; else the strip at the top asks, as for any change.
+    pub(crate) fn approve_own(&mut self, cx: &mut Context<Self>) {
+        let Some(g) = self.approval().filter(|_| self.tickets.approve_own) else {
+            return;
+        };
+        let (only, sum) = (g.only_settings(), g.sum.clone());
+        self.tickets.approve_own = false;
+        match only {
+            true => self.act(crate::model::Action::TrustGuards, Some(sum), cx),
+            false => {
+                let why = "Saved. Approve it at the top: what waits there is more than this change";
+                self.show(why.into(), false, cx)
+            }
+        }
+    }
+
+    /// The sheet's Save and approve: the key typed is saved as ↵ saves it.
+    fn save_sheet(&mut self, cx: &mut Context<Self>) {
+        let Some(text) = self.settings.as_ref().and_then(|p| p.editing.clone()) else {
+            let why = "Choose where its tickets come from: GitHub and Off save at once, Jira and \
+                       Linear once their key is typed";
+            return self.show(why.into(), true, cx);
+        };
+        if self.save_own(row_at(true, Row::Key), &text, cx)
+            && let Some(p) = self.settings.as_mut()
+        {
+            p.editing = None;
+        }
         cx.notify();
     }
 
@@ -368,12 +464,12 @@ impl Desktop {
             .unwrap_or_default()
             .to_string();
         if let Some(page) = self.settings.as_mut() {
-            (page.row, page.inside) = (row_at(Row::Key), true);
-            (page.editing, page.picking) = (Some(key), Some(choice));
+            (page.row, page.inside) = (row_at(page.setup, Row::Key), true);
+            (page.editing, page.picking, page.check) = (Some(key), Some(choice), None);
         }
         let what = match choice {
-            "jira" => "its Jira project's key (ABC in ABC-12)",
-            _ => "its Linear team's key (ENG in ENG-12)",
+            "jira" => "its Jira project's key (ABC in ABC-12) or paste its board's link",
+            _ => "its Linear team's key (ENG in ENG-12) or paste its link",
         };
         self.show(format!("Type {what}, then ↵"), false, cx);
     }
@@ -442,7 +538,7 @@ impl Desktop {
                 p.picking = None;
             }
             let folder = self.project_folder(&w).unwrap_or_default().to_string();
-            self.set_tracker(repo, folder, format!("{kind}:{key}"), cx);
+            self.check_then_set(repo, folder, format!("{kind}:{key}"), cx);
             return true;
         }
         let now = match typed(row, text).and_then(|v| Ok((v, self.fresh()?))) {
@@ -482,7 +578,7 @@ impl Desktop {
             .map_or_else(String::new, |(_, name)| name);
         let folder = self.project_folder(&w).unwrap_or_default().to_string();
         let web = self.project_web(&w);
-        let all = rows(web.is_some());
+        let all = rows(web.is_some(), page.setup);
         let on = |r: Row| all.iter().position(|x| *x == r).is_some_and(|i| page.on(i));
         // A row takes a click anywhere on it, as ↵ on it does.
         let row = |r: Row, s: Div| {
@@ -610,6 +706,16 @@ impl Desktop {
             ),
             _ => source,
         };
+        // While its field is open, the key typed is for the tracker picked: its chip is lit, and
+        // nothing changes until ↵.
+        let typing_key = page.editing.is_some() && on(Row::Key);
+        let picked = page.picking.filter(|_| typing_key);
+        let source = match picked.filter(|p| Some(*p) != lit) {
+            Some("linear") => "Linear's, once ↵ saves its team below.".to_string(),
+            Some(_) => "Jira's, once ↵ saves its project below.".to_string(),
+            None => source,
+        };
+        let lit = picked.or(lit);
         let busy = now.is_err() || self.tickets_turning_on();
         let chips = div()
             .flex()
@@ -624,18 +730,15 @@ impl Desktop {
                         cx.listener(move |this, _: &ClickEvent, _, cx| this.pick_source(word, cx)),
                     )
             }));
-        // While its field is open, the key typed is for the tracker picked.
-        let typing_key = page.editing.is_some() && on(Row::Key);
-        let kind = (page.picking.filter(|_| typing_key))
-            .or(lit.filter(|l| matches!(*l, "jira" | "linear")));
+        let kind = lit.filter(|l| matches!(*l, "jira" | "linear"));
         let (key_name, key_says) = match kind {
             Some("linear") => (
                 "Linear team",
-                "Its tickets are this Linear team's: ENG in ENG-12.",
+                "Its key (ENG in ENG-12), or paste a link to the team or one of its issues.",
             ),
             Some(_) => (
                 "Jira project",
-                "Its tickets are this Jira project's: ABC in ABC-12.",
+                "Its key (ABC in ABC-12), or paste its board's link or a ticket's.",
             ),
             None => (
                 "Jira project or Linear team",
@@ -647,6 +750,44 @@ impl Desktop {
             Some(_) => "None: Settings → Tracker's whole board",
             None => "—",
         };
+        let error = now.as_ref().err().map(|why| {
+            div()
+                .px(px(8.))
+                .text_size(px(11.))
+                .text_color(c(RED))
+                .child(why.clone())
+        });
+        // A row of chips takes no click of its own (each chip does), as Settings' others.
+        let source_row = setting(
+            &format!("{name}'s tickets from"),
+            &source,
+            on(Row::Source),
+            chips,
+        );
+        let key_row = row(
+            Row::Key,
+            setting(
+                key_name,
+                key_says,
+                on(Row::Key),
+                value(Row::Key, key, no_key),
+            ),
+        );
+        let checked = page.check.as_ref().map(|check| {
+            let (color, says) = match check {
+                Check::Reading(s) => (DIM, s.clone()),
+                Check::Saved(s) => (LIME, format!("✓ {s}")),
+                Check::Failed(s) => (RED, s.clone()),
+            };
+            div()
+                .px(px(8.))
+                .text_size(px(11.))
+                .text_color(c(color))
+                .child(says)
+        });
+        if page.setup {
+            return self.project_sheet(&name, page, error, source_row, key_row, checked, cx);
+        }
         list.child(row(
             Row::Repository,
             setting(
@@ -670,31 +811,10 @@ impl Desktop {
                 .child("A change below pauses runs until you approve it at the top of the window."),
         )
         // Why the rows below can't be told or changed now, once.
-        .when_some(now.as_ref().err(), |d, why| {
-            d.child(
-                div()
-                    .px(px(8.))
-                    .text_size(px(11.))
-                    .text_color(c(RED))
-                    .child(why.clone()),
-            )
-        })
-        // A row of chips takes no click of its own (each chip does), as Settings' others.
-        .child(setting(
-            &format!("{name}'s tickets from"),
-            &source,
-            on(Row::Source),
-            chips,
-        ))
-        .child(row(
-            Row::Key,
-            setting(
-                key_name,
-                key_says,
-                on(Row::Key),
-                value(Row::Key, key, no_key),
-            ),
-        ))
+        .children(error)
+        .child(source_row)
+        .child(key_row)
+        .children(checked)
         .child(row(
             Row::Minutes,
             setting(
@@ -719,6 +839,73 @@ impl Desktop {
                 value(Row::Rules, own_of(RULES), &none("None of its own")),
             ),
         ))
+    }
+
+    /// The sheet New project opens: where the project's tickets come from, and nothing else. Once
+    /// saved, its Board is a click away, and the rest of its page.
+    #[allow(clippy::too_many_arguments)]
+    fn project_sheet(
+        &self,
+        name: &str,
+        page: &Page,
+        error: Option<Div>,
+        source: Div,
+        key: gpui::Stateful<Div>,
+        checked: Option<Div>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let saved = matches!(page.check, Some(Check::Saved(_)));
+        let button =
+            |id: &'static str, label: &'static str, lit: bool| crate::button(id, label, lit, true);
+        let buttons = match saved {
+            false => [
+                button("settings-sheet-later", "Later", false).on_click(
+                    cx.listener(|this, _: &ClickEvent, window, cx| this.close_settings(window, cx)),
+                ),
+                button("settings-sheet-save", "Save and approve", true)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.save_sheet(cx))),
+            ],
+            true => [
+                button("settings-sheet-more", "More settings", false).on_click(cx.listener(
+                    |this, _: &ClickEvent, _, cx| {
+                        if let Some(p) = this.settings.as_mut() {
+                            (p.setup, p.row, p.check) = (false, 0, None);
+                        }
+                        cx.notify()
+                    },
+                )),
+                button("settings-sheet-board", "Open its Board", true).on_click(cx.listener(
+                    |this, _: &ClickEvent, window, cx| {
+                        this.close_settings(window, cx);
+                        this.show_ticket_board(true, window, cx);
+                    },
+                )),
+            ],
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(
+                div()
+                    .px(px(8.))
+                    .pb(px(4.))
+                    .text_color(c(BRIGHT))
+                    .child(format!("New project: {name}")),
+            )
+            .children(error)
+            .child(source)
+            .child(key)
+            .children(checked)
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(px(6.))
+                    .px(px(8.))
+                    .pt(px(8.))
+                    .children(buttons),
+            )
     }
 }
 
@@ -1044,17 +1231,48 @@ mod tests {
         assert_eq!(typed(Row::Key, " ls "), Ok("LS".into()));
         assert_eq!(typed(Row::Key, "ABC_2"), Ok("ABC_2".into()));
         assert!(typed(Row::Key, "").is_err());
-        assert!(
-            typed(Row::Key, "LS-12").is_err(),
-            "the project's, not a ticket's"
+        assert_eq!(
+            typed(Row::Key, "may-12"),
+            Ok("MAY".into()),
+            "a ticket's: its project's"
         );
         assert!(typed(Row::Key, "2AB").is_err());
     }
 
     #[test]
+    fn a_board_s_or_a_ticket_s_link_gives_its_key() {
+        for (link, key) in [
+            (
+                "https://chatlyn.atlassian.net/jira/software/projects/MAY/boards/",
+                "MAY",
+            ),
+            (
+                "https://acme.atlassian.net/jira/software/c/projects/ABC/boards/7?selectedIssue=XY-1",
+                "ABC",
+            ),
+            ("https://acme.atlassian.net/browse/ABC-12", "ABC"),
+            ("https://linear.app/acme/team/ENG/active", "ENG"),
+            ("https://linear.app/acme/issue/ENG-123/fix-2", "ENG"),
+        ] {
+            assert_eq!(typed(Row::Key, link), Ok(key.into()), "{link}");
+        }
+        assert!(typed(Row::Key, "https://acme.atlassian.net/jira/your-work").is_err());
+    }
+
+    #[test]
     fn a_folder_with_no_github_repository_has_only_itself_to_show() {
-        assert_eq!(rows(false), [Row::Folder]);
-        assert_eq!(rows(true).len(), 6);
-        assert_eq!(rows(true)[2..4], [Row::Source, Row::Key]);
+        assert_eq!(rows(false, false), [Row::Folder]);
+        assert_eq!(rows(true, false).len(), 6);
+        assert_eq!(rows(true, false)[2..4], [Row::Source, Row::Key]);
+    }
+
+    #[test]
+    fn a_new_project_s_sheet_asks_only_where_its_tickets_come_from() {
+        assert_eq!(rows(true, true), [Row::Source, Row::Key]);
+        assert_eq!(
+            rows(false, true),
+            [Row::Folder],
+            "no repository: nothing to ask"
+        );
     }
 }

@@ -4,7 +4,7 @@
 //! holds the tasks you write here. The owner's mockup, 2026-11-07.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use gpui::prelude::FluentBuilder;
@@ -75,6 +75,16 @@ fn tab(label: &'static str, count: Option<usize>, on: bool) -> gpui::Stateful<Di
         .children(count.map(|n| div().text_color(c(LIME)).child(n.to_string())))
 }
 
+/// Where a project's tickets come from, as `trackerByRepo` says it (github, off, jira:ABC), in words.
+pub(crate) fn from_words(choice: &str) -> String {
+    match choice.split_once(':') {
+        Some(("jira", key)) => format!("Jira's {key}"),
+        Some((_, key)) => format!("Linear's {key}"),
+        None if choice == "github" => "GitHub".into(),
+        None => "nowhere".into(),
+    }
+}
+
 /// A folder's repository and whether it's on GitHub, or why git couldn't say (`branch::read_repo`).
 pub(crate) type Repo = Result<(String, bool), String>;
 
@@ -90,6 +100,11 @@ pub struct TicketBoard {
     repos: HashMap<String, Option<Repo>>,
     /// Show GitHub issues is asking GitHub and Autopilot before it writes.
     turning_on: bool,
+    /// The projects' folders whose Board shows Everyone's tickets; the others', Mine.
+    everyone: HashSet<String>,
+    /// A new project's sheet saved where its tickets come from: its approval is given once a
+    /// snapshot shows it waiting (`approve_own`).
+    pub(crate) approve_own: bool,
     picked: Option<String>,
     /// The ticket whose details show.
     open: Option<String>,
@@ -264,6 +279,7 @@ impl Desktop {
         repo: String,
         folder: String,
         choice: String,
+        approve: bool,
         cx: &mut Context<Self>,
     ) {
         if std::mem::replace(&mut self.tickets.turning_on, true) {
@@ -293,12 +309,7 @@ impl Desktop {
                     // written on, else what Autopilot read from config.env.
                     let n = crate::project_settings::in_force(&now, &s)?;
                     let (trackers, repos) = (n.trackers, n.repos);
-                    let from = match choice.split_once(':') {
-                        Some(("jira", key)) => format!("Jira's {key}"),
-                        Some((_, key)) => format!("Linear's {key}"),
-                        None if choice == "github" => "GitHub".into(),
-                        None => "nowhere".into(),
-                    };
+                    let from = from_words(&choice);
                     let Some(auto) = model::tracker_on(&now, &trackers, &repos, &repo, &choice)?
                     else {
                         return Ok((format!("{repo}'s tickets come from {from} already"), false));
@@ -312,6 +323,7 @@ impl Desktop {
                 });
                 match done {
                     Ok((said, wrote)) => {
+                        this.tickets.approve_own = wrote && approve;
                         this.show(said, false, cx);
                         // The snapshot brings the approval; with nothing written, the board is due.
                         this.refresh(cx);
@@ -378,7 +390,7 @@ impl Desktop {
                 button("board-issues-on", label, true, !busy).on_click(cx.listener(
                     move |this, _: &ClickEvent, _, cx| {
                         let folder = this.tickets.folder.clone().unwrap_or_default();
-                        this.set_tracker(on.clone(), folder, "github".into(), cx)
+                        this.set_tracker(on.clone(), folder, "github".into(), false, cx)
                     },
                 )),
             )
@@ -411,16 +423,48 @@ impl Desktop {
     }
 
     pub(crate) fn lanes(&self) -> Vec<Lane> {
-        match &self.board {
-            Some(Ok(t)) => model::board_lanes(
-                t,
-                self.items(),
-                self.board_repo(),
-                &self.tickets.find,
-                self.trackers(),
-            ),
-            _ => Vec::new(),
-        }
+        self.lanes_of(self.mine_shown(), &self.tickets.find)
+    }
+
+    /// The columns, of your tickets only with `mine` (`model::yours`).
+    fn lanes_of(&self, mine: bool, find: &str) -> Vec<Lane> {
+        let Some(Ok(t)) = &self.board else {
+            return Vec::new();
+        };
+        let items = self.items();
+        let t: Vec<_> = (t.iter().filter(|t| !mine || model::yours(t, items)))
+            .cloned()
+            .collect();
+        model::board_lanes(&t, items, self.board_repo(), find, self.trackers())
+    }
+
+    /// The Board shows Mine, as a project's starts: what Autopilot works by itself is yours.
+    fn mine_shown(&self) -> bool {
+        (self.tickets.folder.as_ref()).is_none_or(|f| !self.tickets.everyone.contains(f))
+    }
+
+    /// Mine | Everyone, on the Board's header, for its project.
+    fn mine_switch(&self, cx: &mut Context<Self>) -> Div {
+        let mine = self.mine_shown();
+        let side = |id: &'static str, label: &'static str, to_mine: bool| {
+            button(id, label, mine == to_mine, true).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    if let Some(f) = this.tickets.folder.clone() {
+                        match to_mine {
+                            true => this.tickets.everyone.remove(&f),
+                            false => this.tickets.everyone.insert(f),
+                        };
+                    }
+                    cx.notify()
+                },
+            ))
+        };
+        div()
+            .flex()
+            .flex_none()
+            .gap(px(2.))
+            .child(side("board-mine", "Mine", true))
+            .child(side("board-everyone", "Everyone", false))
     }
 
     /// The header tabs, as the Queue's (Pane's), in `header_tabs`' order: the Board's while it's
@@ -552,6 +596,9 @@ impl Desktop {
                     .text_color(c(DIM))
                     .child(r.to_string())
             }))
+            .when(self.tickets.folder.is_some(), |d| {
+                d.child(self.mine_switch(cx))
+            })
             .child(find)
             .child(
                 button(
@@ -619,6 +666,9 @@ impl Desktop {
                             // Setup missing where the card isn't offered: a host that doesn't say github.
                             (_, Some(r)) if self.approval().is_none() && !self.board_reading && self.autopilot.as_ref().is_some_and(|s| model::issues_off(self.tracker_of(r), &s.repos, r)) => format!(
                                 "No tickets from {r}. If it's on GitHub, add it to repos in Settings → Tracker."
+                            ),
+                            (_, Some(r)) if self.mine_shown() && self.lanes_of(false, "").iter().any(|l| !l.tickets.is_empty()) => format!(
+                                "None of {r}'s tickets is assigned to you: Everyone shows them all."
                             ),
                             (_, Some(r)) => format!("No tickets from {r}."),
                             // What git said, not a guess: no origin, not a repository, a folder away.

@@ -85,6 +85,14 @@ impl Guards {
         self.fresh || !self.changed.is_empty()
     }
 
+    /// All that waits is settings.json's Autopilot settings (autopilot.sh's `settings_sum`): what
+    /// a new project's Save and approve wrote, and nothing it didn't show.
+    pub fn only_settings(&self) -> bool {
+        !self.fresh
+            && !self.changed.is_empty()
+            && (self.changed.iter()).all(|c| c.ends_with("settings.json#autopilot"))
+    }
+
     /// What the approval covers, all of it: a cut end could hide a file from the owner about to
     /// approve it.
     pub fn says(&self) -> String {
@@ -544,12 +552,20 @@ pub struct BoardTicket {
     /// Finished, whatever the tracker calls that.
     #[serde(default)]
     pub done: bool,
+    /// Assigned to you; none from an engine that doesn't say.
+    #[serde(default)]
+    pub mine: Option<bool>,
     /// The links of the PRs that close it, where the tracker says (GitHub's loose issues).
     #[serde(default)]
     pub prs: Vec<String>,
     /// The project whose own Jira project or Linear team it is from (autopilot.sh's `tagged`).
     #[serde(default)]
     pub repo: Option<String>,
+}
+
+/// On the Board's Mine: assigned to you, or Autopilot has it (you started it), or the engine doesn't say.
+pub fn yours(t: &BoardTicket, items: &[Item]) -> bool {
+    t.mine != Some(false) || holding(items, &t.key).is_some()
 }
 
 pub fn parse_board(json: &str) -> Result<Vec<BoardTicket>, String> {
@@ -1409,6 +1425,39 @@ pub fn tracker_key(k: &str) -> bool {
     c.next().is_some_and(|f| f.is_ascii_uppercase())
         && k.len() <= 20
         && c.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// What `autopilot.sh check` read: how many tickets can start, how many of them are yours.
+pub fn checked(out: &str) -> Result<(u64, u64), String> {
+    let v: serde_json::Value = serde_json::from_str(out.trim())
+        .map_err(|_| format!("autopilot.sh check said {}", out.trim()))?;
+    match (v["todo"].as_u64(), v["mine"].as_u64()) {
+        (Some(todo), Some(mine)) => Ok((todo, mine)),
+        _ => Err(format!("autopilot.sh check said {v}")),
+    }
+}
+
+/// A Jira project's or Linear team's key from what's typed or pasted: the key (ABC), a ticket's
+/// (ABC-12), or a link to its board or one of its tickets (…/projects/ABC/boards/7,
+/// …/browse/ABC-12, linear.app/…/team/ENG/…, …/issue/ENG-123/…).
+pub fn key_in(text: &str) -> Option<String> {
+    let t = text.trim();
+    let words: Vec<&str> = t.split(['/', '?', '&', '=', '#']).collect();
+    let after = (words.windows(2))
+        .find(|w| matches!(w[0], "projects" | "team"))
+        .map(|w| w[1]);
+    let ticket = || {
+        words.iter().find_map(|w| {
+            let (k, n) = w.rsplit_once('-')?;
+            (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).then_some(k)
+        })
+    };
+    let k = match t.contains("://") {
+        true => after.or_else(ticket)?,
+        false => ticket().unwrap_or(t),
+    };
+    let k = k.to_ascii_uppercase();
+    tracker_key(&k).then_some(k)
 }
 
 /// One entry of TRACKER_BY_REPO as settings_shell takes it: owner/repo=github, off, jira:KEY or
@@ -4667,6 +4716,7 @@ mod tests {
             labels: String::new(),
             ready,
             done: false,
+            mine: None,
             prs: vec![],
             repo: None,
         };
@@ -5058,6 +5108,68 @@ mod tests {
             ("To do".to_string(), vec!["r#1".to_string()]),
             "finished: as the tracker says"
         );
+    }
+
+    #[test]
+    fn check_says_how_many_can_start_and_how_many_are_yours() {
+        assert_eq!(checked("{\"todo\":14,\"mine\":3}\n"), Ok((14, 3)));
+        assert!(checked("Usage: autopilot.sh tick").is_err());
+        assert!(checked("{}").is_err());
+    }
+
+    #[test]
+    fn save_and_approve_approves_only_its_own_change() {
+        let g = |changed: &[&str], fresh| Guards {
+            fresh,
+            changed: changed.iter().map(|c| c.to_string()).collect(),
+            ..Guards::default()
+        };
+        assert!(g(&["/Users/a/.blockodile/settings.json#autopilot"], false).only_settings());
+        assert!(
+            !g(
+                &[
+                    "/Users/a/.blockodile/settings.json#autopilot",
+                    "autopilot.sh"
+                ],
+                false
+            )
+            .only_settings()
+        );
+        assert!(
+            !g(&["/Users/a/.blockodile/settings.json#autopilot"], true).only_settings(),
+            "no record: all of it"
+        );
+        assert!(!g(&[], false).only_settings());
+    }
+
+    #[test]
+    fn mine_is_what_s_assigned_to_you_and_what_autopilot_has() {
+        let mut t = [
+            board_ticket("r#1", "Todo"),
+            board_ticket("r#2", "Todo"),
+            board_ticket("r#3", "Todo"),
+            board_ticket("r#4", "Todo"),
+        ];
+        (t[0].mine, t[1].mine, t[2].mine) = (Some(true), Some(false), Some(false));
+        let held = Item {
+            id: "x".into(),
+            key: Some("r#3".into()),
+            status: "done".into(),
+            ..Item::default()
+        };
+        let got: Vec<_> = t
+            .iter()
+            .filter(|t| yours(t, std::slice::from_ref(&held)))
+            .map(|t| &t.key)
+            .collect();
+        assert_eq!(
+            got,
+            ["r#1", "r#3", "r#4"],
+            "r#4: an engine that doesn't say"
+        );
+        let json =
+            r#"[{"key":"A-1","title":"t","url":"u","status":"To Do","assignee":"","mine":true}]"#;
+        assert_eq!(parse_board(json).unwrap()[0].mine, Some(true));
     }
 
     #[test]
