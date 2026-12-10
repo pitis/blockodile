@@ -7,6 +7,12 @@ need LINEAR_API_KEY
 AUTH=(-H "Authorization: $LINEAR_API_KEY")
 DEFAULT_FILTER='{"assignee": {"isMe": {"eq": true}}, "state": {"type": {"eq": "unstarted"}}}'
 FILTER="${LINEAR_FILTER:-$DEFAULT_FILTER}"
+# TICKETS_SCOPE, from autopilot.sh: a project's own team (ENG in ENG-123), which `list` keeps to and `board` shows.
+if [ -n "${TICKETS_SCOPE:-}" ]; then
+  [[ "$TICKETS_SCOPE" =~ ^[A-Z][A-Z0-9_]{0,19}$ ]] || die "bad Linear team key"
+  FILTER="$(jq -c --arg k "$TICKETS_SCOPE" '. + {team: {key: {eq: $k}}}' <<<"$FILTER")" || die "LINEAR_FILTER isn't JSON"
+  LINEAR_TEAM="$TICKETS_SCOPE"
+fi
 
 # gql <query> <variables JSON>: prints .data, fails on GraphQL errors.
 gql() {
@@ -72,9 +78,9 @@ case "${1:-}" in
     [ -n "${3:-}" ] || die "usage: move <key> <status>"
     set_state "$2" "$3" ;;
   board)  # the team's board (LINEAR_TEAM: its key, ENG in ENG-123): its issues not started yet (Todo), or with `all` any not
-          # finished and what finished in the last two weeks, anyone's, in the board's order. `ready`: ▶ can start it. `done`: it's finished. With a cycle running, that cycle's only: a cycle is Linear's sprint, as the Jira board keeps to
+          # finished and what finished in the last two weeks, anyone's, in the board's order. `ready`: ▶ can start it. `done`: it's finished. `mine`: it's assigned to you. With a cycle running, that cycle's only: a cycle is Linear's sprint, as the Jira board keeps to
           # the active sprint.
-    [[ "${LINEAR_TEAM:-}" =~ ^[A-Za-z0-9]+$ ]] || die "set LINEAR_TEAM (config.env) or linearTeam (settings.json): your team's key (ENG in ENG-123)"
+    [[ "${LINEAR_TEAM:-}" =~ ^[A-Za-z0-9_]+$ ]] || die "set LINEAR_TEAM (config.env) or linearTeam (settings.json): your team's key (ENG in ENG-123)"
     LINEAR_TEAM="${LINEAR_TEAM^^}"  # keys are upper case, and eq is case-sensitive
     team="$(gql 'query($k: String!) { teams(filter: {key: {eq: $k}}) { nodes { id activeCycle { id } } } }' \
       "$(jq -nc --arg k "$LINEAR_TEAM" '{k: $k}')")" || exit 1
@@ -85,9 +91,9 @@ case "${1:-}" in
       + if .activeCycle then {cycle: {id: {eq: .activeCycle.id}}} else {} end' <<<"$team")"
     # shortcut: Linear can't order by the board's order, so a page (its most, 250) comes by creation date and is sorted
     # here: a team with more open than that may miss some at the top. Page with after: when one does.
-    gql 'query($f: IssueFilter) { issues(filter: $f, first: 250) { nodes { identifier title url sortOrder state { name type } assignee { name } labels { nodes { name } } } } }' \
+    gql 'query($f: IssueFilter) { issues(filter: $f, first: 250) { nodes { identifier title url sortOrder state { name type } assignee { name isMe } labels { nodes { name } } } } }' \
       "{\"f\": $f}" | jq -c '.issues.nodes | sort_by(.sortOrder) | .[] | {key: .identifier, title, url,
-        type: ([.labels.nodes[].name] | join(", ")), status: (.state.name // ""), assignee: (.assignee.name // ""),
+        type: ([.labels.nodes[].name] | join(", ")), status: (.state.name // ""), assignee: (.assignee.name // ""), mine: (.assignee.isMe == true),
         ready: (.state.type == "unstarted"), done: (.state.type == "completed")}' ;;
   *) die "usage: list | board [all] | move <key> <status> | show <key> | done <key> | key <link> | start <key> | review <key> | merged <key> <status> | comment <key> <text> | replies <key> <since>" ;;
 esac

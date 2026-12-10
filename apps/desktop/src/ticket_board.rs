@@ -4,7 +4,7 @@
 //! holds the tasks you write here. The owner's mockup, 2026-11-07.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use gpui::prelude::FluentBuilder;
@@ -16,6 +16,7 @@ use gpui::{
 
 use crate::bar_panel::{CARD, LIME_EDGE, RADIUS};
 use crate::model::{self, Action, BoardTicket, Lane};
+use crate::project_settings::Check;
 use crate::{
     AMBER, BG, BRIGHT, Cmd, DIM, DIM_ON_SEL, Desktop, FG, FOCUS, Ghost, GridKey, HOVER, LIME, LINE,
     LINE2, PANEL, RED, SIDE, Sel, branch, button, c, empty, mark, settings,
@@ -75,6 +76,22 @@ fn tab(label: &'static str, count: Option<usize>, on: bool) -> gpui::Stateful<Di
         .children(count.map(|n| div().text_color(c(LIME)).child(n.to_string())))
 }
 
+/// A project's Board shows Mine, as each starts: what Autopilot works by itself is yours. With no
+/// project there is no switch, so Everyone.
+fn mine_of(folder: Option<&String>, everyone: &HashSet<String>) -> bool {
+    folder.is_some_and(|f| !everyone.contains(f))
+}
+
+/// Where a project's tickets come from, as `trackerByRepo` says it (github, off, jira:ABC), in words.
+pub(crate) fn from_words(choice: &str) -> String {
+    match choice.split_once(':') {
+        Some(("jira", key)) => format!("Jira's {key}"),
+        Some((_, key)) => format!("Linear's {key}"),
+        None if choice == "github" => "GitHub".into(),
+        None => "nowhere".into(),
+    }
+}
+
 /// A folder's repository and whether it's on GitHub, or why git couldn't say (`branch::read_repo`).
 pub(crate) type Repo = Result<(String, bool), String>;
 
@@ -90,6 +107,11 @@ pub struct TicketBoard {
     repos: HashMap<String, Option<Repo>>,
     /// Show GitHub issues is asking GitHub and Autopilot before it writes.
     turning_on: bool,
+    /// The projects' folders whose Board shows Everyone's tickets; the others', Mine.
+    everyone: HashSet<String>,
+    /// What a new project's sheet wrote, nothing else waiting then: approved once a snapshot shows
+    /// it waiting and still the file's (`approve_own`, `model::approvable`).
+    pub(crate) approve_own: Option<serde_json::Value>,
     picked: Option<String>,
     /// The ticket whose details show.
     open: Option<String>,
@@ -183,7 +205,21 @@ impl Desktop {
         self.tickets.repos.get(folder)?.as_ref()
     }
 
-    /// Show GitHub issues, or a project's switch, is asking GitHub and Autopilot before it writes.
+    /// Every project's own tracker, as Autopilot sourced it (`model::own_tracker`).
+    pub(crate) fn trackers(&self) -> &str {
+        (self.autopilot.as_ref())
+            .and_then(|s| s.tracker_by_repo.as_deref())
+            .unwrap_or("")
+    }
+
+    /// Where `repo`'s tickets come from: its own tracker, else the Mac's.
+    pub(crate) fn tracker_of(&self, repo: &str) -> &str {
+        let tracker = (self.autopilot.as_ref()).map_or("", |s| s.tracker.as_str());
+        model::project_tracker(tracker, self.trackers(), repo)
+    }
+
+    /// Show GitHub issues, or a project's Tickets from, is asking GitHub and Autopilot before it
+    /// writes.
     pub(crate) fn tickets_turning_on(&self) -> bool {
         self.tickets.turning_on
     }
@@ -226,17 +262,37 @@ impl Desktop {
         let (repo, github) = self.repo_of(self.tickets.folder.as_ref()?)?;
         let s = self.autopilot.as_ref()?;
         let waiting = self.approval().is_some() || self.board_reading;
-        model::issues_offered(&self.board, repo, *github, waiting, &s.tracker, &s.repos)
-            .then_some(repo.as_str())
+        let tracker = self.tracker_of(repo);
+        model::issues_offered(
+            &self.board,
+            repo,
+            *github,
+            waiting,
+            tracker,
+            &s.repos,
+            self.trackers(),
+        )
+        .then_some(repo.as_str())
     }
 
-    /// Show GitHub issues: asks GitHub for the repo's own name and Autopilot for what it reads now,
-    /// then writes `model::issues_on`'s object into settings.json at once. A guard (#38): Autopilot
-    /// stops until the Approve strip, and the board is read once that's approved.
-    pub(crate) fn turn_on_issues(&mut self, repo: String, folder: String, cx: &mut Context<Self>) {
+    /// A project's tickets from `choice` (github, off, jira:KEY or linear:KEY): asks GitHub for the
+    /// repo's own name, which Autopilot matches a GitHub issue's against, and Autopilot for what it
+    /// reads now, then writes `model::tracker_on`'s object into settings.json at once, from the
+    /// trackers and repos in force (settings.json's, approved or still waiting, else config.env's).
+    /// A guard (#38): Autopilot stops until the Approve strip, and the board is read once that's
+    /// approved.
+    pub(crate) fn set_tracker(
+        &mut self,
+        repo: String,
+        folder: String,
+        choice: String,
+        approve: bool,
+        cx: &mut Context<Self>,
+    ) {
         if std::mem::replace(&mut self.tickets.turning_on, true) {
             return;
         }
+        let asked = (repo.clone(), choice.clone());
         let cli = self.cli.clone();
         let dir = folder.clone();
         cx.spawn(async move |this, cx| {
@@ -244,13 +300,7 @@ impl Desktop {
                 .background_executor()
                 .spawn(async move {
                     let name = branch::github_name(&repo, Path::new(&dir))?;
-                    let s = cli.autopilot_snapshot()?;
-                    // Bash applies none of a settings.json awaiting approval, so its repos would be
-                    // config.env's alone, and writing from them would drop the ones waiting there.
-                    if s.guards.waiting() {
-                        return Err("Approve Autopilot's changes first, then try again".into());
-                    }
-                    Ok::<_, String>((name, s.tracker, s.repos))
+                    Ok::<_, String>((name, cli.autopilot_snapshot()?))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -261,20 +311,51 @@ impl Desktop {
                         .repos
                         .insert(folder, Some(Ok((name.clone(), true))));
                 }
-                let done = read.and_then(|(repo, tracker, repos)| {
+                let done = read.and_then(|(repo, s)| {
                     let now = crate::settings_view::read_autopilot()?;
-                    let Some(auto) = model::issues_on(&now, &tracker, &repos, &repo)? else {
-                        return Ok((format!("{repo}'s issues are set up already"), false));
+                    // Approved with it only where nothing waited before: else what waits would be
+                    // written on, and approved unseen.
+                    let alone = !s.guards.waiting();
+                    // Bash applies none of a settings.json awaiting approval: what waits there is
+                    // written on, else what Autopilot read from config.env.
+                    let n = crate::project_settings::in_force(&now, &s)?;
+                    let (trackers, repos) = (n.trackers, n.repos);
+                    let from = from_words(&choice);
+                    let Some(auto) = model::tracker_on(&now, &trackers, &repos, &repo, &choice)?
+                    else {
+                        return Ok((format!("{repo}'s tickets come from {from} already"), None));
                     };
-                    settings::set(&settings::path(), &["autopilot"], auto)?;
+                    settings::set(&settings::path(), &["autopilot"], auto.clone())?;
                     let said = format!(
-                        "{repo}'s GitHub issues are set up. Autopilot stops until you approve the \
-                         change, then the board reads them"
+                        "{repo}'s tickets come from {from} now, the other projects' as before. \
+                         Autopilot stops until you approve the change"
                     );
-                    Ok((said, true))
+                    Ok((said, Some((auto, alone))))
                 });
+                // A project's Settings page, open on it: Tickets from shows what was written, and
+                // the sheet's check line that it was saved, if it still waits for this one.
+                if let Some(p) = this.settings.as_mut() {
+                    p.autopilot = crate::settings_view::read_autopilot();
+                    if let Some(Check::Busy { repo, choice, says }) = &p.check
+                        && (repo, choice) == (&asked.0, &asked.1)
+                    {
+                        p.check = Some(match &done {
+                            Ok(_) => Check::Saved(says.clone()),
+                            Err(why) => Check::Failed(why.clone()),
+                        });
+                    }
+                }
                 match done {
                     Ok((said, wrote)) => {
+                        this.tickets.approve_own = (wrote.as_ref())
+                            .filter(|(_, alone)| approve && *alone)
+                            .map(|(auto, _)| auto.clone());
+                        // Not approved with it: something else waited before it was written.
+                        let said = match approve && wrote.as_ref().is_some_and(|(_, a)| !a) {
+                            true => format!("{said}, with what already waits there"),
+                            false => said,
+                        };
+                        let wrote = wrote.is_some();
                         this.show(said, false, cx);
                         // The snapshot brings the approval; with nothing written, the board is due.
                         this.refresh(cx);
@@ -284,10 +365,6 @@ impl Desktop {
                     }
                     Err(why) => this.show(why, true, cx),
                 }
-                // A project's Settings page, open on it: its switch shows what was written.
-                if let Some(p) = this.settings.as_mut() {
-                    p.autopilot = crate::settings_view::read_autopilot();
-                }
                 cx.notify()
             });
         })
@@ -296,11 +373,11 @@ impl Desktop {
 
     /// In place of a board with nothing of the project's: one button that sets its GitHub issues up.
     fn issues_card(&self, repo: &str, cx: &mut Context<Self>) -> AnyElement {
-        let (tracker, repos) =
-            (self.autopilot.as_ref()).map_or(("", ""), |s| (s.tracker.as_str(), s.repos.as_str()));
+        let tracker = self.tracker_of(repo);
+        let repos = (self.autopilot.as_ref()).map_or("", |s| s.repos.as_str());
         let mut note = Vec::new();
         if tracker.is_empty() {
-            note.push("Sets GitHub as Autopilot's tracker: while it's on, it starts the issues assigned to you.".to_string());
+            note.push("Sets this project's tickets to come from GitHub: Autopilot then starts its issues assigned to you.".to_string());
         }
         if !model::listed(repos, repo) {
             note.push(format!(
@@ -341,7 +418,7 @@ impl Desktop {
                 button("board-issues-on", label, true, !busy).on_click(cx.listener(
                     move |this, _: &ClickEvent, _, cx| {
                         let folder = this.tickets.folder.clone().unwrap_or_default();
-                        this.turn_on_issues(on.clone(), folder, cx)
+                        this.set_tracker(on.clone(), folder, "github".into(), false, cx)
                     },
                 )),
             )
@@ -374,12 +451,47 @@ impl Desktop {
     }
 
     pub(crate) fn lanes(&self) -> Vec<Lane> {
-        match &self.board {
-            Some(Ok(t)) => {
-                model::board_lanes(t, self.items(), self.board_repo(), &self.tickets.find)
-            }
-            _ => Vec::new(),
-        }
+        self.lanes_of(self.mine_shown(), &self.tickets.find)
+    }
+
+    /// The columns, of your tickets only with `mine` (`model::yours`).
+    fn lanes_of(&self, mine: bool, find: &str) -> Vec<Lane> {
+        let Some(Ok(t)) = &self.board else {
+            return Vec::new();
+        };
+        let items = self.items();
+        let t: Vec<_> = (t.iter().filter(|t| !mine || model::yours(t, items)))
+            .cloned()
+            .collect();
+        model::board_lanes(&t, items, self.board_repo(), find, self.trackers())
+    }
+
+    fn mine_shown(&self) -> bool {
+        mine_of(self.tickets.folder.as_ref(), &self.tickets.everyone)
+    }
+
+    /// Mine | Everyone, on the Board's header, for its project.
+    fn mine_switch(&self, cx: &mut Context<Self>) -> Div {
+        let mine = self.mine_shown();
+        let side = |id: &'static str, label: &'static str, to_mine: bool| {
+            button(id, label, mine == to_mine, true).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    if let Some(f) = this.tickets.folder.clone() {
+                        match to_mine {
+                            true => this.tickets.everyone.remove(&f),
+                            false => this.tickets.everyone.insert(f),
+                        };
+                    }
+                    cx.notify()
+                },
+            ))
+        };
+        div()
+            .flex()
+            .flex_none()
+            .gap(px(2.))
+            .child(side("board-mine", "Mine", true))
+            .child(side("board-everyone", "Everyone", false))
     }
 
     /// The header tabs, as the Queue's (Pane's), in `header_tabs`' order: the Board's while it's
@@ -424,7 +536,11 @@ impl Desktop {
     /// The Board's tab with its count: the project's open tickets, once the board is read.
     pub(crate) fn board_tab(&self, on: bool) -> gpui::Stateful<Div> {
         let count = match &self.board {
-            Some(Ok(t)) => Some(model::board_open_count(t, self.board_repo())),
+            Some(Ok(t)) => Some(model::board_open_count(
+                t,
+                self.board_repo(),
+                self.trackers(),
+            )),
             _ => None,
         };
         tab("Board", count, on)
@@ -507,6 +623,9 @@ impl Desktop {
                     .text_color(c(DIM))
                     .child(r.to_string())
             }))
+            .when(self.tickets.folder.is_some(), |d| {
+                d.child(self.mine_switch(cx))
+            })
             .child(find)
             .child(
                 button(
@@ -572,8 +691,11 @@ impl Desktop {
                                 "Pick a project's session or ticket to see its tickets.".to_string()
                             }
                             // Setup missing where the card isn't offered: a host that doesn't say github.
-                            (_, Some(r)) if self.approval().is_none() && !self.board_reading && self.autopilot.as_ref().is_some_and(|s| model::issues_off(&s.tracker, &s.repos, r)) => format!(
+                            (_, Some(r)) if self.approval().is_none() && !self.board_reading && self.autopilot.as_ref().is_some_and(|s| model::issues_off(self.tracker_of(r), &s.repos, r)) => format!(
                                 "No tickets from {r}. If it's on GitHub, add it to repos in Settings → Tracker."
+                            ),
+                            (_, Some(r)) if self.mine_shown() && self.lanes_of(false, "").iter().any(|l| !l.tickets.is_empty()) => format!(
+                                "None of {r}'s tickets is assigned to you: Everyone shows them all."
                             ),
                             (_, Some(r)) => format!("No tickets from {r}."),
                             // What git said, not a guess: no origin, not a repository, a folder away.
@@ -1215,6 +1337,14 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_project_s_board_starts_on_mine_and_no_project_s_shows_everyone() {
+        let everyone: HashSet<String> = ["/b".to_string()].into();
+        assert!(mine_of(Some(&"/a".to_string()), &everyone));
+        assert!(!mine_of(Some(&"/b".to_string()), &everyone));
+        assert!(!mine_of(None, &everyone), "no switch to turn it back");
+    }
 
     #[test]
     fn a_claude_s_header_reads_chat_with_no_board_until_the_board_is_shown() {

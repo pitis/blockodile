@@ -99,6 +99,8 @@ enum Kind {
     Pick(&'static [&'static str], bool),
     /// `kind=effort` pairs, space separated: one of `RUN_KINDS` and one of Claude Code's efforts.
     Efforts,
+    /// `owner/repo=tracker` pairs, space separated: a project's own (`model::tracker_pair`).
+    Trackers,
 }
 
 impl Kind {
@@ -113,6 +115,7 @@ impl Kind {
             Kind::Path => "path",
             Kind::List => "list",
             Kind::Efforts => "efforts",
+            Kind::Trackers => "trackers",
         }
     }
 }
@@ -130,7 +133,7 @@ type Setting = (&'static str, &'static str, Kind);
 /// Autopilot's settings in settings.json's "autopilot" object (#38), as `autopilot.sh` reads them (a
 /// test holds the two to the same keys and kinds), what each does (config.example.env), and the
 /// page it is on, in the page's order (#153).
-const AUTOPILOT: [(&str, &str, Kind, Tab); 43] = [
+const AUTOPILOT: [(&str, &str, Kind, Tab); 44] = [
     (
         "tickets",
         "Where the tickets are",
@@ -147,6 +150,12 @@ const AUTOPILOT: [(&str, &str, Kind, Tab); 43] = [
         "repos",
         "Repositories it may work in (owner/repo, space separated)",
         Kind::Word,
+        Tab::Tracker,
+    ),
+    (
+        "trackerByRepo",
+        "A project's own tracker (owner/repo=jira:ABC, linear:ENG, github or off; its page sets it)",
+        Kind::Trackers,
         Tab::Tracker,
     ),
     (
@@ -487,6 +496,14 @@ fn autopilot_value(kind: Kind, typed: &str) -> Result<serde_json::Value, String>
         {
             Ok(t.into())
         }
+        Kind::Trackers if t.split(' ').filter(|p| !p.is_empty()).all(crate::model::tracker_pair) => {
+            Ok(t.into())
+        }
+        Kind::Trackers => Err(
+            "owner/repo=tracker pairs, space separated: github, off, jira:KEY or linear:KEY (KEY in \
+             capitals, as in ABC-12)"
+                .into(),
+        ),
         Kind::Efforts => Err(format!(
             "kind=effort pairs, space separated: kinds {}; efforts {}",
             RUN_KINDS.join(", "),
@@ -620,6 +637,13 @@ pub struct Page {
     pub editing: Option<String>,
     /// Launchers: the launcher the field was opened on (none: the + row); a save lands only on it.
     pub launcher: Option<launchers::Launcher>,
+    /// A project's page: the tracker picked on Tickets from whose key is typed (jira or linear).
+    pub picking: Option<&'static str>,
+    /// A project's page as the sheet New project opens: only where its tickets come from, and a
+    /// save there is approved too where nothing else waits (`Guards::only_settings`).
+    pub setup: bool,
+    /// A project's page: what `autopilot.sh check` said of the tracker last saved there.
+    pub check: Option<crate::project_settings::Check>,
     /// Autopilot: settings.json's "autopilot" object as read when Settings opened and after each
     /// write, or why the file can't be read.
     pub autopilot: Result<serde_json::Value, String>,
@@ -657,6 +681,7 @@ impl Page {
     fn open(&mut self, tab: Tab) {
         (self.tab, self.row, self.inside) = (tab, 0, false);
         (self.recording, self.editing, self.project) = (false, None, None);
+        (self.picking, self.setup, self.check) = (None, false, None);
         self.find.clear();
     }
 
@@ -1039,6 +1064,9 @@ impl Desktop {
             recording: false,
             editing: None,
             launcher: None,
+            picking: None,
+            setup: false,
+            check: None,
             autopilot: read_autopilot(),
             opened: self.palettes,
         });
@@ -2364,6 +2392,17 @@ fn run_install(
 mod tests {
     use super::*;
 
+    #[test]
+    fn another_page_is_never_a_new_project_s_sheet() {
+        let mut p = page(Tab::Project, 0);
+        (p.setup, p.check) = (
+            true,
+            Some(crate::project_settings::Check::Failed("x".into())),
+        );
+        p.open_project("w2".into());
+        assert!(!p.setup && p.check.is_none());
+    }
+
     fn page(tab: Tab, row: usize) -> Page {
         Page {
             tab,
@@ -2374,6 +2413,9 @@ mod tests {
             recording: false,
             editing: None,
             launcher: None,
+            picking: None,
+            setup: false,
+            check: None,
             autopilot: Ok(serde_json::Value::Null),
             opened: 0,
         }
@@ -2680,7 +2722,7 @@ mod tests {
             AUTOPILOT.len(),
             "none left on no page"
         );
-        assert_eq!(on, [22, 10, 7, 4]);
+        assert_eq!(on, [23, 10, 7, 4]);
         for t in TABS {
             assert_eq!(t.autopilot(), pages.contains(&t), "{t:?}");
             assert_eq!(settings_of(t).is_empty(), !t.autopilot(), "{t:?}");
@@ -2895,6 +2937,25 @@ mod tests {
             autopilot_value(Kind::Word, "a\u{202e}b").is_err(),
             "a bidi override"
         );
+        assert_eq!(
+            autopilot_value(
+                Kind::Trackers,
+                " a/b=jira:AB  c.d/e-f=off g/h=linear:ENG i/j=github "
+            ),
+            Ok(" a/b=jira:AB  c.d/e-f=off g/h=linear:ENG i/j=github "
+                .trim()
+                .into())
+        );
+        for bad in [
+            "a/b=jira:ab",
+            "a/b=jira:",
+            "a=github",
+            "a/b=trello",
+            "a/b=jira:AB;id",
+            "a/b",
+        ] {
+            assert!(autopilot_value(Kind::Trackers, bad).is_err(), "{bad}");
+        }
         assert_eq!(
             autopilot_value(Kind::Efforts, " fix=high  bug=medium "),
             Ok(json!("fix=high  bug=medium"))

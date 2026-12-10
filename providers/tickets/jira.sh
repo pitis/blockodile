@@ -1,13 +1,74 @@
 #!/usr/bin/env bash
-# Jira Cloud tickets (REST API v3).
-# Config: JIRA_URL (https://you.atlassian.net), JIRA_EMAIL, JIRA_TOKEN (id.atlassian.com → API tokens),
-#         JIRA_JQL, JIRA_START_STATUS, JIRA_REVIEW_STATUS, JIRA_BOARD (optional: `board`, the window's Board tab).
+# Jira Cloud tickets: Atlassian's REST API v3 with a token, else the Atlassian connection Claude Code already has (its
+# MCP, through ../mcp.sh), which answers the same.
+# Config: JIRA_TOKEN (id.atlassian.com → API tokens) with JIRA_URL (https://you.atlassian.net) and JIRA_EMAIL, or none
+#         (JIRA_URL then only where the connection reaches several sites);
+#         JIRA_JQL, JIRA_START_STATUS, JIRA_REVIEW_STATUS, JIRA_BOARD (optional, with a token: `board`, the window's
+#         Board tab). TICKETS_SCOPE, from autopilot.sh: a project's own Jira project (DEV in DEV-12), which `list` and
+#         `board` keep to.
 . "$(dirname "$0")/../common.sh"
-need JIRA_URL JIRA_EMAIL JIRA_TOKEN
-AUTH=(-u "$JIRA_EMAIL:$JIRA_TOKEN")
-base="${JIRA_URL%/}"
 DEFAULT_JQL='assignee = currentUser() AND statusCategory = "To Do" ORDER BY priority DESC, created ASC'
 JQL="${JIRA_JQL:-$DEFAULT_JQL}"
+SCOPE="${TICKETS_SCOPE:-}"
+[[ -z "$SCOPE" || "$SCOPE" =~ ^[A-Z][A-Z0-9_]{0,19}$ ]] || die "bad Jira project key"
+
+# in_scope <jql>: the query kept to SCOPE's project, its ORDER BY still last.
+in_scope() {
+  local q="$1" order="" re='^(.*[^[:space:]])[[:space:]]+(order[[:space:]]+by[[:space:]].*)$'
+  [ -n "$SCOPE" ] || { echo "$q"; return; }
+  shopt -s nocasematch
+  [[ "$q" =~ $re ]] && q="${BASH_REMATCH[1]}" order=" ${BASH_REMATCH[2]}"
+  shopt -u nocasematch
+  echo "project = \"$SCOPE\" AND ($q)$order"
+}
+
+# What the commands below ask Jira, each answered as the REST API answers it.
+if [ -n "${JIRA_TOKEN:-}" ]; then
+  need JIRA_URL JIRA_EMAIL
+  AUTH=(-u "$JIRA_EMAIL:$JIRA_TOKEN")
+  base="${JIRA_URL%/}"
+  search() { api GET "$base/rest/api/3/search/jql?jql=$(urlenc "$1")&fields=$2&maxResults=50"; }
+  issue() { api GET "$base/rest/api/3/issue/$1?fields=$2"; }
+  transitions() { api GET "$base/rest/api/3/issue/$1/transitions"; }
+  transition_id() { api POST "$base/rest/api/3/issue/$1/transitions" "$(jq -nc --arg id "$2" '{transition: {id: $id}}')" >/dev/null; }
+  add_comment() { api POST "$base/rest/api/3/issue/$1/comment" "$(jq -nc --argjson b "$2" '{body: $b}')"; }
+  my_id() { api GET "$base/rest/api/3/myself" | jq -r .accountId; }
+  comments() { api GET "$base/rest/api/3/issue/$1/comment?orderBy=-created&maxResults=100"; }
+else
+  MCP_SERVICE=Atlassian MCP_ELSE=", or set JIRA_TOKEN"
+  . "$(dirname "$0")/../mcp.sh"
+  ATL=mcp.atlassian.com
+  # The site: JIRA_URL's, else the one the connection reaches, found once.
+  if [ -n "${JIRA_URL:-}" ]; then base="${JIRA_URL%/}"
+  elif [ -s "$MCP_HOME/jira-site" ]; then base="$(cat "$MCP_HOME/jira-site")"
+  else
+    base="$(mcp_tool $ATL getAccessibleAtlassianResources '{}' | jq -r '[.[]?.url // empty] | join(" and ")')" || exit 1
+    [[ "$base" != *" and "* ]] || die "the Atlassian connection reaches $base: set JIRA_URL to the one to use"
+    [[ "$base" =~ ^https://[A-Za-z0-9.-]+$ ]] || die "the Atlassian connection reaches no Jira site"
+    echo "$base" > "$MCP_HOME/jira-site"
+  fi
+  # call <tool> <jq object of its arguments> [jq args]: on this site.
+  call() { mcp_tool $ATL "$1" "$(jq -nc --arg c "${base#https://}" "{cloudId: \$c} + $2" "${@:3}")"; }
+  search() { call searchJiraIssuesUsingJql '{jql: $q, fields: ($f | split(",")), maxResults: 50}' --arg q "$1" --arg f "$2" \
+    | jq -c '{issues: (.issues.nodes? // .issues)}'; }
+  issue() { call getJiraIssue '{issueIdOrKey: $k, fields: ($f | split(",")), responseContentFormat: "adf"}' --arg k "$1" --arg f "$2" \
+    | jq -ec 'if .issues then .issues.nodes[0] else . end'; }  # none found: fails
+  transitions() { call getTransitionsForJiraIssue '{issueIdOrKey: $k}' --arg k "$1"; }
+  transition_id() { call transitionJiraIssue '{issueIdOrKey: $k, transition: {id: $id}}' --arg k "$1" --arg id "$2" >/dev/null; }
+  # Nothing where the answer has no time: post_note then says no reply there will be read, as by the Mac's clock the
+  # note itself could pass for one.
+  add_comment() {
+    call addCommentToJiraIssue '{issueIdOrKey: $k, commentBody: ($b | tojson), contentFormat: "adf"}' --arg k "$1" --argjson b "$2" \
+      | jq -Rsc '(try fromjson catch null) | objects | select(.created)'
+  }
+  # Found once, as each call is a run of its own.
+  my_id() {
+    [ -s "$MCP_HOME/jira-me" ] || mcp_tool $ATL atlassianUserInfo '{}' | jq -er '.account_id | strings' > "$MCP_HOME/jira-me" \
+      || { rm -f "$MCP_HOME/jira-me"; return 1; }
+    cat "$MCP_HOME/jira-me"
+  }
+  comments() { issue "$1" comment | jq -c '.fields.comment // {comments: []}'; }
+fi
 
 # Atlassian Document Format (descriptions, comments) to plain text.
 ADF='def txt: if type == "array" then map(txt) | join("")
@@ -16,7 +77,7 @@ ADF='def txt: if type == "array" then map(txt) | join("")
     else ((.content // []) | map(txt) | join("")) + (if (.type | IN("paragraph", "heading", "listItem", "codeBlock", "blockquote")) then "\n" else "" end) end
   else "" end;'
 
-# board_get <path>: GET the agile API's board JIRA_BOARD (+ path) into $r, or die with Jira's reason.
+# board_get <path>: GET the agile API's board JIRA_BOARD (+ path) into $r, or die with Jira's reason (a token's only).
 board_get() {
   r="$(api GET "$base/rest/agile/1.0/board/$JIRA_BOARD$1")" \
     || die "couldn't read board $JIRA_BOARD: $(jq -r '.errorMessages // [] | join("; ")' <<<"$r" 2>/dev/null | grep . || echo "check JIRA_BOARD and JIRA_TOKEN")"
@@ -24,32 +85,32 @@ board_get() {
 
 transition() {
   local key="$1" want="$2" id
-  id="$(api GET "$base/rest/api/3/issue/$key/transitions" | jq -r --arg s "${want,,}" \
+  id="$(transitions "$key" | jq -r --arg s "${want,,}" \
     '[.transitions[] | select((.name | ascii_downcase) == $s or (.to.name | ascii_downcase) == $s)][0].id // empty')" || exit 1
   [ -n "$id" ] || die "$key has no transition to \"$want\" from its current status"
-  api POST "$base/rest/api/3/issue/$key/transitions" "$(jq -nc --arg id "$id" '{transition: {id: $id}}')" >/dev/null
+  transition_id "$key" "$id"
 }
 
 case "${1:-}" in
   list)
-    api GET "$base/rest/api/3/search/jql?jql=$(urlenc "$JQL")&fields=summary,issuetype&maxResults=50" \
+    search "$(in_scope "$JQL")" summary,issuetype \
       | jq -c --arg b "$base" '.issues[] | {key, title: .fields.summary, url: ($b + "/browse/" + .key), type: (.fields.issuetype.name // "")}' ;;
   show)
     safe_key "$2"
-    api GET "$base/rest/api/3/issue/$2?fields=summary,description,comment,issuetype" | jq -c --arg b "$base" "$ADF"'
+    issue "$2" summary,description,comment,issuetype | jq -c --arg b "$base" "$ADF"'
       {key, title: .fields.summary, url: ($b + "/browse/" + .key), type: (.fields.issuetype.name // ""),
        text: ("# " + .fields.summary + "\n\n" + (.fields.description | txt)
               + ([.fields.comment.comments[]? | "\n--- comment by " + (.author.displayName // "?") + ":\n" + (.body | txt)] | join("")))}' ;;
   done)  # true when its status is in the Done category (#201): its status alone.
     safe_key "$2"
-    api GET "$base/rest/api/3/issue/$2?fields=status" | jq -r '.fields.status.statusCategory.key // empty | . == "done"' ;;
+    issue "$2" status | jq -r '.fields.status.statusCategory.key // empty | . == "done"' ;;
   start) safe_key "$2"; transition "$2" "${JIRA_START_STATUS:-In Progress}" ;;
   review) safe_key "$2"; transition "$2" "${JIRA_REVIEW_STATUS:-In Review}" ;;
   merged)  # Its PRs are merged: to the status named $3, only from the start or review status (anything else, a person
            # moved it on or back), and never an epic, whose key a PR can carry. Prints "moved from <status>" or "skipped: <why>".
     safe_key "$2"
     [ -n "${3:-}" ] || die "usage: merged <key> <status>"
-    r="$(api GET "$base/rest/api/3/issue/$2?fields=status,issuetype")" || exit 1
+    r="$(issue "$2" status,issuetype)" || exit 1
     now="$(jq -r '.fields.status.name // ""' <<<"$r")" from="${JIRA_START_STATUS:-In Progress}" to_review="${JIRA_REVIEW_STATUS:-In Review}"
     if jq -e '.fields.issuetype | (.name // "" | ascii_downcase) == "epic" or (.hierarchyLevel // 0) > 0' <<<"$r" >/dev/null; then
       echo "skipped: an epic"
@@ -58,13 +119,12 @@ case "${1:-}" in
     else echo "skipped: $now"; fi ;;
   comment)
     safe_key "$2"
-    api POST "$base/rest/api/3/issue/$2/comment" \
-      "$(jq -nc --arg t "$3" '{body: {type: "doc", version: 1, content: [$t | split("\n")[] | select(length > 0)
-        | {type: "paragraph", content: [{type: "text", text: .}]}]}}')" | jq -r "$UTC_JQ"'.created | utc' ;;  # a paragraph a line: ADF shows no line break in a text
+    add_comment "$2" "$(jq -nc --arg t "$3" '{type: "doc", version: 1, content: [$t | split("\n")[] | select(length > 0)
+      | {type: "paragraph", content: [{type: "text", text: .}]}]}')" | jq -r "$UTC_JQ"'.created | utc' ;;  # a paragraph a line: ADF shows no line break in a text
   replies)  # My comments after $3, oldest first. shortcut: the newest 100 comments; page them if a ticket has more.
     safe_key "$2"; since_ok "${3:-}"
-    me="$(api GET "$base/rest/api/3/myself" | jq -r .accountId)" || exit 1
-    api GET "$base/rest/api/3/issue/$2/comment?orderBy=-created&maxResults=100" | jq -c --arg me "$me" --arg s "$3" "$ADF$UTC_JQ"'
+    me="$(my_id)" || exit 1
+    comments "$2" | jq -c --arg me "$me" --arg s "$3" "$ADF$UTC_JQ"'
       [.comments[] | select(.author.accountId == $me) | {at: (.created | utc), edited: (.created[0:19] != (.updated // "")[0:19]), text: (.body | txt | sub("\\s+$"; ""))}
         | select(.at > $s)] | sort_by(.at)[]' ;;
   key)  # a pasted link on JIRA_URL's host (another site's ABC-1 is another ticket than yours): .../browse/KEY,
@@ -83,26 +143,33 @@ case "${1:-}" in
     transition "$2" "$3" ;;
   board)  # the team's board (JIRA_BOARD: the number in its link, .../boards/<n>): its issues whose status is in the To Do
           # category, or with `all` what's not done and what got done in the last two weeks, by rank. `ready`: ▶ can start
-          # it. `done`: it's finished. A board with sprints would list its backlog and future sprints too (per Jira's API docs), so it
+          # it. `done`: it's finished. `mine`: it's assigned to you. A board with sprints would list its backlog and future sprints too (per Jira's API docs), so it
           # is cut to the active sprint (openSprints: started, not completed). That is a Scrum board, or a team-managed one
           # (whose type reads "simple") that answers for its active sprints; a Kanban board has none.
-    [[ "${JIRA_BOARD:-}" =~ ^[0-9]+$ ]] || die "set JIRA_BOARD (config.env) or jiraBoard (settings.json): the number in your board's link (.../boards/<n>)"
-    board_get ""
-    sprint=""
-    case "$(jq -r '.type // empty' <<<"$r")" in
-      scrum) sprint=' AND sprint in openSprints()' ;;
-      simple) api GET "$base/rest/agile/1.0/board/$JIRA_BOARD/sprint?state=active&maxResults=1" >/dev/null 2>&1 \
-                && sprint=' AND sprint in openSprints()' ;;
-    esac
+          # A project's own Jira project (TICKETS_SCOPE): a search of that project, by priority, in place of a board, as
+          # Claude Code's connection has no board API.
     # Two reads, so what's going can't crowd out of the page what can start.
     # shortcut: the first 50 of each in board order; page with startAt when a team needs more.
     queries=('statusCategory = "To Do"')
     [ "${2:-}" != all ] || queries+=('(statusCategory = "In Progress" OR (statusCategory = Done AND updated >= -14d))')
+    sprint=""
+    if [ -z "$SCOPE" ]; then
+      [ -n "${JIRA_TOKEN:-}" ] || die "set this project's Jira project (Settings → the project → Tickets from)"
+      [[ "${JIRA_BOARD:-}" =~ ^[0-9]+$ ]] || die "set JIRA_BOARD (config.env) or jiraBoard (settings.json): the number in your board's link (.../boards/<n>)"
+      board_get ""
+      case "$(jq -r '.type // empty' <<<"$r")" in
+        scrum) sprint=' AND sprint in openSprints()' ;;
+        simple) api GET "$base/rest/agile/1.0/board/$JIRA_BOARD/sprint?state=active&maxResults=1" >/dev/null 2>&1 \
+                  && sprint=' AND sprint in openSprints()' ;;
+      esac
+    fi
+    me="$(my_id)" || me=""  # unread: the board still comes, `mine` unsaid
     for jql in "${queries[@]}"; do
-      board_get "/issue?jql=$(urlenc "$jql$sprint")&fields=summary,issuetype,status,assignee&maxResults=50"
-      jq -e '.issues | arrays' <<<"$r" >/dev/null 2>&1 || die "board $JIRA_BOARD: Jira's answer has no issues"
-      jq -c --arg b "$base" '.issues[] | {key, title: .fields.summary, url: ($b + "/browse/" + .key), type: (.fields.issuetype.name // ""),
-        status: (.fields.status.name // ""), assignee: (.fields.assignee.displayName // ""),
+      if [ -n "$SCOPE" ]; then r="$(search "$(in_scope "$jql ORDER BY priority DESC, created ASC")" summary,issuetype,status,assignee)" || exit 1
+      else board_get "/issue?jql=$(urlenc "$jql$sprint")&fields=summary,issuetype,status,assignee&maxResults=50"; fi
+      jq -e '.issues | arrays' <<<"$r" >/dev/null 2>&1 || die "board ${JIRA_BOARD:-$SCOPE}: Jira's answer has no issues"
+      jq -c --arg b "$base" --arg me "$me" '.issues[] | {key, title: .fields.summary, url: ($b + "/browse/" + .key), type: (.fields.issuetype.name // ""),
+        status: (.fields.status.name // ""), assignee: (.fields.assignee.displayName // ""), mine: (if $me == "" then null else .fields.assignee.accountId == $me end),
         ready: (.fields.status.statusCategory.key == "new"), done: (.fields.status.statusCategory.key == "done")}' <<<"$r"
     done ;;
   *) die "usage: list | board [all] | move <key> <status> | show <key> | done <key> | key <link> | start <key> | review <key> | merged <key> <status> | comment <key> <text> | replies <key> <since>" ;;

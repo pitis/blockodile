@@ -11,6 +11,11 @@
 # Keys look like owner/repo#123.
 . "$(dirname "$0")/../common.sh"
 command -v gh >/dev/null || die "needs the gh CLI"
+# TICKETS_SCOPE, from autopilot.sh's check: one repository's own issues, on no board.
+if [ -n "${TICKETS_SCOPE:-}" ]; then
+  [[ "$TICKETS_SCOPE" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "bad repository $TICKETS_SCOPE"
+  REPOS="$TICKETS_SCOPE"; GITHUB_PROJECT=""
+fi
 
 split_key() { safe_key "$1"; repo="${1%#*}"; num="${1##*#}"; [[ "$num" =~ ^[0-9]+$ ]] || die "bad key $1"; }
 
@@ -47,12 +52,13 @@ loose_issues() {
     jq -e --arg r "$r" 'index([$r])' <<<"$covered" >/dev/null && continue
     out="$(gh issue list --repo "$r" --state open --limit 100 --json number,title,url,labels,assignees,closedByPullRequestsReferences "$@" 2>"$err")" \
       || { why="$(tail -1 "$err")"; rm -f "$err"; die "can't read $r: $why"; }
-    jq -c --argjson covered "$covered" --arg status "$status" '.[]
+    jq -c --argjson covered "$covered" --arg status "$status" --arg me "${me:-}" '.[]
       | (.url | capture("^https?://[^/]+/(?<r>[^/]+/[^/]+)/issues/").r) as $r
       | select($covered | index([$r]) | not)
       | (if $status == "Open" and ((.closedByPullRequestsReferences // []) | length) > 0 then "In Review" else $status end) as $now
       | {key: ($r + "#" + (.number | tostring)), title, url, type: ([.labels[].name] | join(", ")),
-         status: $now, assignee: ([.assignees[].login] | join(", ")), ready: ($now == "Open"), done: ($now == "Done"),
+         status: $now, assignee: ([.assignees[].login] | join(", ")), mine: (if $me == "" then null else [.assignees[].login] | index([$me]) != null end),
+         ready: ($now == "Open"), done: ($now == "Done"),
          prs: [(.closedByPullRequestsReferences // [])[].url]}' <<<"$out" \
       || { rm -f "$err"; die "can't read $r"; }
   done
@@ -158,11 +164,12 @@ case "${1:-}" in
           # status, anyone's, in each board's order, in REPOS when set (the window's ▶ starts only those). With an iteration running on a board,
           # that board's issues in it only: an iteration is GitHub's sprint, as the Jira board keeps to the active sprint.
           # Drafts and pull requests aren't tickets. Then the open issues of each repo in REPOS that no board has, and with
-          # `all` its last closed ones. `ready`: ▶ can start it. `done`: it's finished.
+          # `all` its last closed ones. `ready`: ▶ can start it. `done`: it's finished. `mine`: it's assigned to you.
     [ -n "${GITHUB_PROJECT:-}" ] || [ -n "$REPOS" ] || die "set REPOS (config.env) or repos (settings.json) for their open issues, or GITHUB_PROJECT or githubProject: <owner>/<number>, as in the board's link (.../projects/<number>)"
     lines=""
+    me="$(gh api user --jq .login)" || me=""  # unread: the board still comes, `mine` unsaid
     # shortcut: an iteration's days are counted in UTC, so near midnight one can start or end hours early or late.
-    [ -z "${GITHUB_PROJECT:-}" ] || lines="$(each_board --arg s "${GITHUB_PROJECT_STATUS:-Todo}" --arg repos "$REPOS" --arg all "${2:-}" '
+    [ -z "${GITHUB_PROJECT:-}" ] || lines="$(each_board --arg s "${GITHUB_PROJECT_STATUS:-Todo}" --arg repos "$REPOS" --arg all "${2:-}" --arg me "$me" '
       def iterations: [to_entries[] | .value | objects | select(has("startDate") and has("duration"))];
       def current: (.startDate + "T00:00:00Z" | fromdateiso8601) as $d | $d <= now and now < $d + .duration * 86400;
       def running: iterations | map(current) | any;
@@ -172,6 +179,7 @@ case "${1:-}" in
       | select(($sprint | not) or running)
       | {key: (.content.repository + "#" + (.content.number | tostring)), title: .content.title, url: .content.url,
          type: ((.labels // []) | join(", ")), status: (.status // "No status"), assignee: ((.assignees // []) | join(", ")),
+         mine: (if $me == "" then null else (.assignees // []) | index([$me]) != null end),
          ready: (.status == $s), done: ((.status // "" | ascii_downcase) == "done")})')" || exit 1
     loose="$(loose_issues "$lines" Open | jq -c --arg all "${2:-}" 'select(.ready or $all == "all")')" || exit 1
     if [ "${2:-}" = all ]; then

@@ -16,7 +16,7 @@ set -- "${args[@]}"
 out() { if [ -n "$filter" ]; then jq -r "$filter"; else cat; fi; }
 case "$1 $2" in
   "search prs") case "$*" in *--merged-at*) cat "${FAKE_GH_MERGED:-$F/gh-merged.json}" ;; *) cat "$F/gh-prs.json" ;; esac ;;
-  "search issues") cat "$F/gh-issues.json" ;;
+  "search issues") cat "${FAKE_GH_ISSUES_SEARCH:-$F/gh-issues.json}" ;;
   "pr view")
     case "$*" in
       *headRefOid*) echo '{"headRefOid": "sha12"}' | out ;;

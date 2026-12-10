@@ -47,6 +47,10 @@ pub struct Snapshot {
     pub run_minutes_by_repo: Option<String>,
     #[serde(default)]
     pub review_rules_by_repo: Option<String>,
+    /// TRACKER_BY_REPO as sourced: each project's own tracker (`owner/repo=jira:ABC`, `=linear:ENG`,
+    /// `=github`, `=off`), which the Board and a project's Settings page go by. None, as above.
+    #[serde(default)]
+    pub tracker_by_repo: Option<String>,
     #[serde(default)]
     pub guards: Guards,
     /// What your own Claude Code sessions lack (autopilot.sh's `policy_warn`): a warning, never a
@@ -65,6 +69,19 @@ pub struct Guards {
     pub changed: Vec<String>,
     pub sum: String,
     pub dropped: bool,
+}
+
+/// A new project's Save and approve may approve what waits: only `file`'s Autopilot settings
+/// (autopilot.sh's `settings_sum` entry), nothing dropped, and they are still exactly what it
+/// wrote (`wrote`, read back as `now`). A run's key beside them, or any other file, is left to the
+/// strip at the top.
+pub fn approvable(
+    g: &Guards,
+    file: &str,
+    wrote: &serde_json::Value,
+    now: &serde_json::Value,
+) -> bool {
+    !g.fresh && !g.dropped && g.changed == [format!("{file}#autopilot")] && wrote == now
 }
 
 /// The sum the Approve button sends: of what it first showed, kept across reads. The list can read
@@ -173,6 +190,7 @@ pub fn issues_off(tracker: &str, repos: &str, repo: &str) -> bool {
 /// of its columns: the setup is missing, nothing of the repo is on the board, and nothing else is to
 /// be said first: an approval or a read `waiting`, the first read, or a read that failed for another
 /// reason than a missing setting.
+/// `tracker`: the project's (`project_tracker`), `trackers`: every project's own.
 pub fn issues_offered(
     board: &Option<Result<Vec<BoardTicket>, String>>,
     repo: &str,
@@ -180,37 +198,67 @@ pub fn issues_offered(
     waiting: bool,
     tracker: &str,
     repos: &str,
+    trackers: &str,
 ) -> bool {
     let shown = match board {
-        Some(Ok(t)) => t.iter().any(|t| ticket_in_repo(&t.key, Some(repo))),
+        Some(Ok(t)) => t.iter().any(|t| ticket_in_repo(t, Some(repo), trackers)),
         Some(Err(e)) => board_unset(e).is_none(),
         None => true,
     };
     github && !shown && !waiting && issues_off(tracker, repos, repo)
 }
 
-/// settings.json's `autopilot` object (`now`) as Show GitHub issues leaves it, given the tracker and
-/// repos Autopilot reads (`autopilot.sh json`): GitHub as the tracker when there's none, and `repo`
-/// added to repos, a list kept a list. With no repos there, what Autopilot reads comes along, as
-/// settings.json's would hide config.env's. None: nothing to change.
-pub fn issues_on(
+/// settings.json's `autopilot` object (`now`) with `repo`'s tickets from `choice` (github, off,
+/// jira:KEY or linear:KEY), given the trackers and repos Autopilot reads (`autopilot.sh json`): its
+/// own entry in trackerByRepo, once, in its place, and `repo` added to repos where a list says where
+/// Autopilot works, and for GitHub's always (its Board reads the repos listed: with none, Autopilot
+/// then works only there), a list kept a list. What Autopilot reads comes
+/// along, as settings.json's would hide config.env's, so another's entry it can't read is refused:
+/// written on, it would stop Autopilot. The Mac's tracker and the other projects' stay as they are.
+/// None: nothing to change.
+pub fn tracker_on(
     now: &Value,
-    tracker: &str,
+    trackers: &str,
     repos: &str,
     repo: &str,
+    choice: &str,
 ) -> Result<Option<Value>, String> {
     let mut auto = match now {
         Value::Null => serde_json::Map::new(),
         Value::Object(o) => o.clone(),
         _ => return Err("settings.json: autopilot isn't an object: fix it by hand first".into()),
     };
-    if !issues_off(tracker, repos, repo) {
+    let entry = format!("{repo}={choice}");
+    let (mut placed, mut list) = (false, Vec::new());
+    for e in trackers.split_whitespace() {
+        let mine = (e.split_once('=')).is_some_and(|(r, _)| r.eq_ignore_ascii_case(repo));
+        match mine {
+            false if !tracker_pair(e) => {
+                return Err(format!(
+                    "Autopilot can't read {e} in its projects' trackers: fix TRACKER_BY_REPO in config.env first"
+                ));
+            }
+            false => list.push(e),
+            true if !placed => {
+                placed = true;
+                list.push(&entry);
+            }
+            // A second entry of its own goes: Autopilot goes by the first.
+            true => {}
+        }
+    }
+    if !placed {
+        list.push(&entry);
+    }
+    let new = list.join(" ");
+    // GitHub's Board reads the repos listed: none listed, it lists this one (the page says so).
+    let unlisted =
+        choice != "off" && !listed(repos, repo) && (choice == "github" || !repos.trim().is_empty());
+    if new == trackers.split_whitespace().collect::<Vec<_>>().join(" ") && !unlisted {
         return Ok(None);
     }
-    if tracker.is_empty() {
-        auto.insert("tickets".into(), "github".into());
-    }
-    if !listed(repos, repo) {
+    auto.insert("trackerByRepo".into(), new.into());
+    if unlisted {
         let list = match &now["repos"] {
             Value::Array(a) => a.iter().cloned().chain([repo.into()]).collect(),
             _ => format!("{repos} {repo}").trim_start().into(),
@@ -509,9 +557,20 @@ pub struct BoardTicket {
     /// Finished, whatever the tracker calls that.
     #[serde(default)]
     pub done: bool,
+    /// Assigned to you; none from an engine that doesn't say.
+    #[serde(default)]
+    pub mine: Option<bool>,
     /// The links of the PRs that close it, where the tracker says (GitHub's loose issues).
     #[serde(default)]
     pub prs: Vec<String>,
+    /// The project whose own Jira project or Linear team it is from (autopilot.sh's `tagged`).
+    #[serde(default)]
+    pub repo: Option<String>,
+}
+
+/// On the Board's Mine: assigned to you, or Autopilot has it (you started it), or the engine doesn't say.
+pub fn yours(t: &BoardTicket, items: &[Item]) -> bool {
+    t.mine != Some(false) || holding(items, &t.key).is_some()
 }
 
 pub fn parse_board(json: &str) -> Result<Vec<BoardTicket>, String> {
@@ -1365,13 +1424,104 @@ pub struct Lane {
     pub done: bool,
 }
 
-/// Whether a ticket belongs to the Board's project's repository. GitHub's keys say which
-/// (owner/repo#123, GitHub's letter case against the remote's); Jira's and Linear's belong to none, so
-/// they show in every project.
-pub fn ticket_in_repo(key: &str, repo: Option<&str>) -> bool {
-    match key.split_once('#') {
-        Some((of, _)) => repo.is_some_and(|r| of.eq_ignore_ascii_case(r)),
-        None => true,
+/// A Jira project's or Linear team's key, as autopilot.sh's settings_shell takes it: ABC in ABC-12.
+pub fn tracker_key(k: &str) -> bool {
+    let mut c = k.chars();
+    c.next().is_some_and(|f| f.is_ascii_uppercase())
+        && k.len() <= 20
+        && c.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// What `autopilot.sh check` read: how many tickets can start, how many of them are yours.
+pub fn checked(out: &str) -> Result<(u64, u64), String> {
+    let v: serde_json::Value = serde_json::from_str(out.trim())
+        .map_err(|_| format!("autopilot.sh check said {}", out.trim()))?;
+    match (v["todo"].as_u64(), v["mine"].as_u64()) {
+        (Some(todo), Some(mine)) => Ok((todo, mine)),
+        _ => Err(format!("autopilot.sh check said {v}")),
+    }
+}
+
+/// A Jira project's or Linear team's key from what's typed or pasted: the key (ABC), a ticket's
+/// (ABC-12), or a link to its board or one of its tickets (…/projects/ABC/boards/7,
+/// …/browse/ABC-12, linear.app/…/team/ENG/…, …/issue/ENG-123/…).
+pub fn key_in(text: &str) -> Option<String> {
+    let t = text.trim();
+    let ticket = |w: &str| {
+        let (k, n) = w.rsplit_once('-')?;
+        (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).then(|| k.to_string())
+    };
+    let k = match t.split_once("://") {
+        None => ticket(t).unwrap_or_else(|| t.to_string()),
+        // A link: the segment after projects/team in its path, else its projectKey, else the
+        // ticket after browse/issue or in selectedIssue. Never its host or workspace.
+        Some((_, rest)) => {
+            let rest = rest.split('#').next().unwrap_or_default();
+            let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
+            let path: Vec<&str> = path.split('/').collect();
+            let after = |names: &[&str]| {
+                (path.windows(2))
+                    .find(|w| names.contains(&w[0]) && !w[1].is_empty())
+                    .map(|w| w[1])
+            };
+            let param = |name: &str| {
+                (query.split('&')).find_map(|p| p.strip_prefix(name)?.strip_prefix('='))
+            };
+            (after(&["projects", "team"]).or_else(|| param("projectKey")))
+                .map(String::from)
+                .or_else(|| after(&["browse", "issue"]).and_then(ticket))
+                .or_else(|| param("selectedIssue").and_then(ticket))?
+        }
+    };
+    let k = k.to_ascii_uppercase();
+    tracker_key(&k).then_some(k)
+}
+
+/// One entry of TRACKER_BY_REPO as settings_shell takes it: owner/repo=github, off, jira:KEY or
+/// linear:KEY.
+pub fn tracker_pair(p: &str) -> bool {
+    let name = |s: &str| {
+        !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+    };
+    let Some((repo, t)) = p.split_once('=') else {
+        return false;
+    };
+    let repo_ok = repo
+        .split_once('/')
+        .is_some_and(|(o, n)| name(o) && name(n));
+    let t_ok = match t.split_once(':') {
+        Some(("jira" | "linear", k)) => tracker_key(k),
+        Some(_) => false,
+        None => matches!(t, "github" | "off"),
+    };
+    repo_ok && t_ok
+}
+
+/// A project's own tracker in TRACKER_BY_REPO (`trackers`): github, off, jira:ABC or linear:ENG.
+pub fn own_tracker<'a>(trackers: &'a str, repo: &str) -> Option<&'a str> {
+    (trackers.split_whitespace())
+        .filter_map(|p| p.split_once('='))
+        .find(|(r, _)| r.eq_ignore_ascii_case(repo))
+        .map(|(_, t)| t)
+}
+
+/// Where a project's tickets come from: its own tracker, else the Mac's (TICKETS).
+pub fn project_tracker<'a>(tracker: &'a str, trackers: &'a str, repo: &str) -> &'a str {
+    own_tracker(trackers, repo).unwrap_or(tracker)
+}
+
+/// Whether a ticket belongs to the Board's project's repository: the project whose own Jira project
+/// or Linear team it is in (the ticket's `repo`, as the engine tags it), else its GitHub key's
+/// (owner/repo#123, GitHub's letter case against
+/// the remote's). The Mac's Jira or Linear tickets belong to none: they show in every project
+/// without a tracker of its own in `trackers`.
+pub fn ticket_in_repo(t: &BoardTicket, repo: Option<&str>, trackers: &str) -> bool {
+    let of = (t.repo.as_deref()).or_else(|| t.key.split_once('#').map(|(of, _)| of));
+    match of {
+        Some(of) => repo.is_some_and(|r| of.eq_ignore_ascii_case(r)),
+        None => repo.is_none_or(|r| own_tracker(trackers, r).is_none()),
     }
 }
 
@@ -1384,9 +1534,9 @@ pub fn ticket_short(key: &str) -> String {
 }
 
 /// How many of the project's tickets aren't finished.
-pub fn board_open_count(tickets: &[BoardTicket], repo: Option<&str>) -> usize {
+pub fn board_open_count(tickets: &[BoardTicket], repo: Option<&str>, trackers: &str) -> usize {
     (tickets.iter())
-        .filter(|t| !t.done && ticket_in_repo(&t.key, repo))
+        .filter(|t| !t.done && ticket_in_repo(t, repo, trackers))
         .count()
 }
 
@@ -1401,6 +1551,7 @@ pub fn board_lanes(
     items: &[Item],
     repo: Option<&str>,
     find: &str,
+    trackers: &str,
 ) -> Vec<Lane> {
     let lane = |name: &str, status: &str, ready, done| Lane {
         name: name.into(),
@@ -1419,7 +1570,7 @@ pub fn board_lanes(
     let mut seen: [Vec<String>; 2] = Default::default();
     let mut extra = 0;
     let find = find.trim().to_lowercase();
-    for t in tickets.iter().filter(|t| ticket_in_repo(&t.key, repo)) {
+    for t in tickets.iter().filter(|t| ticket_in_repo(t, repo, trackers)) {
         let on = holding(items, &t.key).is_some_and(run_going);
         let at = if on {
             extra + 1
@@ -2403,8 +2554,11 @@ mod tests {
             let json = format!(r#"{{"paused":false,"nextTick":"","items":[]{more}}}"#);
             serde_json::from_str(&json).unwrap()
         };
-        let s = read(r#","runMinutesByRepo":"a/b=60","reviewRulesByRepo":"a/b: brief""#);
+        let s = read(
+            r#","runMinutesByRepo":"a/b=60","reviewRulesByRepo":"a/b: brief","trackerByRepo":"a/b=jira:AB""#,
+        );
         assert_eq!(s.run_minutes_by_repo.as_deref(), Some("a/b=60"));
+        assert_eq!(s.tracker_by_repo.as_deref(), Some("a/b=jira:AB"));
         assert_eq!(s.review_rules_by_repo.as_deref(), Some("a/b: brief"));
         // An older autopilot.sh: not said, which isn't the same as none.
         assert_eq!(read("").run_minutes_by_repo, None);
@@ -3849,6 +4003,7 @@ mod tests {
                 std::slice::from_ref(&run),
                 Some("r"),
                 "",
+                "",
             );
             let lane = lanes.iter().find(|l| !l.tickets.is_empty()).unwrap();
             lane.name.clone()
@@ -4578,13 +4733,21 @@ mod tests {
             labels: String::new(),
             ready,
             done: false,
+            mine: None,
             prs: vec![],
+            repo: None,
         };
         let (todo, doing) = (
             card("acme/web#4", "Todo", true),
             card("acme/web#5", "QA", false),
         );
-        let lanes = board_lanes(&[todo.clone(), doing.clone()], &[], Some("acme/web"), "");
+        let lanes = board_lanes(
+            &[todo.clone(), doing.clone()],
+            &[],
+            Some("acme/web"),
+            "",
+            "",
+        );
         let labels = |rows: Vec<(String, CardRow)>| -> Vec<String> {
             rows.into_iter().map(|(label, _)| label).collect()
         };
@@ -4828,25 +4991,30 @@ mod tests {
 
     #[test]
     fn the_board_shows_only_the_selected_project() {
-        assert!(ticket_in_repo("pitis/web#1", Some("pitis/web")));
+        let k = |key: &str| board_ticket(key, "Todo");
+        assert!(ticket_in_repo(&k("pitis/web#1"), Some("pitis/web"), ""));
         assert!(
-            ticket_in_repo("Pitis/Web#1", Some("pitis/web")),
+            ticket_in_repo(&k("Pitis/Web#1"), Some("pitis/web"), ""),
             "the case differs"
         );
-        assert!(!ticket_in_repo("pitis/web#1", Some("pitis/web-admin")));
+        assert!(!ticket_in_repo(
+            &k("pitis/web#1"),
+            Some("pitis/web-admin"),
+            ""
+        ));
         assert!(
-            !ticket_in_repo("pitis/web#1", None),
+            !ticket_in_repo(&k("pitis/web#1"), None, ""),
             "a folder with no repository"
         );
         assert!(
-            ticket_in_repo("ABC-3", None),
-            "Jira's and Linear's belong to none"
+            ticket_in_repo(&k("ABC-3"), None, ""),
+            "the Mac's Jira and Linear belong to none"
         );
         let t = [board_ticket("a/b#1", "Todo"), board_ticket("c/d#2", "Todo")];
-        let lanes = board_lanes(&t, &[], Some("c/d"), "");
+        let lanes = board_lanes(&t, &[], Some("c/d"), "", "");
         assert_eq!(lanes[0].tickets.len(), 1);
         assert_eq!(lanes[0].tickets[0].key, "c/d#2");
-        assert_eq!(board_open_count(&t, Some("c/d")), 1);
+        assert_eq!(board_open_count(&t, Some("c/d"), ""), 1);
         assert_eq!(ticket_short("c/d#2"), "#2");
         assert_eq!(ticket_short("ABC-3"), "ABC-3");
     }
@@ -4861,7 +5029,7 @@ mod tests {
             board_ticket("r#5", "in review"),
             board_ticket("r#6", "Blocked"),
         ];
-        let lanes = board_lanes(&t, &[], Some("r"), "");
+        let lanes = board_lanes(&t, &[], Some("r"), "", "");
         let got: Vec<(&str, usize)> = (lanes.iter())
             .map(|l| (l.name.as_str(), l.tickets.len()))
             .collect();
@@ -4877,12 +5045,12 @@ mod tests {
             ],
             "a column in another case is the same column"
         );
-        assert_eq!(board_open_count(&t, Some("r")), 5);
+        assert_eq!(board_open_count(&t, Some("r"), ""), 5);
     }
 
     #[test]
     fn a_dropped_card_gets_the_trackers_own_name_for_the_column() {
-        let lanes = |t: &[BoardTicket]| board_lanes(t, &[], None, "");
+        let lanes = |t: &[BoardTicket]| board_lanes(t, &[], None, "", "");
         let by_name = |l: &[Lane], n: &str| l.iter().find(|x| x.name == n).unwrap().status.clone();
         let jira = [board_ticket("A-1", "To Do"), board_ticket("A-2", "Closed")];
         let jira = [
@@ -4944,19 +5112,87 @@ mod tests {
         };
         let t = [board_ticket("r#1", "Todo")];
         for status in ["running", "queued", "paused"] {
-            let got = lane_keys(&board_lanes(&t, &[held(status)], Some("r"), ""));
+            let got = lane_keys(&board_lanes(&t, &[held(status)], Some("r"), "", ""));
             assert_eq!(
                 got[1],
                 ("In Progress".to_string(), vec!["r#1".to_string()]),
                 "{status}"
             );
         }
-        let got = lane_keys(&board_lanes(&t, &[held("done")], Some("r"), ""));
+        let got = lane_keys(&board_lanes(&t, &[held("done")], Some("r"), "", ""));
         assert_eq!(
             got[0],
             ("To do".to_string(), vec!["r#1".to_string()]),
             "finished: as the tracker says"
         );
+    }
+
+    #[test]
+    fn check_says_how_many_can_start_and_how_many_are_yours() {
+        assert_eq!(checked("{\"todo\":14,\"mine\":3}\n"), Ok((14, 3)));
+        assert!(checked("Usage: autopilot.sh tick").is_err());
+        assert!(checked("{}").is_err());
+    }
+
+    #[test]
+    fn save_and_approve_approves_only_what_it_wrote() {
+        let file = "/Users/a/.blockodile/settings.json";
+        let entry = format!("{file}#autopilot");
+        let g = |changed: &[&str], fresh, dropped| Guards {
+            fresh,
+            dropped,
+            changed: changed.iter().map(|c| c.to_string()).collect(),
+            ..Guards::default()
+        };
+        let wrote = serde_json::json!({"trackerByRepo": "a/b=jira:MAY"});
+        let ok = |g: &Guards, now: &serde_json::Value| approvable(g, file, &wrote, now);
+        assert!(ok(&g(&[&entry], false, false), &wrote));
+        let run = serde_json::json!({"trackerByRepo": "a/b=jira:MAY", "permissionMode": "bypassPermissions"});
+        assert!(
+            !ok(&g(&[&entry], false, false), &run),
+            "a run's key beside it"
+        );
+        assert!(!ok(&g(&[&entry, "autopilot.sh"], false, false), &wrote));
+        assert!(!ok(
+            &g(&["hooks/x-settings.json#autopilot"], false, false),
+            &wrote
+        ));
+        assert!(
+            !ok(&g(&[&entry], true, false), &wrote),
+            "no record: all of it"
+        );
+        assert!(!ok(&g(&[&entry], false, true), &wrote), "a dropped guard");
+        assert!(!ok(&g(&[], false, false), &wrote));
+    }
+
+    #[test]
+    fn mine_is_what_s_assigned_to_you_and_what_autopilot_has() {
+        let mut t = [
+            board_ticket("r#1", "Todo"),
+            board_ticket("r#2", "Todo"),
+            board_ticket("r#3", "Todo"),
+            board_ticket("r#4", "Todo"),
+        ];
+        (t[0].mine, t[1].mine, t[2].mine) = (Some(true), Some(false), Some(false));
+        let held = Item {
+            id: "x".into(),
+            key: Some("r#3".into()),
+            status: "done".into(),
+            ..Item::default()
+        };
+        let got: Vec<_> = t
+            .iter()
+            .filter(|t| yours(t, std::slice::from_ref(&held)))
+            .map(|t| &t.key)
+            .collect();
+        assert_eq!(
+            got,
+            ["r#1", "r#3", "r#4"],
+            "r#4: an engine that doesn't say"
+        );
+        let json =
+            r#"[{"key":"A-1","title":"t","url":"u","status":"To Do","assignee":"","mine":true}]"#;
+        assert_eq!(parse_board(json).unwrap()[0].mine, Some(true));
     }
 
     #[test]
@@ -4966,12 +5202,12 @@ mod tests {
             board_ticket("r#2", "In Review"),
         ];
         t[1].labels = "Bug".into();
-        let got = lane_keys(&board_lanes(&t, &[], Some("r"), " bug "));
+        let got = lane_keys(&board_lanes(&t, &[], Some("r"), " bug ", ""));
         assert_eq!(got.len(), 4);
         assert_eq!(got[0].1, Vec::<String>::new());
         assert_eq!(got[2].1, ["r#2"], "by label, in any case");
         assert_eq!(
-            lane_keys(&board_lanes(&t, &[], Some("r"), "ABOUT R#1"))[0].1,
+            lane_keys(&board_lanes(&t, &[], Some("r"), "ABOUT R#1", ""))[0].1,
             ["r#1"]
         );
     }
@@ -4984,7 +5220,7 @@ mod tests {
             board_ticket("r#3", "Todo"),
             board_ticket("r#4", "In Review"),
         ];
-        let l = board_lanes(&t, &[], Some("r"), "");
+        let l = board_lanes(&t, &[], Some("r"), "", "");
         let step = |p, dx, dy| board_step(&l, p, dx, dy);
         assert_eq!(
             step(None, 1, 0).as_deref(),
@@ -5082,6 +5318,62 @@ mod tests {
     }
 
     #[test]
+    fn a_project_with_its_own_tracker_shows_only_its_own_tickets() {
+        let mut jira = board_ticket("LS-3", "Todo");
+        jira.repo = Some("acme/ls".into());
+        let (mac, gh) = (
+            board_ticket("ABC-1", "Todo"),
+            board_ticket("pitis/web#1", "Todo"),
+        );
+        let own = "Acme/LS=jira:LS pitis/api=off";
+        let shown = |t: &BoardTicket, repo| ticket_in_repo(t, repo, own);
+        assert!(
+            shown(&jira, Some("acme/ls")),
+            "its own Jira project's"
+        );
+        assert!(!shown(&jira, Some("pitis/web")), "not in another project");
+        assert!(!shown(&jira, None), "nor in a folder with no repository");
+        assert!(
+            shown(&mac, Some("pitis/web")),
+            "the Mac's Jira where a project has none of its own"
+        );
+        assert!(
+            !shown(&mac, Some("acme/ls")),
+            "never where it has"
+        );
+        assert!(!shown(&mac, Some("pitis/api")), "nor where it's off");
+        assert!(shown(&gh, Some("pitis/web")));
+        assert_eq!(
+            board_open_count(
+                &[jira.clone(), mac.clone()],
+                Some("acme/ls"),
+                own
+            ),
+            1
+        );
+        assert_eq!(own_tracker(own, "acme/ls"), Some("jira:LS"));
+        assert_eq!(own_tracker(own, "pitis/web"), None);
+        assert_eq!(project_tracker("github", own, "pitis/web"), "github");
+        assert_eq!(project_tracker("github", own, "pitis/api"), "off");
+        let read = parse_board(
+            r#"[{"key":"LS-3","title":"t","url":"u","status":"To Do","assignee":"","repo":"acme/ls"}]"#,
+        );
+        assert_eq!(read.unwrap()[0].repo.as_deref(), Some("acme/ls"));
+        // No Show GitHub issues for a project whose tickets come from elsewhere.
+        let unset = Some(Err("github.sh: set REPOS (config.env) or repos".to_string()));
+        let tracker = project_tracker("", "pitis/hush=jira:H", "pitis/hush");
+        assert!(!issues_offered(
+            &unset,
+            "pitis/hush",
+            true,
+            false,
+            tracker,
+            "",
+            "pitis/hush=jira:H"
+        ));
+    }
+
+    #[test]
     fn the_offer_waits_for_what_the_board_has_to_say_first() {
         let t = |key: &str| BoardTicket {
             key: key.into(),
@@ -5089,7 +5381,7 @@ mod tests {
         };
         let unset = || Some(Err("github.sh: set REPOS (config.env) or repos".to_string()));
         let offered = |board, github, waiting| {
-            issues_offered(&board, "pitis/hush", github, waiting, "github", "")
+            issues_offered(&board, "pitis/hush", github, waiting, "github", "", "")
         };
         assert!(offered(unset(), true, false), "a setting missing");
         assert!(offered(
@@ -5113,40 +5405,88 @@ mod tests {
         assert!(!offered(unset(), true, true), "an approval or a read waits");
         assert!(!offered(unset(), false, false), "not on GitHub");
         assert!(
-            !issues_offered(&unset(), "pitis/hush", true, false, "github", "pitis/hush"),
+            !issues_offered(
+                &unset(),
+                "pitis/hush",
+                true,
+                false,
+                "github",
+                "pitis/hush",
+                ""
+            ),
             "set up"
         );
     }
 
     #[test]
-    fn turning_issues_on_adds_the_repo_and_keeps_what_was_listed() {
-        let on = |now: Value, tracker: &str, repos: &str| {
-            issues_on(&now, tracker, repos, "pitis/hush").unwrap()
+    fn a_projects_tickets_come_from_its_own_tracker_and_the_others_keep_theirs() {
+        use serde_json::json;
+        let on = |now: Value, trackers: &str, repos: &str, choice: &str| {
+            tracker_on(&now, trackers, repos, "pitis/hush", choice).unwrap()
         };
-        let json = |v: Value| Some(v);
         assert_eq!(
-            on(Value::Null, "", ""),
-            json(serde_json::json!({"tickets": "github", "repos": "pitis/hush"})),
-            "nothing set"
+            on(Value::Null, "", "", "github"),
+            Some(json!({"trackerByRepo": "pitis/hush=github", "repos": "pitis/hush"})),
+            "GitHub's Board reads the repos listed, so none listed lists it (the page says Autopilot \
+             then works only there); the Mac's tracker stays as it is"
         );
         assert_eq!(
-            on(serde_json::json!({"maxTickets": 2}), "github", "a/b c/d"),
-            json(serde_json::json!({"maxTickets": 2, "repos": "a/b c/d pitis/hush"})),
-            "the repos Autopilot reads come along: settings.json's would hide config.env's"
+            on(Value::Null, "", "a/b", "github"),
+            Some(json!({"trackerByRepo": "pitis/hush=github", "repos": "a/b pitis/hush"})),
+            "listed where a list says where Autopilot works"
+        );
+        assert!(
+            tracker_on(&Value::Null, "a/b=jira:ab", "", "pitis/hush", "off")
+                .is_err_and(|e| e.contains("a/b=jira:ab")),
+            "another's entry Autopilot can't read isn't written on: it would stop Autopilot"
         );
         assert_eq!(
-            on(serde_json::json!({"repos": ["a/b"]}), "github", "a/b"),
-            json(serde_json::json!({"repos": ["a/b", "pitis/hush"]})),
-            "a list stays a list"
+            on(
+                json!({"maxTickets": 2}),
+                "a/b=jira:AB",
+                "a/b c/d",
+                "jira:HU"
+            ),
+            Some(json!({
+                "maxTickets": 2,
+                "trackerByRepo": "a/b=jira:AB pitis/hush=jira:HU",
+                "repos": "a/b c/d pitis/hush",
+            })),
+            "listed where a list says where Autopilot works; what Autopilot reads comes along"
         );
         assert_eq!(
-            on(Value::Null, "", "pitis/hush"),
-            json(serde_json::json!({"tickets": "github"})),
-            "listed for reviews: only the tracker"
+            on(Value::Null, "", "", "linear:ENG"),
+            Some(json!({"trackerByRepo": "pitis/hush=linear:ENG"})),
+            "none listed: still every repository"
         );
-        assert_eq!(on(Value::Null, "github", "Pitis/Hush"), None, "on already");
-        assert_eq!(on(Value::Null, "jira", ""), None, "another tracker's");
-        assert!(issues_on(&Value::from("x"), "", "", "pitis/hush").is_err());
+        assert_eq!(
+            on(
+                json!({"repos": ["a/b"]}),
+                "Pitis/Hush=github a/b=off pitis/hush=off",
+                "a/b",
+                "github"
+            ),
+            Some(
+                json!({"trackerByRepo": "pitis/hush=github a/b=off", "repos": ["a/b", "pitis/hush"]})
+            ),
+            "in its place, once; a list kept a list"
+        );
+        assert_eq!(
+            on(Value::Null, "pitis/hush=github", "a/b", "off"),
+            Some(json!({"trackerByRepo": "pitis/hush=off"})),
+            "off: its tickets stop, its reviews don't"
+        );
+        assert_eq!(
+            on(Value::Null, "pitis/hush=jira:HU", "", "jira:HU"),
+            None,
+            "already"
+        );
+        assert_eq!(
+            on(Value::Null, "pitis/hush=github", "Pitis/Hush", "github"),
+            None,
+            "already, listed in another case"
+        );
+        assert!(tracker_on(&Value::from("x"), "", "", "pitis/hush", "off").is_err());
     }
 
     #[test]
@@ -5324,6 +5664,7 @@ mod tests {
             repos: String::new(),
             run_minutes_by_repo: None,
             review_rules_by_repo: None,
+            tracker_by_repo: None,
             guards: Guards::default(),
             warn: None,
         };

@@ -199,14 +199,19 @@ project": this page is the one that is.
   - **Repository**, as read from the folder's origin: Open on GitHub. A folder whose repository
     isn't GitHub's shows only its folder and says why; one still being read, or that git couldn't
     read, says that instead (`repo_read`).
-  - **Work on <project>'s tickets**: a switch (`works_on`, `flip`, tested). On when a tracker is
-    set and the repository is in `repos`, or none is listed (Autopilot then works in every one,
-    and the row says so). Switching on does what the Board's Show GitHub issues does
-    (`turn_on_issues`, given the folder; one at a time, the switch dim meanwhile); with no
-    tracker set the row warns that Autopilot then works only in the repositories listed. Off
-    takes only that repository out of `repos`, a list kept a list (`repos_without`, tested). The
-    only repository listed can't be taken out. Off under Jira or Linear, a click says the whole
-    `repos` to set in Settings → Tracker.
+  - **<project>'s tickets from** (#6, [[wiki/decisions/2026-12-09-tracker-per-project|a tracker
+    per project]]): chips GitHub · Jira · Linear · Off (`SOURCES`), the one lit where its tickets
+    come from now (`source_of`, tested): its own entry in `trackerByRepo`, else the Mac's
+    `tickets`; GitHub's lit only with the repository in `repos` (github.sh reads issues from
+    there). GitHub and Off write at once; Jira and Linear open the next row's field. Every choice
+    goes through `set_tracker` (the Board's Show GitHub issues too: one at a time, the chips dim
+    meanwhile): GitHub's own name for the repository, then `model::tracker_on` (tested) writes its
+    one entry, in its place, the others' kept, and lists the repository in `repos` for GitHub, or
+    for Jira and Linear where a list is set. The Mac's `tickets` is never touched. Off stops its
+    tickets only: its reviews go on. ↵ on the row takes the next chip.
+  - **Jira project / Linear team**: the key its tickets are scoped to (`LS` in LS-12), typed in
+    capitals (`typed`, `model::tracker_key`, tested); ↵ writes `owner/repo=jira:LS`. Under the
+    Mac's whole Jira or Linear it says so; under GitHub or Off, choose one first.
   - **Time limit for one run**: the project's pair in `runMinutesByRepo` (`owner/repo=60`), typed
     in minutes; empty is the same as Runs, 0 shows as "No limit".
   - **Review rules**: the project's entry in `reviewRulesByRepo` (`owner/repo: the rules`, entries
@@ -218,8 +223,12 @@ project": this page is the one that is.
   writes: a run gets the value written, another repository whose name it starts doesn't.
 - **The same value again writes nothing** (`change`, tested), wherever the entry is listed.
 - **config.env's entries come along.** A setting in force is settings.json's when it is set there,
-  else what Autopilot sourced (`in_force`): `autopilot.sh json` says `runMinutesByRepo` and
-  `reviewRulesByRepo` beside `tracker` and `repos` (the snapshot's fields; `test/run.sh`).
+  else what Autopilot sourced (`in_force`): `autopilot.sh json` says `runMinutesByRepo`,
+  `reviewRulesByRepo` and `trackerByRepo` beside `tracker` and `repos` (the snapshot's fields;
+  `test/run.sh`). Tickets from writes from the same (`set_tracker`), so a change waiting for
+  approval is written on, not refused; another project's entry Autopilot can't read (a hand-typed
+  config.env one) is refused rather than copied into settings.json, where it would stop Autopilot
+  (`model::tracker_on`, tested).
 - **While config.env isn't sourced, nothing is written from it** (`sourced`, tested): before the
   first approval, and while config.env itself waits for one, `json` reports its lists as empty,
   and a write would hide its other projects. The page says "Approve Autopilot's changes first"
@@ -229,19 +238,40 @@ project": this page is the one that is.
   a settings.json with a problem.
 - **A project's entries go by the name `repos` has for it** (`name_in`): Autopilot matches a
   project letter for letter against GitHub's own name, which a clone's remote needn't have (a
-  rename, another letter case), and switching its tickets on writes GitHub's. A repository that
+  rename, another letter case), and choosing its tickets' tracker writes GitHub's. A repository that
   isn't in `repos` can't have a time limit or rules of its own yet, and the rows say so. A name
   holding anything but letters, digits and `._-/` is refused (it could read as another pair).
-- **Under Jira or Linear** the two rows say they are for the repository's reviews and fix rounds:
-  a ticket's run goes by its project key (`project_of`), on Runs and Reviews.
+- **Under the Mac's whole Jira or Linear** the two rows say they are for the repository's reviews
+  and fix rounds: a ticket's run goes by its project key (`project_of`), on Runs and Reviews. A
+  ticket of the project's own Jira project or Linear team carries its repository, and goes by it.
 - **A row clicked while another is typed in is refused**, as a chip is on the four pages.
 - **Not built:** the card's GitHub project board row (`githubProject` is a list of boards, each
   holding any repository's cards: it isn't one project's, and stays on Tracker) and Remove from
   Blockodile (it is in the project's menu and ⌘K, where it asks first).
-- **Off stops its board's cards too.** `providers/tickets/github.sh`'s `list` takes a GitHub
-  Projects board's cards only of the repositories in `repos` when it is set, in any letter case
-  (`test/run.sh`), as the Board's ▶, a pasted link and review requests do. Otherwise a project
-  switched off would still have its cards started.
+- **Off stops its board's cards too.** A GitHub key of a repository whose own tracker isn't
+  GitHub's is dropped from every list and board (autopilot.sh's `ours`, in any letter case;
+  `test/run.sh`), and `providers/tickets/github.sh`'s `list` takes a GitHub Projects board's cards
+  only of the repositories in `repos` when it is set.
+- **A new project opens a sheet** (#6): New project (sidebar, ⌘K, Welcome) opens the project's
+  page as a sheet (`Page::setup`, `rows(_, true)`) once Herdr made its workspace (`open_project`'s
+  `ask`, `ask_tickets`): "New project: <name>", Tickets from and its key, Later and Save and
+  approve; a kept project's + doesn't. Any other page drops it (`Page::open`, tested). Its chips
+  only pick; Save and approve (or ↵ in the key) saves. Saved, it offers Open its Board and More
+  settings (the whole page). Its save is approved at once only when nothing waited before it was
+  written, and then only while settings.json's Autopilot entry is all that waits, nothing dropped,
+  and the file still holds exactly what it wrote (`model::approvable`, `approve_own`, tested);
+  else the strip at the top asks, as for any change. PR #11's review found the first version
+  would have approved a run's own settings.json change written back with it. The owner, retesting: "idk how i can select the
+  jira from MAY" with the board's link in hand, then asked for an easier onboarding (2026-12-09).
+- **The key takes a link** (`model::key_in`, tested): ABC, ABC-12, a Jira board's or ticket's link
+  (…/projects/MAY/boards, …/browse/MAY-12), a Linear team's or issue's. While it's typed its chip is
+  lit and Tickets from says what ↵ will save.
+- **Every tracker but Off is read before it's saved** (`check_then_set`, `autopilot.sh check
+  <tracker> <repo>`): the page says "Jira's ABC: 14 to do, 3 of them yours", or why it couldn't be
+  read, and then nothing is saved. On the owner's own Jira project through Claude Code's
+  connection: about 14 s (2026-12-09). One read at a time (`Check::Busy`); an answer the page no
+  longer waits for (Later, another page) saves nothing; ✓ only once `set_tracker` wrote. While an
+  approval waits it saves unread: Autopilot refuses `check` then, and a refused command pauses it.
 - **Two projects on one repository share its entries**, and the Repository row says who else is
   on it: the settings are the repository's.
 - **Known limit.** A `repos` typed by hand in another letter case than GitHub's is taken as it is.

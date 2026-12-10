@@ -4,6 +4,69 @@
 echo "claude $*" >> "$FAKE_LOG"
 echo "claude cwd $PWD" >> "$FAKE_LOG"
 echo "claude run ${BLOCKODILE_RUN:-}" >> "$FAKE_LOG"
+# `claude mcp list`: Atlassian's server connected, as claude.ai's connector names it (none with FAKE_MCP_NONE, another
+# status with FAKE_MCP_STATUS); FAKE_MCP_LIST_FAIL: it fails, saying that.
+if [ "${1:-}" = mcp ] && [ "${2:-}" = list ]; then
+  [ -z "${FAKE_MCP_LIST_FAIL:-}" ] || { echo "$FAKE_MCP_LIST_FAIL" >&2; exit 1; }
+  echo "Checking MCP server health…"
+  echo "claude.ai Slack: https://mcp.slack.com/mcp - ✔ Connected"
+  [ -n "${FAKE_MCP_NONE:-}" ] || echo "claude.ai Atlassian Rovo: https://mcp.atlassian.com/v1/mcp - ${FAKE_MCP_STATUS:-✔ Connected}"
+  exit 0
+fi
+# A provider's one MCP tool call (providers/mcp.sh): logged as "mcp <tool> <arguments>", answered from the Jira
+# fixtures in the shapes Atlassian's MCP gives them, then ended at its one turn, as --max-turns 1 ends it. FAKE_MCP_TWIST
+# calls it with other arguments, FAKE_MCP_CALLS=other another tool, =two it twice, =none none (saying why instead);
+# FAKE_MCP_FAIL: Claude Code fails, saying that; FAKE_MCP_ERROR is the tool's error; FAKE_MCP_SITES, FAKE_MCP_COMMENT and
+# FAKE_MCP_NO_ISSUE (none found) other answers.
+if [[ " $* " == *" --allowedTools mcp__"* ]]; then
+  F="$(cd "$(dirname "$0")/../fixtures" && pwd)"
+  prompt="${*: -1}"
+  tool="$(sed -E 's/^Call the tool ([^ ]+) exactly once.*/\1/' <<<"$prompt")"
+  args="$(sed -E 's/.*exactly these arguments: (.*)\. Call no other tool\..*/\1/' <<<"$prompt")"
+  echo "mcp ${tool##*__} $args" >> "$FAKE_LOG"
+  issue() { jq -c --arg c "${FAKE_JIRA_CATEGORY:-indeterminate}" --arg s "${FAKE_JIRA_STATUS:-In Review}" --arg t "${FAKE_JIRA_TYPE:-Story}" \
+    '.fields.status = {name: $s, statusCategory: {key: $c}} | .fields.issuetype = {name: $t, hierarchyLevel: 0}' "$F/jira-issue.json"; }
+  case "${tool##*__}" in
+    getAccessibleAtlassianResources) r='[{"id": "cloud-1", "url": "https://acme.atlassian.net", "name": "acme"}]'; r="${FAKE_MCP_SITES:-$r}" ;;
+    searchJiraIssuesUsingJql) if jq -e '.fields | index("status")' <<<"$args" >/dev/null; then f=jira-board.json; else f=jira-search.json; fi
+      r="$(jq -c '{issues: {nodes: .issues}}' "$F/$f")" ;;
+    getJiraIssue) if jq -e '.fields | index("comment")' <<<"$args" >/dev/null && ! jq -e '.fields | index("summary")' <<<"$args" >/dev/null; then
+        r="$(jq -c '{issues: {nodes: [{key: "ABC-1", fields: {comment: .}}]}}' "${FAKE_JIRA_COMMENTS:-$F/jira-comments.json}")"
+      elif [ -n "${FAKE_MCP_NO_ISSUE:-}" ]; then r='{"issues": {"nodes": []}}'
+      else r="$(issue | jq -c '{issues: {nodes: [.]}}')"; fi ;;
+    getTransitionsForJiraIssue) r="$(jq -c . "$F/jira-transitions.json")" ;;
+    transitionJiraIssue) r='Transitioned' ;;
+    addCommentToJiraIssue) r='{"id": "100", "created": "2026-11-14T11:00:00.000+0100"}'; r="${FAKE_MCP_COMMENT:-$r}" ;;
+    atlassianUserInfo) r='{"account_id": "me-1", "name": "Me"}' ;;
+    *) r='unknown tool' ;;
+  esac
+  # The session Claude Code keeps, under CLAUDE_CONFIG_DIR (the tests' own). FAKE_MCP_BIG: the answer kept in a file, as
+  # Claude Code keeps one too long for the model, in that session's folder ("session") or at the path given.
+  sid=0f8fad5b-d9cb-469f-a165-70867728950e
+  kept="${CLAUDE_CONFIG_DIR:-/nonexistent}/projects/$(pwd -P | sed 's/[^A-Za-z0-9]/-/g')/$sid"
+  if [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then mkdir -p "$kept" && echo '{}' > "$kept.jsonl"; fi
+  if [ -n "${FAKE_MCP_BIG:-}" ]; then
+    big="$FAKE_MCP_BIG"; [ "$big" != session ] || big="$kept/tool-results/mcp-big.txt"; [ "$big" != escape ] || big="$kept/../escape.txt"
+    mkdir -p "$(dirname "$big")" && printf '%s' "$r" > "$big"
+    r="Error: result (71,067 characters) exceeds maximum allowed tokens. Output has been saved to $big.
+Format: JSON"
+  fi
+  input="$args"; [ -z "${FAKE_MCP_TWIST:-}" ] || input='{"jql": "project = OTHER"}'
+  jq -nc --arg s "$sid" '{type: "system", subtype: "init", session_id: $s}'
+  if [ -n "${FAKE_MCP_FAIL:-}" ]; then jq -nc --arg r "$FAKE_MCP_FAIL" '{type: "result", subtype: "success", is_error: true, result: $r}'; exit 1; fi
+  if [ "${FAKE_MCP_CALLS:-}" = none ]; then
+    jq -nc '{type: "assistant", message: {content: [{type: "text", text: "The Atlassian tools need you to sign in again."}]}}'
+    jq -nc '{type: "result", subtype: "success", result: "The Atlassian tools need you to sign in again."}'; exit 0
+  fi
+  [ "${FAKE_MCP_CALLS:-}" != other ] || tool="${tool%__*}__createJiraIssue"
+  uses="$(jq -nc --arg t "$tool" --argjson i "$input" '{type: "tool_use", id: "u1", name: $t, input: $i}')"
+  [ "${FAKE_MCP_CALLS:-}" != two ] || uses="$uses,$uses"
+  jq -nc "{type: \"assistant\", message: {content: [$uses]}}"
+  jq -nc --arg r "${FAKE_MCP_ERROR:-$r}" --arg e "${FAKE_MCP_ERROR:+1}" \
+    '{type: "user", message: {content: [{type: "tool_result", tool_use_id: "u1", content: [{type: "text", text: $r}], is_error: ($e == "1")}]}}'
+  jq -nc '{type: "result", subtype: "error_max_turns", is_error: true, num_turns: 2}'
+  exit 1
+fi
 if [[ " $* " == *" --model haiku "* ]]; then
   cat > /dev/null
   jq -nc --arg v "VERDICT: ${FAKE_SCREEN:-OK}" '{result: $v}'

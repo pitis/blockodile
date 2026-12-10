@@ -1262,6 +1262,7 @@ impl Desktop {
                     self.projects.hidden.remove(id);
                 }
                 (self.autopilot, self.autopilot_error) = (Some(s), None);
+                self.approve_own(cx);
                 // Saved now, not at Herdr's next read: a restart meanwhile would hide it again.
                 if !back.is_empty() {
                     self.save_projects(cx);
@@ -2180,7 +2181,7 @@ impl Desktop {
             .map(|(i, k)| {
                 let (folder, label) = (k.folder.clone(), k.label.clone());
                 let open = cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.open_project(folder.clone(), label.clone(), cx)
+                    this.open_project(folder.clone(), label.clone(), false, cx)
                 });
                 let on = menu::On::Kept(k.clone());
                 div()
@@ -3278,7 +3279,7 @@ impl Desktop {
                         if let Some(s) = this.autopilot.as_mut() {
                             s.guards = model::Guards::default();
                         }
-                        this.approving = None;
+                        (this.approving, this.tickets.approve_own) = (None, None);
                         // Reads were refused while this waited. Autopilot's switch stays as it is:
                         // turning it on starts work, which an approval didn't ask for. What you
                         // started yourself was held back by the approval, and goes now.
@@ -3486,14 +3487,15 @@ impl Desktop {
                 return;
             };
             let label = project_label(&dir);
-            let _ = this.update(cx, |this, cx| this.open_project(cwd, label, cx));
+            let _ = this.update(cx, |this, cx| this.open_project(cwd, label, true, cx));
         })
         .detach();
     }
 
     /// A Herdr workspace in `folder` named `label` (New project, or a kept project's +): its first
-    /// session is selected, and the folder is the project's from now on.
-    fn open_project(&mut self, folder: String, label: String, cx: &mut Context<Self>) {
+    /// session is selected, and the folder is the project's from now on. `ask` (New project): its
+    /// Settings page then asks where its tickets come from (#6).
+    fn open_project(&mut self, folder: String, label: String, ask: bool, cx: &mut Context<Self>) {
         // A name the window takes for Autopilot's runs (a planted projects.json could hold it) is
         // made a project's, as New project's `project_label` does.
         let label = match label == herdr::AUTOPILOT_WORKSPACE {
@@ -3505,7 +3507,7 @@ impl Desktop {
             return;
         }
         let (folder, label) = (project.folder.clone(), project.label.clone());
-        let cli = self.cli.clone();
+        let (cli, main) = (self.cli.clone(), self.main_window);
         cx.spawn(async move |this, cx| {
             let (dir, name) = (folder.clone(), label.clone());
             let r = cx
@@ -3515,8 +3517,9 @@ impl Desktop {
                     cli.herdr(&[&["workspace", "create", "--cwd", &dir][..], &label].concat())
                 })
                 .await;
-            let _ = this.update(cx, |this, cx| {
+            let made = this.update(cx, |this, cx| {
                 this.opening.remove(&project);
+                let mut made = None;
                 match r {
                     Ok(v) => match v["root_pane"]["pane_id"].as_str() {
                         Some(pane) => {
@@ -3527,6 +3530,7 @@ impl Desktop {
                                 this.projects.opened(id, project);
                                 this.projects_from = this.reads + 1;
                                 this.save_projects(cx);
+                                made = Some(id.to_string());
                             }
                         }
                         None => this.show("Herdr gave no pane id".into(), true, cx),
@@ -3534,7 +3538,13 @@ impl Desktop {
                     Err(e) => this.show(format!("Couldn't make the project: {e}"), true, cx),
                 }
                 this.refresh(cx);
+                made
             });
+            if let (true, Ok(Some(w))) = (ask, made) {
+                let _ = main.update(cx, |_, window, cx| {
+                    this.update(cx, |this, cx| this.ask_tickets(w, window, cx))
+                });
+            }
         })
         .detach();
     }
@@ -6500,7 +6510,12 @@ impl Desktop {
             })
             // It gives way, clipped, before the fold button does in a narrow block.
             .when(chip, |d| {
-                d.child(div().min_w_0().overflow_hidden().child(self.claude_chip(cx)))
+                d.child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .child(self.claude_chip(cx)),
+                )
             })
             .child(div().flex_1())
             .children(self.terminal.as_ref().map(|t| {
@@ -7367,6 +7382,7 @@ mod tests {
             repos: String::new(),
             run_minutes_by_repo: None,
             review_rules_by_repo: None,
+            tracker_by_repo: None,
             guards: model::Guards::default(),
             warn: None,
         };

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Autopilot: picks up tickets and review requests and works each one in its own headless Claude Code session.
-# Usage: autopilot.sh tick|scan|refresh|json|board [all]|ticket-text <key>|move <key> <status>|status|doctor|clone|tail <id>|run <id>|run <ticket link>|next|fix-pr <repo>#<n>
+# Usage: autopilot.sh tick|scan|refresh|json|board [all]|check <tracker> <repo>|ticket-text <key>|move <key> <status>|status|doctor|clone|tail <id>|run <id>|run <ticket link>|next|fix-pr <repo>#<n>
 #        |cancel <id>|pause [<id>]|resume|unpause <id>|continue <id>|reply <id>|retry <id>|skip <id>|approve <id>|prompt <id>
 #        |focus <id>|takeover <id>|herdr|trust-guards|install|uninstall|ended|mentions-on|mentions-off
 set -uo pipefail
@@ -22,6 +22,7 @@ fi
 # Defaults; config.env overrides them (see config.example.env). Tokens stay shell variables, never exported,
 # so the Claude runs started below don't inherit them: providers read config.env themselves.
 TICKETS=""
+TRACKER_BY_REPO=""  # a project's own, space separated: "owner/a=jira:ABC owner/b=linear:ENG owner/c=github owner/d=off"; none: TICKETS
 CODE_HOST=""
 WORKSPACE="$HOME/autopilot-workspace"
 REPOS=""
@@ -95,8 +96,10 @@ settings_shell() {
     def list: if type == "array" then map(tostring | @sh) | join(" ") else error("not a list") end;
     def efforts: if type == "string" and all(splits(" +"); . == "" or test("\\A(ticket|bug|review|fix|mention|findings)=(low|medium|high|xhigh|max)\\z"))
       then . else error("not kind=effort pairs") end;
+    def trackers: if type == "string" and all(splits(" +"); . == "" or test("\\A[A-Za-z0-9._-]+/[A-Za-z0-9._-]+=(github|off|(jira|linear):[A-Z][A-Z0-9_]{0,19})\\z"))
+      then . else error("not owner/repo=tracker pairs") end;
     . as $a
-    | {tickets: ["TICKETS", "word"], codeHost: ["CODE_HOST", "word"], workspace: ["WORKSPACE", "path"],
+    | {tickets: ["TICKETS", "word"], trackerByRepo: ["TRACKER_BY_REPO", "trackers"], codeHost: ["CODE_HOST", "word"], workspace: ["WORKSPACE", "path"],
        repos: ["REPOS", "word"], reviewAuthors: ["REVIEW_AUTHORS", "word"], reviewers: ["REVIEWERS", "word"],
        branchPrefix: ["BRANCH_PREFIX", "word"], maxTickets: ["MAX_TICKETS", "count0"],
        maxReviews: ["MAX_REVIEWS", "count0"], tickEvery: ["TICK_EVERY", "count60"], runModel: ["RUN_MODEL", "word"],
@@ -116,7 +119,7 @@ settings_shell() {
     | to_entries[] | .key as $k | .value[0] as $var | .value[1] as $kind | select($a[$k] != null) | $a[$k]
     | if $kind == "list" then "\($var)=(\(list))"
       else (if $kind == "count0" then count(0) elif $kind == "count60" then count(60) elif $kind == "flag" then flag
-            elif $kind == "path" then path elif $kind == "efforts" then efforts else word end) as $v | "\($var)=\($v | @sh)" end' <<<"$1"
+            elif $kind == "path" then path elif $kind == "efforts" then efforts elif $kind == "trackers" then trackers else word end) as $v | "\($var)=\($v | @sh)" end' <<<"$1"
 }
 if [ -z "$CONFIG_UNTRUSTED" ]; then
   if ! auto="$(settings_autopilot)"; then auto=""; [ -f "$SETTINGS" ] && SETTINGS_UNTRUSTED="can't be read"; fi
@@ -182,7 +185,7 @@ notify() {
 # shortcut: comments only on GitHub, Jira and Linear; add the other hosts when a team asks.
 talk_on() {
   [ "$TALK" = comments ] || return 1
-  case "$1" in ticket) [[ "$TICKETS" =~ ^(github|jira|linear)$ ]] ;; pr) [ "$CODE_HOST" = github ] ;; *) return 1 ;; esac
+  case "$1" in ticket) [[ "$(tracker_of "${2:-}")" =~ ^(github|jira|linear)( |$) ]] ;; pr) [ "$CODE_HOST" = github ] ;; *) return 1 ;; esac
 }
 
 # A notification once while its condition lasts, and again when what it says changes: `once` tells and keeps the
@@ -260,15 +263,62 @@ new_uuid() { uuidgen 2>/dev/null | tr 'A-Z' 'a-z' || cat /proc/sys/kernel/random
 text_sha() { [ -f "$STATE/text/$1.txt" ] && sha256 < "$STATE/text/$1.txt" | cut -d' ' -f1; }
 in_list() { [ -z "$2" ] || [[ " $2 " == *" $1 "* ]]; }
 
-# provider tickets|code <command> [args]: the plug-ins under providers/, empty output when none is configured.
+# Where tickets come from, a line each: "<tracker> [<scope> <repo>]". A project's own Jira project or Linear team first
+# (TRACKER_BY_REPO's jira:ABC: its tickets are that repo's), then TICKETS, then GitHub where a project has it and TICKETS
+# isn't.
+ticket_sources() {
+  local pair t gh=""
+  for pair in $TRACKER_BY_REPO; do
+    t="${pair#*=}"
+    case "$t" in *:*) echo "${t%%:*} ${t#*:} ${pair%%=*}" ;; github) gh=1 ;; esac
+  done
+  [ -z "$TICKETS" ] || echo "$TICKETS"
+  [ -z "$gh" ] || [ "$TICKETS" = github ] || echo github
+}
+
+# A ticket key's tracker, as ticket_sources says it: GitHub's for owner/repo#12 where that project's tickets come from
+# GitHub (as `ours` reads it: its own, else TICKETS), none where they don't; for ABC-12 the project's whose own Jira
+# project or Linear team is ABC; else TICKETS.
+tracker_of() {
+  local pair t="$TICKETS" r repo="${1%%#*}"
+  if [[ "$1" == *#* ]]; then
+    for pair in $TRACKER_BY_REPO; do r="${pair%%=*}"; [ "${r,,}" != "${repo,,}" ] || { t="${pair#*=}"; break; }; done
+    [ "$t" != github ] || echo github; return
+  fi
+  for pair in $TRACKER_BY_REPO; do
+    t="${pair#*=}"
+    [[ "$t" == *:* && "${t#*:}" == "${1%-*}" ]] && { echo "${t%%:*} ${t#*:} ${pair%%=*}"; return; }
+  done
+  echo "$TICKETS"
+}
+
+# For a source's tickets, with --arg map "$TRACKER_BY_REPO" --arg def "$TICKETS": `ours`, a GitHub issue only where its
+# project's tracker is GitHub (a project on Jira, or off, lists none); `tagged`, a ticket of a project's own Jira project
+# or Linear team with that project's repo.
+OURS_JQ='def pairs: [$map | splits(" +") | select(test("=")) | {repo: sub("=.*"; ""), t: sub("^[^=]*="; "")}];
+  def ours: (.key // "") as $k | ($k | test("#") | not) or ((first(pairs[] | select((.repo | ascii_downcase) == ($k | sub("#.*"; "") | ascii_downcase)) | .t) // $def) == "github");
+  def tagged: (.key // "") as $k | (if $k | test("#") then null
+    else first(pairs[] | select((.t | test(":")) and (.t | sub("^[^:]*:"; "")) == ($k | sub("-[^-]*$"; ""))) | .repo) // null end) as $r
+    | if $r then . + {repo: $r} else . end;'
+
+# provider tickets|code <command> [args]: the plug-ins under providers/, empty output when none is configured. A tickets
+# list, board or key asks SOURCE (a line of ticket_sources), else TICKETS; any other command, the tracker of the key it's
+# given, scoped to that project's Jira project or Linear team.
 provider() {
-  local kind="$1" name; shift
-  name="$([ "$kind" = tickets ] && echo "$TICKETS" || echo "$CODE_HOST")"
+  local kind="$1" name scope=""; shift
+  if [ "$kind" != tickets ]; then name="$CODE_HOST"
+  elif [[ "${1:-}" =~ ^(list|board|key)$ ]]; then read -r name scope _ <<<"${SOURCE:-$TICKETS}"
+  else
+    read -r name scope _ <<<"$(tracker_of "${2:-}")"
+    [ -n "$name" ] || [ -z "${2:-}" ] || {
+      echo "no tracker has ${2}: its project's tickets come from elsewhere now (Settings → the project → Tickets from)" >&2; return 1; }
+  fi
   [ -n "$name" ] || return 0
   [[ "$name" =~ ^[a-z0-9-]+$ ]] && [ -x "$HERE/providers/$kind/$name.sh" ] || {
     log "no $kind provider \"$name\""
     echo "no $kind provider \"$name\": check $([ "$kind" = tickets ] && echo TICKETS || echo CODE_HOST) in config.env" >&2; return 1; }
-  AUTOPILOT_SETTINGS="$SETTINGS_SH" "$HERE/providers/$kind/$name.sh" "$@" 2>>"${PROVIDER_ERR:-$STATE/autopilot.log}"
+  TICKETS_SCOPE="$scope" MCP_CACHE="$STATE/mcp" AUTOPILOT_SETTINGS="$SETTINGS_SH" "$HERE/providers/$kind/$name.sh" "$@" \
+    2>>"${PROVIDER_ERR:-$STATE/autopilot.log}"
 }
 
 # A run whose process is gone is failed, decided under the item's lock: still running, by the same
@@ -293,34 +343,68 @@ reap() {
   done
 }
 
+# Each source's tickets, in turn; one that fails is logged, and the others are still read.
 enqueue_tickets() {
-  local lines rank=0 t key id
-  lines="$(provider tickets list)" || { log "ticket poll failed"; return 1; }
-  while read -r t; do
-    [ -n "$t" ] || continue
-    key="$(jq -r '.key // empty' <<<"$t")"; rank=$((rank + 1))
-    [[ "$key" =~ ^[A-Za-z0-9._/#-]{1,120}$ ]] || { log "ignored malformed ticket key"; continue; }
-    id="$(id_for "$key")"
-    [ -f "$(item "$id")" ] && continue
-    jq -c --arg id "$id" --arg t "$(now)" --argjson r "$rank" \
-      '{id: $id, kind: "ticket", key, title, url, type: (.type // ""), rank: $r, status: "queued", queued: $t}' <<<"$t" > "$(item "$id")"
-    log "queued $id"
-  done <<<"$lines"
+  local src lines rank=0 t key id failed=0
+  while read -r src <&3; do
+    [ -n "$src" ] || continue
+    lines="$(SOURCE="$src" provider tickets list | jq -c --arg map "$TRACKER_BY_REPO" --arg def "$TICKETS" "$OURS_JQ"'select(ours) | tagged')" \
+      || { log "ticket poll failed: ${src%% *}"; failed=1; continue; }
+    while read -r t; do
+      [ -n "$t" ] || continue
+      key="$(jq -r '.key // empty' <<<"$t")"; rank=$((rank + 1))
+      [[ "$key" =~ ^[A-Za-z0-9._/#-]{1,120}$ ]] || { log "ignored malformed ticket key"; continue; }
+      id="$(id_for "$key")"
+      [ -f "$(item "$id")" ] && continue
+      jq -c --arg id "$id" --arg t "$(now)" --argjson r "$rank" '{id: $id, kind: "ticket", key, title, url, type: (.type // ""),
+        rank: $r, status: "queued", queued: $t} + (if .repo then {repo} else {} end)' <<<"$t" > "$(item "$id")"
+      log "queued $id"
+    done <<<"$lines"
+  done 3<<<"$(ticket_sources)"
+  return "$failed"
 }
 
-# A ticket link (`run <link>`, which the window's ▶ Start copied ticket sends): the provider named in TICKETS reads
-# its key, or says why not (on stderr, for the caller). A ticket new to Autopilot gets the record a scan writes
-# (rank 0), whether or not the provider's list offers it. Prints the item's id.
+# Every source's board, a ticket of a project's own Jira project or Linear team saying whose (repo). One that fails
+# says why on stderr and in autopilot.log, and the others still answer: it fails only with none answering.
+# shortcut: a failing source's projects show an empty Board, the reason only in autopilot.log; carry it to the window
+# if that is felt. And the sources are read one after another, one through Claude Code's connection taking ~10 s:
+# read them at once if the Board is felt to be slow.
+board_all() {
+  local src out answered=""
+  while read -r src <&3; do
+    [ -n "$src" ] || continue
+    if out="$(SOURCE="$src" PROVIDER_ERR=/dev/stderr provider tickets board "$1" 2> >(tee -a "$STATE/autopilot.log" >&2))" \
+      && { [ -z "$out" ] || jq -c --arg map "$TRACKER_BY_REPO" --arg def "$TICKETS" "$OURS_JQ"'select(ours) | tagged' <<<"$out"; }; then
+      answered=1
+    else log "board: $src couldn't be read"; fi
+  done 3<<<"$(ticket_sources)"
+  [ -n "$answered" ]
+}
+
+# A ticket link (`run <link>`, which the window's ▶ Start copied ticket sends): the first tracker in use, by name, to
+# know it reads its key (GitHub's first: it asks nothing to say no), or each says why not (on stderr, for the caller);
+# it's a ticket only where that tracker is its key's own (`tracker_of`). A ticket new to Autopilot gets the record a scan
+# writes (rank 0), whether or not the provider's list offers it. Prints the item's id.
 link_item() {
-  local key t id f tmp
-  [ -n "$TICKETS" ] || { echo "no ticket tracker: set TICKETS in config.env" >&2; return 1; }
-  key="$(PROVIDER_ERR=/dev/stderr provider tickets key "$1")" || return 1
-  [[ "$key" =~ ^[A-Za-z0-9._/#-]{1,120}$ ]] || { echo "$TICKETS gave a malformed key for $1" >&2; return 1; }
+  local key="" t id f tmp name err own repo
+  [ -n "$(ticket_sources)" ] || { echo "no ticket tracker: set TICKETS in config.env" >&2; return 1; }
+  err="$(mktemp)" || return 1
+  for name in $(ticket_sources | cut -d' ' -f1 | sort -u); do
+    key="$(SOURCE="$name" PROVIDER_ERR="$err" provider tickets key "$1")" && [ -n "$key" ] && break
+    key=""
+  done
+  [ -n "$key" ] || { cat "$err" >&2; rm -f "$err"; return 1; }
+  rm -f "$err"
+  [[ "$key" =~ ^[A-Za-z0-9._/#-]{1,120}$ ]] || { echo "$name gave a malformed key for $1" >&2; return 1; }
+  read -r own _ repo <<<"$(tracker_of "$key")"
+  [ "$own" = "$name" ] || {
+    echo "$key is no ticket of a project on $name: choose $name on its project's page (Settings → the project → Tickets from)" >&2; return 1; }
   id="$(id_for "$key")"; f="$(item "$id")"
   [ -f "$f" ] && { echo "$id"; return 0; }
-  t="$(provider tickets show "$key" | jq -c --arg id "$id" --arg k "$key" --arg t "$(now)" \
-    '{id: $id, kind: "ticket", key: $k, title, url, type: (.type // ""), rank: 0, status: "queued", queued: $t}')" && [ -n "$t" ] \
-    || { log "couldn't read $key for a link"; echo "couldn't read $key from $TICKETS (see $STATE/autopilot.log)" >&2; return 1; }
+  t="$(provider tickets show "$key" | jq -c --arg id "$id" --arg k "$key" --arg t "$(now)" --arg repo "$repo" \
+    '{id: $id, kind: "ticket", key: $k, title, url, type: (.type // ""), rank: 0, status: "queued", queued: $t}
+      + (if $repo == "" then {} else {repo: $repo} end)')" && [ -n "$t" ] \
+    || { log "couldn't read $key for a link"; echo "couldn't read $key from $name (see $STATE/autopilot.log)" >&2; return 1; }
   # As put writes: never an empty or cut record, and never over one a tick wrote meanwhile (ln doesn't replace).
   tmp="$(mktemp "$f.XXXXXX")" && echo "$t" > "$tmp" && jq -e . "$tmp" >/dev/null 2>&1 \
     && { ln "$tmp" "$f" 2>/dev/null || [ -f "$f" ]; } \
@@ -517,13 +601,23 @@ drop_closed() {
 }
 
 # Waiting reviews and fix rounds whose PR was merged or closed in the meantime are dropped, and waiting tickets
-# whose ticket was closed; never one whose session you took over (its pid is your shell).
+# whose ticket was closed; never one whose session you took over (its pid is your shell). A ticket found open isn't
+# asked again for an hour: through Claude Code's connection each question is a run of its own, and a start asks again.
 prune_closed() {
-  local id state
-  for id in $(ids_where '.kind=="ticket" and .pid == null and (.status=="queued" or .status=="flagged" or .status=="paused")'); do
+  local id state hour key
+  hour="$(date -u -v-1H +%FT%TZ 2>/dev/null || date -u -d '1 hour ago' +%FT%TZ)"
+  for id in $(ids_where '.kind=="ticket" and .pid == null and (.status=="queued" or .status=="flagged" or .status=="paused")
+      and (.openSeen // "") < "'"$hour"'"'); do
+    # Queued before its project's tickets came from elsewhere: no tracker has it now.
+    key="$(get "$id" .key)"
+    if [ -n "$key" ] && [ -z "$(tracker_of "$key")" ]; then
+      put "$id" --arg t "$(now)" --arg n "Its project's tickets come from elsewhere now" 'if (.pid // null) == null
+        and (.status | IN("queued", "flagged", "paused")) then .status="skipped" | .note=$n | .finished=$t else . end'
+      log "$id dropped: no tracker has it now"; continue
+    fi
     case "$(ticket_done "$id")" in
       true) drop_closed "$id" held ;;
-      false) ;;
+      false) put "$id" --arg t "$(now)" '.openSeen=$t' ;;
       *) break ;;  # the tracker isn't answering: the rest wait for the next check rather than hold the tick
     esac
   done
@@ -666,7 +760,7 @@ take_replies() {
     else state="$(run_pr_state "$id")"; fi
     case "$state" in MERGED|CLOSED) put "$id" 'del(.noteAt)'; log "$id: its PR is ${state,,}: its note takes no reply"; continue ;; esac
     if jq -e 'has("key")' <<<"$th" >/dev/null; then
-      talk_on ticket || continue
+      talk_on ticket "$(jq -r .key <<<"$th")" || continue
       lines="$(provider tickets replies "$(jq -r .key <<<"$th")" "$at")"
     else
       talk_on pr || continue
@@ -771,22 +865,20 @@ TITLE_KEY_JQ='def title_key: "[A-Z][A-Z0-9_]*-[0-9]+|[A-Za-z0-9_.-]+/[A-Za-z0-9_
 # shortcut: an open PR of mine outside REPOS isn't in mine.json, so it doesn't hold its ticket back; read `mine` unfiltered then.
 # shortcut: a ticket waiting on a PR that is then closed unmerged is past the search by then and never moves; keep the
 # waiting keys if that is seen.
+merged_status() { local v="${1^^}_MERGED_STATUS"; v="${v//-/_}"; [[ "$v" =~ ^[A-Z0-9_]+$ ]] && echo "${!v:-}"; }
 sync_merged() {
-  local var status since week today shape merged open key url out
-  var="${TICKETS^^}_MERGED_STATUS"; var="${var//-/_}"
-  [[ "$var" =~ ^[A-Z0-9_]+$ ]] && status="${!var:-}" || status=""
-  [ -n "$status" ] && [ -f "$STATE/mine.json" ] || return 0
+  local name any="" status since week today merged open key url out
+  for name in $(ticket_sources | cut -d' ' -f1); do [ -n "$(merged_status "$name")" ] && any=1; done
+  [ -n "$any" ] && [ -f "$STATE/mine.json" ] || return 0
   week="$(date -u -v-7d +%F 2>/dev/null || date -u -d '7 days ago' +%F)"
   since="$(cat "$STATE/merged-since" 2>/dev/null)"
   [[ "$since" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] \
     && since="$(date -u -j -v-1d -f %F "$since" +%F 2>/dev/null || date -u -d "$since -1 day" +%F)" || since=""
   [[ -n "$since" && ! "$since" < "$week" ]] || since="$week"
   today="$(date -u +%F)"
-  # GitHub's keys are owner/repo#n, Jira's and Linear's ABC-1: a title's key of another shape isn't this tracker's.
-  [ "$TICKETS" = github ] && shape='#' || shape='^[A-Z]'
-  merged="$(provider code merged "$since" | jq -r --arg repos "$REPOS" --arg shape "$shape" "$TITLE_KEY_JQ"'
+  merged="$(provider code merged "$since" | jq -r --arg repos "$REPOS" "$TITLE_KEY_JQ"'
       select($repos == "" or (.repo as $r | $repos | split(" ") | index($r)))
-      | select(title_key | test($shape)) | "\(title_key) \(.url)"' | sort -u)" \
+      | select(title_key | length > 0) | "\(title_key) \(.url)"' | sort -u)" \
     || { log "merged: my merged PRs couldn't be read"; return 0; }
   open="$(jq -r "$TITLE_KEY_JQ"'.[] | title_key' "$STATE/mine.json")" || { log "merged: mine.json unreadable"; return 0; }
   touch "$STATE/merged-done"
@@ -794,6 +886,10 @@ sync_merged() {
     [ -n "$url" ] || continue
     grep -qxF -- "$url" "$STATE/merged-done" && continue
     grep -qxF -- "$key" <<<"$open" && continue  # it waits for its open PR
+    # Its tracker's merged status, where the key is of that tracker's shape: GitHub's owner/repo#n, Jira's and Linear's ABC-1.
+    read -r name _ <<<"$(tracker_of "$key")"
+    if [ "$name" = github ]; then [[ "$key" == *#* ]]; else [[ "$key" != *#* ]]; fi || continue
+    status="$(merged_status "$name")"; [ -n "$status" ] || continue
     if ! out="$(provider tickets merged "$key" "$status" </dev/null)"; then
       log "merged: $key couldn't be moved (autopilot.log says why): tried again at the next check"
       # Told once a PR: a status the workflow doesn't have would say it at every check.
@@ -844,8 +940,9 @@ source_text() {
   esac
 }
 
-# The project an item belongs to, as the by-project settings name it. A review or a fix round knows its repo; a
-# ticket's key starts with it (owner/repo#12) or its tracker's project (ABC-12).
+# The project an item belongs to, as the by-project settings name it. A review, a fix round and a ticket of a
+# project's own Jira project or Linear team know their repo; any other ticket's key starts with it (owner/repo#12) or
+# its tracker's project (ABC-12).
 project_of() {
   local project; project="$(get "$1" .repo)"
   if [ -z "$project" ]; then
@@ -892,13 +989,15 @@ review_rules() {
 }
 
 render_prompt() {
-  local id="$1" kind guide="" moved=on
+  local id="$1" kind guide="" moved=on repos="${REPOS:-any repository in the workspace}"
   kind="$(get "$id" .kind)"
+  # A ticket of a project's own tracker is that project's.
+  [ "$kind" = ticket ] && [ -n "$(get "$id" .repo)" ] && repos="$(get "$id" .repo)"
   case "$(get "$id" .followup)" in ci|conflict) kind="$(get "$id" .followup)" ;; esac  # a fix round on red CI or a conflict
   [ -f "$STATE/PAUSED" ] && moved=off
   [ -n "$CODE_HOST" ] && [ -f "$HERE/providers/code/$CODE_HOST.md" ] && guide="$(cat "$HERE/providers/code/$CODE_HOST.md")"
   jq -r --rawfile tpl "$HERE/prompts/$kind.md" --arg text "$(cat "$STATE/text/$id.txt" 2>/dev/null)" --arg guide "$guide" \
-    --rawfile moved "$HERE/prompts/main-moved-$moved.md" --arg ws "$WORKSPACE" --arg repos "${REPOS:-any repository in the workspace}" --arg host "${CODE_HOST:-git}" \
+    --rawfile moved "$HERE/prompts/main-moved-$moved.md" --arg ws "$WORKSPACE" --arg repos "$repos" --arg host "${CODE_HOST:-git}" \
     --arg prefix "$BRANCH_PREFIX" --arg reviewers "$REVIEWERS" --arg limit "$(run_limit "$id")" --arg rules "$(review_rules "$id")" \
     --rawfile shots "$HERE/prompts/screenshots.md" --arg shots_on "$PR_SCREENSHOTS" '. as $i | $tpl | gsub("{{HOST_GUIDE}}"; $guide)
     | gsub("{{SCREENSHOTS}}"; (if $shots_on == "1" then ($shots | rtrimstr("\n")) else "" end))
@@ -1308,12 +1407,12 @@ finalize() {
             log "$id: $left of its questions left out (past ten, too long, or hiding characters): see its log"
             body+=$'\n\n'"($left more left out: past ten, too long, or hiding characters. The run's log has them.)"
           fi
-          if talk_on ticket; then post_note "$id" "$(jq -nc --arg k "$key" '{key: $k}')" "$body"$'\n\n'"$REPLY_HERE"
+          if talk_on ticket "$key"; then post_note "$id" "$(jq -nc --arg k "$key" '{key: $k}')" "$body"$'\n\n'"$REPLY_HERE"
           else
             body+=$'\n\n'"Answer them in this ticket's description, then Start again in the Blockodile window: the new run reads it."
             provider tickets comment "$key" "$body" >/dev/null || log "$id: couldn't post its questions on the ticket"
           fi
-        elif talk_on ticket; then
+        elif talk_on ticket "$key"; then
           post_note "$id" "$(jq -nc --arg k "$key" '{key: $k}')" \
             "Autopilot needs an answer before it can continue: $(public_words "${note#BLOCKED }")"$'\n\n'"$REPLY_HERE"
         else
@@ -1332,7 +1431,7 @@ finalize() {
       # This run's own PR (an earlier one may be over), and only in REPOS: a run may name a stranger's PR.
       else th="$(pr_thread "$(jq -r '.[0] // empty' <<<"$prs")")" && [[ " $REPOS " == *" $(jq -r .repo <<<"$th") "* ]] || th=""; fi
       if [ -n "$th" ]; then talk_on pr && post_note "$id" "$th" "$words"
-      else talk_on ticket && post_note "$id" "$(jq -nc --arg k "$(get "$id" .key)" '{key: $k}')" "$words"; fi ;;
+      else talk_on ticket "$(get "$id" .key)" && post_note "$id" "$(jq -nc --arg k "$(get "$id" .key)" '{key: $k}')" "$words"; fi ;;
   esac
   # The run's time on its thread, to after everything posted for it (its note), kept past its record's next run.
   # shortcut: a line a run, never pruned; drop old lines if the file grows to matter.
@@ -1510,8 +1609,8 @@ json() {
   jq -n --argjson items "$items" --argjson live "$live" --arg paused "$([ -f "$STATE/PAUSED" ] && echo 1)" --arg mon "$([ -f "$STATE/MENTIONS_ON" ] && echo 1)" \
     --arg next "$next" --arg last "$(cat "$STATE/last-tick" 2>/dev/null)" --argjson mine "${mine:-[]}" \
     --arg at "$at" --arg failed "$failed" --arg fresh "$fresh" --arg changes "$changes" --arg sum "$(sum_of "$sums")" --arg dropped "$dropped" \
-    --arg tracker "$TICKETS" --arg repos "$REPOS" --arg minutesBy "$RUN_MINUTES_BY_REPO" --arg rulesBy "$REVIEW_RULES_BY_REPO" --arg wait "$wait" --arg warn "$warn" \
-    '{paused:($paused=="1"), mentions:($mon=="1"), nextTick:$next, lastTick:$last, mine:$mine, mineAt:$at, mineFailed:$failed, tracker:$tracker, repos:$repos,
+    --arg tracker "$TICKETS" --arg trackerBy "$TRACKER_BY_REPO" --arg repos "$REPOS" --arg minutesBy "$RUN_MINUTES_BY_REPO" --arg rulesBy "$REVIEW_RULES_BY_REPO" --arg wait "$wait" --arg warn "$warn" \
+    '{paused:($paused=="1"), mentions:($mon=="1"), nextTick:$next, lastTick:$last, mine:$mine, mineAt:$at, mineFailed:$failed, tracker:$tracker, trackerByRepo:$trackerBy, repos:$repos,
       runMinutesByRepo:$minutesBy, reviewRulesByRepo:$rulesBy, warn:(if $warn == "" then null else $warn end),
       guards:{fresh:($fresh=="1"), changed:($changes | split("\n") | map(select(. != ""))), sum:$sum, dropped:($dropped=="1")},
       items:[$items[] | . + ($live[.id] // {doing:null}) | if .status == "queued" and $wait != "" then .wait = $wait else . end]}'
@@ -1616,9 +1715,14 @@ doctor() {
   # shortcut: launchd only; check crontab when a team runs the agent on Linux.
   t="$(grep -o '<string>[^<]*/autopilot\.sh</string>' "$PLIST" 2>/dev/null | head -1 | sed 's/<[^>]*>//g')"
   [ -n "$t" ] && [ "$t" != "$SELF" ] && echo "WARN another Autopilot ticks on this Mac ($t), not this one: run one engine per person (uninstall that one, or install this one: the tick is the same job)"
-  echo "     tickets: ${TICKETS:-off} · code host: ${CODE_HOST:-off} · workspace: $WORKSPACE"
+  echo "     tickets: ${TICKETS:-off}${TRACKER_BY_REPO:+, projects own: $TRACKER_BY_REPO} · code host: ${CODE_HOST:-off} · workspace: $WORKSPACE"
   for t in $REPOS; do [ -d "$WORKSPACE/${t##*/}/.git" ] && echo "ok   clone $t" || echo "MISS clone $t (autopilot.sh clone)"; done
-  [ -n "$TICKETS" ] && { provider tickets list >/dev/null && echo "ok   $TICKETS answers" || { echo "FAIL $TICKETS: see $STATE/autopilot.log"; ok=0; }; }
+  local src scope
+  while read -r src <&3; do
+    [ -n "$src" ] || continue
+    read -r t scope _ <<<"$src"; t+="${scope:+ ($scope)}"
+    SOURCE="$src" provider tickets list >/dev/null && echo "ok   $t answers" || { echo "FAIL $t: see $STATE/autopilot.log"; ok=0; }
+  done 3<<<"$(ticket_sources)"
   [ -n "$CODE_HOST" ] && { provider code review-requests >/dev/null && echo "ok   $CODE_HOST answers" || { echo "FAIL $CODE_HOST: see $STATE/autopilot.log"; ok=0; }; }
   [ "$ok" = 1 ]
 }
@@ -1714,15 +1818,23 @@ main() {
     refresh) reap; prune_closed; close_answered; take_replies; enqueue_reviews; refresh_mine; mine_ok=$?; [ "$mine_ok" = 0 ] && { enqueue_fixes; enqueue_heads; sync_merged; }; enqueue_mentions; enqueue_tickets; tickets_ok=$?
       [ -f "$STATE/PAUSED" ] || detach "$BASH" "$SELF" _continue
       [ "$mine_ok" = 0 ] || { echo "couldn't read my PRs from $CODE_HOST: see autopilot.log" >&2; exit 1; }
-      [ "$tickets_ok" = 0 ] || { echo "couldn't read tickets from $TICKETS: see autopilot.log" >&2; exit 1; }
+      [ "$tickets_ok" = 0 ] || { echo "couldn't read tickets from a tracker: see autopilot.log" >&2; exit 1; }
       echo refreshed ;;
     json) json ;;
     ended) mark_ended ;;
-    board) [ -n "$TICKETS" ] || { echo "no ticket tracker: set TICKETS in config.env" >&2; exit 1; }
-      out="$(PROVIDER_ERR=/dev/stderr provider tickets board "${2:-}")" || exit 1; jq -cs . <<<"$out" ;;
-    ticket-text) [ -n "$TICKETS" ] && [ -n "${2:-}" ] || { echo "usage: ticket-text <key>, with a ticket tracker" >&2; exit 1; }
+    board) [ -n "$(ticket_sources)" ] || { echo "no ticket tracker: set TICKETS in config.env" >&2; exit 1; }
+      # A ticket two sources list (the Mac's own Jira board and a project's own Jira project) once, as the first says it.
+      out="$(board_all "${2:-}")" || exit 1; jq -cs 'to_entries | unique_by(.value.key) | sort_by(.key) | map(.value)' <<<"$out" ;;
+    check)  # check <tracker> <owner/repo>: what that tracker would put on the project's Board (the window's New project asks
+            # before it's chosen): how many can start, how many of them are yours. GitHub's: that repository's issues.
+      [[ "${2:-}" =~ ^(github|(jira|linear):[A-Z][A-Z0-9_]{0,19})$ && "${3:-}" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] \
+        || { echo "usage: check github|jira:KEY|linear:KEY <owner/repo>" >&2; exit 1; }
+      src="${2/:/ }"; [ "$2" != github ] || src="github $3"
+      out="$(SOURCE="$src $3" PROVIDER_ERR=/dev/stderr provider tickets board)" || exit 1
+      jq -cs 'map(select(.ready)) | {todo: length, mine: map(select(.mine)) | length}' <<<"$out" ;;
+    ticket-text) [ -n "$(ticket_sources)" ] && [ -n "${2:-}" ] || { echo "usage: ticket-text <key>, with a ticket tracker" >&2; exit 1; }
       out="$(PROVIDER_ERR=/dev/stderr provider tickets show "$2")" || exit 1; jq -r '.text // empty' <<<"$out" ;;
-    move) [ -n "$TICKETS" ] && [ -n "${2:-}" ] && [ -n "${3:-}" ] || { echo "usage: move <key> <status>, with a ticket tracker" >&2; exit 1; }
+    move) [ -n "$(ticket_sources)" ] && [ -n "${2:-}" ] && [ -n "${3:-}" ] || { echo "usage: move <key> <status>, with a ticket tracker" >&2; exit 1; }
       PROVIDER_ERR=/dev/stderr provider tickets move "$2" "$3" || exit 1 ;;
     status) status ;;
     doctor) doctor ;;

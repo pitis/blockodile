@@ -47,7 +47,9 @@ Autopilot picks up your tickets and review requests and works each one in its ow
 writes the change with tests, opens the pull request and asks for reviewers. It also reviews the pull requests
 people ask you to review. You approve what it flags, answer what it can't decide, and merge.
 
-Tickets come from **Jira, Linear or GitHub (issues or a Projects board)**. Code lives on **GitHub, GitLab,
+Tickets come from **Jira, Linear or GitHub (issues or a Projects board)**, each project its own
+(`TRACKER_BY_REPO`, or its page in the window's Settings) or the Mac's one (`TICKETS`); Jira works through
+Claude Code's own Atlassian connection when no token is set. Code lives on **GitHub, GitLab,
 Gitea/Forgejo or Bitbucket Cloud**. Everything else is plain bash, `jq` and [Herdr](https://herdr.dev).
 
 ## How it works
@@ -163,6 +165,7 @@ with `herdr session stop autopilot` while no run is in flight (it ends them), th
 |---|---|
 | `scan` / `refresh` | queue new tickets and review requests (`refresh` also starts what fits) |
 | `status`, `json` | the queue as a table / as JSON (the Blockodile window reads this) |
+| `check <tracker> <owner/repo>` | what `github`, `jira:KEY` or `linear:KEY` would put on that project's Board, before it's chosen (the window's New project): `{"todo", "mine"}`, or why it can't be read |
 | `board [all]` | the To Do tickets on the team's board, or with `all` every status, a board with sprints: its active sprint only (Jira `JIRA_BOARD`, Linear `LINEAR_TEAM`, GitHub `GITHUB_PROJECT` and the open issues of a repo in `REPOS` with no card on them), as a JSON array: the window's Board tab and the panel's Tickets tab, whose ▶ is `run <ticket link>` |
 | `move <key> <status>` | move a ticket on the tracker (the window's Board tab, by dragging) |
 | `ticket-text <key>` | a ticket's description and comments (the Board tab's details) |
@@ -205,9 +208,9 @@ A provider is one executable script; autopilot calls it with a command and reads
 - `providers/tickets/<name>.sh`
   - `list` → one line per ticket ready to work on: `{"key", "title", "url", "type"}`, most important first
   - `board [all]` → one line per not-yet-started ticket on the team's board, or with `all` per ticket in any status, anyone's,
-    in the board's order: `{"key", "title", "url", "type", "status", "assignee", "ready", "done"}`, and optionally `"prs"`, the links of PRs that close it, with `key` as `list` gives
+    in the board's order: `{"key", "title", "url", "type", "status", "assignee", "mine", "ready", "done"}`, and optionally `"prs"`, the links of PRs that close it, with `key` as `list` gives
     it, `url` an `https://` link this provider's `key <link>` reads (the window's ▶ sends it to `run <link>`), `assignee` empty
-    when nobody has it, `ready` when ▶ can start it, `done` when it's finished; fails saying why. Optional (Jira, Linear and
+    when nobody has it, `mine` when it's assigned to you (the Board's Mine), `ready` when ▶ can start it, `done` when it's finished; fails saying why. Optional (Jira, Linear and
     GitHub have it)
   - `move <key> <status>` → move it to that status (the window's Board tab, by dragging); fails saying why. Optional
   - `show <key>` → `{"key", "title", "url", "type", "text"}`, where `text` is the description and comments as plain text
@@ -304,7 +307,7 @@ a design system rule), more tools to `EXTRA_ALLOWED_TOOLS`, more lanes to the en
 - **Settings in `settings.json`.** Autopilot's own settings can also live in the desktop window's
   `~/.config/blockodile/settings.json` (or `BLOCKODILE_SETTINGS`), under `"autopilot"`, on top of `config.env`
   (tokens, and the URLs and logins they are sent with, stay there): `tickets`, `codeHost`, `workspace`,
-  `repos`, `reviewAuthors`, `reviewers`, `branchPrefix`, `maxTickets`, `maxReviews`, `tickEvery`, `runModel`,
+  `repos`, `trackerByRepo`, `reviewAuthors`, `reviewers`, `branchPrefix`, `maxTickets`, `maxReviews`, `tickEvery`, `runModel`,
   `runEffort`, `runEffortByKind`, `runMinutes`, `runMinutesByRepo`, `prScreenshots`, `reviewRules`, `reviewRulesByRepo`, `permissionMode`, `contextWindowTokens`, `screenWithClaude`, the lists `extraAllowedTools` and
   `extraDeniedTools`, and the trackers' `jiraJql`, `jiraBoard`, `jiraStartStatus`, `jiraReviewStatus`, `jiraMergedStatus`,
   `linearFilter` (its JSON as a string), `linearTeam`, `linearStartStatus`, `linearReviewStatus`, `linearMergedStatus`,
