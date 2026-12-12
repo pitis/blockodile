@@ -183,6 +183,18 @@ eq "who you are is asked once" 1 "$(grep -c 'mcp atlassianUserInfo' "$FAKE_LOG")
 eq "an answer Claude Code kept in its session's folder, as it keeps a long one, is read there" "ABC-1 ABC-2" \
   "$(CLAUDE_CONFIG_DIR="$T/claude" FAKE_MCP_BIG=session p tickets jira list | jq -r .key | paste -sd' ' -)"
 eq "and the session Claude Code kept of the call is gone" "" "$(ls "$T/claude/projects/"*/ 2>/dev/null)"
+eq "so is one Claude Code names in <persisted-output>, before a preview, whatever its file's ending" "ABC-1 ABC-2" \
+  "$(CLAUDE_CONFIG_DIR="$T/claude" FAKE_MCP_BIG=persisted p tickets jira list | jq -r .key | paste -sd' ' -)"
+eq "and its session is gone too" "" "$(ls "$T/claude/projects/"*/ 2>/dev/null)"
+eq "a file the preview names (the tracker's words) isn't the one read" "ABC-1 ABC-2" \
+  "$(CLAUDE_CONFIG_DIR="$T/claude" FAKE_MCP_BIG=decoy p tickets jira list | jq -r .key | paste -sd' ' -)"
+eq "nor one <persisted-output> names outside its session's folder" "jira.sh: searchJiraIssuesUsingJql: the answer was kept where Claude Code keeps none" \
+  "$(CLAUDE_CONFIG_DIR="$T/claude" FAKE_MCP_BIG=persisted-escape p tickets jira list 2>&1)"
+rm -rf "$T/claude"
+eq "a <persisted-output> in other words says so, not passing the block on as the answer" \
+  "jira.sh: searchJiraIssuesUsingJql: Claude Code kept the answer in a form this doesn't read: Output too large (71.1KB). Full output written to: …" \
+  "$(CLAUDE_CONFIG_DIR="$T/claude" FAKE_MCP_BIG=reworded p tickets jira list 2>&1 | sed 's| /.*| …|')"
+eq "and its session is gone too" "" "$(ls "$T/claude/projects/"*/ 2>/dev/null)"
 eq "but never one kept elsewhere" "jira.sh: searchJiraIssuesUsingJql: the answer was kept where Claude Code keeps none" \
   "$(CLAUDE_CONFIG_DIR="$T/claude" FAKE_MCP_BIG="$T/claude/projects/other/big.txt" p tickets jira list 2>&1)"
 rm -rf "$T/claude"
@@ -373,6 +385,20 @@ eq "a repo whose issues can't be read fails the board, saying why" "github.sh: c
 eq "printing no list" "" "$(REPOS='acme/web acme/loose' FAKE_GH_FAIL='--repo acme/loose' p tickets github board 2>/dev/null)"
 REPOS='acme/web acme/loose' FAKE_GH_FAIL='--repo acme/loose' fails_ok "with a failure" p tickets github board
 REPOS='acme/web acme/loose' FAKE_GH_FAIL='--repo acme/loose' fails_ok "and list too" p tickets github list
+: > "$FAKE_LOG"
+eq "a repo whose tickets come from Jira isn't read: its issues turned off don't empty the board" "acme/web#4 acme/web#5 acme/loose#31 acme/loose#32" \
+  "$(REPOS='acme/web acme/jira acme/loose' TRACKER_BY_REPO='Acme/Jira=jira:ABC' TICKETS=github FAKE_GH_FAIL='--repo acme/jira' p tickets github board | jq -r .key | paste -sd' ' -)"
+hasnt "never asking GitHub for its issues" "--repo acme/jira" "$(calls)"
+eq "nor list" "acme/web#4 acme/loose#31 acme/loose#32" \
+  "$(REPOS='acme/web acme/jira acme/loose' TRACKER_BY_REPO='acme/jira=off' TICKETS=github FAKE_GH_FAIL='--repo acme/jira' p tickets github list | jq -r .key | paste -sd' ' -)"
+eq "nor one with no tracker of its own, when TICKETS isn't GitHub" "acme/web#4 acme/web#5 acme/loose#31 acme/loose#32" \
+  "$(REPOS='acme/web acme/jira acme/loose' TRACKER_BY_REPO='acme/loose=github' TICKETS=jira FAKE_GH_FAIL='--repo acme/jira' p tickets github board | jq -r .key | paste -sd' ' -)"
+eq "nor one on Linear" "acme/web#4 acme/web#5 acme/loose#31 acme/loose#32" \
+  "$(REPOS='acme/web acme/jira acme/loose' TRACKER_BY_REPO='acme/jira=linear:ENG' TICKETS=github FAKE_GH_FAIL='--repo acme/jira' p tickets github board | jq -r .key | paste -sd' ' -)"
+eq "a word with no = names no tracker, as ours reads it: the repo is still GitHub's" "acme/web#4 acme/web#5 acme/loose#31 acme/loose#32" \
+  "$(REPOS='acme/web acme/loose' TRACKER_BY_REPO='acme/loose' TICKETS=github p tickets github board | jq -r .key | paste -sd' ' -)"
+: > "$FAKE_LOG"; TICKETS_SCOPE=acme/jira TRACKER_BY_REPO='acme/jira=jira:ABC' TICKETS=github p tickets github board >/dev/null
+has "a check (TICKETS_SCOPE) still reads the repo it asks about" "gh issue list --repo acme/jira" "$(calls)"
 : > "$FAKE_LOG"; p tickets github start 'acme/loose#31'; eq "its issue starts, with no card to move" 0 "$?"
 hasnt "moving nothing" "project item-edit" "$(calls)"
 : > "$FAKE_LOG"; GITHUB_START_LABEL=wip p tickets github start 'acme/loose#31'
@@ -2149,8 +2175,9 @@ hasnt "not from GitHub" "gh issue" "$(calls)"
 has "a GitHub key from GitHub" "gh issue view 4" "$(calls)"
 : > "$FAKE_LOG"; "$A" move ABC-1 'In Review' >/dev/null
 has "and a Jira ticket moves in Jira" "mcp transitionJiraIssue" "$(calls)"
-board="$(FAKE_ISSUES="$T/pp-list.json" "$A" board | jq -r '.[] | "\(.key)@\(.repo // "")"' | sort -u | paste -sd' ' -)"
-eq "the board has every project's, each Jira ticket saying whose; no GitHub issue of a project on Jira" "ABC-3@acme/ls ABC-4@acme/ls acme/web#5@" "$board"
+board="$(FAKE_ISSUES="$T/pp-list.json" FAKE_GH_FAIL='--repo acme/ls' "$A" board | jq -r '.[] | "\(.key)@\(.repo // "")"' | sort -u | paste -sd' ' -)"
+eq "the board has every project's, each Jira ticket saying whose; no GitHub issue of a project on Jira, whose issues aren't even read" \
+  "ABC-3@acme/ls ABC-4@acme/ls acme/web#5@" "$board"
 pp_cfg 'TICKETS=jira' 'TRACKER_BY_REPO="acme/ls=jira:ABC acme/web=github"'
 board="$(FAKE_ISSUES="$T/pp-list.json" "$A" board 2>/dev/null | jq -r '.[] | "\(.key)@\(.repo // "")"' | paste -sd' ' -)"
 eq "the Mac's own Jira through the connection has no board: the projects' own still show" "ABC-3@acme/ls ABC-4@acme/ls acme/web#5@" "$board"

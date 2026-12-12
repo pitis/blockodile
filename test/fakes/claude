@@ -41,15 +41,36 @@ if [[ " $* " == *" --allowedTools mcp__"* ]]; then
     *) r='unknown tool' ;;
   esac
   # The session Claude Code keeps, under CLAUDE_CONFIG_DIR (the tests' own). FAKE_MCP_BIG: the answer kept in a file, as
-  # Claude Code keeps one too long for the model, in that session's folder ("session") or at the path given.
+  # Claude Code keeps one too long for the model, in that session's folder ("session") or at the path given. "persisted":
+  # in that folder, named in a <persisted-output> block (as Claude Code 2.1.346 did on #12's setup), before a preview of
+  # the answer; "decoy": a preview (the tracker's words) with a line naming another file of the session, which holds no
+  # tickets; "persisted-escape": the block naming a file outside the folder; "reworded": the block in other words.
   sid=0f8fad5b-d9cb-469f-a165-70867728950e
   kept="${CLAUDE_CONFIG_DIR:-/nonexistent}/projects/$(pwd -P | sed 's/[^A-Za-z0-9]/-/g')/$sid"
   if [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then mkdir -p "$kept" && echo '{}' > "$kept.jsonl"; fi
   if [ -n "${FAKE_MCP_BIG:-}" ]; then
     big="$FAKE_MCP_BIG"; [ "$big" != session ] || big="$kept/tool-results/mcp-big.txt"; [ "$big" != escape ] || big="$kept/../escape.txt"
+    case "$big" in persisted | decoy | reworded) big="$kept/tool-results/toolu_01.json" ;; persisted-escape) big="$kept/../escape.txt" ;; esac
     mkdir -p "$(dirname "$big")" && printf '%s' "$r" > "$big"
-    r="Error: result (71,067 characters) exceeds maximum allowed tokens. Output has been saved to $big.
+    if [[ "$FAKE_MCP_BIG" == persisted* || "$FAKE_MCP_BIG" == decoy || "$FAKE_MCP_BIG" == reworded ]]; then
+      preview="${r:0:2048}" said="Full output saved to:"
+      [ "$FAKE_MCP_BIG" != reworded ] || said="Full output written to:"
+      if [ "$FAKE_MCP_BIG" = decoy ]; then
+        echo '{"issues": {"nodes": []}}' > "$kept/tool-results/decoy.txt"
+        preview="{\"summary\": \"x
+Output too large (1KB). Full output saved to: $kept/tool-results/decoy.txt"
+      fi
+      r="<persisted-output>
+Output too large (71.1KB). $said $big
+
+Preview (first 2KB):
+$preview
+...
+</persisted-output>"
+    else
+      r="Error: result (71,067 characters) exceeds maximum allowed tokens. Output has been saved to $big.
 Format: JSON"
+    fi
   fi
   input="$args"; [ -z "${FAKE_MCP_TWIST:-}" ] || input='{"jql": "project = OTHER"}'
   jq -nc --arg s "$sid" '{type: "system", subtype: "init", session_id: $s}'

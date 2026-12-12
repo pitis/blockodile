@@ -3,13 +3,14 @@ type: decision
 project: blockodile
 tags: [autopilot, tracker, jira, linear, github, desktop, settings]
 created: 2026-12-09
-updated: 2026-12-09
+updated: 2026-12-12
 sources:
   [
     docs/superpowers/specs/2026-12-09-tracker-per-project-design.md,
     autopilot.sh,
     providers/mcp.sh,
     providers/tickets/jira.sh,
+    providers/tickets/github.sh,
     providers/tickets/linear.sh,
     apps/desktop/src/project_settings.rs,
     apps/desktop/src/model.rs,
@@ -63,6 +64,18 @@ a CLI), never a pasted token.
   saying what it found; Save and approve approves it when nothing else waits; the Board has Mine |
   Everyone, Mine first. ThinkRail (JetBrains) was read for this: it has no issue tracker, only a
   "your own" filter on its PR list.
+- **Found on a real setup (issue #12, PR #14, 2026-12-12), both sources failing:** Claude Code
+  (2.1.346 there) named a long answer's file on the second line of a `<persisted-output>` block,
+  then a preview of the answer (its first 2 KB there); `mcp.sh` reads that form and the older
+  one-line form, taking the path only from the first two lines, where Claude Code names it, never
+  from the preview, and still only inside the session's folder, with any file ending. A block it
+  doesn't know fails there, in Claude Code's own words, rather than as unreadable JSON later.
+  GitHub's `gh issue list` read every repo listed, also one whose project is on Jira or off, and
+  one with issues turned off failed github.sh's whole board, and with a Projects board its `list`:
+  `github.sh` no longer asks for the issues of a repo whose tickets don't come from GitHub
+  (`from_github`, as `ours` reads it); its cards on a Projects board are still read, and `ours`
+  drops them. A `check` (`TICKETS_SCOPE`) still reads its one repo, and github.sh run by hand with
+  neither TICKETS nor TRACKER_BY_REPO set reads every repo.
 
 ## Not done
 

@@ -35,10 +35,21 @@ each_board() {
   jq -cn 'reduce inputs as $t ([]; if any(.[]; .key == $t.key) then . else . + [$t] end) | .[]' <<<"$out"
 }
 
+# Whether repo $1's tickets come from GitHub, as autopilot.sh's `ours` reads it: its own tracker in TRACKER_BY_REPO, else
+# TICKETS. A check (TICKETS_SCOPE) asks about its one repo whatever it's on now, and with neither TICKETS nor
+# TRACKER_BY_REPO set (a run by hand) every repo counts.
+from_github() {
+  local pair t="${TICKETS:-}"
+  [ -z "${TICKETS_SCOPE:-}" ] && [ -n "$t${TRACKER_BY_REPO:-}" ] || return 0
+  for pair in ${TRACKER_BY_REPO:-}; do [[ "${pair,,}" != "${1,,}="* ]] || { t="${pair#*=}"; break; }; done
+  [ "$t" = github ]
+}
+
 # Goes first in each_board's jq program: a line per repo the board has cards from, for loose_issues.
 COVERS='(.items | map(.content.repository // empty) | unique[] | {key: ("covers:" + .), covers: .}), '
 
-# The issues of each repo in REPOS that no board has a card from ($1, each_board's lines), as tickets with status $2: Open
+# The issues of each repo in REPOS that no board has a card from ($1, each_board's lines) and whose tickets come from
+# GitHub (from_github), as tickets with status $2: Open
 # or Done; the rest is for gh issue list. An open one with a PR that closes it is In Review: it has no column of its own to
 # say so, and ▶ or a check would start the same work again.
 # A repo's name comes from its issues' links: gh takes other spellings of REPOS, and a board's cards have GitHub's own, so
@@ -50,6 +61,8 @@ loose_issues() {
   err="$(mktemp)"
   for r in $REPOS; do
     jq -e --arg r "$r" 'index([$r])' <<<"$covered" >/dev/null && continue
+    # One on another tracker: its issues would be dropped (`ours`), and with them turned off the read fails the board.
+    from_github "$r" || continue
     out="$(gh issue list --repo "$r" --state open --limit 100 --json number,title,url,labels,assignees,closedByPullRequestsReferences "$@" 2>"$err")" \
       || { why="$(tail -1 "$err")"; rm -f "$err"; die "can't read $r: $why"; }
     jq -c --argjson covered "$covered" --arg status "$status" --arg me "${me:-}" '.[]
