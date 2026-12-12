@@ -76,7 +76,9 @@ that fails and prints nothing is answered with its exit code.
 **Chrome starts the host with a bare PATH** (`/usr/bin:/bin:/usr/sbin:/sbin`), where the engine's
 `#!/usr/bin/env bash` finds macOS's bash 3.2. The engine then runs itself again under a 4.4+ bash
 from `/opt/homebrew/bin/bash` or `/usr/local/bin/bash` (each asked its version first, so an old one
-there can't loop), and says "autopilot needs bash 4.4+" only when neither is one. It starts its
+there can't loop), and says "autopilot needs bash 4.4+" only when neither is one, naming both paths
+(a MacPorts or Nix bash, or a Homebrew one a partial upgrade broke, would otherwise read as "brew
+install bash", which says it's already installed). It starts its
 providers with its own `$BASH` too: their `#!/usr/bin/env bash` would find 3.2 again, under
 launchd's tick as well (issue #13; `test/run.sh`, "an old bash"). A released window, which has no
 `LSEnvironment`, gets the same.

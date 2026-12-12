@@ -11,7 +11,7 @@ if [ "${BASH_VERSINFO[0]}${BASH_VERSINFO[1]}" -lt 44 ]; then
     [ -x "$b" ] && [ "$("$b" -c 'echo "${BASH_VERSINFO[0]}${BASH_VERSINFO[1]}"' 2>/dev/null)" -ge 44 ] 2>/dev/null \
       && exec "$b" "${BASH_SOURCE[0]}" "$@"
   done
-  echo "autopilot needs bash 4.4+ (macOS: brew install bash)" >&2; exit 1
+  echo "autopilot needs bash 4.4+ at /opt/homebrew/bin/bash or /usr/local/bin/bash (macOS: brew install bash)" >&2; exit 1
 fi
 
 # launchd and cron start with a bare PATH; Homebrew and ~/.local come after whatever is already there.
