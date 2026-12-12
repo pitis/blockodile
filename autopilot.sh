@@ -4,7 +4,15 @@
 #        |cancel <id>|pause [<id>]|resume|unpause <id>|continue <id>|reply <id>|retry <id>|skip <id>|approve <id>|prompt <id>
 #        |focus <id>|takeover <id>|herdr|trust-guards|install|uninstall|ended|mentions-on|mentions-off
 set -uo pipefail
-[ "${BASH_VERSINFO[0]}${BASH_VERSINFO[1]}" -ge 44 ] || { echo "autopilot needs bash 4.4+ (macOS: brew install bash)" >&2; exit 1; }
+# A bare PATH (Chrome's native host, a released window) finds macOS's bash 3.2: run again under Homebrew's. Up to the
+# exec, bash 3.2 must parse it; a candidate is asked its version first, so an old bash there can't loop.
+if [ "${BASH_VERSINFO[0]}${BASH_VERSINFO[1]}" -lt 44 ]; then
+  for b in /opt/homebrew/bin/bash /usr/local/bin/bash; do
+    [ -x "$b" ] && [ "$("$b" -c 'echo "${BASH_VERSINFO[0]}${BASH_VERSINFO[1]}"' 2>/dev/null)" -ge 44 ] 2>/dev/null \
+      && exec "$b" "${BASH_SOURCE[0]}" "$@"
+  done
+  echo "autopilot needs bash 4.4+ (macOS: brew install bash)" >&2; exit 1
+fi
 
 # launchd and cron start with a bare PATH; Homebrew and ~/.local come after whatever is already there.
 export PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
@@ -317,7 +325,8 @@ provider() {
   [[ "$name" =~ ^[a-z0-9-]+$ ]] && [ -x "$HERE/providers/$kind/$name.sh" ] || {
     log "no $kind provider \"$name\""
     echo "no $kind provider \"$name\": check $([ "$kind" = tickets ] && echo TICKETS || echo CODE_HOST) in config.env" >&2; return 1; }
-  TICKETS_SCOPE="$scope" MCP_CACHE="$STATE/mcp" AUTOPILOT_SETTINGS="$SETTINGS_SH" "$HERE/providers/$kind/$name.sh" "$@" \
+  # By the engine's own bash: a bare PATH (launchd, Chrome) finds macOS's 3.2 for the providers' #!/usr/bin/env bash.
+  TICKETS_SCOPE="$scope" MCP_CACHE="$STATE/mcp" AUTOPILOT_SETTINGS="$SETTINGS_SH" "$BASH" "$HERE/providers/$kind/$name.sh" "$@" \
     2>>"${PROVIDER_ERR:-$STATE/autopilot.log}"
 }
 

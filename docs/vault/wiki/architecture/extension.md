@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [extension, chrome, native-messaging, popup, heroui-vue]
 created: 2026-12-03
-updated: 2026-12-06
+updated: 2026-12-12
 sources:
   [
     apps/extension/wxt.config.ts,
@@ -72,6 +72,14 @@ reply is `not-installed` and the popup says to open the window and click Install
 for `start` and `refresh`, as the window waits for them with no limit: `resume` hands off to Herdr
 and returns at once; `refresh` reads the tracker and code host, then detaches the rest. An engine
 that fails and prints nothing is answered with its exit code.
+
+**Chrome starts the host with a bare PATH** (`/usr/bin:/bin:/usr/sbin:/sbin`), where the engine's
+`#!/usr/bin/env bash` finds macOS's bash 3.2. The engine then runs itself again under a 4.4+ bash
+from `/opt/homebrew/bin/bash` or `/usr/local/bin/bash` (each asked its version first, so an old one
+there can't loop), and says "autopilot needs bash 4.4+" only when neither is one. It starts its
+providers with its own `$BASH` too: their `#!/usr/bin/env bash` would find 3.2 again, under
+launchd's tick as well (issue #13; `test/run.sh`, "an old bash"). A released window, which has no
+`LSEnvironment`, gets the same.
 
 **The 1 MiB reply cap.** Chrome refuses a host message over 1 MiB, so the host never sends one.
 `slimState` keeps every unfinished item, plus finished ones newest first: all finished today and

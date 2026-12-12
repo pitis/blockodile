@@ -145,3 +145,12 @@ board. `mcp.sh` reads both forms (the path from the first two lines, where Claud
 never from the preview) and says so when the block is in words it doesn't know; `github.sh` asks
 GitHub for the issues of only the repos whose tickets come from GitHub. Issue #12, worked by the
 agent itself. [[wiki/decisions/2026-12-09-tracker-per-project|The decision]].
+
+## [2026-12-12 20:30] fix | The engine under macOS's old bash (issue #13)
+
+The extension's popup said "autopilot needs bash 4.4+" on a Mac with Homebrew's bash: Chrome starts
+the native host with a bare PATH, so `#!/usr/bin/env bash` found macOS's 3.2. Under an old bash,
+`autopilot.sh` now runs itself again under `/opt/homebrew/bin/bash` or `/usr/local/bin/bash` when
+one is 4.4+, and starts its providers with its own `$BASH` (their `#!/usr/bin/env bash` found 3.2
+under launchd's tick too: Linear's and Jira's `${x,,}` failed there). `env -i HOME=… PATH=/usr/bin:/bin blockodile status` read the agent after the change
+and couldn't before. [[wiki/architecture/extension|The extension]].
