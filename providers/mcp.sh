@@ -24,9 +24,11 @@ mcp_prefix() {
 
 # mcp_tool <host> <tool> <arguments as JSON>: the tool's answer, as the server gave it. The session Claude Code keeps of
 # the call goes once it's read: an answer too long for the model is kept in that session's folder, and named in its
-# place, so it is read there first.
+# place, so it is read there first. Named on the first line (`saved`), or since Claude Code 2.1.346 on the second, after
+# <persisted-output> (`persisted`), then a preview of the answer: the tracker's words, so no path is taken from there.
 mcp_tool() {
-  local tool out r why quiet sid kept saved='^Error: result \(.*Output has been saved to (/[^[:space:]]+\.txt)\.'
+  local tool out r why quiet sid kept l1 l2 saved='^Error: result \(.*Output has been saved to (/[^[:space:]]+\.txt)\.' \
+    persisted='^Output too large \([^)]*\)\. Full output saved to: (/.+\.txt)$'
   tool="$(mcp_prefix "$1")" || exit 1
   tool="$tool$2"
   mkdir -p "$MCP_HOME/quiet" && quiet="$(cd "$MCP_HOME/quiet" && pwd -P)" || die "can't make $MCP_HOME/quiet"
@@ -53,7 +55,8 @@ mcp_tool() {
   [ "$(jq -r '.forget // false' <<<"$r")" = false ] || rm -f "$MCP_HOME/$1"
   [ -z "$why" ] || { gone; die "$2: $why"; }
   r="$(jq -r .text <<<"$r")"
-  if [[ "$r" =~ $saved ]]; then
+  { IFS= read -r l1; IFS= read -r l2; } <<<"$r"
+  if [[ "$l1" =~ $saved ]] || [[ "$l1" == "<persisted-output>" && "$l2" =~ $persisted ]]; then
     r="${BASH_REMATCH[1]}"
     [[ -n "${kept:-}" && "$r" == "$kept/"* && "$r" != *..* && -f "$r" ]] || { gone; die "$2: the answer was kept where Claude Code keeps none"; }
     r="$(cat "$r")"

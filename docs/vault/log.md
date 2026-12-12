@@ -135,3 +135,11 @@ raced a second choice and said ✓ before the save; the sheet's chips saved on a
 workspace (acme-2) read as its key; `check` while an approval waits paused Autopilot; a Board
 whose who-you-are failed was empty. Run on the owner's own Jira project through the connection:
 it read, with their tickets marked; the first who-you-are call flaked once, then was kept.
+
+## [2026-12-12 04:00] fix | The connection's long answers, and a repo on another tracker (#12)
+
+On a real setup both sources failed and the Board was empty: Claude Code 2.1.346 names a long
+answer's file in a `<persisted-output>` block that `mcp.sh` didn't know, and GitHub's Board read
+the issues of a repo whose project is on Jira, whose issues are turned off. `mcp.sh` reads both
+forms (the path from Claude Code's own lines only); `github.sh` reads only repos whose tickets come
+from GitHub. [[wiki/decisions/2026-12-09-tracker-per-project|The decision]].
