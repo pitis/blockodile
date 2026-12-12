@@ -36,12 +36,12 @@ each_board() {
 }
 
 # Whether repo $1's tickets come from GitHub, as autopilot.sh's `ours` reads it: its own tracker in TRACKER_BY_REPO, else
-# TICKETS. A check (TICKETS_SCOPE) asks about its one repo whatever it's on now, and with neither set (a run by hand)
-# every repo counts.
+# TICKETS. A check (TICKETS_SCOPE) asks about its one repo whatever it's on now, and with neither TICKETS nor
+# TRACKER_BY_REPO set (a run by hand) every repo counts.
 from_github() {
-  local pair r t="${TICKETS:-}"
+  local pair t="${TICKETS:-}"
   [ -z "${TICKETS_SCOPE:-}" ] && [ -n "$t${TRACKER_BY_REPO:-}" ] || return 0
-  for pair in ${TRACKER_BY_REPO:-}; do r="${pair%%=*}"; [ "${r,,}" != "${1,,}" ] || { t="${pair#*=}"; break; }; done
+  for pair in ${TRACKER_BY_REPO:-}; do [[ "${pair,,}" != "${1,,}="* ]] || { t="${pair#*=}"; break; }; done
   [ "$t" = github ]
 }
 

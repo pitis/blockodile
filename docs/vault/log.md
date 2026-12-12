@@ -136,10 +136,12 @@ workspace (acme-2) read as its key; `check` while an approval waits paused Autop
 whose who-you-are failed was empty. Run on the owner's own Jira project through the connection:
 it read, with their tickets marked; the first who-you-are call flaked once, then was kept.
 
-## [2026-12-12 04:00] fix | The connection's long answers, and a repo on another tracker (#12)
+## [2026-12-12 04:00] fix | The connection's long answers, and a repo on another tracker (PR #14)
 
-On a real setup both sources failed and the Board was empty: Claude Code 2.1.346 names a long
-answer's file in a `<persisted-output>` block that `mcp.sh` didn't know, and GitHub's Board read
-the issues of a repo whose project is on Jira, whose issues are turned off. `mcp.sh` reads both
-forms (the path from Claude Code's own lines only); `github.sh` reads only repos whose tickets come
-from GitHub. [[wiki/decisions/2026-12-09-tracker-per-project|The decision]].
+On a real setup both sources failed and the Board was empty: Claude Code named a long answer's
+file in a `<persisted-output>` block that `mcp.sh` didn't know, and GitHub's read asked for the
+issues of a repo whose project is on Jira, whose issues are turned off, failing github.sh's whole
+board. `mcp.sh` reads both forms (the path from the first two lines, where Claude Code names it,
+never from the preview) and says so when the block is in words it doesn't know; `github.sh` asks
+GitHub for the issues of only the repos whose tickets come from GitHub. Issue #12, worked by the
+agent itself. [[wiki/decisions/2026-12-09-tracker-per-project|The decision]].
