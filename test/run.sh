@@ -1950,6 +1950,20 @@ env -u AUTOPILOT_CONFIG HOME="$T/home" AUTOPILOT_STATE="$T/elsewhere" "$T/inst/l
 inst "$T/repo-copy/autopilot.sh" json >/dev/null 2>&1
 [ -d "$T/repo-copy/.state/items" ] && ok "a copy that isn't installed keeps its state beside itself, as before" || bad "a copy that isn't installed keeps its state beside itself, as before"
 
+echo "# an old bash"
+# Chrome starts the native host with a bare PATH, where env finds macOS's own bash 3.2.
+if [ "$(/bin/bash -c 'echo "${BASH_VERSINFO[0]}${BASH_VERSINFO[1]}"')" -ge 44 ]; then echo "skipped: /bin/bash is 4.4+ here"
+else
+  has "macOS's bash with a bare PATH still answers status" "autopilot: " "$(env -i HOME="$T/home" PATH=/usr/bin:/bin \
+    AUTOPILOT_CONFIG="$T/old-bash.env" AUTOPILOT_STATE="$T/old-bash" BLOCKODILE_SETTINGS="$BLOCKODILE_SETTINGS" \
+    BLOCKODILE_BIN="$BLOCKODILE_BIN" /bin/bash "$A" status 2>&1)"
+  # A provider (jira.sh's ${want,,}) runs under the engine's own bash, not the one PATH finds.
+  cfg 'TICKETS=jira' 'JIRA_URL=https://acme.atlassian.net' 'JIRA_EMAIL=a@b.c' 'JIRA_TOKEN=t'
+  AUTOPILOT_STATE="$T/old-bash" "$A" trust-guards >/dev/null
+  AUTOPILOT_STATE="$T/old-bash" PATH="$ROOT/test/fakes:/usr/bin:/bin" /bin/bash "$A" move ABC-1 'In Review' >/dev/null 2>&1
+  has "and so do its providers" '/issue/ABC-1/transitions {"transition":{"id":"31"}}' "$(calls)"
+fi
+
 echo "# steering by comments"
 # talk: comments puts a note on a held item's ticket or PR, and your reply there resumes it.
 export AUTOPILOT_STATE="$T/talk"; F="$AUTOPILOT_STATE/items"
