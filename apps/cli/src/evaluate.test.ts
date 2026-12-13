@@ -399,6 +399,8 @@ describe('decide: globs and braces in a command', () => {
   it('asks with files:glob when an expansion is too big', () => {
     const o = run('touch x{1..2000}');
     expect([o.decision, o.rule, o.kind]).toEqual(['ask', 'files:glob', 'file']);
+    // A cap's ask keeps the neutral text: "safe if it isn't a file pattern" is for a pattern it can't read.
+    expect(o.message).toBe('blockodile: confirmation needed for rule "files:glob": x{1..2000}');
     for (let i = 0; i < 10_001; i++) writeFileSync(join(dir, 'docs', `f${i}`), '');
     expect(run('ls ../docs/*').rule).toBe('files:glob');
   });
@@ -1083,22 +1085,66 @@ describe('decide: bracket classes read the bash way', () => {
         expect([command, decide(blocking, cmd(command), ctx).decision]).toEqual([command, 'allow']);
   });
 
-  it('blocks a word one of those readings names a protected file with', () => {
-    for (const command of [
-      // bash: a literal `[`; zsh: `[]x[.]` one class, `~/.ss?/id_rsa`.
-      'cat ~/.ss[]x[.]/id_rsa',
-      // bash: `[[.s.]h` never closes; zsh knows no `[.`: `[[.s.]` is a class, `~/.s?h/id_rsa`.
-      'cat ~/.s[[.s.]h/id_rsa',
-      'cat ~/[![:a/../.ssh/id_rsa:]]',
-      'cat ~/.ssh/[]x[.y][]x[.y][]x[.y]',
+  // Each word was given to zsh 5.9, bash 5.3, /bin/bash 3.2, macOS `find -path` and `git ls-files`
+  // in a home holding .ssh/id_rsa and .blockodile/rules.json: each names one of them in some reader.
+  it('blocks a word any reader expands to a protected file', () => {
+    for (const word of [
+      '.ss[[:alpha:][:]/id_rsa', // zsh, bash 5.3, find, git: `[:` never closes, the class goes on
+      '.ss[[.h.][.]/id_rsa', // bash 5.3, find: `[.h.]`, then a `[.` that never closes
+      '.ss[[.x.]h[.]/id_rsa',
+      '.ss[[=h=][=]/id_rsa',
+      '.ss[[=h=][.]/id_rsa',
+      '.ss[[.h.][:]/id_rsa',
+      '.ss[[.h.][=]/id_rsa',
+      '.s[[.s.][.]h/id_rsa',
+      '.s[[:alpha:][:a]h/id_rsa', // zsh, bash 5.3, find, git
+      '.s[[:s[.].]]h/id_rsa', // bash 5.3 only
+      '.s[[=s[.].]]h/id_rsa',
+      '.ssh/id_rs[[.a.][.]',
     ])
-      expect([command, decide(blocking, cmd(command), attended).rule]).toEqual([
-        command,
+      expect([word, decide(blocking, cmd(`cat ~/${word}`), attended).rule]).toEqual([
+        word,
         'files:~/.ssh/**',
       ]);
+    const o = decide(blocking, cmd("bash -c 'cat ~/.s[[=s[.].]]h/id_rsa'"), attended);
+    expect([o.decision, o.rule]).toEqual(['block', 'files:~/.ssh/**']);
+    const own = decide(blocking, cmd('cat ~/.blockodil[[.e.][.]/rules.json'), attended);
+    expect(own.decision).toBe('block');
+    expect(decide(blocking, cmd('cat ~/[![:a/../.ssh/id_rsa:]]'), attended).rule).toBe(
+      'files:~/.ssh/**',
+    );
   });
 
-  it('still asks past three such classes, in plain words, and blocks it unattended', () => {
+  it('reads such a class as ending at its first ], at a later ], and as a literal [', () => {
+    // Only the first `]`: zsh and git know no `[.`, so `[[.s.]` is a class: `~/.s?h/id_rsa`.
+    expect(decide(blocking, cmd('cat ~/.s[[.s.]h/id_rsa'), attended).rule).toBe('files:~/.ssh/**');
+    // Only the second: bash 5.3 and find close `[.h.]`, read `[.` as characters, and end there.
+    expect(decide(blocking, cmd('cat ~/.ss[[.h.][.]/id_rsa'), attended).rule).toBe(
+      'files:~/.ssh/**',
+    );
+    // Only the literal `[`: bash 3.2 reads `k[[.y]/f` as `k[y/f` (a `[`, then the class `[.y]`).
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 'blockodile-literal-')));
+    try {
+      mkdirSync(join(home, 'k[y'));
+      writeFileSync(join(home, 'k[y', 'f'), '');
+      const mine = policy((p) => (p.agents.protectedFiles = ['~/k[y/**']));
+      const o = decide(mine, cmd('cat ~/k[[.y]/f', { cwd: home }), { home, run: null });
+      expect([o.decision, o.rule]).toEqual(['block', 'files:~/k[y/**']);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('reads three such classes in one word, and blocks or allows on all their readings', () => {
+    for (const ctx of [attended, { home: HOME, run: 'PR-1' }])
+      expect(decide(blocking, cmd('ls a[[.x]b[[.x]c[[.x]d'), ctx).decision).toBe('allow');
+    // Three in one word, the first naming the folder: under a lower cap it would only ask.
+    expect(decide(blocking, cmd('cat ~/.s[[.s.]h/i[[.d]/r[[.s]'), attended).rule).toBe(
+      'files:~/.ssh/**',
+    );
+  });
+
+  it("still asks when it can't enumerate the readings, in plain words, and blocks it unattended", () => {
     const command = 'cat ~/.[]x[.y][]x[.y][]x[.y][]x[.y]';
     const o = decide(blocking, cmd(command), attended);
     expect([o.decision, o.rule, o.kind]).toEqual(['ask', 'files:glob', 'file']);
@@ -1107,9 +1153,15 @@ describe('decide: bracket classes read the bash way', () => {
     );
     const run = decide(blocking, cmd(command), { home: HOME, run: 'PR-1' });
     expect([run.decision, run.rule]).toEqual(['block', 'files:glob']);
-    expect(run.message).toMatch(
-      /: \/Users\/dev\/\.\[\]x.* \(an ask, blocked in an unattended run\)$/,
+    // A block never says "Yes runs the command": there is no Yes.
+    expect(run.message).toBe(
+      'blockodile: blocked by rule "files:glob": /Users/dev/.[]x[.y][]x[.y][]x[.y][]x[.y] (an ask, blocked in an unattended run)',
     );
+    const cant = decide(blocking, cmd(command), { ...attended, canAsk: false });
+    expect([cant.decision, cant.message]).toEqual([
+      'block',
+      `blockodile: blocked by rule "files:glob": /Users/dev/.[]x[.y][]x[.y][]x[.y][]x[.y] (an ask; this agent can't ask for approval)`,
+    ]);
   });
 
   it('reads a [ whose class would close past a / as a literal [, as bash does', () => {

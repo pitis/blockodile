@@ -172,16 +172,21 @@ to `apply` exits 1.
   Hence exit 2 for every failure, the watchdog, and the wrapper's mapping. Only the `Limit`
   class (a cap) becomes a `files:glob` ask; any other throw in a check is a bug and exits 2.
 - **`files:glob` is the hook's own ask, not a rule**: it can't tell which files a word names (a
-  cap hit, or a word it can't read). Its prompt says so in plain words (`GLOB_ASK` in
-  `evaluate.ts`): "blockodile: confirmation needed: Blockodile can't tell which files this word
-  names, and Yes runs the command whatever they are. It is safe to allow if the word isn't a file
-  pattern (a jq filter, a regex): <word>". Unattended it blocks, like all the hook's uncertainty.
-- **A bracket class is read the way each reader closes it** (#18): bash knows `[:…:]`, `[=…=]`
-  and `[.….]` and takes the `[` literally when one never closes; zsh and git (wildmatch) know only
-  `[:…:]`; BSD's fnmatch none. `.a[] | [.b]` (a jq filter) is a literal `[` to bash and one class
-  to zsh: each reading is judged like any glob, so it is allowed unless one names a protected file
-  (`~/.s[[.s.]h/id_rsa` is `~/.ssh/id_rsa` in zsh, and blocks). Past three classes the readers
-  close differently (`MAX_FORKS`), the word still asks `files:glob`.
+  cap hit, or a bracket pattern it can't read). Only the second, and only when it is asked, says
+  so in plain words (`GLOB_ASK` in `evaluate.ts`): "blockodile: confirmation needed: Blockodile
+  can't tell which files this word names, and Yes runs the command whatever they are. It is safe to
+  allow if the word isn't a file pattern (a jq filter, a regex): <word>". A cap (braces, a walk,
+  `cd`, `ln`, a flag cluster, a `file:` URI) keeps `confirmation needed for rule "files:glob"`, and
+  a block (unattended, or an agent that can't ask) the usual `blocked by rule` text.
+- **Readers end a bracket class in different places** (#18, checked against zsh 5.9, bash 5.3,
+  /bin/bash 3.2, macOS `find -path` and `git ls-files`): bash 5 and macOS's fnmatch know `[:…:]`,
+  `[=…=]` and `[.….]` (`find -name '.e[[=n=]]v'` matches `.env`), zsh and git only `[:…:]`; each
+  finds an element's close its own way, and an opener that never closes is plain characters (the
+  class goes on to a later `]`), except in bash 3.2, where the `[` is literal (`k[[.y]/f` is
+  `k[y/f`). So a class with an opener before its first `]` is read as ending at each `]` of its part
+  and as a literal `[`, each reading judged like any glob: `.a[] | [.b]` (a jq filter) is allowed,
+  `.ss[[.h.][.]/id_rsa` (bash 5.3's `.ss?/id_rsa`) blocks. Past three such classes (`MAX_FORKS`)
+  or 64 readings (`MAX_READINGS`) the word asks.
 - **A glob word is walked on disk, on a budget**: each word walks 10,000 steps and entries of its
   own (`MAX_GLOB_VISITS`), then draws on 50,000 the decision spares (`MAX_SPARE_VISITS`), so a
   costly word never starves a cheap one after it. A folder's listing is kept for the decision: a
