@@ -220,7 +220,12 @@ describe('act', () => {
 
 describe('board', () => {
   const json = {
-    ...snapshot([]),
+    // The agent finished #16 once, and runs it again; it finished #3 too.
+    ...snapshot([
+      item({ id: 'S-16', key: 'acme/shop#16', status: 'done' }),
+      item({ id: 'S-16b', key: 'acme/shop#16', status: 'running' }),
+      item({ id: 'S-3', key: 'acme/shop#3', status: 'done' }),
+    ]),
     repos: 'acme/shop acme/api acme/docs-site',
     tracker: 'github',
     trackerByRepo: 'acme/API=jira:API',
@@ -288,6 +293,7 @@ describe('board', () => {
             ready: true,
             mine: true,
             repo: null,
+            held: 'running',
           },
           {
             key: 'API-9',
@@ -297,6 +303,7 @@ describe('board', () => {
             ready: false,
             mine: null,
             repo: 'acme/api',
+            held: null,
           },
         ],
       },

@@ -139,9 +139,26 @@ export const MARKS: Record<string, [string, Color]> = {
   skipped: ['Skipped', 'default'],
 };
 
-/** The unfinished item the agent holds for a ticket (model.rs `holding`, less what it finished). */
-export const held = (items: PanelItem[], key: string) =>
-  items.find((i) => i.key === key && !FINISHED.includes(i.status));
+/**
+ * The status of the agent's item for a ticket, finished too (model.rs `holding`): the live state's,
+ * an unfinished one first, else the board's mark, which sees past the finished items the state keeps.
+ */
+export function heldStatus(items: PanelItem[], t: BoardTicket) {
+  const live = items.filter((i) => i.key === t.key);
+  return (live.find((i) => !FINISHED.includes(i.status)) ?? live[0])?.status ?? t.held ?? undefined;
+}
+
+/** A read of the boards as `storage.local` kept it, or null when it can't be used. */
+export function keptBoard(v: unknown): { data: PanelBoard; at: string } | null {
+  const b = v as { data?: Partial<PanelBoard>; at?: unknown } | null;
+  return b?.data &&
+    Array.isArray(b.data.projects) &&
+    Array.isArray(b.data.tickets) &&
+    typeof b.at === 'string' &&
+    DateTime.fromISO(b.at).isValid
+    ? (b as { data: PanelBoard; at: string })
+    : null;
+}
 
 /** "GitHub", "Jira API", "Linear ENG": a project's tracker as `json` names it (`jira:API`, or TICKETS' `jira API`). */
 export function trackerLabel(tracker: string) {
@@ -166,14 +183,15 @@ export function inProject(t: BoardTicket, p: BoardProject) {
 export type ProjectView = 'start' | 'mine';
 
 /**
- * Each project's tickets for a sub-tab: Can start (`ready`, yours first) or Mine (assigned to you),
+ * Each project's tickets for a sub-tab: Can start (`ready`, yours first) or Mine (not someone else's),
  * less what `find` doesn't match in its key or title. Every project shows while `find` is empty.
  */
 export function projectRows(board: PanelBoard, view: ProjectView, find = '') {
   const q = find.trim().toLowerCase();
   const shown = board.tickets.filter(
     (t) =>
-      (view === 'start' ? t.ready : t.mine === true) &&
+      // Mine as the window's `yours`: an engine that can't say who you are counts them all.
+      (view === 'start' ? t.ready : t.mine !== false) &&
       (!q || `${t.key} ${t.title}`.toLowerCase().includes(q)),
   );
   // A stable sort: the tracker's order within yours and the rest.

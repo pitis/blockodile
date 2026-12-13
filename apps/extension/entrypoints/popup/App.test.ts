@@ -9,6 +9,7 @@ import {
 import { flushPromises, mount } from '@vue/test-utils';
 import { DateTime } from 'luxon';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { isProxy } from 'vue';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
 import { host } from '../../lib/host';
 import App from './App.vue';
@@ -223,6 +224,7 @@ describe('the popup', () => {
           ready: true,
           mine: true,
           repo: null,
+          held: null,
         },
         {
           key: 'acme/shop#4',
@@ -232,6 +234,17 @@ describe('the popup', () => {
           ready: true,
           mine: false,
           repo: null,
+          held: null,
+        },
+        {
+          key: 'acme/shop#5',
+          title: 'Done once, its PR not merged',
+          url: 'https://github.com/acme/shop/issues/5',
+          status: 'Todo',
+          ready: true,
+          mine: false,
+          repo: null,
+          held: 'done',
         },
         {
           key: 'API-9',
@@ -241,6 +254,7 @@ describe('the popup', () => {
           ready: false,
           mine: true,
           repo: 'acme/api',
+          held: null,
         },
       ],
     };
@@ -275,6 +289,8 @@ describe('the popup', () => {
       expect(popup.text()).toContain('#16');
       // The agent holds #4: its state where Queue would be.
       expect(popup.text()).toContain('Running');
+      // The agent finished #5: its state, never Queue.
+      expect(popup.text()).toContain('Done once, its PR not merged');
       expect(popup.findAll('button').filter((b) => b.text() === 'Queue')).toHaveLength(1);
 
       await button(popup, 'Queue')!.trigger('click');
@@ -294,6 +310,30 @@ describe('the popup', () => {
       serveBoard(state(), { ok: false, error: "Couldn't read your boards: no ticket tracker" });
       const popup = await projects();
       expect(popup.text()).toContain("Couldn't read your boards: no ticket tracker");
+      expect(popup.text()).toContain('Checkout keeps the cart');
+    });
+
+    it('keeps plain data, real arrays, never a reactive proxy', async () => {
+      const set = vi.spyOn(fakeBrowser.storage.local, 'set');
+      serveBoard(state(), { ok: true, data: board });
+      await projects();
+      const kept = set.mock.calls.map(([v]) => v as Record<string, unknown>).find((v) => v.board);
+      const b = kept!.board as { data: PanelBoard };
+      expect(isProxy(b) || isProxy(b.data) || isProxy(b.data.tickets)).toBe(false);
+      expect(Array.isArray(b.data.projects) && Array.isArray(b.data.tickets)).toBe(true);
+    });
+
+    it("drops a kept read it can't use, and reads again", async () => {
+      const asObject = <T>(list: T[]) => Object.fromEntries(list.map((v, n) => [n, v]));
+      await fakeBrowser.storage.local.set({
+        board: {
+          data: { projects: asObject(board.projects), tickets: asObject(board.tickets) },
+          at: DateTime.now().toISO(),
+        },
+      });
+      serveBoard(state(), { ok: true, data: board });
+      const popup = await projects();
+      expect(vi.mocked(host).mock.calls.some(([r]) => r.type === 'board')).toBe(true);
       expect(popup.text()).toContain('Checkout keeps the cart');
     });
 

@@ -117,6 +117,8 @@ export type BoardTicket = {
   mine: boolean | null;
   /** The project whose own Jira project or Linear team it is from. */
   repo: string | null;
+  /** The status of the agent's item for it, an unfinished one first; null when it has none. */
+  held: string | null;
 };
 
 /** A repo the agent works in, and where its tickets come from: its own tracker (`own`), else the Mac's. */

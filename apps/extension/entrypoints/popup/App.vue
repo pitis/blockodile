@@ -8,7 +8,7 @@ import DoneList from '../../components/DoneList.vue';
 import LaneBody from '../../components/LaneBody.vue';
 import ProjectsTab from '../../components/ProjectsTab.vue';
 import { host } from '../../lib/host';
-import { type Act, done, FINISHED, inLane, stateText, todayDone } from '../../lib/panel';
+import { type Act, done, FINISHED, inLane, keptBoard, stateText, todayDone } from '../../lib/panel';
 
 const TABS = [
   { id: 'tickets', name: 'Tickets', lane: 0 },
@@ -62,8 +62,10 @@ async function readBoard() {
   const reply = await host<PanelBoard>({ type: 'board' });
   boardReading.value = false;
   if (reply?.ok) {
-    [board.value, boardError.value] = [{ data: reply.data, at: DateTime.now().toISO()! }, null];
-    void browser.storage.local.set({ board: board.value });
+    // Stored before the ref wraps it: Chrome keeps a reactive proxy's arrays as plain objects.
+    const read = { data: reply.data, at: DateTime.now().toISO()! };
+    void browser.storage.local.set({ board: read });
+    [board.value, boardError.value] = [read, null];
   } else boardError.value = reply?.error ?? NO_ANSWER;
 }
 
@@ -125,7 +127,7 @@ onMounted(async () => {
     if (!reading) void read();
   }, POLL.toMillis());
   const { tab: saved, board: kept } = await browser.storage.local.get(['tab', 'board']);
-  if (kept) board.value = kept as typeof board.value;
+  board.value = keptBoard(kept);
   tab.value = TABS.find((t) => t.id === saved)?.id ?? tab.value;
 });
 onUnmounted(() => clearInterval(timer));
@@ -184,7 +186,8 @@ onUnmounted(() => clearInterval(timer));
     <Tabs v-model="tab" class="min-h-0">
       <Tabs.ListContainer>
         <Tabs.List aria-label="Lists" class="w-full">
-          <Tabs.Tab v-for="t in TABS" :id="t.id" :key="t.id" class="gap-1.5">
+          <!-- Four tabs fit 400px only with less than heroui's 16px a side. -->
+          <Tabs.Tab v-for="t in TABS" :id="t.id" :key="t.id" class="gap-1 px-2">
             {{ t.name }}
             <Chip v-if="t.id !== 'projects'" size="sm" variant="soft">{{ counts[t.id] }}</Chip>
             <Tabs.Indicator />

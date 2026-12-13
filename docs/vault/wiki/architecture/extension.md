@@ -64,7 +64,8 @@ Native messaging, **one message per process**. Each `sendNativeMessage` makes Ch
 - `board`: the Projects tab's (issue #17): `board all` and `json` at once, slimmed (`slimBoard`) to
   the projects (`json`'s `repos` in order, each with its own tracker from `trackerByRepo`, else
   `tracker`, and `own`) and the open tickets (`done` dropped) with `key`, `title` (200 characters),
-  `url`, `status`, `ready`, `mine`, `repo`. Too large is "Your boards are too large to show here".
+  `url`, `status`, `ready`, `mine`, `repo`, and `held`: the status of the agent's item for it from
+  the whole snapshot, finished ones too, an unfinished one first. Too large is "Your boards are too large to show here".
 - `act`: an item action (`approve`, `continue`, `retry`, `skip`, `run`, `unpause`, `pause`) with an
   id checked first (`isItemId`: alphanumeric first, then `[A-Za-z0-9._-]`, 200 at most), or an
   engine action (`stop` → `pause`, `start` → `resume`, `refresh`, `window` → `open -a Blockodile`),
@@ -145,8 +146,17 @@ with the real engine, nothing installed, and opened `chrome-extension://<id>/pop
   Code's connection most of it. It reads again when the tab opens and that read is over 10 minutes
   old, and after Check GitHub; a failed read shows the engine's reason and keeps the last one. Its
   open projects (`openProjects`) and sub-tab (`projectsView`) are remembered too. Can start is
-  `ready`, yours first; Mine is `mine`; a ticket the agent holds unfinished (same `key`) shows that
-  item's state in place of Queue (`lib/panel.ts`, `projectRows`, `held`).
+  `ready`, yours first; Mine is `mine !== false` (the window's `yours`: an engine that can't say who
+  you are lists them all). A ticket the agent has any item for, finished too (same `key`), shows that
+  item's state in place of Queue, as the window's `board_waiting` hides ▶: `run <link>` on a done
+  item runs it again (`lib/panel.ts`, `projectRows`, `heldStatus`). A kept read whose `projects`
+  or `tickets` aren't arrays, or whose `at` doesn't parse, is dropped and read again (`keptBoard`).
+- **Chrome's `storage.local` keeps a Vue reactive proxy's arrays as objects** (`{"0": …}`), and
+  happy-dom's storage fake keeps the proxy as it is, so a unit test can't see it: store the plain
+  value, then put it in the ref (PR #21's first round stored `board.value`, and every reopen threw
+  `tickets.filter is not a function`).
+- **Four tabs fit 400px only with less padding**: heroui's tab has 16px a side; the main tabs use
+  `px-2 gap-1` (measured at 4 tabs with heroui's own: the last tab ended at 415px of 400).
 - **Chrome cuts a popup off at 600px.** With Autopilot's approval waiting, a long list made the
   popup 650px; the popup is capped at 600 and its list (a `ScrollShadow`) gives way first
   (`App.vue`).

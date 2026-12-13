@@ -146,6 +146,14 @@ export function slimBoard(snapshot: unknown, board: unknown): PanelBoard {
     .filter((p) => p.includes('='))
     .map((p) => [p.slice(0, p.indexOf('=')), p.slice(p.indexOf('=') + 1)] as const);
   const repos = [...new Set(text(s.repos).split(/\s+/).filter(Boolean))];
+  // Every item the agent has, finished ones too (the popup keeps only the newest): a ticket it ran
+  // gets no Queue, as the window's `board_waiting`. An unfinished item's status wins.
+  const held = new Map<string, string>();
+  for (const i of (Array.isArray(s.items) ? s.items : []) as PanelItem[]) {
+    const was = held.get(i.key ?? '');
+    if (i.key && (was === undefined || (FINISHED.has(was) && !FINISHED.has(i.status))))
+      held.set(i.key, i.status);
+  }
   return {
     projects: repos.map((repo) => {
       // Autopilot goes by a repo's first entry, whatever its letter case.
@@ -162,6 +170,7 @@ export function slimBoard(snapshot: unknown, board: unknown): PanelBoard {
         ready: t.ready === true,
         mine: typeof t.mine === 'boolean' ? t.mine : null,
         repo: text(t.repo) || null,
+        held: held.get(text(t.key)) ?? null,
       })),
   };
 }

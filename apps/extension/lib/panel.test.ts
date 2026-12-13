@@ -3,7 +3,7 @@ import { DateTime } from 'luxon';
 import { describe, expect, it } from 'vitest';
 import {
   done,
-  held,
+  heldStatus,
   inLane,
   label,
   needsYou,
@@ -165,6 +165,7 @@ describe('the Projects tab', () => {
     ready: true,
     mine: false,
     repo: null,
+    held: null,
     ...more,
   });
   const board: PanelBoard = {
@@ -177,6 +178,8 @@ describe('the Projects tab', () => {
       t('acme/shop#4', { title: 'Prices show the wrong currency' }),
       t('acme/shop#16', { mine: true, title: 'Checkout keeps the cart' }),
       t('acme/shop#20', { ready: false, mine: true, status: 'In Review' }),
+      // The engine couldn't tell who you are: yours, as the window's `yours` says.
+      t('acme/shop#21', { ready: false, mine: null, status: 'Needs decision' }),
       t('API-9', { repo: 'acme/api', mine: true, ready: false, status: 'In Progress' }),
       t('API-10', { repo: 'acme/api' }),
       t('WEB-1'),
@@ -195,13 +198,13 @@ describe('the Projects tab', () => {
     expect(viewCount(board, 'start')).toBe(4);
   });
 
-  it('mine: assigned to you, whatever the status', () => {
+  it("mine: assigned to you, or the engine can't say, whatever the status", () => {
     expect(keys(projectRows(board, 'mine'))).toEqual([
-      ['acme/shop', ['acme/shop#16', 'acme/shop#20']],
+      ['acme/shop', ['acme/shop#16', 'acme/shop#20', 'acme/shop#21']],
       ['acme/api', ['API-9']],
       ['acme/docs-site', []],
     ]);
-    expect(viewCount(board, 'mine')).toBe(3);
+    expect(viewCount(board, 'mine')).toBe(4);
   });
 
   it('the search keeps the projects with a match, over keys and titles', () => {
@@ -212,13 +215,17 @@ describe('the Projects tab', () => {
     expect(projectRows(board, 'start', 'nothing like it')).toEqual([]);
   });
 
-  it("the state of a ticket the agent holds, unless it's finished", () => {
+  it('the state of any item the agent has for a ticket, finished too: no Queue for it', () => {
     const items = [
       item('done', { id: 'a', key: 'acme/shop#4' }),
-      item('running', { id: 'b', key: 'acme/shop#16' }),
+      item('done', { id: 'b', key: 'acme/shop#16' }),
+      item('running', { id: 'c', key: 'acme/shop#16' }),
     ];
-    expect(held(items, 'acme/shop#16')?.id).toBe('b');
-    expect(held(items, 'acme/shop#4')).toBeUndefined();
+    expect(heldStatus(items, t('acme/shop#16'))).toBe('running');
+    expect(heldStatus(items, t('acme/shop#4'))).toBe('done');
+    // Past what the state keeps, or before it's read: the board's own mark.
+    expect(heldStatus([], t('acme/shop#9', { held: 'done' }))).toBe('done');
+    expect(heldStatus(items, t('acme/shop#9'))).toBeUndefined();
   });
 
   it('names trackers and keys as the window does', () => {

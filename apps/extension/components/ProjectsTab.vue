@@ -16,7 +16,7 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { browser } from 'wxt/browser';
 import {
   type Act,
-  held,
+  heldStatus,
   isWebLink,
   MARKS,
   projectRows,
@@ -118,13 +118,16 @@ onMounted(async () => {
         <Accordion.Item v-for="r in rows" :id="r.project.repo" :key="r.project.repo">
           <Accordion.Heading>
             <Accordion.Trigger>
-              <span class="min-w-0 truncate font-medium">{{
-                r.project.repo.split('/').pop()
-              }}</span>
-              <span class="ml-2 flex-none text-xs text-muted">{{
-                trackerLabel(r.project.tracker)
-              }}</span>
-              <span class="ml-auto pl-2 text-xs text-muted">{{ r.tickets.length }}</span>
+              <!-- It takes the free space, so the count sits beside the chevron. -->
+              <span class="flex min-w-0 flex-1 items-baseline gap-2">
+                <span class="min-w-0 truncate font-medium">{{
+                  r.project.repo.split('/').pop()
+                }}</span>
+                <span class="flex-none text-xs text-muted">{{
+                  trackerLabel(r.project.tracker)
+                }}</span>
+              </span>
+              <span class="flex-none px-2 text-xs text-muted">{{ r.tickets.length }}</span>
               <Accordion.Indicator />
             </Accordion.Trigger>
           </Accordion.Heading>
@@ -141,7 +144,6 @@ onMounted(async () => {
                 <Chip v-if="view === 'mine'" size="sm" variant="soft" class="flex-none">{{
                   t.status
                 }}</Chip>
-                <span v-else-if="t.mine" class="w-10 flex-none text-xs text-muted">Yours</span>
                 <Link
                   v-if="isWebLink(t.url)"
                   :href="t.url"
@@ -153,13 +155,16 @@ onMounted(async () => {
                 <span class="min-w-0 flex-1 truncate text-muted" :title="t.title">{{
                   t.title
                 }}</span>
+                <span v-if="view === 'start' && t.mine" class="flex-none text-xs text-muted"
+                  >Yours</span
+                >
                 <Chip
-                  v-if="held(items, t.key)"
+                  v-if="heldStatus(items, t)"
                   size="sm"
                   variant="soft"
                   class="flex-none"
-                  :color="MARKS[held(items, t.key)!.status]?.[1] ?? 'default'"
-                  >{{ MARKS[held(items, t.key)!.status]?.[0] ?? held(items, t.key)!.status }}</Chip
+                  :color="MARKS[heldStatus(items, t)!]?.[1] ?? 'default'"
+                  >{{ MARKS[heldStatus(items, t)!]?.[0] ?? heldStatus(items, t) }}</Chip
                 >
                 <Button
                   v-else-if="t.ready && isWebLink(t.url)"

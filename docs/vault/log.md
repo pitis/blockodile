@@ -174,3 +174,9 @@ a literal `[`; the plain-words prompt is only on that ask. [[wiki/architecture/c
 Issue #17: a fourth tab lists every repo the agent works in with its tickets (Can start, Mine), a search,
 and Queue (`run <link>`); the host answers `board` and `queue`. The last read stays in `storage.local`.
 [[wiki/architecture/extension|Extension]], "How the popup reaches Autopilot".
+
+## [2026-12-13 03:10] fix | The Projects tab's kept read survives Chrome, and a finished ticket gets no Queue
+
+PR #21's review: store the plain board (Chrome keeps a proxy's arrays as objects), drop a kept read
+that isn't usable, mark each ticket with the agent's item status from the whole snapshot, Mine as
+`mine !== false`, and four tabs that fit 400px. [[wiki/architecture/extension|Extension]].
