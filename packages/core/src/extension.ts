@@ -38,9 +38,18 @@ export const isItemId = (s: unknown): s is string => typeof s === 'string' && IT
 
 const itemId = z.string().refine(isItemId, 'Not an item id');
 
+/** A ticket's link for the engine's `run <link>`: a web page, one argument, nothing a shell or a flag could read. */
+const ticketUrl = z
+  .string()
+  .max(2000)
+  .regex(/^https:\/\/[^\s\p{Cc}]+$/u, 'Not a ticket link');
+
 /** Every request the host answers; anything else is refused before it reaches the engine. */
 export const hostRequestSchema = z.union([
   z.strictObject({ type: z.literal('state') }),
+  z.strictObject({ type: z.literal('board') }),
+  // The window's ▶ Start: `run <link>` takes a ticket the agent has no item for yet.
+  z.strictObject({ type: z.literal('act'), action: z.literal('queue'), url: ticketUrl }),
   z.strictObject({ type: z.literal('act'), action: z.enum(ITEM_ACTIONS), id: itemId }),
   z.strictObject({ type: z.literal('act'), action: z.enum(ENGINE_ACTIONS) }),
 ]);
@@ -94,3 +103,25 @@ export type PanelState = {
   mineFailed: string;
   guardsWaiting: boolean;
 };
+
+/** One open ticket of a board (`BoardTicket` in model.rs), as much as the popup shows. */
+export type BoardTicket = {
+  key: string;
+  title: string;
+  url: string;
+  /** The tracker's own status. */
+  status: string;
+  /** In the status the agent starts from. */
+  ready: boolean;
+  /** Assigned to you; null from an engine that doesn't say. */
+  mine: boolean | null;
+  /** The project whose own Jira project or Linear team it is from. */
+  repo: string | null;
+  /** The status of the agent's item for it, an unfinished one first; null when it has none. */
+  held: string | null;
+};
+
+/** A repo the agent works in, and where its tickets come from: its own tracker (`own`), else the Mac's. */
+export type BoardProject = { repo: string; tracker: string; own: boolean };
+
+export type PanelBoard = { projects: BoardProject[]; tickets: BoardTicket[] };

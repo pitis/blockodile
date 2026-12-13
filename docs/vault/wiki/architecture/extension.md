@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [extension, chrome, native-messaging, popup, heroui-vue]
 created: 2026-12-03
-updated: 2026-12-12
+updated: 2026-12-13
 sources:
   [
     apps/extension/wxt.config.ts,
@@ -58,18 +58,25 @@ Widening either disables the installed extension until the person approves it ag
 Native messaging, **one message per process**. Each `sendNativeMessage` makes Chrome start
 `blockodile` with the caller's origin as `argv[0]` (`main.ts`): another origin is refused. The host
 (`native-host.ts`) reads one framed message (a 4-byte little-endian length, then JSON, at most
-64 KiB), writes one reply and exits. It answers two requests (core's `hostRequestSchema`, strict):
+64 KiB), writes one reply and exits. It answers three requests (core's `hostRequestSchema`, strict):
 
 - `state`: the engine's `json`, slimmed (`slimState`).
+- `board`: the Projects tab's (issue #17): `board all` and `json` at once, slimmed (`slimBoard`) to
+  the projects (`json`'s `repos` in order, each with its own tracker from `trackerByRepo`, else
+  `tracker`, and `own`) and the open tickets (`done` dropped) with `key`, `title` (200 characters),
+  `url`, `status`, `ready`, `mine`, `repo`, and `held`: the status of the agent's item for it from
+  the whole snapshot, finished ones too, an unfinished one first. Too large is "Your boards are too large to show here".
 - `act`: an item action (`approve`, `continue`, `retry`, `skip`, `run`, `unpause`, `pause`) with an
   id checked first (`isItemId`: alphanumeric first, then `[A-Za-z0-9._-]`, 200 at most), or an
-  engine action (`stop` → `pause`, `start` → `resume`, `refresh`, `window` → `open -a Blockodile`).
-  Engine commands run with `execFile` and an argv array, never a shell.
+  engine action (`stop` → `pause`, `start` → `resume`, `refresh`, `window` → `open -a Blockodile`),
+  or `queue` with a ticket's `url` (`https://`, 2,000 characters at most, no whitespace or control
+  character) → `run <url>`, the window's ▶ Start. Engine commands run with `execFile` and an argv
+  array, never a shell.
 
 The engine is `engineDir()/autopilot.sh` (installed by `blockodile apply`). Without it, the
 reply is `not-installed` and the popup says to open the window and click Install. Waits: 15 s for
 `state`, 30 s for an action, 130 s for `approve` and `retry` (the dialog gives up at 120 s), 300 s
-for `start` and `refresh`, as the window waits for them with no limit: `resume` hands off to Herdr
+for `start`, `refresh`, `board` and `queue` (both read the trackers), as the window waits for them with no limit: `resume` hands off to Herdr
 and returns at once; `refresh` reads the tracker and code host, then detaches the rest. An engine
 that fails and prints nothing is answered with its exit code.
 
@@ -134,6 +141,22 @@ with the real engine, nothing installed, and opened `chrome-extension://<id>/pop
 - **The running item needs a live pid**: `autopilot.sh json` marks a running item whose pid is gone
   as failed, so give `BLK-142.json` the pid of a `sleep`.
 - **The popup remembers its tab** (`storage.local`), so a reused profile opens on the last one.
+- **The Projects tab keeps its last read** in `storage.local` (`board`, with when it landed) and
+  shows it at once: `board all` took 18 s on the owner's Mac, a Jira project read through Claude
+  Code's connection most of it. It reads again when the tab opens and that read is over 10 minutes
+  old, and after Check GitHub; a failed read shows the engine's reason and keeps the last one. Its
+  open projects (`openProjects`) and sub-tab (`projectsView`) are remembered too. Can start is
+  `ready`, yours first; Mine is `mine !== false` (the window's `yours`: an engine that can't say who
+  you are lists them all). A ticket the agent has any item for, finished too (same `key`), shows that
+  item's state in place of Queue, as the window's `board_waiting` hides ▶: `run <link>` on a done
+  item runs it again (`lib/panel.ts`, `projectRows`, `heldStatus`). A kept read whose `projects`
+  or `tickets` aren't arrays, or whose `at` doesn't parse, is dropped and read again (`keptBoard`).
+- **Chrome's `storage.local` keeps a Vue reactive proxy's arrays as objects** (`{"0": …}`), and
+  happy-dom's storage fake keeps the proxy as it is, so a unit test can't see it: store the plain
+  value, then put it in the ref (PR #21's first round stored `board.value`, and every reopen threw
+  `tickets.filter is not a function`).
+- **Four tabs fit 400px only with less padding**: heroui's tab has 16px a side; the main tabs use
+  `px-2 gap-1` (measured at 4 tabs with heroui's own: the last tab ended at 415px of 400).
 - **Chrome cuts a popup off at 600px.** With Autopilot's approval waiting, a long list made the
   popup 650px; the popup is capped at 600 and its list (a `ScrollShadow`) gives way first
   (`App.vue`).

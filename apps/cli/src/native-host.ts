@@ -1,7 +1,9 @@
 import {
   EXTENSION_ORIGIN,
   hostRequestSchema,
+  type BoardTicket,
   type HostReply,
+  type PanelBoard,
   type PanelItem,
   type PanelState,
 } from '@blockodile/core';
@@ -24,7 +26,9 @@ const SLOW_TIMEOUT = 300_000;
 const KEEP_FINISHED = 50;
 const MAX_FINISHED = 200;
 const MAX_NOTE = 500;
+const MAX_TITLE = 200;
 const TOO_LARGE = "Autopilot's state is too large to show here";
+const BOARD_TOO_LARGE = 'Your boards are too large to show here';
 
 /** Chrome's framing: a 4-byte little-endian length, then that many bytes of UTF-8 JSON. */
 export async function readMessage(input: NodeJS.ReadableStream, max = MAX_IN): Promise<unknown> {
@@ -128,6 +132,49 @@ export function slimState(snapshot: unknown, today: string): PanelState {
   };
 }
 
+const text = (v: unknown) => (typeof v === 'string' ? v : '');
+
+/**
+ * What the Projects tab needs: the repos the agent works in (`json`'s, in its order) with where
+ * their tickets come from, and `board all`'s open tickets with the fields the popup shows.
+ */
+export function slimBoard(snapshot: unknown, board: unknown): PanelBoard {
+  const s = snapshot as Record<string, unknown> | null;
+  if (typeof s !== 'object' || s === null || !Array.isArray(board)) throw new Error('Not a board');
+  const own = text(s.trackerByRepo)
+    .split(/\s+/)
+    .filter((p) => p.includes('='))
+    .map((p) => [p.slice(0, p.indexOf('=')), p.slice(p.indexOf('=') + 1)] as const);
+  const repos = [...new Set(text(s.repos).split(/\s+/).filter(Boolean))];
+  // Every item the agent has, finished ones too (the popup keeps only the newest): a ticket it ran
+  // gets no Queue, as the window's `board_waiting`. An unfinished item's status wins.
+  const held = new Map<string, string>();
+  for (const i of (Array.isArray(s.items) ? s.items : []) as PanelItem[]) {
+    const was = held.get(i.key ?? '');
+    if (i.key && (was === undefined || (FINISHED.has(was) && !FINISHED.has(i.status))))
+      held.set(i.key, i.status);
+  }
+  return {
+    projects: repos.map((repo) => {
+      // Autopilot goes by a repo's first entry, whatever its letter case.
+      const mine = own.find(([r]) => r.toLowerCase() === repo.toLowerCase());
+      return { repo, tracker: mine ? mine[1] : text(s.tracker), own: !!mine };
+    }),
+    tickets: (board as Record<string, unknown>[])
+      .filter((t) => typeof t === 'object' && t !== null && t.done !== true && text(t.key))
+      .map((t): BoardTicket => ({
+        key: text(t.key),
+        title: text(t.title).slice(0, MAX_TITLE),
+        url: text(t.url),
+        status: text(t.status),
+        ready: t.ready === true,
+        mine: typeof t.mine === 'boolean' ? t.mine : null,
+        repo: text(t.repo) || null,
+        held: held.get(text(t.key)) ?? null,
+      })),
+  };
+}
+
 const firstLine = (s: string) => s.split('\n')[0]!.trim().slice(0, 200);
 /** The engine's reason: it prints a refusal on stdout or stderr. */
 const reason = (o: { stdout: string; stderr: string }) =>
@@ -136,7 +183,50 @@ const refused = { ok: false, error: 'refused' } as const;
 
 const ENGINE_COMMANDS = { stop: 'pause', start: 'resume', refresh: 'refresh' } as const;
 
-export async function handle(raw: unknown, deps: HostDeps): Promise<HostReply<PanelState | null>> {
+const failed = (e: unknown, timeout: number) =>
+  (e as { killed?: boolean }).killed
+    ? `Autopilot didn't answer in ${timeout / 1000} s`
+    : `Autopilot didn't answer: ${firstLine(String((e as Error).message ?? e))}`;
+
+/** `board all` and `json` at once: the board reads every tracker, as `refresh` does. */
+async function readBoard(engine: Engine): Promise<HostReply<PanelBoard>> {
+  let board: Awaited<ReturnType<Engine>>;
+  let state: Awaited<ReturnType<Engine>>;
+  try {
+    [board, state] = await Promise.all([
+      engine(['board', 'all'], SLOW_TIMEOUT),
+      engine(['json'], SLOW_TIMEOUT),
+    ]);
+  } catch (e) {
+    return { ok: false, error: failed(e, SLOW_TIMEOUT) };
+  }
+  for (const out of [board, state]) {
+    if (out.code !== 0) {
+      const why = reason(out);
+      return {
+        ok: false,
+        error: why
+          ? `Couldn't read your boards: ${why}`
+          : `Couldn't read your boards (exit ${out.code})`,
+      };
+    }
+  }
+  try {
+    const data = slimBoard(JSON.parse(state.stdout), JSON.parse(board.stdout));
+    encodeMessage({ ok: true, data }); // too large to send is an answer, not a failure
+    return { ok: true, data };
+  } catch (e) {
+    return {
+      ok: false,
+      error: e instanceof RangeError ? BOARD_TOO_LARGE : "Couldn't read your boards: not a board",
+    };
+  }
+}
+
+export async function handle(
+  raw: unknown,
+  deps: HostDeps,
+): Promise<HostReply<PanelState | PanelBoard | null>> {
   const parsed = hostRequestSchema.safeParse(raw);
   if (!parsed.success) return refused;
   const req = parsed.data;
@@ -149,11 +239,16 @@ export async function handle(raw: unknown, deps: HostDeps): Promise<HostReply<Pa
     }
   }
   if (!deps.engine) return { ok: false, error: 'not-installed' };
+  if (req.type === 'board') return readBoard(deps.engine);
   let argv: string[];
   let timeout = ACT_TIMEOUT;
   if (req.type === 'state') {
     argv = ['json'];
     timeout = STATE_TIMEOUT;
+  } else if ('url' in req) {
+    // The link is one argument of an argv, never a shell's; `run` reads the tracker to know it.
+    argv = ['run', req.url];
+    timeout = SLOW_TIMEOUT;
   } else if ('id' in req) {
     argv = [req.action, req.id];
     if (req.action === 'approve' || req.action === 'retry') timeout = DIALOG_TIMEOUT;
@@ -165,12 +260,7 @@ export async function handle(raw: unknown, deps: HostDeps): Promise<HostReply<Pa
   try {
     out = await deps.engine(argv, timeout);
   } catch (e) {
-    return (e as { killed?: boolean }).killed
-      ? { ok: false, error: `Autopilot didn't answer in ${timeout / 1000} s` }
-      : {
-          ok: false,
-          error: `Autopilot didn't answer: ${firstLine(String((e as Error).message ?? e))}`,
-        };
+    return { ok: false, error: failed(e, timeout) };
   }
   if (req.type !== 'state') {
     return out.code === 0
@@ -217,7 +307,7 @@ export function hostDeps(): HostDeps {
 /** Chrome's one request in, one reply out. Another origin runs nothing. */
 export async function nativeHost(origin: string): Promise<number> {
   if (origin !== EXTENSION_ORIGIN) return 1;
-  let reply: HostReply<PanelState | null>;
+  let reply: Awaited<ReturnType<typeof handle>>;
   try {
     reply = await handle(await readMessage(process.stdin), hostDeps());
   } catch {

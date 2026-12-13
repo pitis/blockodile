@@ -3,7 +3,7 @@ import type { ItemAction, PanelItem } from '@blockodile/core';
 import { Button, Chip, Link } from 'heroui-vue';
 import { computed } from 'vue';
 import { browser } from 'wxt/browser';
-import { type Act, isWebLink, label } from '../lib/panel';
+import { type Act, isWebLink, label, MARKS } from '../lib/panel';
 
 const props = withDefaults(
   defineProps<{
@@ -15,21 +15,6 @@ const props = withDefaults(
   { detail: null, actions: () => [], busy: () => false },
 );
 defineEmits<{ act: [act: Act] }>();
-
-type Color = 'accent' | 'warning' | 'danger' | 'success' | 'default';
-// A word per status, after the window's marks (model.rs `Item::mark`).
-const MARKS: Record<string, [string, Color]> = {
-  running: ['Running', 'accent'],
-  blocked: ['Waiting', 'warning'],
-  behind: ['Waiting', 'warning'],
-  paused: ['Paused', 'warning'],
-  failed: ['Failed', 'danger'],
-  flagged: ['Flagged', 'danger'],
-  done: ['Done', 'success'],
-  queued: ['Queued', 'default'],
-  cancelled: ['Cancelled', 'default'],
-  skipped: ['Skipped', 'default'],
-};
 
 const LABELS: Record<ItemAction, string> = {
   approve: 'Approve',

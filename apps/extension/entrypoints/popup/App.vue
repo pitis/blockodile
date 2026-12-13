@@ -1,20 +1,24 @@
 <script setup lang="ts">
-import type { PanelState } from '@blockodile/core';
+import type { PanelBoard, PanelState } from '@blockodile/core';
 import { Alert, Avatar, Button, Chip, ScrollShadow, Spinner, Switch, Tabs } from 'heroui-vue';
 import { DateTime, Duration } from 'luxon';
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { browser } from 'wxt/browser';
 import DoneList from '../../components/DoneList.vue';
 import LaneBody from '../../components/LaneBody.vue';
+import ProjectsTab from '../../components/ProjectsTab.vue';
 import { host } from '../../lib/host';
-import { type Act, done, FINISHED, inLane, stateText, todayDone } from '../../lib/panel';
+import { type Act, done, FINISHED, inLane, keptBoard, stateText, todayDone } from '../../lib/panel';
 
 const TABS = [
   { id: 'tickets', name: 'Tickets', lane: 0 },
   { id: 'reviews', name: 'Reviews', lane: 1 },
   { id: 'done', name: 'Done' },
+  { id: 'projects', name: 'Projects' },
 ] as const;
 const POLL = Duration.fromObject({ seconds: 3 });
+/** `board all` takes seconds (a Jira project through Claude Code's connection most of it): a read stays this long. */
+const BOARD_FRESH = Duration.fromObject({ minutes: 10 });
 const NOT_INSTALLED =
   "Blockodile isn't installed on this Mac yet. Open Blockodile from Applications and click Install.";
 const NO_ANSWER = "Blockodile's helper sent no answer";
@@ -24,11 +28,15 @@ const error = ref<string | null>(null);
 // The last action's failure, until the next one.
 const said = ref<string | null>(null);
 const tab = ref<string>('tickets');
+// The last read of the boards, kept in storage.local so it shows at once; a failed read leaves it.
+const board = ref<{ data: PanelBoard; at: string } | null>(null);
+const boardError = ref<string | null>(null);
+const boardReading = ref(false);
 
 // The window's `Pending`: an action stays in flight until a state read that started after it
 // finished lands, so its button never comes back before the change it made shows.
 const pending = reactive(new Map<string, number | null>());
-const key = (a: Act) => `${a.action} ${'id' in a ? a.id : ''}`;
+const key = (a: Act) => `${a.action} ${'id' in a ? a.id : 'url' in a ? a.url : ''}`;
 const busy = (a: Act) => pending.has(key(a));
 let reads = 0;
 let shown = 0;
@@ -48,6 +56,25 @@ async function read() {
   for (const [k, wait] of pending) if (wait != null && wait <= n) pending.delete(k);
 }
 
+async function readBoard() {
+  if (boardReading.value) return;
+  boardReading.value = true;
+  const reply = await host<PanelBoard>({ type: 'board' });
+  boardReading.value = false;
+  if (reply?.ok) {
+    // Stored before the ref wraps it: Chrome keeps a reactive proxy's arrays as plain objects.
+    const read = { data: reply.data, at: DateTime.now().toISO()! };
+    void browser.storage.local.set({ board: read });
+    [board.value, boardError.value] = [read, null];
+  } else boardError.value = reply?.error ?? NO_ANSWER;
+}
+
+// A read time that doesn't parse is stale: it would otherwise never compare as old.
+const boardStale = () => {
+  const at = DateTime.fromISO(board.value?.at ?? '');
+  return !at.isValid || at.plus(BOARD_FRESH) < DateTime.now();
+};
+
 /** Runs `a` once however often it's clicked; whether it worked. */
 async function act(a: Act) {
   if (busy(a)) return false;
@@ -59,6 +86,8 @@ async function act(a: Act) {
   // The background never replies; the badge catches up at its next poll anyway.
   browser.runtime.sendMessage({ type: 'refresh-badge' }).catch(() => {});
   void read();
+  // Check GitHub read the trackers again: so does the Projects tab.
+  if (reply?.ok && a.action === 'refresh') void readBoard();
   return !!reply?.ok;
 }
 
@@ -85,7 +114,10 @@ const today = computed(() => {
   return `Today: ${n} done, $${cost.toFixed(2)}`;
 });
 
-watch(tab, (t) => void browser.storage.local.set({ tab: t }));
+watch(tab, (t) => {
+  void browser.storage.local.set({ tab: t });
+  if (t === 'projects' && boardStale()) void readBoard();
+});
 
 let timer: ReturnType<typeof setInterval> | undefined;
 onMounted(async () => {
@@ -94,7 +126,8 @@ onMounted(async () => {
   timer = setInterval(() => {
     if (!reading) void read();
   }, POLL.toMillis());
-  const { tab: saved } = await browser.storage.local.get('tab');
+  const { tab: saved, board: kept } = await browser.storage.local.get(['tab', 'board']);
+  board.value = keptBoard(kept);
   tab.value = TABS.find((t) => t.id === saved)?.id ?? tab.value;
 });
 onUnmounted(() => clearInterval(timer));
@@ -153,9 +186,10 @@ onUnmounted(() => clearInterval(timer));
     <Tabs v-model="tab" class="min-h-0">
       <Tabs.ListContainer>
         <Tabs.List aria-label="Lists" class="w-full">
-          <Tabs.Tab v-for="t in TABS" :id="t.id" :key="t.id" class="gap-1.5">
+          <!-- Four tabs fit 400px only with less than heroui's 16px a side. -->
+          <Tabs.Tab v-for="t in TABS" :id="t.id" :key="t.id" class="gap-1 px-2">
             {{ t.name }}
-            <Chip size="sm" variant="soft">{{ counts[t.id] }}</Chip>
+            <Chip v-if="t.id !== 'projects'" size="sm" variant="soft">{{ counts[t.id] }}</Chip>
             <Tabs.Indicator />
           </Tabs.Tab>
         </Tabs.List>
@@ -163,9 +197,24 @@ onUnmounted(() => clearInterval(timer));
 
       <ScrollShadow class="min-h-0">
         <Tabs.Panel v-for="t in TABS" :id="t.id" :key="t.id" class="p-0">
-          <template v-if="state">
+          <ProjectsTab
+            v-if="t.id === 'projects'"
+            :board="board"
+            :error="boardError"
+            :reading="boardReading"
+            :items="state?.items ?? []"
+            :busy="busy"
+            @act="act"
+          />
+          <template v-else-if="state">
             <DoneList v-if="t.id === 'done'" :items="state.items" :today-says="today" />
-            <LaneBody v-else :lane="t.lane" :state="state" :busy="busy" @act="act" />
+            <LaneBody
+              v-else-if="'lane' in t"
+              :lane="t.lane"
+              :state="state"
+              :busy="busy"
+              @act="act"
+            />
           </template>
           <p v-else-if="error" class="py-8 text-center text-sm text-muted">No status to show</p>
           <div v-else class="flex justify-center py-8"><Spinner size="sm" /></div>
