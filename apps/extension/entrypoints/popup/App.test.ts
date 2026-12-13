@@ -2,6 +2,7 @@
 import {
   type HostReply,
   type HostRequest,
+  type PanelBoard,
   type PanelItem,
   type PanelState,
 } from '@blockodile/core';
@@ -205,5 +206,108 @@ describe('the popup', () => {
     expect(popup.text()).toContain('CI failing');
     await link.trigger('click');
     expect(createTab).toHaveBeenCalledWith({ url });
+  });
+
+  describe('the Projects tab', () => {
+    const board: PanelBoard = {
+      projects: [
+        { repo: 'acme/shop', tracker: 'github', own: true },
+        { repo: 'acme/api', tracker: 'jira:API', own: true },
+      ],
+      tickets: [
+        {
+          key: 'acme/shop#16',
+          title: 'Checkout keeps the cart',
+          url: 'https://github.com/acme/shop/issues/16',
+          status: 'Todo',
+          ready: true,
+          mine: true,
+          repo: null,
+        },
+        {
+          key: 'acme/shop#4',
+          title: 'Prices show the wrong currency',
+          url: 'https://github.com/acme/shop/issues/4',
+          status: 'Todo',
+          ready: true,
+          mine: false,
+          repo: null,
+        },
+        {
+          key: 'API-9',
+          title: 'Rates',
+          url: 'https://acme.atlassian.net/browse/API-9',
+          status: 'In Progress',
+          ready: false,
+          mine: true,
+          repo: 'acme/api',
+        },
+      ],
+    };
+    const serveBoard = (s: PanelState, reply: HostReply<PanelBoard>) =>
+      vi
+        .mocked(host)
+        .mockImplementation(async (req: HostRequest) =>
+          req.type === 'state'
+            ? { ok: true, data: s }
+            : req.type === 'board'
+              ? reply
+              : { ok: true, data: null },
+        );
+    const projects = async () => {
+      await fakeBrowser.storage.local.set({ tab: 'projects', openProjects: ['acme/shop'] });
+      const popup = await open();
+      await flushPromises();
+      return popup;
+    };
+
+    it('reads the boards and queues a ticket by its link', async () => {
+      serveBoard(state({ items: [ticket({ key: 'acme/shop#4', status: 'running' })] }), {
+        ok: true,
+        data: board,
+      });
+      const popup = await projects();
+      expect(vi.mocked(host).mock.calls.some(([r]) => r.type === 'board')).toBe(true);
+      expect(popup.text()).toContain('Can start');
+      expect(popup.text()).toContain('GitHub');
+      expect(popup.text()).toContain('Jira API');
+      expect(popup.text()).toContain('Yours');
+      expect(popup.text()).toContain('#16');
+      // The agent holds #4: its state where Queue would be.
+      expect(popup.text()).toContain('Running');
+      expect(popup.findAll('button').filter((b) => b.text() === 'Queue')).toHaveLength(1);
+
+      await button(popup, 'Queue')!.trigger('click');
+      await flushPromises();
+      expect(acts()).toEqual([
+        { type: 'act', action: 'queue', url: 'https://github.com/acme/shop/issues/16' },
+      ]);
+      expect(await fakeBrowser.storage.local.get('board')).toMatchObject({
+        board: { data: board },
+      });
+    });
+
+    it('a failed read says why and keeps the last one', async () => {
+      await fakeBrowser.storage.local.set({
+        board: { data: board, at: DateTime.now().minus({ hours: 1 }).toISO() },
+      });
+      serveBoard(state(), { ok: false, error: "Couldn't read your boards: no ticket tracker" });
+      const popup = await projects();
+      expect(popup.text()).toContain("Couldn't read your boards: no ticket tracker");
+      expect(popup.text()).toContain('Checkout keeps the cart');
+    });
+
+    it("a fresh read isn't read again; the search keeps what matches", async () => {
+      await fakeBrowser.storage.local.set({ board: { data: board, at: DateTime.now().toISO() } });
+      serveBoard(state(), { ok: true, data: board });
+      const popup = await projects();
+      expect(vi.mocked(host).mock.calls.some(([r]) => r.type === 'board')).toBe(false);
+      await popup.find('input[type="search"], input').setValue('rates');
+      await flushPromises();
+      expect(popup.text()).not.toContain('shop');
+      await popup.find('input').setValue('zzz');
+      await flushPromises();
+      expect(popup.text()).toContain('No ticket matches.');
+    });
   });
 });

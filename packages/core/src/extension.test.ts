@@ -20,6 +20,9 @@ describe('hostRequestSchema', () => {
       { type: 'state' },
       { type: 'act', action: 'continue', id: 'ABC-12' },
       { type: 'act', action: 'refresh' },
+      { type: 'board' },
+      { type: 'act', action: 'queue', url: 'https://github.com/acme/shop/issues/16' },
+      { type: 'act', action: 'queue', url: 'https://acme.atlassian.net/browse/API-9' },
     ]) {
       expect(hostRequestSchema.parse(request)).toEqual(request);
     }
@@ -37,6 +40,19 @@ describe('hostRequestSchema', () => {
       { type: 'policy' },
       { type: 'log', kind: 'secret', decision: 'block', rule: 'secrets:x' },
       { type: 'shell', cmd: 'ls' },
+      { type: 'board', extra: 1 },
+      { type: 'act', action: 'queue' },
+      { type: 'act', action: 'queue', url: 'https://github.com/a/b/issues/1', id: 'x' },
+      { type: 'act', action: 'queue', url: 'http://github.com/a/b/issues/1' },
+      { type: 'act', action: 'queue', url: 'file:///etc/passwd' },
+      { type: 'act', action: 'queue', url: '--help' },
+      { type: 'act', action: 'queue', url: 'https://' },
+      { type: 'act', action: 'queue', url: 'https://a.b/x y' },
+      { type: 'act', action: 'queue', url: 'https://a.b/x\ny' },
+      { type: 'act', action: 'queue', url: 'https://a.b/x\u0000' },
+      { type: 'act', action: 'queue', url: 'https://a.b/x\u0085' },
+      { type: 'act', action: 'queue', url: `https://a.b/${'x'.repeat(2000)}` },
+      { type: 'act', action: 'run', url: 'https://github.com/a/b/issues/1' },
     ]) {
       expect(hostRequestSchema.safeParse(request).success, JSON.stringify(request)).toBe(false);
     }

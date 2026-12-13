@@ -8,6 +8,7 @@ import {
   handle,
   nativeHost,
   readMessage,
+  slimBoard,
   slimState,
   type Engine,
   type HostDeps,
@@ -214,6 +215,133 @@ describe('act', () => {
     }
     await handle({ type: 'act', action: 'window' }, d);
     expect(d.spies.openWindow).toHaveBeenCalledOnce();
+  });
+});
+
+describe('board', () => {
+  const json = {
+    ...snapshot([]),
+    repos: 'acme/shop acme/api acme/docs-site',
+    tracker: 'github',
+    trackerByRepo: 'acme/API=jira:API',
+  };
+  const tickets = [
+    {
+      key: 'acme/shop#16',
+      title: 'Checkout keeps the cart',
+      url: 'https://github.com/acme/shop/issues/16',
+      status: 'Todo',
+      assignee: 'me',
+      type: 'bug',
+      ready: true,
+      done: false,
+      mine: true,
+      prs: [],
+    },
+    {
+      key: 'acme/shop#3',
+      title: 'Old',
+      url: 'https://github.com/acme/shop/issues/3',
+      status: 'Done',
+      assignee: '',
+      ready: false,
+      done: true,
+      mine: false,
+    },
+    {
+      key: 'API-9',
+      title: 'Rates',
+      url: 'https://acme.atlassian.net/browse/API-9',
+      status: 'In Progress',
+      assignee: '',
+      ready: false,
+      done: false,
+      repo: 'acme/api',
+    },
+  ];
+  const engine = (board = JSON.stringify(tickets), code = 0, stderr = '') =>
+    vi.fn<Engine>(async (argv) =>
+      argv[0] === 'board'
+        ? { code, stdout: board, stderr }
+        : { code: 0, stdout: JSON.stringify(json), stderr: '' },
+    );
+
+  it("reads board all and json, slimmed to the open tickets and the projects in the engine's order", async () => {
+    const e = engine();
+    const reply = await handle({ type: 'board' }, deps(e));
+    expect(e).toHaveBeenCalledWith(['board', 'all'], 300_000);
+    expect(e).toHaveBeenCalledWith(['json'], 300_000);
+    expect(reply).toEqual({
+      ok: true,
+      data: {
+        projects: [
+          { repo: 'acme/shop', tracker: 'github', own: false },
+          { repo: 'acme/api', tracker: 'jira:API', own: true },
+          { repo: 'acme/docs-site', tracker: 'github', own: false },
+        ],
+        tickets: [
+          {
+            key: 'acme/shop#16',
+            title: 'Checkout keeps the cart',
+            url: 'https://github.com/acme/shop/issues/16',
+            status: 'Todo',
+            ready: true,
+            mine: true,
+            repo: null,
+          },
+          {
+            key: 'API-9',
+            title: 'Rates',
+            url: 'https://acme.atlassian.net/browse/API-9',
+            status: 'In Progress',
+            ready: false,
+            mine: null,
+            repo: 'acme/api',
+          },
+        ],
+      },
+    });
+  });
+
+  it('cuts titles and stays under the cap, too large being an answer', async () => {
+    const long = { ...tickets[0], title: 'x'.repeat(5000) };
+    expect(slimBoard(json, [long]).tickets[0]!.title).toHaveLength(200);
+    const many = Array.from({ length: 6000 }, (_, n) => ({ ...long, key: `acme/shop#${n}` }));
+    expect(await handle({ type: 'board' }, deps(engine(JSON.stringify(many))))).toEqual({
+      ok: false,
+      error: 'Your boards are too large to show here',
+    });
+  });
+
+  it("gives the engine's reason when a board can't be read", async () => {
+    expect(await handle({ type: 'board' }, deps(engine('', 1, 'no ticket tracker\n')))).toEqual({
+      ok: false,
+      error: "Couldn't read your boards: no ticket tracker",
+    });
+    expect(await handle({ type: 'board' }, deps(engine('nope')))).toEqual({
+      ok: false,
+      error: "Couldn't read your boards: not a board",
+    });
+  });
+});
+
+describe('queue', () => {
+  it("runs the engine's run with the link as one argument, as long as refresh may take", async () => {
+    const engine = answer('BLK-16\n');
+    const url = 'https://github.com/acme/shop/issues/16?a=1&b=$(touch_x);';
+    expect(await handle({ type: 'act', action: 'queue', url }, deps(engine))).toEqual({
+      ok: true,
+      data: null,
+    });
+    expect(engine).toHaveBeenCalledWith(['run', url], 300_000);
+  });
+
+  it("gives the engine's refusal", async () => {
+    const reply = await handle(
+      { type: 'act', action: 'queue', url: 'https://example.com/x' },
+      deps(answer('', 1, 'no tracker reads https://example.com/x\n')),
+    );
+    expect(reply).toEqual({ ok: false, error: 'no tracker reads https://example.com/x' });
   });
 });
 

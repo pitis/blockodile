@@ -1,17 +1,22 @@
-import type { PanelItem, PanelState } from '@blockodile/core';
+import type { BoardTicket, PanelBoard, PanelItem, PanelState } from '@blockodile/core';
 import { DateTime } from 'luxon';
 import { describe, expect, it } from 'vitest';
 import {
   done,
+  held,
   inLane,
   label,
   needsYou,
   needsYouActions,
+  projectRows,
   queueActions,
   stateText,
   summary,
+  ticketShort,
   todayDone,
+  trackerLabel,
   upNext,
+  viewCount,
 } from './panel';
 
 const item = (status: string, more: Partial<PanelItem> = {}): PanelItem => ({
@@ -148,5 +153,84 @@ describe('todayDone', () => {
       item('done'),
     ];
     expect(todayDone(items, today)).toEqual({ n: 2, cost: 3.75 });
+  });
+});
+
+describe('the Projects tab', () => {
+  const t = (key: string, more: Partial<BoardTicket> = {}): BoardTicket => ({
+    key,
+    title: `Title of ${key}`,
+    url: `https://example.com/${key}`,
+    status: 'Todo',
+    ready: true,
+    mine: false,
+    repo: null,
+    ...more,
+  });
+  const board: PanelBoard = {
+    projects: [
+      { repo: 'acme/shop', tracker: 'github', own: true },
+      { repo: 'acme/api', tracker: 'jira:API', own: true },
+      { repo: 'acme/docs-site', tracker: 'jira WEB', own: false },
+    ],
+    tickets: [
+      t('acme/shop#4', { title: 'Prices show the wrong currency' }),
+      t('acme/shop#16', { mine: true, title: 'Checkout keeps the cart' }),
+      t('acme/shop#20', { ready: false, mine: true, status: 'In Review' }),
+      t('API-9', { repo: 'acme/api', mine: true, ready: false, status: 'In Progress' }),
+      t('API-10', { repo: 'acme/api' }),
+      t('WEB-1'),
+    ],
+  };
+  const keys = (rows: ReturnType<typeof projectRows>) =>
+    rows.map((r) => [r.project.repo, r.tickets.map((x) => x.key)]);
+
+  it("can start: each project's ready tickets, yours first, every project shown", () => {
+    expect(keys(projectRows(board, 'start'))).toEqual([
+      ['acme/shop', ['acme/shop#16', 'acme/shop#4']],
+      ['acme/api', ['API-10']],
+      // The Mac's Jira tickets belong to a project without its own tracker.
+      ['acme/docs-site', ['WEB-1']],
+    ]);
+    expect(viewCount(board, 'start')).toBe(4);
+  });
+
+  it('mine: assigned to you, whatever the status', () => {
+    expect(keys(projectRows(board, 'mine'))).toEqual([
+      ['acme/shop', ['acme/shop#16', 'acme/shop#20']],
+      ['acme/api', ['API-9']],
+      ['acme/docs-site', []],
+    ]);
+    expect(viewCount(board, 'mine')).toBe(3);
+  });
+
+  it('the search keeps the projects with a match, over keys and titles', () => {
+    expect(keys(projectRows(board, 'start', ' CURRENCY '))).toEqual([
+      ['acme/shop', ['acme/shop#4']],
+    ]);
+    expect(keys(projectRows(board, 'start', 'api-1'))).toEqual([['acme/api', ['API-10']]]);
+    expect(projectRows(board, 'start', 'nothing like it')).toEqual([]);
+  });
+
+  it("the state of a ticket the agent holds, unless it's finished", () => {
+    const items = [
+      item('done', { id: 'a', key: 'acme/shop#4' }),
+      item('running', { id: 'b', key: 'acme/shop#16' }),
+    ];
+    expect(held(items, 'acme/shop#16')?.id).toBe('b');
+    expect(held(items, 'acme/shop#4')).toBeUndefined();
+  });
+
+  it('names trackers and keys as the window does', () => {
+    expect(['github', 'jira:API', 'linear:ENG', 'jira WEB', 'off', ''].map(trackerLabel)).toEqual([
+      'GitHub',
+      'Jira API',
+      'Linear ENG',
+      'Jira WEB',
+      'No tickets',
+      'No tickets',
+    ]);
+    expect(ticketShort('acme/shop#16')).toBe('#16');
+    expect(ticketShort('API-9')).toBe('API-9');
   });
 });

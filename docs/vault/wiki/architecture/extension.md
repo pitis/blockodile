@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [extension, chrome, native-messaging, popup, heroui-vue]
 created: 2026-12-03
-updated: 2026-12-12
+updated: 2026-12-13
 sources:
   [
     apps/extension/wxt.config.ts,
@@ -58,18 +58,24 @@ Widening either disables the installed extension until the person approves it ag
 Native messaging, **one message per process**. Each `sendNativeMessage` makes Chrome start
 `blockodile` with the caller's origin as `argv[0]` (`main.ts`): another origin is refused. The host
 (`native-host.ts`) reads one framed message (a 4-byte little-endian length, then JSON, at most
-64 KiB), writes one reply and exits. It answers two requests (core's `hostRequestSchema`, strict):
+64 KiB), writes one reply and exits. It answers three requests (core's `hostRequestSchema`, strict):
 
 - `state`: the engine's `json`, slimmed (`slimState`).
+- `board`: the Projects tab's (issue #17): `board all` and `json` at once, slimmed (`slimBoard`) to
+  the projects (`json`'s `repos` in order, each with its own tracker from `trackerByRepo`, else
+  `tracker`, and `own`) and the open tickets (`done` dropped) with `key`, `title` (200 characters),
+  `url`, `status`, `ready`, `mine`, `repo`. Too large is "Your boards are too large to show here".
 - `act`: an item action (`approve`, `continue`, `retry`, `skip`, `run`, `unpause`, `pause`) with an
   id checked first (`isItemId`: alphanumeric first, then `[A-Za-z0-9._-]`, 200 at most), or an
-  engine action (`stop` → `pause`, `start` → `resume`, `refresh`, `window` → `open -a Blockodile`).
-  Engine commands run with `execFile` and an argv array, never a shell.
+  engine action (`stop` → `pause`, `start` → `resume`, `refresh`, `window` → `open -a Blockodile`),
+  or `queue` with a ticket's `url` (`https://`, 2,000 characters at most, no whitespace or control
+  character) → `run <url>`, the window's ▶ Start. Engine commands run with `execFile` and an argv
+  array, never a shell.
 
 The engine is `engineDir()/autopilot.sh` (installed by `blockodile apply`). Without it, the
 reply is `not-installed` and the popup says to open the window and click Install. Waits: 15 s for
 `state`, 30 s for an action, 130 s for `approve` and `retry` (the dialog gives up at 120 s), 300 s
-for `start` and `refresh`, as the window waits for them with no limit: `resume` hands off to Herdr
+for `start`, `refresh`, `board` and `queue` (both read the trackers), as the window waits for them with no limit: `resume` hands off to Herdr
 and returns at once; `refresh` reads the tracker and code host, then detaches the rest. An engine
 that fails and prints nothing is answered with its exit code.
 
@@ -134,6 +140,13 @@ with the real engine, nothing installed, and opened `chrome-extension://<id>/pop
 - **The running item needs a live pid**: `autopilot.sh json` marks a running item whose pid is gone
   as failed, so give `BLK-142.json` the pid of a `sleep`.
 - **The popup remembers its tab** (`storage.local`), so a reused profile opens on the last one.
+- **The Projects tab keeps its last read** in `storage.local` (`board`, with when it landed) and
+  shows it at once: `board all` took 18 s on the owner's Mac, a Jira project read through Claude
+  Code's connection most of it. It reads again when the tab opens and that read is over 10 minutes
+  old, and after Check GitHub; a failed read shows the engine's reason and keeps the last one. Its
+  open projects (`openProjects`) and sub-tab (`projectsView`) are remembered too. Can start is
+  `ready`, yours first; Mine is `mine`; a ticket the agent holds unfinished (same `key`) shows that
+  item's state in place of Queue (`lib/panel.ts`, `projectRows`, `held`).
 - **Chrome cuts a popup off at 600px.** With Autopilot's approval waiting, a long list made the
   popup 650px; the popup is capped at 600 and its list (a `ScrollShadow`) gives way first
   (`App.vue`).

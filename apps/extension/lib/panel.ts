@@ -1,5 +1,13 @@
 // A port of the window's panel logic (apps/desktop/src/model.rs): same rules, same names.
-import type { HostRequest, ItemAction, PanelItem, PanelState } from '@blockodile/core';
+import type {
+  BoardProject,
+  BoardTicket,
+  HostRequest,
+  ItemAction,
+  PanelBoard,
+  PanelItem,
+  PanelState,
+} from '@blockodile/core';
 import { DateTime } from 'luxon';
 
 /** What a button asks of the engine: an item's action, or Autopilot's own. */
@@ -115,3 +123,66 @@ export function badge(s: PanelState | null, error: boolean) {
   if (count('queued')) return shown(String(count('queued')), LINE2, FG);
   return shown('', LINE2, FG);
 }
+
+export type Color = 'accent' | 'warning' | 'danger' | 'success' | 'default';
+/** A word per status, after the window's marks (model.rs `Item::mark`). */
+export const MARKS: Record<string, [string, Color]> = {
+  running: ['Running', 'accent'],
+  blocked: ['Waiting', 'warning'],
+  behind: ['Waiting', 'warning'],
+  paused: ['Paused', 'warning'],
+  failed: ['Failed', 'danger'],
+  flagged: ['Flagged', 'danger'],
+  done: ['Done', 'success'],
+  queued: ['Queued', 'default'],
+  cancelled: ['Cancelled', 'default'],
+  skipped: ['Skipped', 'default'],
+};
+
+/** The unfinished item the agent holds for a ticket (model.rs `holding`, less what it finished). */
+export const held = (items: PanelItem[], key: string) =>
+  items.find((i) => i.key === key && !FINISHED.includes(i.status));
+
+/** "GitHub", "Jira API", "Linear ENG": a project's tracker as `json` names it (`jira:API`, or TICKETS' `jira API`). */
+export function trackerLabel(tracker: string) {
+  const [name = '', scope] = tracker.trim().split(/[:\s]+/);
+  const names: Record<string, string> = { github: 'GitHub', jira: 'Jira', linear: 'Linear' };
+  if (!name || name === 'off') return 'No tickets';
+  return [names[name] ?? name, scope].filter(Boolean).join(' ');
+}
+
+/** `#16` for a GitHub issue, the key otherwise (model.rs `ticket_short`). */
+export const ticketShort = (key: string) => (key.includes('#') ? `#${key.split('#').pop()}` : key);
+
+/**
+ * Whether a ticket is the project's (model.rs `ticket_in_repo`): its own Jira project's or Linear
+ * team's (the engine's `repo`), its GitHub key's, or the Mac's tracker's in a project without its own.
+ */
+export function inProject(t: BoardTicket, p: BoardProject) {
+  const of = t.repo ?? (t.key.includes('#') ? t.key.slice(0, t.key.lastIndexOf('#')) : null);
+  return of ? of.toLowerCase() === p.repo.toLowerCase() : !p.own;
+}
+
+export type ProjectView = 'start' | 'mine';
+
+/**
+ * Each project's tickets for a sub-tab: Can start (`ready`, yours first) or Mine (assigned to you),
+ * less what `find` doesn't match in its key or title. Every project shows while `find` is empty.
+ */
+export function projectRows(board: PanelBoard, view: ProjectView, find = '') {
+  const q = find.trim().toLowerCase();
+  const shown = board.tickets.filter(
+    (t) =>
+      (view === 'start' ? t.ready : t.mine === true) &&
+      (!q || `${t.key} ${t.title}`.toLowerCase().includes(q)),
+  );
+  // A stable sort: the tracker's order within yours and the rest.
+  if (view === 'start') shown.sort((a, b) => Number(b.mine === true) - Number(a.mine === true));
+  return board.projects
+    .map((project) => ({ project, tickets: shown.filter((t) => inProject(t, project)) }))
+    .filter((r) => !q || r.tickets.length);
+}
+
+/** A sub-tab's count: each ticket once, though the Mac's tracker's show in several projects. */
+export const viewCount = (board: PanelBoard, view: ProjectView) =>
+  new Set(projectRows(board, view).flatMap((r) => r.tickets.map((t) => t.key))).size;
