@@ -136,17 +136,19 @@ impl Cli {
         said(out)
     }
 
-    /// `autopilot` stopped past `limit`, saying so (#19: a read that never answers mustn't hold the Board).
+    /// `autopilot` stopped past `limit`, saying so (#19: a read that never answers mustn't hold the
+    /// Board). In a session of its own, so what it started (a provider, its `gh`) goes with it.
     pub fn autopilot_within(&self, args: &[String], limit: Duration) -> Result<String, String> {
         let wrong = |e: io::Error| match e.kind() {
             io::ErrorKind::TimedOut => format!(
-                "autopilot.sh {} didn't answer in {} minutes, so it was stopped",
+                "autopilot.sh {} didn't answer in {}, so it was stopped",
                 args.join(" "),
-                limit.as_secs() / 60
+                in_words(limit)
             ),
             _ => format!("{}: {e}", self.autopilot.display()),
         };
-        let (out, _) = with_input(self.autopilot_command().args(args), "", Some(limit), wrong)?;
+        let mut c = self.autopilot_command();
+        let (out, _) = with_input(own_session(c.args(args)), "", Some(limit), wrong)?;
         said(out)
     }
 
@@ -373,19 +375,26 @@ fn wait_within(mut child: Child, limit: Duration) -> io::Result<Output> {
     }
     let (stdout, stderr) = (drain(child.stdout.take()), drain(child.stderr.take()));
     let deadline = Instant::now() + limit;
+    let pid = child.id() as libc::pid_t;
     let status = loop {
         if let Some(status) = child.try_wait()? {
-            break status;
+            break Some(status);
         }
         if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "stopped past its time",
-            ));
+            break None;
         }
         std::thread::sleep(Duration::from_millis(200));
+    };
+    // SAFETY: a signal to the group a child in its own session leads (`own_session`): what it left
+    // running, which would hold its pipes open. A child without one leads no group: nothing happens.
+    unsafe { libc::kill(-pid, libc::SIGKILL) };
+    let Some(status) = status else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "stopped past its time",
+        ));
     };
     let joined = |h: std::thread::JoinHandle<Vec<u8>>| h.join().unwrap_or_default();
     Ok(Output {
@@ -393,6 +402,15 @@ fn wait_within(mut child: Child, limit: Duration) -> io::Result<Output> {
         stdout: joined(stdout),
         stderr: joined(stderr),
     })
+}
+
+/// A limit in words: "3 minutes", "1 second".
+fn in_words(limit: Duration) -> String {
+    let (n, unit) = match limit.as_secs() {
+        s if s >= 60 && s % 60 == 0 => (s / 60, "minute"),
+        s => (s, "second"),
+    };
+    format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
 }
 
 /// How long the box's Claude may take before it's stopped: changing tickets takes a minute or two.
@@ -688,6 +706,51 @@ mod tests {
         let none = |k: &str| (k.to_string(), None);
         assert_eq!(c.get_program(), "/x/autopilot.sh");
         assert_eq!(envs(&c), [none("HERDR_ENV"), none("HERDR_PANE_ID")]);
+    }
+
+    #[test]
+    fn an_engine_call_past_its_limit_is_stopped_with_what_it_started() {
+        let dir = std::env::temp_dir().join(format!("bk-within-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (script, pidfile) = (dir.join("autopilot.sh"), dir.join("sleep.pid"));
+        let body = format!(
+            "#!/bin/sh\nsleep 30 &\necho $! > '{}'\nwait\n",
+            pidfile.display()
+        );
+        std::fs::write(&script, body).unwrap();
+        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        let c = Cli {
+            autopilot: script,
+            ..cli()
+        };
+        let started = Instant::now();
+        let e = c
+            .autopilot_within(&["board".into(), "all".into()], Duration::from_secs(1))
+            .unwrap_err();
+        assert_eq!(
+            e,
+            "autopilot.sh board all didn't answer in 1 second, so it was stopped"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "well before the sleep ends"
+        );
+        let pid: libc::pid_t = std::fs::read_to_string(&pidfile)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        // Killed, then reaped by launchd once its shell is gone: a moment.
+        let gone = (0..25).any(|_| {
+            std::thread::sleep(Duration::from_millis(40));
+            // SAFETY: signal 0 only asks whether the process exists.
+            (unsafe { libc::kill(pid, 0) }) == -1
+        });
+        assert!(gone, "the sleep it started is gone too");
+        assert_eq!(in_words(Duration::from_secs(180)), "3 minutes");
+        assert_eq!(in_words(Duration::from_secs(90)), "90 seconds");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

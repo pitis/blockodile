@@ -628,7 +628,7 @@ impl Desktop {
             })
             .child(find)
             .child(
-                // Not greyed while it reads: it's still Refresh, and a click then does nothing.
+                // Not greyed while it reads: it's still Refresh, and a click then reads once more after.
                 button(
                     "board-refresh",
                     &model::refresh_label(self.board_reads.reading(), self.frame),
@@ -636,7 +636,7 @@ impl Desktop {
                     self.approval().is_none(),
                 )
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    if !this.board_reads.reading() && this.approval().is_none() {
+                    if this.approval().is_none() {
                         this.reread_repos(cx);
                         this.read_board(cx);
                         cx.notify()

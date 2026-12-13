@@ -61,7 +61,9 @@ holds tasks written here: the two aren't joined.
   tickets away, as what they show would be from a tracker nobody set. A failed move puts its card back
   itself (`place_ticket`), as the read after it can fail for the same reason.
 - **A read that doesn't land is given up** (#19): `autopilot.sh board all` is stopped after 3 minutes
-  (`BOARD_LIMIT`, `Cli::autopilot_within`; about 20 s is usual), and 30 s after that the window gives the
+  (`BOARD_LIMIT`, `Cli::autopilot_within`; about 20 s is usual) with what it started: it runs in a session
+  of its own and its whole group is killed (`wait_within`), else a hanging provider and its `gh` stayed
+  behind at every read. 30 s after that the window gives the
   read up whatever became of it (`board_answered`). Each read has a number (`BoardReads`): the first of
   its answer and its limit lands, as a failed read does (tickets stay, the footer says why, Refresh
   works), and the other is dropped, so a late answer can't replace a newer read's. Before, the flag
@@ -70,9 +72,13 @@ holds tasks written here: the two aren't joined.
   unknown** (the window was a build older than the app on disk; a panic in a GPUI task aborts the
   process, so it wasn't one).
 - **Refresh keeps its name while it reads**, the spinner turning before it (`refresh_label`), and isn't
-  greyed: a grey "Reading…" read as the button gone.
+  greyed: a grey "Reading…" read as the button gone. A click during a read reads once more after it
+  (`board_again`), so a ticket filed meanwhile shows.
 - **A window older than the app on disk says so**, once, when you come back to it: its binary's
-  modified time at launch against now (`install::newer_app`), with "quit it and open it again".
+  modified time at launch against now (`install::newer_app`), with "quit it and open it again". Only
+  for a binary in an app bundle: a checkout's window runs the build folder every worktree shares.
+  A read given up or a late answer dropped is logged nowhere: a window started from Finder writes no
+  log of its own (its stderr reaches `~/Library/Logs/Blockodile.log` only when the login item started it).
 - **A ticket's PRs:** on the card and in its details (`ticket_prs`): GitHub's closing PRs on a loose
   issue (`prs` in `board all`), then what its run reported. The owner: "i should have had a way to see
   the PR link directly". A card on a Project board, or a PR that links without closing, shows only what
