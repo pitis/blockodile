@@ -6,6 +6,7 @@ use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -136,14 +137,18 @@ impl Cli {
         said(out)
     }
 
-    /// `autopilot` stopped past `limit`, saying so (#19: a read that never answers mustn't hold the
-    /// Board). In a session of its own, so what it started (a provider, its `gh`) goes with it.
+    /// `autopilot` stopped past `limit`, saying so and what it last said (#19: the Board's read had no
+    /// limit). In a session of its own, so what it started (a provider, its `gh`) goes with it.
     pub fn autopilot_within(&self, args: &[String], limit: Duration) -> Result<String, String> {
-        let wrong = |e: io::Error| match e.kind() {
-            io::ErrorKind::TimedOut => format!(
-                "autopilot.sh {} didn't answer in {}, so it was stopped",
+        let wrong = |e: io::Error| match (e.kind(), e.to_string()) {
+            (io::ErrorKind::TimedOut, said) => format!(
+                "autopilot.sh {} didn't answer in {}, so it was stopped{}",
                 args.join(" "),
-                in_words(limit)
+                in_words(limit),
+                match said.is_empty() {
+                    true => String::new(),
+                    false => format!(". It last said: {said}"),
+                }
             ),
             _ => format!("{}: {e}", self.autopilot.display()),
         };
@@ -361,17 +366,22 @@ fn with_input(
     Ok((out.map_err(&wrong)?, wrote))
 }
 
-/// `child`'s output once it ends, its pipes read meanwhile so a full one can't stall it. Past `limit`
-/// it's killed, and that's a `TimedOut` error.
+/// `child`'s output once it ends, its pipes read meanwhile so a full one can't stall it. Then the
+/// group it leads, run in a session of its own (`own_session`), is killed: what it left running would
+/// hold its pipes open. Past `limit` it's killed too, and that's a `TimedOut` error whose text is its
+/// last stderr line, if any. Its output is waited for only until `limit` too: something that left its
+/// group and still holds a pipe makes that an error, not a call that never returns.
 fn wait_within(mut child: Child, limit: Duration) -> io::Result<Output> {
-    fn drain(r: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
+    fn drain(r: Option<impl Read + Send + 'static>) -> mpsc::Receiver<Vec<u8>> {
+        let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             let mut read = Vec::new();
             if let Some(mut r) = r {
                 let _ = r.read_to_end(&mut read);
             }
-            read
-        })
+            let _ = tx.send(read);
+        });
+        rx
     }
     let (stdout, stderr) = (drain(child.stdout.take()), drain(child.stderr.take()));
     let deadline = Instant::now() + limit;
@@ -391,17 +401,28 @@ fn wait_within(mut child: Child, limit: Duration) -> io::Result<Output> {
     let Some(status) = status else {
         let _ = child.kill();
         let _ = child.wait();
-        return Err(io::Error::new(
-            io::ErrorKind::TimedOut,
-            "stopped past its time",
-        ));
+        // Its pipes close with its group: its last words, if they come at once.
+        let said = stderr.recv_timeout(Duration::from_secs(1)).ok();
+        let said = said.and_then(|e| last_line(&String::from_utf8_lossy(&e)));
+        let said: String = said.unwrap_or_default().chars().take(200).collect();
+        return Err(io::Error::new(io::ErrorKind::TimedOut, said));
     };
-    let joined = |h: std::thread::JoinHandle<Vec<u8>>| h.join().unwrap_or_default();
-    Ok(Output {
-        status,
-        stdout: joined(stdout),
-        stderr: joined(stderr),
-    })
+    // A second's grace past the limit: an answer at its edge isn't lost to the reading threads.
+    let left = || {
+        deadline
+            .saturating_duration_since(Instant::now())
+            .max(Duration::from_secs(1))
+    };
+    match (stdout.recv_timeout(left()), stderr.recv_timeout(left())) {
+        (Ok(stdout), Ok(stderr)) => Ok(Output {
+            status,
+            stdout,
+            stderr,
+        }),
+        _ => Err(io::Error::other(
+            "it ended, but what it started still holds its output",
+        )),
+    }
 }
 
 /// A limit in words: "3 minutes", "1 second".
@@ -708,49 +729,108 @@ mod tests {
         assert_eq!(envs(&c), [none("HERDR_ENV"), none("HERDR_PANE_ID")]);
     }
 
-    #[test]
-    fn an_engine_call_past_its_limit_is_stopped_with_what_it_started() {
-        let dir = std::env::temp_dir().join(format!("bk-within-{}", std::process::id()));
+    /// A scratch folder, removed when the test ends, passed or failed.
+    struct Scratch(PathBuf);
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A Cli whose autopilot.sh runs `body`, in a scratch folder named after `name`.
+    fn fake_engine(name: &str, body: &str) -> (Cli, Scratch) {
+        let dir = std::env::temp_dir().join(format!("bk-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let (script, pidfile) = (dir.join("autopilot.sh"), dir.join("sleep.pid"));
-        let body = format!(
-            "#!/bin/sh\nsleep 30 &\necho $! > '{}'\nwait\n",
-            pidfile.display()
-        );
-        std::fs::write(&script, body).unwrap();
+        let script = dir.join("autopilot.sh");
+        std::fs::write(
+            &script,
+            format!("#!/bin/sh\nhere=\"$(dirname \"$0\")\"\n{body}"),
+        )
+        .unwrap();
         std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))
             .unwrap();
         let c = Cli {
             autopilot: script,
             ..cli()
         };
+        (c, Scratch(dir))
+    }
+
+    /// The pid a script wrote to `file` in its folder.
+    fn pid_in(dir: &Scratch, file: &str) -> libc::pid_t {
+        let pid = std::fs::read_to_string(dir.0.join(file)).unwrap();
+        pid.trim().parse().unwrap()
+    }
+
+    /// Whether process `pid` is gone within 3 s: a killed one is reaped by launchd once its shell is.
+    fn gone(pid: libc::pid_t) -> bool {
+        (0..75).any(|_| {
+            std::thread::sleep(Duration::from_millis(40));
+            // SAFETY: signal 0 only asks whether the process exists.
+            (unsafe { libc::kill(pid, 0) }) == -1
+        })
+    }
+
+    #[test]
+    fn an_engine_call_past_its_limit_is_stopped_with_what_it_started() {
+        let body = "echo 'gh: still waiting on GitHub' >&2\nsleep 30 &\necho $! > \"$here/sleep.pid\"\nwait\n";
+        let (c, dir) = fake_engine("within", body);
         let started = Instant::now();
         let e = c
             .autopilot_within(&["board".into(), "all".into()], Duration::from_secs(1))
             .unwrap_err();
         assert_eq!(
             e,
-            "autopilot.sh board all didn't answer in 1 second, so it was stopped"
+            "autopilot.sh board all didn't answer in 1 second, so it was stopped. \
+             It last said: gh: still waiting on GitHub"
         );
         assert!(
             started.elapsed() < Duration::from_secs(5),
             "well before the sleep ends"
         );
-        let pid: libc::pid_t = std::fs::read_to_string(&pidfile)
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
-        // Killed, then reaped by launchd once its shell is gone: a moment.
-        let gone = (0..25).any(|_| {
-            std::thread::sleep(Duration::from_millis(40));
-            // SAFETY: signal 0 only asks whether the process exists.
-            (unsafe { libc::kill(pid, 0) }) == -1
-        });
-        assert!(gone, "the sleep it started is gone too");
+        assert!(
+            gone(pid_in(&dir, "sleep.pid")),
+            "the sleep it started is gone too"
+        );
         assert_eq!(in_words(Duration::from_secs(180)), "3 minutes");
+        assert_eq!(in_words(Duration::from_secs(60)), "1 minute");
         assert_eq!(in_words(Duration::from_secs(90)), "90 seconds");
-        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn what_an_engine_call_leaves_running_is_stopped_when_it_ends() {
+        let (c, _dir) = fake_engine("ended", "sleep 6 &\necho done\n");
+        let started = Instant::now();
+        let out = c.autopilot_within(&["board".into()], Duration::from_secs(20));
+        assert_eq!(out, Ok("done\n".to_string()));
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "not when the sleep ends: {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn an_engine_call_returns_by_its_limit_whatever_holds_its_output() {
+        // A holder in a session of its own, out of reach of the group kill.
+        let body = "perl -MPOSIX -e 'setsid; exec \"sleep\", \"8\"' &\n\
+                    echo $! > \"$here/held.pid\"\nsleep 1\necho done\n";
+        let (c, dir) = fake_engine("held", body);
+        let started = Instant::now();
+        let out = c.autopilot_within(&["board".into()], Duration::from_secs(2));
+        let took = started.elapsed();
+        // SAFETY: a signal to the holder this test started, by the pid it wrote.
+        unsafe { libc::kill(pid_in(&dir, "held.pid"), libc::SIGKILL) };
+        assert!(
+            took < Duration::from_secs(4),
+            "well before the holder ends: {took:?}"
+        );
+        let e = out.unwrap_err();
+        assert!(
+            e.ends_with("it ended, but what it started still holds its output"),
+            "{e}"
+        );
     }
 
     #[test]

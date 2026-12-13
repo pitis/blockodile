@@ -187,3 +187,11 @@ that isn't usable, mark each ticket with the agent's item status from the whole 
 own limit 30 s later), its late answer dropped; Refresh keeps its name with a spinner; a window
 older than the app on disk says to quit and reopen. The cause of the stuck flag wasn't found.
 [[wiki/architecture/desktop-ticket-board|Ticket board]].
+
+## [2026-12-13 14:00] fix | The Board's reads: a failure before a queued read is said, the call returns by its limit
+
+PR #22's second review: a failed read that another follows still says why (`board_ended`), the
+queueing rules live in `BoardReads` (`Ended`), `wait_within` waits for the pipes only until its
+limit, the stop keeps the engine's last stderr line, and the changed-app notice comes back at each
+activation. The likely cause of #19 (a `tee` outliving `autopilot.sh`) is written down as not
+proven. [[wiki/architecture/desktop-ticket-board|Ticket board]].

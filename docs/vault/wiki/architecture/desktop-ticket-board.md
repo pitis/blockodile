@@ -44,8 +44,9 @@ holds tasks written here: the two aren't joined.
 - Read when the tab or the panel opens (when a project's page opens, only if a read is due:
   `open_page`), by **Refresh** in the tab's header, by Check GitHub, after a
   move, and once at the first selection so it's there before it's opened (the panel's To Do count). What's on screen stays until the new
-  read lands. Asked for during a read, that read's answer is dropped and it reads again
-  (`board_again`): its answer may predate a move, and would put the card back with nothing saying so.
+  read lands. Asked for during a read, that read's good answer is dropped and it reads again
+  (`BoardReads::again`): its answer may predate a move, and would put the card back with nothing
+  saying so. Its failure still lands (below).
 - **Also while the tab or a project's page is in front of you, when tickets may have moved**:
   you came back to the window, or a ticket's run started or finished (`read_board_if_due`). With the
   window away, or neither showing (no page, and a grid with no chat block), what moved waits: reading for nobody would spend the budget below. The owner merged four PRs in the browser and
@@ -60,25 +61,44 @@ holds tasks written here: the two aren't joined.
   the message away (`board_said`). Another error in the footer stays. Unsetting the tracker takes the
   tickets away, as what they show would be from a tracker nobody set. A failed move puts its card back
   itself (`place_ticket`), as the read after it can fail for the same reason.
-- **A read that doesn't land is given up** (#19): `autopilot.sh board all` is stopped after 3 minutes
-  (`BOARD_LIMIT`, `Cli::autopilot_within`; about 20 s is usual) with what it started: it runs in a session
-  of its own and its whole group is killed (`wait_within`), else a hanging provider and its `gh` stayed
-  behind at every read. 30 s after that the window gives the
-  read up whatever became of it (`board_answered`). Each read has a number (`BoardReads`): the first of
-  its answer and its limit lands, as a failed read does (tickets stay, the footer says why, Refresh
-  works), and the other is dropped, so a late answer can't replace a newer read's. Before, the flag
-  was cleared only by the read's own answer: on 2026-12-13 the owner's Board said "Reading…" for 16
-  minutes with no read running, and only quitting the window freed it. **How it was left set is
-  unknown** (the window was a build older than the app on disk; a panic in a GPUI task aborts the
-  process, so it wasn't one).
-- **Refresh keeps its name while it reads**, the spinner turning before it (`refresh_label`), and isn't
-  greyed: a grey "Reading…" read as the button gone. A click during a read reads once more after it
-  (`board_again`), so a ticket filed meanwhile shows.
-- **A window older than the app on disk says so**, once, when you come back to it: its binary's
-  modified time at launch against now (`install::newer_app`), with "quit it and open it again". Only
-  for a binary in an app bundle: a checkout's window runs the build folder every worktree shares.
-  A read given up or a late answer dropped is logged nowhere: a window started from Finder writes no
-  log of its own (its stderr reaches `~/Library/Logs/Blockodile.log` only when the login item started it).
+- **A read that doesn't land ends anyway** (#19). `autopilot.sh board all` is stopped after 3 minutes
+  (`BOARD_LIMIT`, `Cli::autopilot_within`; about 20 s is usual) with what it started: it runs in a
+  session of its own and its whole group is killed (`wait_within`), at the limit and after a normal
+  end too, else a hanging provider and its `gh` stayed behind at every read. The stop says the
+  engine's last stderr line ("…so it was stopped. It last said: …"), the only trace of it, as the
+  window writes no log. Its output is waited for only until the limit: something outside the group
+  still holding a pipe makes the call an error ("it ended, but what it started still holds its
+  output"), not a call that never returns. 3½ minutes in (`BOARD_GIVE_UP`), the window gives the read
+  up whatever became of it, saying the engine's own stop didn't come back either (`board_answered`).
+- **Each read has a number** (`model::BoardReads`): whichever of its answer and its limit comes first
+  ends it, and the other is dropped, so a late answer can't replace a newer read's. A read asked for
+  during one (Refresh, a card move: `start` gives None, `again`) follows it: the first one's good
+  answer is dropped, as it may predate a move and would put the card back, but a failure still lands
+  and says why (`board_ended`), on a first load too. When the read ends, the spinner stops and the
+  footer says why it failed; the tickets on screen stay.
+- **The likely cause of #19, not proven.** `board_all` sends each provider's stderr through
+  `2> >(tee -a "$STATE/autopilot.log" >&2)` (`autopilot.sh`). `tee` keeps the window's stderr pipe open
+  until everything writing to it has exited. A provider that runs `claude -p` passes that stderr to the
+  MCP servers `claude` starts, and one of them can leave something running. Then `tee` outlives
+  `autopilot.sh`, and the old `Command::output()` waited for the end of stderr for good: no board
+  process (`tee` isn't one), no read running, the flag set. The group kill after a normal end now
+  takes `tee` with it (`what_an_engine_call_leaves_running_is_stopped_when_it_ends`). Nobody
+  reproduced it on the Mac where #19 happened: the window had been closed, and no stray `tee` was left.
+  What would confirm it: a stuck window (an older build) whose stderr pipe a `tee` still holds
+  (`lsof -p <window pid>`, then `lsof` on that pipe). Before, the flag was cleared only by the read's
+  own answer: on 2026-12-13 the owner's Board said "Reading…" for 16 minutes with no read running, and
+  only quitting the window freed it. A panic in a GPUI task aborts the process, so it wasn't one.
+- **Refresh keeps its name while it reads**, the spinner turning before it (`refresh_label`), and is
+  never greyed: a grey "Reading…" read as the button gone. A click during a read reads once more after
+  it, so a ticket filed meanwhile shows.
+- **A window whose app changed on disk says so** each time you come back to it, until it's restarted:
+  its binary's modified time at launch against now, a binary gone counting as changed
+  (`install::newer_app`): "This window's app changed on disk since it started: quit it (⌘Q) and open it
+  again". Only for a binary in an app bundle: a checkout's window runs the build folder every worktree
+  shares. It fades, and never replaces an error line: a Board failure is what's wrong now, and the
+  notice comes back. A read given up or a late answer dropped is logged nowhere: a window started from
+  Finder writes no log of its own (its stderr reaches `~/Library/Logs/Blockodile.log` only when the
+  login item started it).
 - **A ticket's PRs:** on the card and in its details (`ticket_prs`): GitHub's closing PRs on a loose
   issue (`prs` in `board all`), then what its run reported. The owner: "i should have had a way to see
   the PR link directly". A card on a Project board, or a PR that links without closing, shows only what

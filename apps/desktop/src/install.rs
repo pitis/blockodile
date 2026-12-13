@@ -87,11 +87,12 @@ fn written_of(exe: &Path) -> Option<SystemTime> {
     std::fs::metadata(exe).and_then(|m| m.modified()).ok()
 }
 
-/// What a window says once the binary on disk isn't the one it started from (#19: after an install,
-/// yesterday's window ran a day unnoticed). Nothing while it can't tell, as mid-install.
+/// What a window says when the binary on disk isn't the one it started from (#19: after an install,
+/// yesterday's window ran a day unnoticed): changed, or gone (moved, deleted, mid-install). Nothing
+/// without a time at start: there's nothing to compare.
 pub fn newer_app(started: Option<SystemTime>, now: Option<SystemTime>) -> Option<&'static str> {
-    (started.is_some() && now.is_some() && started != now).then_some(
-        "A newer Blockodile was installed than this window runs: quit it (⌘Q) and open it again",
+    (started.is_some() && started != now).then_some(
+        "This window's app changed on disk since it started: quit it (⌘Q) and open it again",
     )
 }
 
@@ -341,7 +342,11 @@ mod tests {
             says.contains("quit it") && says.contains("open it again"),
             "{says}"
         );
-        assert_eq!(newer_app(Some(then), None), None, "gone mid-install: later");
+        assert_eq!(
+            newer_app(Some(then), None),
+            Some(says),
+            "moved, deleted or mid-install"
+        );
         assert_eq!(newer_app(None, Some(later)), None, "not known at start");
 
         let dir = std::env::temp_dir().join(format!("bk-written-{}", std::process::id()));

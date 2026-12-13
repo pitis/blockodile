@@ -742,10 +742,8 @@ struct Desktop {
     /// (`autopilot.sh board all` asks the tracker, so it isn't polled): None while a read runs.
     board: Option<Result<Vec<model::BoardTicket>, String>>,
     board_reads: model::BoardReads,
-    /// When this window's binary was written as it started (`install::newer_app`); None once told.
+    /// When this window's binary was written as it started (`install::newer_app`).
     app_written: Option<std::time::SystemTime>,
-    /// Asked for while one ran: that one's answer may be older than what's asked for now.
-    board_again: bool,
     /// Tickets may have moved since the last read, which started then (`read_board_if_due`).
     board_stale: bool,
     board_read_at: Option<Instant>,
@@ -965,9 +963,12 @@ impl Desktop {
             this.window_active = window.is_window_active();
             // Back from merging something in the browser, say, or installing herdr in a terminal.
             if this.window_active {
-                if let Some(says) = install::newer_app(this.app_written, install::written()) {
-                    this.app_written = None;
-                    this.show(says.into(), true, cx);
+                // Each time you come back, until it's restarted, but never over an error line (a
+                // Board failure's, say): that's what's wrong now, and this comes back. Not an error
+                // itself: it fades, and a Board failure takes its place.
+                let newer = install::newer_app(this.app_written, install::written());
+                if let Some(says) = newer.filter(|_| !this.flash.as_ref().is_some_and(|f| f.1)) {
+                    this.show(says.into(), false, cx);
                 }
                 this.board_stale = true;
                 this.read_board_if_due(cx);
@@ -1075,7 +1076,6 @@ impl Desktop {
             board: None,
             board_reads: model::BoardReads::default(),
             app_written: install::written(),
-            board_again: false,
             ticket_specs: HashMap::new(),
             spec_offered: false,
             pr_costs: HashMap::new(),
@@ -3367,12 +3367,11 @@ impl Desktop {
     }
 
     fn read_board(&mut self, cx: &mut Context<Self>) {
-        if self.board_reads.reading() {
-            self.board_again = true;
+        // Asked for during a read: one more follows it.
+        let Some(id) = self.board_reads.start() else {
             return;
-        }
+        };
         // What's on screen stays until the new read lands.
-        let id = self.board_reads.start();
         self.board_stale = false;
         self.board_read_at = Some(Instant::now());
         let cli = self.cli.clone();
@@ -3387,11 +3386,10 @@ impl Desktop {
             let _ = this.update(cx, |this, cx| this.board_answered(id, r, cx));
         })
         .detach();
-        // Whatever became of it, Refresh comes back (#19): past the engine's own limit, a read that
-        // still hasn't answered is given up.
+        // Whatever became of it, the read ends (#19): past the engine's own stop, one whose answer
+        // still hasn't come is given up.
         cx.spawn(async move |this, cx| {
-            let past = model::BOARD_LIMIT + Duration::from_secs(30);
-            cx.background_executor().timer(past).await;
+            cx.background_executor().timer(model::BOARD_GIVE_UP).await;
             let _ = this.update(cx, |this, cx| {
                 this.board_answered(id, Err(model::board_given_up()), cx)
             });
@@ -3399,22 +3397,21 @@ impl Desktop {
         .detach();
     }
 
-    /// Read `id`'s answer, or its limit: the first of the two lands, the other is dropped.
+    /// Read `id`'s answer, or its limit: the first of the two ends it, the other is dropped.
     fn board_answered(
         &mut self,
         id: u64,
         r: Result<Vec<model::BoardTicket>, String>,
         cx: &mut Context<Self>,
     ) {
-        if !self.board_reads.ended(id) {
-            return;
-        }
-        if std::mem::take(&mut self.board_again) {
-            return self.read_board(cx);
-        }
+        let again = match self.board_reads.ended(id) {
+            model::Ended::Dropped => return,
+            model::Ended::Again => true,
+            model::Ended::Lands => false,
+        };
         // Tried again when it's due: you came back for this. No tracker set won't change by itself.
         self.board_stale |= r.as_ref().is_err_and(|e| model::board_unset(e).is_none());
-        let failed = model::board_landed(&mut self.board, r);
+        let failed = model::board_ended(&mut self.board, r, again);
         let ours = self.flash.as_ref().map(|f| &f.0) == self.board_said.as_ref();
         match failed.filter(|_| self.approval().is_none()) {
             Some(said) => {
@@ -3430,6 +3427,9 @@ impl Desktop {
                 }
                 self.board_said = None;
             }
+        }
+        if again {
+            self.read_board(cx);
         }
         cx.notify()
     }

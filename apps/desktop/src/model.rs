@@ -1694,20 +1694,36 @@ pub fn board_landed(
 /// How long `autopilot.sh board all` may take before it's stopped (about 20 s is usual).
 pub const BOARD_LIMIT: Duration = Duration::from_secs(3 * 60);
 
-/// What a read that didn't land in time says (#19), as a failed read does.
+/// What a read whose answer didn't come at all says (#19): the window gives it up 30 s after the
+/// engine's stop (`BOARD_GIVE_UP`), so neither that answer nor the engine's state is known.
 pub fn board_given_up() -> String {
-    format!(
-        "no answer in {} minutes, so the read was given up: Refresh to try again",
-        BOARD_LIMIT.as_secs() / 60
-    )
+    "nothing came back in 3½ minutes, though the engine is stopped at 3, so the read was given up: \
+     Refresh to try again"
+        .into()
 }
 
+/// When the window gives a read up: 30 s after the engine's own stop, whose words say more.
+pub const BOARD_GIVE_UP: Duration = Duration::from_secs(3 * 60 + 30);
+
 /// The Board's reads, each by its number (#19): whichever of its answer and its limit comes first
-/// lands, so a read whose answer never comes can't keep Refresh from you, and a late one is dropped.
+/// ends it, so a read whose answer never comes can't keep the Board reading, and a late one is
+/// dropped. One asked for during a read follows it.
 #[derive(Default)]
 pub struct BoardReads {
     running: Option<u64>,
     last: u64,
+    /// Asked for during the running read: its answer may predate what's asked for now.
+    again: bool,
+}
+
+/// How a read ended (`BoardReads::ended`).
+#[derive(Debug, PartialEq)]
+pub enum Ended {
+    /// Not the read running: given up already, or answered already.
+    Dropped,
+    /// Another read follows it: a good answer, which may predate a move, is dropped; a failure lands.
+    Again,
+    Lands,
 }
 
 impl BoardReads {
@@ -1715,21 +1731,50 @@ impl BoardReads {
         self.running.is_some()
     }
 
-    /// A read starts: its number.
-    pub fn start(&mut self) -> u64 {
+    /// A read is asked for: its number, or None while one runs, which one more then follows.
+    pub fn start(&mut self) -> Option<u64> {
+        if self.running.is_some() {
+            self.again = true;
+            return None;
+        }
         self.last += 1;
         self.running = Some(self.last);
-        self.last
+        Some(self.last)
     }
 
-    /// Read `id` answered, or reached its limit: whether that lands (it's still the one running).
-    pub fn ended(&mut self, id: u64) -> bool {
-        let ours = self.running == Some(id);
-        if ours {
-            self.running = None;
-        }
-        ours
+    /// Tickets moved: a read under way started before, so its answer would put the card back.
+    pub fn again(&mut self) {
+        self.again |= self.running.is_some();
     }
+
+    /// Read `id` answered, or reached its limit.
+    pub fn ended(&mut self, id: u64) -> Ended {
+        if self.running != Some(id) {
+            return Ended::Dropped;
+        }
+        self.running = None;
+        match std::mem::take(&mut self.again) {
+            true => Ended::Again,
+            false => Ended::Lands,
+        }
+    }
+}
+
+/// Where a read that ended lands (`board_landed`), and what the footer says. One another read
+/// follows drops a good answer, which may predate a move, but still says a failure, on a first load
+/// too: a read that hangs each time, clicked during each, would otherwise never say why.
+pub fn board_ended(
+    board: &mut Option<Result<Vec<BoardTicket>, String>>,
+    read: Result<Vec<BoardTicket>, String>,
+    again: bool,
+) -> Option<String> {
+    if again && read.is_ok() {
+        return None;
+    }
+    let said = (read.as_ref().err())
+        .filter(|e| again && board_unset(e).is_none())
+        .map(|e| format!("Couldn't read your tickets: {e}"));
+    board_landed(board, read).or(said)
 }
 
 /// The spinner's frames, a tenth of a second each.
@@ -2729,21 +2774,21 @@ mod tests {
     }
 
     #[test]
-    fn a_read_past_its_limit_frees_refresh_and_says_why() {
+    fn a_read_past_its_limit_ends_and_says_why() {
         let (mut reads, mut board) = (
             BoardReads::default(),
             Some(Ok(vec![board_ticket("r#1", "Open")])),
         );
-        let id = reads.start();
+        let id = reads.start().unwrap();
         assert!(reads.reading());
         // Its limit comes first: it lands as a failed read.
-        assert!(reads.ended(id));
-        assert!(!reads.reading(), "Refresh works again");
+        assert_eq!(reads.ended(id), Ended::Lands);
+        assert!(!reads.reading(), "the spinner stops");
         assert_eq!(
-            board_landed(&mut board, Err(board_given_up())),
+            board_ended(&mut board, Err(board_given_up()), false),
             Some(
-                "Couldn't read your tickets: no answer in 3 minutes, so the read was given up: \
-                 Refresh to try again"
+                "Couldn't read your tickets: nothing came back in 3½ minutes, though the engine \
+                 is stopped at 3, so the read was given up: Refresh to try again"
                     .to_string()
             )
         );
@@ -2753,20 +2798,72 @@ mod tests {
         );
         // A first read given up says so in place of tickets, not "Reading your tickets…".
         let mut first = None;
-        board_landed(&mut first, Err(board_given_up()));
+        board_ended(&mut first, Err(board_given_up()), false);
         assert!(matches!(board_says(&first, false, false), Some((_, true))));
     }
 
     #[test]
-    fn a_late_answer_from_a_read_given_up_is_dropped() {
+    fn a_read_asked_for_during_one_follows_it_and_a_late_answer_is_dropped() {
         let mut reads = BoardReads::default();
-        let old = reads.start();
-        assert!(reads.ended(old), "given up");
-        let new = reads.start();
-        assert!(!reads.ended(old), "its answer comes late: dropped");
-        assert!(reads.reading(), "the newer one still runs");
-        assert!(reads.ended(new));
-        assert!(!reads.ended(new), "its limit after it answered: nothing");
+        assert_eq!(reads.start(), Some(1));
+        assert_eq!(reads.start(), None, "asked for during it: one more after");
+        assert_eq!(reads.ended(1), Ended::Again);
+        assert_eq!(reads.start(), Some(2));
+        assert_eq!(
+            reads.ended(1),
+            Ended::Dropped,
+            "its limit, after it answered"
+        );
+        assert_eq!(reads.ended(2), Ended::Lands);
+        assert_eq!(
+            reads.ended(2),
+            Ended::Dropped,
+            "its limit after it answered: nothing"
+        );
+
+        reads.again();
+        assert_eq!(
+            reads.start(),
+            Some(3),
+            "a move with no read running asks for none"
+        );
+        reads.again();
+        assert_eq!(
+            reads.ended(3),
+            Ended::Again,
+            "a move during one: read again after"
+        );
+    }
+
+    #[test]
+    fn a_read_followed_by_another_still_says_its_failure() {
+        let mut board = Some(Ok(vec![board_ticket("r#1", "Open")]));
+        assert_eq!(
+            board_ended(&mut board, Ok(vec![]), true),
+            None,
+            "a good answer that may predate a move is dropped"
+        );
+        assert!(matches!(&board, Some(Ok(t)) if t.len() == 1));
+        assert_eq!(
+            board_ended(&mut board, Err("stopped".into()), true),
+            Some("Couldn't read your tickets: stopped".to_string())
+        );
+        assert!(
+            matches!(&board, Some(Ok(t)) if t.len() == 1),
+            "the tickets stay"
+        );
+        // On a first load the footer says it, as the Board says it's reading the next.
+        let mut first = None;
+        assert_eq!(
+            board_ended(&mut first, Err("stopped".into()), true),
+            Some("Couldn't read your tickets: stopped".to_string())
+        );
+        let unset = "github: set REPOS".to_string();
+        assert_eq!(
+            board_ended(&mut None, Err(unset), true),
+            None,
+            "no tracker: no failure"
+        );
     }
 
     #[test]

@@ -1203,7 +1203,7 @@ impl Desktop {
             return self.show(why, true, cx);
         }
         // A read under way started before this move, so its answer would put the card back.
-        self.board_again |= self.board_reads.reading();
+        self.board_reads.again();
         let was = model::place_ticket(
             &mut self.board,
             &key,
