@@ -526,6 +526,13 @@ describe("hook: this Mac's rules (rules.json)", () => {
     expect(readFileSync(paths().decisions, 'utf8')).not.toMatch(/sk_|the command itself/);
   });
 
+  it("logs the hook's own ask on a word it can't read without the word", async () => {
+    rules();
+    await hook(bash('cat ~/.[]x[.y][]x[.y][]x[.y][]x[.y] # the command itself'));
+    expect(logged()).toMatchObject([{ kind: 'file', rule: 'files:glob' }]);
+    expect(readFileSync(paths().decisions, 'utf8')).not.toMatch(/x\[\.y|the command itself/);
+  });
+
   it("logs the call's id only when it is an id, never other text", async () => {
     rules();
     const odd = (id: unknown) =>
