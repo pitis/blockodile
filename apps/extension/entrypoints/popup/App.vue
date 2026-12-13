@@ -67,8 +67,11 @@ async function readBoard() {
   } else boardError.value = reply?.error ?? NO_ANSWER;
 }
 
-const boardStale = () =>
-  !board.value || DateTime.fromISO(board.value.at).plus(BOARD_FRESH) < DateTime.now();
+// A read time that doesn't parse is stale: it would otherwise never compare as old.
+const boardStale = () => {
+  const at = DateTime.fromISO(board.value?.at ?? '');
+  return !at.isValid || at.plus(BOARD_FRESH) < DateTime.now();
+};
 
 /** Runs `a` once however often it's clicked; whether it worked. */
 async function act(a: Act) {
