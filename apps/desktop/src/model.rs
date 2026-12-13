@@ -1697,9 +1697,23 @@ pub const BOARD_LIMIT: Duration = Duration::from_secs(3 * 60);
 /// What a read whose answer didn't come at all says (#19): the window gives it up 30 s after the
 /// engine's stop (`BOARD_GIVE_UP`), so neither that answer nor the engine's state is known.
 pub fn board_given_up() -> String {
-    "nothing came back in 3½ minutes, though the engine is stopped at 3, so the read was given up: \
-     Refresh to try again"
-        .into()
+    format!(
+        "nothing came back in {}, though the engine is stopped at {}, so the read was given up: \
+         Refresh to try again",
+        in_words(BOARD_GIVE_UP),
+        in_words(BOARD_LIMIT)
+    )
+}
+
+/// A limit in words: "3 minutes", "3½ minutes", "1 second".
+pub fn in_words(limit: Duration) -> String {
+    let s = limit.as_secs();
+    let count = |n: u64, unit: &str| format!("{n} {unit}{}", if n == 1 { "" } else { "s" });
+    match (s / 60, s % 60) {
+        (m, 0) if m > 0 => count(m, "minute"),
+        (m, 30) if m > 0 => format!("{m}½ minutes"),
+        _ => count(s, "second"),
+    }
 }
 
 /// When the window gives a read up: 30 s after the engine's own stop, whose words say more.
@@ -2788,7 +2802,7 @@ mod tests {
             board_ended(&mut board, Err(board_given_up()), false),
             Some(
                 "Couldn't read your tickets: nothing came back in 3½ minutes, though the engine \
-                 is stopped at 3, so the read was given up: Refresh to try again"
+                 is stopped at 3 minutes, so the read was given up: Refresh to try again"
                     .to_string()
             )
         );
@@ -2822,14 +2836,16 @@ mod tests {
         );
 
         reads.again();
-        assert_eq!(
-            reads.start(),
-            Some(3),
-            "a move with no read running asks for none"
-        );
-        reads.again();
+        assert_eq!(reads.start(), Some(3));
         assert_eq!(
             reads.ended(3),
+            Ended::Lands,
+            "a move with no read running asks for none"
+        );
+        assert_eq!(reads.start(), Some(4));
+        reads.again();
+        assert_eq!(
+            reads.ended(4),
             Ended::Again,
             "a move during one: read again after"
         );
@@ -2864,6 +2880,18 @@ mod tests {
             None,
             "no tracker: no failure"
         );
+    }
+
+    #[test]
+    fn a_limit_reads_right_in_words() {
+        let words = |s| in_words(Duration::from_secs(s));
+        assert_eq!(words(180), "3 minutes");
+        assert_eq!(words(210), "3½ minutes");
+        assert_eq!(words(60), "1 minute");
+        assert_eq!(words(90), "1½ minutes");
+        assert_eq!(words(100), "100 seconds");
+        assert_eq!(words(30), "30 seconds", "not \"0½ minutes\"");
+        assert_eq!(words(1), "1 second");
     }
 
     #[test]

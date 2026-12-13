@@ -66,9 +66,10 @@ holds tasks written here: the two aren't joined.
   session of its own and its whole group is killed (`wait_within`), at the limit and after a normal
   end too, else a hanging provider and its `gh` stayed behind at every read. The stop says the
   engine's last stderr line ("…so it was stopped. It last said: …"), the only trace of it, as the
-  window writes no log. Its output is waited for only until the limit: something outside the group
-  still holding a pipe makes the call an error ("it ended, but what it started still holds its
-  output"), not a call that never returns. 3½ minutes in (`BOARD_GIVE_UP`), the window gives the read
+  window writes no log. Its stdout is waited for only until the limit: something outside the group
+  still holding it makes the call an error ("it ended, but what it started still holds its output"),
+  not a call that never returns. A stderr still held (a daemon it left) gets a second, then the
+  answer comes without it (`wait_within`, shared with the box's Claude). 3½ minutes in (`BOARD_GIVE_UP`), the window gives the read
   up whatever became of it, saying the engine's own stop didn't come back either (`board_answered`).
 - **Each read has a number** (`model::BoardReads`): whichever of its answer and its limit comes first
   ends it, and the other is dropped, so a late answer can't replace a newer read's. A read asked for

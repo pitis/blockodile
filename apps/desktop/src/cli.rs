@@ -144,7 +144,7 @@ impl Cli {
             (io::ErrorKind::TimedOut, said) => format!(
                 "autopilot.sh {} didn't answer in {}, so it was stopped{}",
                 args.join(" "),
-                in_words(limit),
+                model::in_words(limit),
                 match said.is_empty() {
                     true => String::new(),
                     false => format!(". It last said: {said}"),
@@ -408,30 +408,19 @@ fn wait_within(mut child: Child, limit: Duration) -> io::Result<Output> {
         return Err(io::Error::new(io::ErrorKind::TimedOut, said));
     };
     // A second's grace past the limit: an answer at its edge isn't lost to the reading threads.
-    let left = || {
-        deadline
-            .saturating_duration_since(Instant::now())
-            .max(Duration::from_secs(1))
-    };
-    match (stdout.recv_timeout(left()), stderr.recv_timeout(left())) {
-        (Ok(stdout), Ok(stderr)) => Ok(Output {
-            status,
-            stdout,
-            stderr,
-        }),
-        _ => Err(io::Error::other(
-            "it ended, but what it started still holds its output",
-        )),
-    }
-}
-
-/// A limit in words: "3 minutes", "1 second".
-fn in_words(limit: Duration) -> String {
-    let (n, unit) = match limit.as_secs() {
-        s if s >= 60 && s % 60 == 0 => (s / 60, "minute"),
-        s => (s, "second"),
-    };
-    format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
+    let left = deadline.saturating_duration_since(Instant::now());
+    let stdout = stdout.recv_timeout(left.max(Duration::from_secs(1)));
+    let stdout = stdout
+        .map_err(|_| io::Error::other("it ended, but what it started still holds its output"))?;
+    // The answer is whole: a stderr something it started still holds (a daemon, say) isn't waited for.
+    let stderr = stderr
+        .recv_timeout(Duration::from_secs(1))
+        .unwrap_or_default();
+    Ok(Output {
+        status,
+        stdout,
+        stderr,
+    })
 }
 
 /// How long the box's Claude may take before it's stopped: changing tickets takes a minute or two.
@@ -793,9 +782,6 @@ mod tests {
             gone(pid_in(&dir, "sleep.pid")),
             "the sleep it started is gone too"
         );
-        assert_eq!(in_words(Duration::from_secs(180)), "3 minutes");
-        assert_eq!(in_words(Duration::from_secs(60)), "1 minute");
-        assert_eq!(in_words(Duration::from_secs(90)), "90 seconds");
     }
 
     #[test]
@@ -831,6 +817,21 @@ mod tests {
             e.ends_with("it ended, but what it started still holds its output"),
             "{e}"
         );
+    }
+
+    #[test]
+    fn an_answer_comes_at_once_though_its_stderr_is_still_held() {
+        // A holder of stderr only, in a session of its own: a daemon its engine left behind.
+        let body = "perl -MPOSIX -e 'setsid; exec \"sleep\", \"20\"' >/dev/null &\n\
+                    echo $! > \"$here/held.pid\"\nsleep 1\necho answer\n";
+        let (c, dir) = fake_engine("stderr", body);
+        let started = Instant::now();
+        let out = c.autopilot_within(&["board".into()], Duration::from_secs(10));
+        let took = started.elapsed();
+        // SAFETY: a signal to the holder this test started, by the pid it wrote.
+        unsafe { libc::kill(pid_in(&dir, "held.pid"), libc::SIGKILL) };
+        assert_eq!(out, Ok("answer\n".to_string()));
+        assert!(took < Duration::from_secs(4), "not at the limit: {took:?}");
     }
 
     #[test]
