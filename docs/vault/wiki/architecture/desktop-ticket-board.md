@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [desktop, tickets, board, autopilot]
 created: 2026-11-07
-updated: 2026-12-09
+updated: 2026-12-13
 sources:
   [
     apps/desktop/src/ticket_board.rs,
@@ -60,6 +60,19 @@ holds tasks written here: the two aren't joined.
   the message away (`board_said`). Another error in the footer stays. Unsetting the tracker takes the
   tickets away, as what they show would be from a tracker nobody set. A failed move puts its card back
   itself (`place_ticket`), as the read after it can fail for the same reason.
+- **A read that doesn't land is given up** (#19): `autopilot.sh board all` is stopped after 3 minutes
+  (`BOARD_LIMIT`, `Cli::autopilot_within`; about 20 s is usual), and 30 s after that the window gives the
+  read up whatever became of it (`board_answered`). Each read has a number (`BoardReads`): the first of
+  its answer and its limit lands, as a failed read does (tickets stay, the footer says why, Refresh
+  works), and the other is dropped, so a late answer can't replace a newer read's. Before, the flag
+  was cleared only by the read's own answer: on 2026-12-13 the owner's Board said "Reading…" for 16
+  minutes with no read running, and only quitting the window freed it. **How it was left set is
+  unknown** (the window was a build older than the app on disk; a panic in a GPUI task aborts the
+  process, so it wasn't one).
+- **Refresh keeps its name while it reads**, the spinner turning before it (`refresh_label`), and isn't
+  greyed: a grey "Reading…" read as the button gone.
+- **A window older than the app on disk says so**, once, when you come back to it: its binary's
+  modified time at launch against now (`install::newer_app`), with "quit it and open it again".
 - **A ticket's PRs:** on the card and in its details (`ticket_prs`): GitHub's closing PRs on a loose
   issue (`prs` in `board all`), then what its run reported. The owner: "i should have had a way to see
   the PR link directly". A card on a Project board, or a PR that links without closing, shows only what

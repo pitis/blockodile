@@ -1691,6 +1691,59 @@ pub fn board_landed(
     }
 }
 
+/// How long `autopilot.sh board all` may take before it's stopped (about 20 s is usual).
+pub const BOARD_LIMIT: Duration = Duration::from_secs(3 * 60);
+
+/// What a read that didn't land in time says (#19), as a failed read does.
+pub fn board_given_up() -> String {
+    format!(
+        "no answer in {} minutes, so the read was given up: Refresh to try again",
+        BOARD_LIMIT.as_secs() / 60
+    )
+}
+
+/// The Board's reads, each by its number (#19): whichever of its answer and its limit comes first
+/// lands, so a read whose answer never comes can't keep Refresh from you, and a late one is dropped.
+#[derive(Default)]
+pub struct BoardReads {
+    running: Option<u64>,
+    last: u64,
+}
+
+impl BoardReads {
+    pub fn reading(&self) -> bool {
+        self.running.is_some()
+    }
+
+    /// A read starts: its number.
+    pub fn start(&mut self) -> u64 {
+        self.last += 1;
+        self.running = Some(self.last);
+        self.last
+    }
+
+    /// Read `id` answered, or reached its limit: whether that lands (it's still the one running).
+    pub fn ended(&mut self, id: u64) -> bool {
+        let ours = self.running == Some(id);
+        if ours {
+            self.running = None;
+        }
+        ours
+    }
+}
+
+/// The spinner's frames, a tenth of a second each.
+pub const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+
+/// The Board's Refresh keeps its name while it reads, the spinner turning before it (#19: a grey
+/// "Reading…" read as the button gone).
+pub fn refresh_label(reading: bool, frame: usize) -> String {
+    match reading {
+        true => format!("{} Refresh", SPINNER[frame % SPINNER.len()]),
+        false => "Refresh".into(),
+    }
+}
+
 /// The PRs of a ticket: what the tracker knows, then what its run reported (a card on a board, or a
 /// PR that links the ticket without closing it, is known only to the run).
 pub fn ticket_prs(ticket: &BoardTicket, run: Option<&Item>) -> Vec<String> {
@@ -2673,6 +2726,54 @@ mod tests {
         assert_eq!(at(&board), ("Open".to_string(), true, false));
         let now = at(&board);
         assert_eq!(place_ticket(&mut board, "r#9", now), None, "gone since");
+    }
+
+    #[test]
+    fn a_read_past_its_limit_frees_refresh_and_says_why() {
+        let (mut reads, mut board) = (
+            BoardReads::default(),
+            Some(Ok(vec![board_ticket("r#1", "Open")])),
+        );
+        let id = reads.start();
+        assert!(reads.reading());
+        // Its limit comes first: it lands as a failed read.
+        assert!(reads.ended(id));
+        assert!(!reads.reading(), "Refresh works again");
+        assert_eq!(
+            board_landed(&mut board, Err(board_given_up())),
+            Some(
+                "Couldn't read your tickets: no answer in 3 minutes, so the read was given up: \
+                 Refresh to try again"
+                    .to_string()
+            )
+        );
+        assert!(
+            matches!(&board, Some(Ok(t)) if t.len() == 1),
+            "what's on screen stays"
+        );
+        // A first read given up says so in place of tickets, not "Reading your tickets…".
+        let mut first = None;
+        board_landed(&mut first, Err(board_given_up()));
+        assert!(matches!(board_says(&first, false, false), Some((_, true))));
+    }
+
+    #[test]
+    fn a_late_answer_from_a_read_given_up_is_dropped() {
+        let mut reads = BoardReads::default();
+        let old = reads.start();
+        assert!(reads.ended(old), "given up");
+        let new = reads.start();
+        assert!(!reads.ended(old), "its answer comes late: dropped");
+        assert!(reads.reading(), "the newer one still runs");
+        assert!(reads.ended(new));
+        assert!(!reads.ended(new), "its limit after it answered: nothing");
+    }
+
+    #[test]
+    fn refresh_keeps_its_name_while_it_reads() {
+        assert_eq!(refresh_label(false, 3), "Refresh");
+        assert_eq!(refresh_label(true, 0), "⠋ Refresh");
+        assert_eq!(refresh_label(true, 11), "⠙ Refresh", "the spinner turns");
     }
 
     #[test]
@@ -5327,28 +5428,18 @@ mod tests {
         );
         let own = "Acme/LS=jira:LS pitis/api=off";
         let shown = |t: &BoardTicket, repo| ticket_in_repo(t, repo, own);
-        assert!(
-            shown(&jira, Some("acme/ls")),
-            "its own Jira project's"
-        );
+        assert!(shown(&jira, Some("acme/ls")), "its own Jira project's");
         assert!(!shown(&jira, Some("pitis/web")), "not in another project");
         assert!(!shown(&jira, None), "nor in a folder with no repository");
         assert!(
             shown(&mac, Some("pitis/web")),
             "the Mac's Jira where a project has none of its own"
         );
-        assert!(
-            !shown(&mac, Some("acme/ls")),
-            "never where it has"
-        );
+        assert!(!shown(&mac, Some("acme/ls")), "never where it has");
         assert!(!shown(&mac, Some("pitis/api")), "nor where it's off");
         assert!(shown(&gh, Some("pitis/web")));
         assert_eq!(
-            board_open_count(
-                &[jira.clone(), mac.clone()],
-                Some("acme/ls"),
-                own
-            ),
+            board_open_count(&[jira.clone(), mac.clone()], Some("acme/ls"), own),
             1
         );
         assert_eq!(own_tracker(own, "acme/ls"), Some("jira:LS"));

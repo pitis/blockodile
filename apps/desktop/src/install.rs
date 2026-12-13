@@ -4,6 +4,7 @@
 //! password dialog. What runs and what it said, here; running it, in `settings_view.rs`.
 
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 /// Where `blockodile apply` installs, in your own folder (the CLI's `userDir`).
 pub fn dir() -> PathBuf {
@@ -70,6 +71,20 @@ fn differs(app: &Path, installed: &Path) -> bool {
             false => std::fs::read(&app).ok() != std::fs::read(&installed).ok(),
         }
     })
+}
+
+/// When this window's binary on disk was written: an install over the app writes a new one.
+pub fn written() -> Option<SystemTime> {
+    let exe = std::env::current_exe().ok()?;
+    std::fs::metadata(exe).and_then(|m| m.modified()).ok()
+}
+
+/// What a window says once the binary on disk isn't the one it started from (#19: after an install,
+/// yesterday's window ran a day unnoticed). Nothing while it can't tell, as mid-install.
+pub fn newer_app(started: Option<SystemTime>, now: Option<SystemTime>) -> Option<&'static str> {
+    (started.is_some() && now.is_some() && started != now).then_some(
+        "A newer Blockodile was installed than this window runs: quit it (⌘Q) and open it again",
+    )
 }
 
 /// Where `apply` registers the browser extension's native-messaging host with your Chrome.
@@ -308,6 +323,20 @@ pub fn failed(stderr: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_window_older_than_the_app_on_disk_says_so() {
+        let then = std::time::UNIX_EPOCH;
+        let later = then + std::time::Duration::from_secs(1);
+        assert_eq!(newer_app(Some(then), Some(then)), None, "the same binary");
+        let says = newer_app(Some(then), Some(later)).unwrap();
+        assert!(
+            says.contains("quit it") && says.contains("open it again"),
+            "{says}"
+        );
+        assert_eq!(newer_app(Some(then), None), None, "gone mid-install: later");
+        assert_eq!(newer_app(None, Some(later)), None, "not known at start");
+    }
+
     use super::*;
 
     fn said(json: &str) -> Result<String, String> {

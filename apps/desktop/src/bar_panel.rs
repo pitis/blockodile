@@ -549,7 +549,11 @@ impl Desktop {
     /// The tracker's tickets Autopilot isn't on (`autopilot.sh board`, anyone's), read when the panel
     /// opens and by Check GitHub. Only ▶ starts one: a tick takes only what's assigned to you.
     fn bar_to_do(&mut self, items: &[Item], cx: &mut Context<Self>) -> AnyElement {
-        let says = model::board_says(&self.board, self.board_reading, self.approval().is_some());
+        let says = model::board_says(
+            &self.board,
+            self.board_reads.reading(),
+            self.approval().is_some(),
+        );
         if let Some((text, failed)) = says {
             return crate::empty(&text)
                 .when(failed, |d| d.text_color(c(RED)))

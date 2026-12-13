@@ -136,6 +136,20 @@ impl Cli {
         said(out)
     }
 
+    /// `autopilot` stopped past `limit`, saying so (#19: a read that never answers mustn't hold the Board).
+    pub fn autopilot_within(&self, args: &[String], limit: Duration) -> Result<String, String> {
+        let wrong = |e: io::Error| match e.kind() {
+            io::ErrorKind::TimedOut => format!(
+                "autopilot.sh {} didn't answer in {} minutes, so it was stopped",
+                args.join(" "),
+                limit.as_secs() / 60
+            ),
+            _ => format!("{}: {e}", self.autopilot.display()),
+        };
+        let (out, _) = with_input(self.autopilot_command().args(args), "", Some(limit), wrong)?;
+        said(out)
+    }
+
     /// `autopilot.sh <args>` with `input` on its stdin (`reply`: your words are never part of a command
     /// line), answered as `autopilot` does. A command that ends without reading it (refused before it
     /// gets there) still says why: the broken pipe isn't the error.
