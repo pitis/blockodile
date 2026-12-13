@@ -1069,11 +1069,47 @@ describe('decide: bracket classes read the bash way', () => {
       ]);
   });
 
-  it('asks for a class whose [: [= or [. element never closes, or closes past a /', () => {
-    for (const command of ['ls [![:alpha]x', 'cat ~/[![:a/../.ssh/id_rsa:]]', 'ls [[=a/b=]]']) {
-      const o = decide(DEFAULT_POLICY, cmd(command), attended);
-      expect([command, o.decision, o.rule]).toEqual([command, 'ask', 'files:glob']);
-    }
+  it('reads a class each way when readers close it in different places: a jq filter is no ask', () => {
+    for (const command of [
+      "jq '.items[] | [.id, .name]' f.json",
+      "gh x --jq '.a[] | [.b]'",
+      "echo '.a[] | [.b]'",
+      "gh x --jq '[.options[] | {id, name}]'",
+      'gh project field-list 1 --owner me --format json --jq \'.fields[] | select(.name == "Status") | {id, options: [.options[] | {id, name}]}\'',
+      'ls [![:alpha]x',
+      'ls [[=a/b=]]',
+    ])
+      for (const ctx of [attended, { home: HOME, run: 'PR-1' }])
+        expect([command, decide(blocking, cmd(command), ctx).decision]).toEqual([command, 'allow']);
+  });
+
+  it('blocks a word one of those readings names a protected file with', () => {
+    for (const command of [
+      // bash: a literal `[`; zsh: `[]x[.]` one class, `~/.ss?/id_rsa`.
+      'cat ~/.ss[]x[.]/id_rsa',
+      // bash: `[[.s.]h` never closes; zsh knows no `[.`: `[[.s.]` is a class, `~/.s?h/id_rsa`.
+      'cat ~/.s[[.s.]h/id_rsa',
+      'cat ~/[![:a/../.ssh/id_rsa:]]',
+      'cat ~/.ssh/[]x[.y][]x[.y][]x[.y]',
+    ])
+      expect([command, decide(blocking, cmd(command), attended).rule]).toEqual([
+        command,
+        'files:~/.ssh/**',
+      ]);
+  });
+
+  it('still asks past three such classes, in plain words, and blocks it unattended', () => {
+    const command = 'cat ~/.[]x[.y][]x[.y][]x[.y][]x[.y]';
+    const o = decide(blocking, cmd(command), attended);
+    expect([o.decision, o.rule, o.kind]).toEqual(['ask', 'files:glob', 'file']);
+    expect(o.message).toBe(
+      "blockodile: confirmation needed: Blockodile can't tell which files this word names, and Yes runs the command whatever they are. It is safe to allow if the word isn't a file pattern (a jq filter, a regex): /Users/dev/.[]x[.y][]x[.y][]x[.y][]x[.y]",
+    );
+    const run = decide(blocking, cmd(command), { home: HOME, run: 'PR-1' });
+    expect([run.decision, run.rule]).toEqual(['block', 'files:glob']);
+    expect(run.message).toMatch(
+      /: \/Users\/dev\/\.\[\]x.* \(an ask, blocked in an unattended run\)$/,
+    );
   });
 
   it('reads a [ whose class would close past a / as a literal [, as bash does', () => {

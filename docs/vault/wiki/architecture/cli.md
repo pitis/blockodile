@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [cli, hooks, agents, apply, traps]
 created: 2026-10-30
-updated: 2026-12-07
+updated: 2026-12-13
 sources:
   [
     apps/cli/src/main.ts,
@@ -171,6 +171,17 @@ to `apply` exits 1.
 - **Exit 1 is an allow in every agent**, and so is a hook that times out or is not found.
   Hence exit 2 for every failure, the watchdog, and the wrapper's mapping. Only the `Limit`
   class (a cap) becomes a `files:glob` ask; any other throw in a check is a bug and exits 2.
+- **`files:glob` is the hook's own ask, not a rule**: it can't tell which files a word names (a
+  cap hit, or a word it can't read). Its prompt says so in plain words (`GLOB_ASK` in
+  `evaluate.ts`): "blockodile: confirmation needed: Blockodile can't tell which files this word
+  names, and Yes runs the command whatever they are. It is safe to allow if the word isn't a file
+  pattern (a jq filter, a regex): <word>". Unattended it blocks, like all the hook's uncertainty.
+- **A bracket class is read the way each reader closes it** (#18): bash knows `[:…:]`, `[=…=]`
+  and `[.….]` and takes the `[` literally when one never closes; zsh and git (wildmatch) know only
+  `[:…:]`; BSD's fnmatch none. `.a[] | [.b]` (a jq filter) is a literal `[` to bash and one class
+  to zsh: each reading is judged like any glob, so it is allowed unless one names a protected file
+  (`~/.s[[.s.]h/id_rsa` is `~/.ssh/id_rsa` in zsh, and blocks). Past three classes the readers
+  close differently (`MAX_FORKS`), the word still asks `files:glob`.
 - **A glob word is walked on disk, on a budget**: each word walks 10,000 steps and entries of its
   own (`MAX_GLOB_VISITS`), then draws on 50,000 the decision spares (`MAX_SPARE_VISITS`), so a
   costly word never starves a cheap one after it. A folder's listing is kept for the decision: a

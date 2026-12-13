@@ -154,3 +154,10 @@ the native host with a bare PATH, so `#!/usr/bin/env bash` found macOS's 3.2. Un
 one is 4.4+, and starts its providers with its own `$BASH` (their `#!/usr/bin/env bash` found 3.2
 under launchd's tick too: Linear's and Jira's `${x,,}` failed there). `env -i HOME=… PATH=/usr/bin:/bin blockodile status` read the agent after the change
 and couldn't before. [[wiki/architecture/extension|The extension]].
+
+## [2026-12-13 02:00] fix | A jq filter in a command no longer asks (#18)
+
+`.a[] | [.b]` made the hook ask `files:glob`: bash's reading of the `[.` that never closes
+couldn't be told. A class the readers (bash, zsh/git, BSD fnmatch) close in different places is now
+read each way and judged like any glob; past three such classes the word still asks, and that ask
+says in plain words what Blockodile can't tell. [[wiki/architecture/cli|CLI]], "Traps".

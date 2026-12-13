@@ -24,6 +24,9 @@ type Check = Verdict & { kind: AuditKind; target: string; why?: string; uncertai
 
 export const RANK: Record<Decision, number> = { allow: 0, warn: 1, ask: 2, block: 3 };
 const VERB = { block: 'blocked by', ask: 'confirmation needed for', warn: 'warning from' } as const;
+/** The hook's own ask when it can't read a word (`files:glob`): what it can't tell, and when Yes is safe. */
+const GLOB_ASK =
+  "blockodile: confirmation needed: Blockodile can't tell which files this word names, and Yes runs the command whatever they are. It is safe to allow if the word isn't a file pattern (a jq filter, a regex)";
 const RUN_TIME = /[$`]/;
 const GLOB = /[*?[]/;
 const MAX_WORDS = 1000;
@@ -128,16 +131,16 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&');
  * Where the `[` class at `i` ends, the bash way: inside one path part, a leading `]` (`[]a]`,
  * `[!]a]`) and a `\` escape literal, and `[:…:]`, `[=…=]` and `[.….]` one element each. -1: not
  * closed in its part (the `[` is literal, as bash reads `[^/]`); -2: such an element never closes,
- * or only past a `/`, and how a shell reads it can't be told.
+ * or only past a `/` (bash then takes the `[` literally). `elements`: the ones this reader knows.
  */
-function classEnd(part: string, i: number): number {
+function classEnd(part: string, i: number, elements = ':=.'): number {
   let j = i + 1;
   if (part[j] === '!' || part[j] === '^') j++;
   if (part[j] === ']') j++;
   for (; j < part.length && part[j] !== '/'; j++) {
     if (part[j] === ']') return j;
     if (part[j] === '\\') j++;
-    else if (part[j] === '[' && /[:=.]/.test(part[j + 1] ?? '')) {
+    else if (part[j] === '[' && elements.includes(part[j + 1] || '/')) {
       const close = part.indexOf(`${part[j + 1]}]`, j + 2);
       if (close < 0 || part.slice(j, close).includes('/')) return -2;
       j = close + 1;
@@ -146,25 +149,47 @@ function classEnd(part: string, i: number): number {
   return -1;
 }
 
+// The `[x…x]` elements of a class each reader knows: bash's; zsh's and git's (wildmatch); BSD's fnmatch (`find -name`).
+const READERS = [':=.', ':', ''];
+// Classes in one word that readers close in different places: each doubles its readings, so past this it asks.
+const MAX_FORKS = 3;
+
 /**
- * `path` with each class the matchers here could read differently from a shell turned into `?`
- * (any one character, a superset): a negated one (lowercased, `[!S]` would miss the `s` of `.ssh`)
- * and one holding `[:…:]`, `[=…=]` or `[.….]`. `null` when such a class can't be read.
+ * `path` as each reader may take it, each class the matchers here could read differently from a
+ * shell turned into `?` (any one character, a superset): a negated one (lowercased, `[!S]` would
+ * miss the `s` of `.ssh`) and one holding `[:…:]`, `[=…=]` or `[.….]`. A class the readers close in
+ * different places (`.a[] | [.b]`: bash never closes it, zsh at the second `]`) is read each way, a
+ * literal `[` where one doesn't close it. `null` past `MAX_FORKS` such classes.
  */
-function widenClasses(path: string): string | null {
-  let out = '';
-  for (let i = 0; i < path.length; i++) {
-    const end = path[i] === '[' ? classEnd(path, i) : -1;
-    if (end === -2) return null;
-    if (path[i] === '\\') out += path[i] + (path[++i] ?? '');
-    else if (end < 0) out += path[i];
-    else {
-      const body = path.slice(i + 1, end);
-      out += /^[!^]|\[[:=.]/.test(body) ? '?' : path.slice(i, end + 1);
-      i = end;
+function widenClasses(path: string): string[] | null {
+  const out = new Set<string>();
+  const walk = (from: number, done: string, forks: number): boolean => {
+    for (let i = from; i < path.length; i++) {
+      if (path[i] === '\\') done += path[i] + (path[++i] ?? '');
+      else if (path[i] !== '[') done += path[i];
+      else {
+        const ends = [...new Set(READERS.map((r) => Math.max(classEnd(path, i, r), -1)))];
+        const at = i;
+        const take = (end: number): [number, string] =>
+          end < 0
+            ? [at, '\\[']
+            : [end, /^[!^]|\[[:=.]/.test(path.slice(at + 1, end)) ? '?' : path.slice(at, end + 1)];
+        if (ends.length > 1) {
+          if (forks === MAX_FORKS) return false;
+          return ends.every((end) => {
+            const [next, text] = take(end);
+            return walk(next + 1, done + text, forks + 1);
+          });
+        }
+        const [next, text] = take(ends[0]!);
+        done += text;
+        i = next;
+      }
     }
-  }
-  return out;
+    out.add(done);
+    return true;
+  };
+  return walk(0, '', 0) ? [...out] : null;
 }
 
 /**
@@ -710,7 +735,14 @@ export function decide(
   const block = (pattern: string, target: string) =>
     checks.push({ decision: 'block', rule: `files:${pattern}`, kind: 'file', target });
   const askGlob = (target: string) =>
-    checks.push({ decision: 'ask', rule: 'files:glob', kind: 'file', target, uncertain: true });
+    checks.push({
+      decision: 'ask',
+      rule: 'files:glob',
+      kind: 'file',
+      target,
+      uncertain: true,
+      why: `${GLOB_ASK}: ${redact(target)}`,
+    });
   /** A cap's ask, for `Limit` only: any other throw is a bug, and the hook fails closed on it. */
   const capped = (e: unknown, target: string) => {
     if (!(e instanceof Limit)) throw e;
@@ -765,10 +797,14 @@ export function decide(
     if (local !== undefined) file(local);
   };
   const word = (raw: string, base: string) => {
-    const widened = widenClasses(raw);
-    if (widened === null) askGlob(raw);
-    const path = widened ?? raw;
-    if (path !== raw) file(raw, base);
+    const readings = widenClasses(raw);
+    if (readings === null) askGlob(raw);
+    const paths = readings ?? [raw];
+    if (paths.some((p) => p !== raw)) file(raw, base);
+    for (const path of paths) reading(raw, path, base);
+  };
+  /** One reading of a command word: its text, its braces and what it matches on disk. */
+  const reading = (raw: string, path: string, base: string) => {
     // The text checks read zsh's `***` as `**`; the walk follows its links.
     const text = path.replace(/\*{3,}/g, '**');
     // A glob that can name a protected folder (or file) itself on the way down: `~/**/.ss?/id_rsa`
