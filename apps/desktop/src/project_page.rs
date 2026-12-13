@@ -347,7 +347,7 @@ impl Desktop {
         self.tickets.finding = false;
         self.follow_project(cx);
         let since = self.board_read_at.map(|at| at.elapsed());
-        if self.board_reading || self.approval().is_some() {
+        if self.board_reads.reading() || self.approval().is_some() {
         } else if model::board_due(true, since) {
             self.read_board(cx);
         } else {

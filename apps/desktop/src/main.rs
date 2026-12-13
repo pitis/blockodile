@@ -741,9 +741,9 @@ struct Desktop {
     /// (`ticket_board.rs`), read when either opens, on Refresh and when tickets may have moved
     /// (`autopilot.sh board all` asks the tracker, so it isn't polled): None while a read runs.
     board: Option<Result<Vec<model::BoardTicket>, String>>,
-    board_reading: bool,
-    /// Asked for while one ran: that one's answer may be older than what's asked for now.
-    board_again: bool,
+    board_reads: model::BoardReads,
+    /// When this window's binary was written as it started (`install::newer_app`).
+    app_written: Option<std::time::SystemTime>,
     /// Tickets may have moved since the last read, which started then (`read_board_if_due`).
     board_stale: bool,
     board_read_at: Option<Instant>,
@@ -900,7 +900,8 @@ impl Desktop {
                     .timer(Duration::from_millis(100))
                     .await;
                 let turned = this.update(cx, |this, cx| {
-                    if this.rows().iter().any(|(_, r)| r.mark == Mark::Working) {
+                    let working = this.rows().iter().any(|(_, r)| r.mark == Mark::Working);
+                    if working || this.board_reads.reading() {
                         this.frame += 1;
                         cx.notify();
                     }
@@ -962,6 +963,13 @@ impl Desktop {
             this.window_active = window.is_window_active();
             // Back from merging something in the browser, say, or installing herdr in a terminal.
             if this.window_active {
+                // Each time you come back, until it's restarted, but never over an error line (a
+                // Board failure's, say): that's what's wrong now, and this comes back. Not an error
+                // itself: it fades, and a Board failure takes its place.
+                let newer = install::newer_app(this.app_written, install::written());
+                if let Some(says) = newer.filter(|_| !this.flash.as_ref().is_some_and(|f| f.1)) {
+                    this.show(says.into(), false, cx);
+                }
                 this.board_stale = true;
                 this.read_board_if_due(cx);
                 this.welcome_back(cx);
@@ -1066,8 +1074,8 @@ impl Desktop {
             moved_at: Instant::now(),
             palettes: 0,
             board: None,
-            board_reading: false,
-            board_again: false,
+            board_reads: model::BoardReads::default(),
+            app_written: install::written(),
             ticket_specs: HashMap::new(),
             spec_offered: false,
             pr_costs: HashMap::new(),
@@ -3359,49 +3367,71 @@ impl Desktop {
     }
 
     fn read_board(&mut self, cx: &mut Context<Self>) {
-        if self.board_reading {
-            self.board_again = true;
+        // Asked for during a read: one more follows it.
+        let Some(id) = self.board_reads.start() else {
             return;
-        }
+        };
         // What's on screen stays until the new read lands.
-        self.board_reading = true;
         self.board_stale = false;
         self.board_read_at = Some(Instant::now());
         let cli = self.cli.clone();
         cx.spawn(async move |this, cx| {
             let r = cx
                 .background_executor()
-                .spawn(async move { cli.autopilot(&["board".into(), "all".into()]) })
+                .spawn(async move {
+                    cli.autopilot_within(&["board".into(), "all".into()], model::BOARD_LIMIT)
+                })
                 .await
                 .and_then(|out| model::parse_board(&out));
+            let _ = this.update(cx, |this, cx| this.board_answered(id, r, cx));
+        })
+        .detach();
+        // Whatever became of it, the read ends (#19): past the engine's own stop, one whose answer
+        // still hasn't come is given up.
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(model::BOARD_GIVE_UP).await;
             let _ = this.update(cx, |this, cx| {
-                this.board_reading = false;
-                if std::mem::take(&mut this.board_again) {
-                    return this.read_board(cx);
-                }
-                // Tried again when it's due: you came back for this. No tracker set won't change by itself.
-                this.board_stale |= r.as_ref().is_err_and(|e| model::board_unset(e).is_none());
-                let failed = model::board_landed(&mut this.board, r);
-                let ours = this.flash.as_ref().map(|f| &f.0) == this.board_said.as_ref();
-                match failed.filter(|_| this.approval().is_none()) {
-                    Some(said) => {
-                        // Another error up there is from something you did: it stays.
-                        if ours || !this.flash.as_ref().is_some_and(|f| f.1) {
-                            this.show(said.clone(), true, cx);
-                        }
-                        this.board_said = Some(said);
-                    }
-                    None => {
-                        if ours {
-                            this.flash = None;
-                        }
-                        this.board_said = None;
-                    }
-                }
-                cx.notify()
+                this.board_answered(id, Err(model::board_given_up()), cx)
             });
         })
         .detach();
+    }
+
+    /// Read `id`'s answer, or its limit: the first of the two ends it, the other is dropped.
+    fn board_answered(
+        &mut self,
+        id: u64,
+        r: Result<Vec<model::BoardTicket>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let again = match self.board_reads.ended(id) {
+            model::Ended::Dropped => return,
+            model::Ended::Again => true,
+            model::Ended::Lands => false,
+        };
+        // Tried again when it's due: you came back for this. No tracker set won't change by itself.
+        self.board_stale |= r.as_ref().is_err_and(|e| model::board_unset(e).is_none());
+        let failed = model::board_ended(&mut self.board, r, again);
+        let ours = self.flash.as_ref().map(|f| &f.0) == self.board_said.as_ref();
+        match failed.filter(|_| self.approval().is_none()) {
+            Some(said) => {
+                // Another error up there is from something you did: it stays.
+                if ours || !self.flash.as_ref().is_some_and(|f| f.1) {
+                    self.show(said.clone(), true, cx);
+                }
+                self.board_said = Some(said);
+            }
+            None => {
+                if ours {
+                    self.flash = None;
+                }
+                self.board_said = None;
+            }
+        }
+        if again {
+            self.read_board(cx);
+        }
+        cx.notify()
     }
 
     /// Reads the board in front of you if tickets may have moved since the last read and it's been long
@@ -3413,7 +3443,7 @@ impl Desktop {
         if self.window_active
             // Not for the Board tab of the grid the Queue hides: each read spends GitHub's budget.
             && ((tab && self.page.is_none()) || self.page_project().is_some())
-            && !self.board_reading
+            && !self.board_reads.reading()
             && self.approval().is_none()
             && model::board_due(self.board_stale, since_last)
         {
@@ -5170,7 +5200,6 @@ fn logo() -> Arc<Image> {
 
 /// A status mark; `frame` turns the spinner.
 fn mark(m: Mark, frame: usize) -> AnyElement {
-    const FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
     let (symbol, color) = match m {
         Mark::Review => {
             return svg()
@@ -5180,7 +5209,7 @@ fn mark(m: Mark, frame: usize) -> AnyElement {
                 .text_color(c(LIME))
                 .into_any_element();
         }
-        Mark::Working => (FRAMES[frame % 10], LIME),
+        Mark::Working => (model::SPINNER[frame % 10], LIME),
         Mark::Waiting => ("?", AMBER),
         Mark::Paused => ("‖", AMBER),
         Mark::Failed => ("✕", RED),

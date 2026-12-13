@@ -4,6 +4,7 @@
 //! password dialog. What runs and what it said, here; running it, in `settings_view.rs`.
 
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 /// Where `blockodile apply` installs, in your own folder (the CLI's `userDir`).
 pub fn dir() -> PathBuf {
@@ -70,6 +71,29 @@ fn differs(app: &Path, installed: &Path) -> bool {
             false => std::fs::read(&app).ok() != std::fs::read(&installed).ok(),
         }
     })
+}
+
+/// When this window's binary on disk was written: an install over the app writes a new one.
+pub fn written() -> Option<SystemTime> {
+    written_of(&std::env::current_exe().ok()?)
+}
+
+/// `written` for the binary at `exe`, in an app bundle only: a window run from a checkout runs the
+/// build folder every worktree shares, which another's `make desktop` rewrites.
+fn written_of(exe: &Path) -> Option<SystemTime> {
+    exe.to_string_lossy()
+        .contains(".app/Contents/MacOS/")
+        .then_some(())?;
+    std::fs::metadata(exe).and_then(|m| m.modified()).ok()
+}
+
+/// What a window says when the binary on disk isn't the one it started from (#19: after an install,
+/// yesterday's window ran a day unnoticed): changed, or gone (moved, deleted, mid-install). Nothing
+/// without a time at start: there's nothing to compare.
+pub fn newer_app(started: Option<SystemTime>, now: Option<SystemTime>) -> Option<&'static str> {
+    (started.is_some() && started != now).then_some(
+        "This window's app changed on disk since it started: quit it (⌘Q) and open it again",
+    )
 }
 
 /// Where `apply` registers the browser extension's native-messaging host with your Chrome.
@@ -308,6 +332,37 @@ pub fn failed(stderr: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_window_older_than_the_app_on_disk_says_so() {
+        let then = std::time::UNIX_EPOCH;
+        let later = then + std::time::Duration::from_secs(1);
+        assert_eq!(newer_app(Some(then), Some(then)), None, "the same binary");
+        let says = newer_app(Some(then), Some(later)).unwrap();
+        assert!(
+            says.contains("quit it") && says.contains("open it again"),
+            "{says}"
+        );
+        assert_eq!(
+            newer_app(Some(then), None),
+            Some(says),
+            "moved, deleted or mid-install"
+        );
+        assert_eq!(newer_app(None, Some(later)), None, "not known at start");
+
+        let dir = std::env::temp_dir().join(format!("bk-written-{}", std::process::id()));
+        let app = dir.join("Blockodile.app/Contents/MacOS/blockodile");
+        std::fs::create_dir_all(app.parent().unwrap()).unwrap();
+        std::fs::write(&app, "").unwrap();
+        std::fs::write(dir.join("blockodile"), "").unwrap();
+        assert!(written_of(&app).is_some(), "an app's binary");
+        assert_eq!(
+            written_of(&dir.join("blockodile")),
+            None,
+            "a build folder's: never told"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     use super::*;
 
     fn said(json: &str) -> Result<String, String> {

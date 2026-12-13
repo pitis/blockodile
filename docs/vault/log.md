@@ -180,3 +180,18 @@ and Queue (`run <link>`); the host answers `board` and `queue`. The last read st
 PR #21's review: store the plain board (Chrome keeps a proxy's arrays as objects), drop a kept read
 that isn't usable, mark each ticket with the agent's item status from the whole snapshot, Mine as
 `mine !== false`, and four tabs that fit 400px. [[wiki/architecture/extension|Extension]].
+
+## [2026-12-13 12:00] fix | The Board's Refresh can't stay on "Reading…" with no read running
+
+#19: a board read is given up past its limit (the engine call stopped at 3 minutes, the window's
+own limit 30 s later), its late answer dropped; Refresh keeps its name with a spinner; a window
+older than the app on disk says to quit and reopen. The cause of the stuck flag wasn't found.
+[[wiki/architecture/desktop-ticket-board|Ticket board]].
+
+## [2026-12-13 14:00] fix | The Board's reads: a failure before a queued read is said, the call returns by its limit
+
+PR #22's second review: a failed read that another follows still says why (`board_ended`), the
+queueing rules live in `BoardReads` (`Ended`), `wait_within` waits for the pipes only until its
+limit, the stop keeps the engine's last stderr line, and the changed-app notice comes back at each
+activation. The likely cause of #19 (a `tee` outliving `autopilot.sh`) is written down as not
+proven. [[wiki/architecture/desktop-ticket-board|Ticket board]].

@@ -136,7 +136,7 @@ impl Desktop {
     /// Reads the board the first time, so it's there before it's opened (the menu bar panel's To Do
     /// count, a project's page), then follows the selection's project (`follow_project`).
     pub(crate) fn sync_board_repo(&mut self, cx: &mut Context<Self>) {
-        if self.board.is_none() && !self.board_reading {
+        if self.board.is_none() && !self.board_reads.reading() {
             self.read_board(cx);
         }
         self.follow_project(cx);
@@ -261,7 +261,7 @@ impl Desktop {
     fn issues_offer(&self) -> Option<&str> {
         let (repo, github) = self.repo_of(self.tickets.folder.as_ref()?)?;
         let s = self.autopilot.as_ref()?;
-        let waiting = self.approval().is_some() || self.board_reading;
+        let waiting = self.approval().is_some() || self.board_reads.reading();
         let tracker = self.tracker_of(repo);
         model::issues_offered(
             &self.board,
@@ -628,18 +628,15 @@ impl Desktop {
             })
             .child(find)
             .child(
+                // Not greyed while it reads: it's still Refresh, and a click then reads once more after.
                 button(
                     "board-refresh",
-                    if self.board_reading {
-                        "Reading…"
-                    } else {
-                        "Refresh"
-                    },
+                    &model::refresh_label(self.board_reads.reading(), self.frame),
                     false,
-                    !self.board_reading && self.approval().is_none(),
+                    self.approval().is_none(),
                 )
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    if !this.board_reading && this.approval().is_none() {
+                    if this.approval().is_none() {
                         this.reread_repos(cx);
                         this.read_board(cx);
                         cx.notify()
@@ -665,7 +662,11 @@ impl Desktop {
         if let Some(repo) = self.issues_offer() {
             return self.issues_card(repo, cx);
         }
-        let says = model::board_says(&self.board, self.board_reading, self.approval().is_some());
+        let says = model::board_says(
+            &self.board,
+            self.board_reads.reading(),
+            self.approval().is_some(),
+        );
         if let Some((text, failed)) = says {
             return empty(&text)
                 .when(failed, |d| d.text_color(c(RED)))
@@ -691,7 +692,7 @@ impl Desktop {
                                 "Pick a project's session or ticket to see its tickets.".to_string()
                             }
                             // Setup missing where the card isn't offered: a host that doesn't say github.
-                            (_, Some(r)) if self.approval().is_none() && !self.board_reading && self.autopilot.as_ref().is_some_and(|s| model::issues_off(self.tracker_of(r), &s.repos, r)) => format!(
+                            (_, Some(r)) if self.approval().is_none() && !self.board_reads.reading() && self.autopilot.as_ref().is_some_and(|s| model::issues_off(self.tracker_of(r), &s.repos, r)) => format!(
                                 "No tickets from {r}. If it's on GitHub, add it to repos in Settings → Tracker."
                             ),
                             (_, Some(r)) if self.mine_shown() && self.lanes_of(false, "").iter().any(|l| !l.tickets.is_empty()) => format!(
@@ -1202,7 +1203,7 @@ impl Desktop {
             return self.show(why, true, cx);
         }
         // A read under way started before this move, so its answer would put the card back.
-        self.board_again |= self.board_reading;
+        self.board_reads.again();
         let was = model::place_ticket(
             &mut self.board,
             &key,

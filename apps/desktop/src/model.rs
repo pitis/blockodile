@@ -1691,6 +1691,118 @@ pub fn board_landed(
     }
 }
 
+/// How long `autopilot.sh board all` may take before it's stopped (about 20 s is usual).
+pub const BOARD_LIMIT: Duration = Duration::from_secs(3 * 60);
+
+/// What a read whose answer didn't come at all says (#19): the window gives it up 30 s after the
+/// engine's stop (`BOARD_GIVE_UP`), so neither that answer nor the engine's state is known.
+pub fn board_given_up() -> String {
+    format!(
+        "nothing came back in {}, though the engine is stopped at {}, so the read was given up: \
+         Refresh to try again",
+        in_words(BOARD_GIVE_UP),
+        in_words(BOARD_LIMIT)
+    )
+}
+
+/// A limit in words: "3 minutes", "3½ minutes", "1 second".
+pub fn in_words(limit: Duration) -> String {
+    let s = limit.as_secs();
+    let count = |n: u64, unit: &str| format!("{n} {unit}{}", if n == 1 { "" } else { "s" });
+    match (s / 60, s % 60) {
+        (m, 0) if m > 0 => count(m, "minute"),
+        (m, 30) if m > 0 => format!("{m}½ minutes"),
+        _ => count(s, "second"),
+    }
+}
+
+/// When the window gives a read up: 30 s after the engine's own stop, whose words say more.
+pub const BOARD_GIVE_UP: Duration = Duration::from_secs(3 * 60 + 30);
+
+/// The Board's reads, each by its number (#19): whichever of its answer and its limit comes first
+/// ends it, so a read whose answer never comes can't keep the Board reading, and a late one is
+/// dropped. One asked for during a read follows it.
+#[derive(Default)]
+pub struct BoardReads {
+    running: Option<u64>,
+    last: u64,
+    /// Asked for during the running read: its answer may predate what's asked for now.
+    again: bool,
+}
+
+/// How a read ended (`BoardReads::ended`).
+#[derive(Debug, PartialEq)]
+pub enum Ended {
+    /// Not the read running: given up already, or answered already.
+    Dropped,
+    /// Another read follows it: a good answer, which may predate a move, is dropped; a failure lands.
+    Again,
+    Lands,
+}
+
+impl BoardReads {
+    pub fn reading(&self) -> bool {
+        self.running.is_some()
+    }
+
+    /// A read is asked for: its number, or None while one runs, which one more then follows.
+    pub fn start(&mut self) -> Option<u64> {
+        if self.running.is_some() {
+            self.again = true;
+            return None;
+        }
+        self.last += 1;
+        self.running = Some(self.last);
+        Some(self.last)
+    }
+
+    /// Tickets moved: a read under way started before, so its answer would put the card back.
+    pub fn again(&mut self) {
+        self.again |= self.running.is_some();
+    }
+
+    /// Read `id` answered, or reached its limit.
+    pub fn ended(&mut self, id: u64) -> Ended {
+        if self.running != Some(id) {
+            return Ended::Dropped;
+        }
+        self.running = None;
+        match std::mem::take(&mut self.again) {
+            true => Ended::Again,
+            false => Ended::Lands,
+        }
+    }
+}
+
+/// Where a read that ended lands (`board_landed`), and what the footer says. One another read
+/// follows drops a good answer, which may predate a move, but still says a failure, on a first load
+/// too: a read that hangs each time, clicked during each, would otherwise never say why.
+pub fn board_ended(
+    board: &mut Option<Result<Vec<BoardTicket>, String>>,
+    read: Result<Vec<BoardTicket>, String>,
+    again: bool,
+) -> Option<String> {
+    if again && read.is_ok() {
+        return None;
+    }
+    let said = (read.as_ref().err())
+        .filter(|e| again && board_unset(e).is_none())
+        .map(|e| format!("Couldn't read your tickets: {e}"));
+    board_landed(board, read).or(said)
+}
+
+/// The spinner's frames, a tenth of a second each.
+pub const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+
+/// The Board's Refresh keeps its name while it reads, the spinner turning before it (#19: a grey
+/// "Reading…" read as the button gone).
+pub fn refresh_label(reading: bool, frame: usize) -> String {
+    match reading {
+        true => format!("{} Refresh", SPINNER[frame % SPINNER.len()]),
+        false => "Refresh".into(),
+    }
+}
+
 /// The PRs of a ticket: what the tracker knows, then what its run reported (a card on a board, or a
 /// PR that links the ticket without closing it, is known only to the run).
 pub fn ticket_prs(ticket: &BoardTicket, run: Option<&Item>) -> Vec<String> {
@@ -2673,6 +2785,120 @@ mod tests {
         assert_eq!(at(&board), ("Open".to_string(), true, false));
         let now = at(&board);
         assert_eq!(place_ticket(&mut board, "r#9", now), None, "gone since");
+    }
+
+    #[test]
+    fn a_read_past_its_limit_ends_and_says_why() {
+        let (mut reads, mut board) = (
+            BoardReads::default(),
+            Some(Ok(vec![board_ticket("r#1", "Open")])),
+        );
+        let id = reads.start().unwrap();
+        assert!(reads.reading());
+        // Its limit comes first: it lands as a failed read.
+        assert_eq!(reads.ended(id), Ended::Lands);
+        assert!(!reads.reading(), "the spinner stops");
+        assert_eq!(
+            board_ended(&mut board, Err(board_given_up()), false),
+            Some(
+                "Couldn't read your tickets: nothing came back in 3½ minutes, though the engine \
+                 is stopped at 3 minutes, so the read was given up: Refresh to try again"
+                    .to_string()
+            )
+        );
+        assert!(
+            matches!(&board, Some(Ok(t)) if t.len() == 1),
+            "what's on screen stays"
+        );
+        // A first read given up says so in place of tickets, not "Reading your tickets…".
+        let mut first = None;
+        board_ended(&mut first, Err(board_given_up()), false);
+        assert!(matches!(board_says(&first, false, false), Some((_, true))));
+    }
+
+    #[test]
+    fn a_read_asked_for_during_one_follows_it_and_a_late_answer_is_dropped() {
+        let mut reads = BoardReads::default();
+        assert_eq!(reads.start(), Some(1));
+        assert_eq!(reads.start(), None, "asked for during it: one more after");
+        assert_eq!(reads.ended(1), Ended::Again);
+        assert_eq!(reads.start(), Some(2));
+        assert_eq!(
+            reads.ended(1),
+            Ended::Dropped,
+            "its limit, after it answered"
+        );
+        assert_eq!(reads.ended(2), Ended::Lands);
+        assert_eq!(
+            reads.ended(2),
+            Ended::Dropped,
+            "its limit after it answered: nothing"
+        );
+
+        reads.again();
+        assert_eq!(reads.start(), Some(3));
+        assert_eq!(
+            reads.ended(3),
+            Ended::Lands,
+            "a move with no read running asks for none"
+        );
+        assert_eq!(reads.start(), Some(4));
+        reads.again();
+        assert_eq!(
+            reads.ended(4),
+            Ended::Again,
+            "a move during one: read again after"
+        );
+    }
+
+    #[test]
+    fn a_read_followed_by_another_still_says_its_failure() {
+        let mut board = Some(Ok(vec![board_ticket("r#1", "Open")]));
+        assert_eq!(
+            board_ended(&mut board, Ok(vec![]), true),
+            None,
+            "a good answer that may predate a move is dropped"
+        );
+        assert!(matches!(&board, Some(Ok(t)) if t.len() == 1));
+        assert_eq!(
+            board_ended(&mut board, Err("stopped".into()), true),
+            Some("Couldn't read your tickets: stopped".to_string())
+        );
+        assert!(
+            matches!(&board, Some(Ok(t)) if t.len() == 1),
+            "the tickets stay"
+        );
+        // On a first load the footer says it, as the Board says it's reading the next.
+        let mut first = None;
+        assert_eq!(
+            board_ended(&mut first, Err("stopped".into()), true),
+            Some("Couldn't read your tickets: stopped".to_string())
+        );
+        let unset = "github: set REPOS".to_string();
+        assert_eq!(
+            board_ended(&mut None, Err(unset), true),
+            None,
+            "no tracker: no failure"
+        );
+    }
+
+    #[test]
+    fn a_limit_reads_right_in_words() {
+        let words = |s| in_words(Duration::from_secs(s));
+        assert_eq!(words(180), "3 minutes");
+        assert_eq!(words(210), "3½ minutes");
+        assert_eq!(words(60), "1 minute");
+        assert_eq!(words(90), "1½ minutes");
+        assert_eq!(words(100), "100 seconds");
+        assert_eq!(words(30), "30 seconds", "not \"0½ minutes\"");
+        assert_eq!(words(1), "1 second");
+    }
+
+    #[test]
+    fn refresh_keeps_its_name_while_it_reads() {
+        assert_eq!(refresh_label(false, 3), "Refresh");
+        assert_eq!(refresh_label(true, 0), "⠋ Refresh");
+        assert_eq!(refresh_label(true, 11), "⠙ Refresh", "the spinner turns");
     }
 
     #[test]
@@ -5327,28 +5553,18 @@ mod tests {
         );
         let own = "Acme/LS=jira:LS pitis/api=off";
         let shown = |t: &BoardTicket, repo| ticket_in_repo(t, repo, own);
-        assert!(
-            shown(&jira, Some("acme/ls")),
-            "its own Jira project's"
-        );
+        assert!(shown(&jira, Some("acme/ls")), "its own Jira project's");
         assert!(!shown(&jira, Some("pitis/web")), "not in another project");
         assert!(!shown(&jira, None), "nor in a folder with no repository");
         assert!(
             shown(&mac, Some("pitis/web")),
             "the Mac's Jira where a project has none of its own"
         );
-        assert!(
-            !shown(&mac, Some("acme/ls")),
-            "never where it has"
-        );
+        assert!(!shown(&mac, Some("acme/ls")), "never where it has");
         assert!(!shown(&mac, Some("pitis/api")), "nor where it's off");
         assert!(shown(&gh, Some("pitis/web")));
         assert_eq!(
-            board_open_count(
-                &[jira.clone(), mac.clone()],
-                Some("acme/ls"),
-                own
-            ),
+            board_open_count(&[jira.clone(), mac.clone()], Some("acme/ls"), own),
             1
         );
         assert_eq!(own_tracker(own, "acme/ls"), Some("jira:LS"));
