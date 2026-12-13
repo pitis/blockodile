@@ -31,7 +31,7 @@ type Check = Verdict & {
 
 export const RANK: Record<Decision, number> = { allow: 0, warn: 1, ask: 2, block: 3 };
 const VERB = { block: 'blocked by', ask: 'confirmation needed for', warn: 'warning from' } as const;
-/** The hook's ask on a bracket pattern it can't read (`files:glob`): what it can't tell, and when Yes is safe. */
+/** The hook's ask on a quoted word with more bracket classes than it reads every way (`files:glob`): what it can't tell, and when Yes is safe. */
 const GLOB_ASK =
   "blockodile: confirmation needed: Blockodile can't tell which files this word names, and Yes runs the command whatever they are. It is safe to allow if the word isn't a file pattern (a jq filter, a regex)";
 const RUN_TIME = /[$`]/;
@@ -135,21 +135,21 @@ export function expandBraces(word: string): string[] {
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&');
 
 /**
- * Where the `[` class at `i` ends, the bash way: inside one path part, a leading `]` (`[]a]`,
- * `[!]a]`) and a `\` escape literal, and `[:…:]`, `[=…=]` and `[.….]` one element each. -1: not
- * closed in its part (the `[` is literal, as bash reads `[^/]`); -2: such an element never closes,
- * or only past a `/`. `elements`: the openers this reading knows (`''`: none, the first `]` ends it).
+ * Where the `[` class at `i` ends before `stop` (how far it may run): a leading `]` (`[]a]`,
+ * `[!]a]`) and a `\` escape are members, and `[:…:]`, `[=…=]` and `[.….]` one element each. -1:
+ * not closed (the `[` is literal); -2: such an element never closes. `elements`: the openers this
+ * reading knows (`''`: none, the first `]` ends it).
  */
-function classEnd(part: string, i: number, elements = ':=.'): number {
+function classEnd(part: string, i: number, elements = ':=.', stop = part.length): number {
   let j = i + 1;
   if (part[j] === '!' || part[j] === '^') j++;
   if (part[j] === ']') j++;
-  for (; j < part.length && part[j] !== '/'; j++) {
+  for (; j < stop; j++) {
     if (part[j] === ']') return j;
     if (part[j] === '\\') j++;
     else if (part[j] === '[' && elements.includes(part[j + 1] || '/')) {
       const close = part.indexOf(`${part[j + 1]}]`, j + 2);
-      if (close < 0 || part.slice(j, close).includes('/')) return -2;
+      if (close < 0 || close + 1 >= stop) return -2;
       j = close + 1;
     }
   }
@@ -160,42 +160,84 @@ function classEnd(part: string, i: number, elements = ':=.'): number {
 const MAX_FORKS = 3;
 // Readings of one word past which it asks: each is judged, and walked on disk.
 const MAX_READINGS = 64;
+const NESTED = /\[[:=.]/;
 
 /**
- * `path` as any reader may take it, each class the matchers here could read differently from a
- * shell turned into `?` (any one character, a superset): a negated one (lowercased, `[!S]` would
- * miss the `s` of `.ssh`) and one with an element opener (`[:`, `[=`, `[.`) before its first `]`.
- * Where such a class ends, readers disagree: bash 5 and macOS's fnmatch (`find`) know all three
- * elements, zsh and git's wildmatch only `[:…:]`, each finds an element's close its own way, and an
- * opener that never closes is plain characters (bash 3.2 takes the `[` literally instead). So it is
- * read as ending at each `]` of its part, and as a literal `[` (`[[]`: Node's matcher takes no `\\[`):
- * `.ss[[.h.][.]/id_rsa` is
- * `.ss?/id_rsa` in bash 5.3, `.s[[.s.]h` is `.s?h` in zsh. `null` past `MAX_FORKS` such classes,
- * or `MAX_READINGS` readings.
+ * Adds `path` as any reader may take it to `out`: each class the matchers here could read
+ * differently from that reader turned into `?` (any one character, a superset). `false`: a cap was
+ * hit (`MAX_FORKS` classes, `MAX_READINGS` readings), and `out` holds only some of the readings.
+ *
+ * - A negated class is `?` (lowercased, `[!S]` would miss the `s` of `.ssh`).
+ * - The word is read twice, as bash does and `wide`: in zsh, `find` and git a class may hold a `/`
+ *   (`.s[/s]h` is `.ssh`), where bash ends the class's part and takes the `[` literally; and zsh
+ *   reads `[^]` that no later `]` closes as any character. A reader takes every class of a word the
+ *   same way, so that is two readings, not two for each class.
+ * - Where a class ends, readers disagree when it holds an element opener (`[:`, `[=`, `[.`: bash 5
+ *   and macOS's fnmatch know all three, zsh and git only `[:`, and each takes one that never closes
+ *   its own way) or an escaped `]` (a reader without escapes ends there). Such a class is read as
+ *   ending at each `]` after it, and as a literal `[` (`[[]`: Node's matcher takes no `\[`):
+ *   `.ss[[.h.][.]/id_rsa` is `.ss?/id_rsa` in bash 5.3, `.s[[.s.]h` is `.s?h` in zsh.
+ * - Past a cap the word is read `once` more, one way: each such class ended after its closed
+ *   elements, as bash 5 ends it (`[[...]][[.e.]][[.n.]][[.v.]]` is `????`, and finds `.env`).
  */
-function widenClasses(path: string): string[] | null {
-  const out = new Set<string>();
-  const walk = (from: number, done: string, forks: number): boolean => {
+function widenClasses(path: string, out: Set<string>): boolean {
+  // No `]`, no class: thousands of `[` are one pass, not one scan each.
+  if (!path.includes(']')) {
+    out.add(path);
+    return true;
+  }
+  let whole = true;
+  const walk = (from: number, done: string, forks: number, wide: boolean, once = false): void => {
+    // The next `/` and `]`, found again only once passed: a long word is not scanned at each `[`.
+    let slash = wide ? -1 : -2;
+    let close = -2;
     for (let i = from; i < path.length; i++) {
-      const end = path[i] === '[' ? classEnd(path, i, '') : -1;
       if (path[i] === '\\') done += path[i] + (path[++i] ?? '');
       else if (path[i] !== '[') done += path[i];
-      else if (end < 0) done += '[';
-      else if (!/\[[:=.]/.test(path.slice(i + 1, end))) {
-        done += /^[!^]/.test(path.slice(i + 1, end)) ? '?' : path.slice(i, end + 1);
-        i = end;
-      } else {
-        if (forks === MAX_FORKS) return false;
-        const stop = path.indexOf('/', end);
-        const part = path.slice(0, stop < 0 ? path.length : stop);
-        const ends = [...part.matchAll(/]/g)].map((m) => m.index).filter((at) => at >= end);
-        return [i, ...ends].every((at) => walk(at + 1, done + (at === i ? '[[]' : '?'), forks + 1));
+      else {
+        if (slash !== -1 && slash < i) slash = path.indexOf('/', i);
+        const stop = slash < 0 ? path.length : slash;
+        const negated = path[i + 1] === '!' || path[i + 1] === '^';
+        const start = i + (negated ? 2 : 1);
+        // A `]` right after `[` or `[^` is a member to every reader, not the class's end.
+        if (close !== -1 && close <= start) close = path.indexOf(']', start + 1);
+        if (close < 0 || close >= stop) {
+          const any = wide && negated && path[start] === ']';
+          done += any ? '?' : '[';
+          if (any) i = start;
+          continue;
+        }
+        const end = classEnd(path, i, '', stop);
+        const body = path.slice(start, Math.max(end, start));
+        if (end === close && !NESTED.test(body)) {
+          done += negated || body.includes('/') ? '?' : path.slice(i, end + 1);
+          i = end;
+        } else if (once) {
+          const one = classEnd(path, i, ':=.', stop);
+          if (one === -2) return; // an element that never closes: this way reads nothing
+          done += one < 0 ? '[' : '?';
+          if (one >= 0) i = one;
+        } else if (forks === MAX_FORKS) {
+          whole = false;
+          return;
+        } else {
+          const closes = [...path.slice(close, stop).matchAll(/]/g)].map((m) => close + m.index);
+          for (const at of [i, ...closes]) {
+            if (!whole) return; // a cap: what the other readings would be is not kept
+            walk(at + 1, done + (at === i ? '[[]' : '?'), forks + 1, wide);
+          }
+          return;
+        }
       }
     }
-    out.add(done);
-    return out.size <= MAX_READINGS;
+    if (out.size < MAX_READINGS || out.has(done) || once) out.add(done);
+    else whole = false;
   };
-  return walk(0, '', 0) ? [...out] : null;
+  walk(0, '', 0, false);
+  if (whole) walk(0, '', 0, true);
+  // shortcut: a word past `MAX_EXPAND_LENGTH` is not read this way (a scan at each class); it asks either way.
+  if (!whole && path.length <= MAX_EXPAND_LENGTH) walk(0, '', 0, false, true);
+  return whole;
 }
 
 /**
@@ -205,7 +247,6 @@ function widenClasses(path: string): string[] | null {
  */
 function compile(part: string): (name: string) => boolean {
   const slow = (name: string) => matchesDot(name, part);
-  if (/\[[:=.]/.test(part)) return slow; // POSIX classes: Node's matcher knows them
   let re = '';
   for (let i = 0; i < part.length; i++) {
     const c = part[i]!;
@@ -213,6 +254,8 @@ function compile(part: string): (name: string) => boolean {
     if (c === '\\' && i + 1 < part.length) re += escapeRe(part[++i]!);
     else if (c === '*') re += '.*';
     else if (c === '?') re += '.';
+    // A POSIX class (a search's glob: a command word's are widened first): Node's matcher knows them.
+    else if (end === -2 || (end > 0 && NESTED.test(part.slice(i + 1, end)))) return slow;
     else if (end > 0) {
       const body = part.slice(i + 1, end);
       const neg = body[0] === '!' || body[0] === '^';
@@ -699,7 +742,8 @@ function linkReads(
 }
 
 /**
- * Every action and every check gives a verdict; the strictest wins, the first on a tie. Unattended
+ * Every action and every check gives a verdict; the strictest wins, the first on a tie (the glob
+ * ask's own words give way to any other check as strict). Unattended
  * (a run, or a headless session), the hook's own uncertainty blocks and a rule's ask follows
  * `unattended.ask`. Where you are, a command it can't parse is a warn (your agent's permissions
  * decide), and any other ask is an ask, or a block where the agent has none (`canAsk` false).
@@ -802,11 +846,40 @@ export function decide(
     }
     if (local !== undefined) file(local);
   };
-  const word = (raw: string, base: string) => {
-    const readings = widenClasses(raw);
-    if (readings === null) askGlob(raw, `${GLOB_ASK}: ${redact(raw)}`);
-    const paths = readings ?? [raw];
-    if (paths.some((p) => p !== raw)) file(raw, base);
+  /** `quoted`: the shell hands the word to its program as written (a jq filter, a regex, or a pattern). */
+  const word = (raw: string, base: string, quoted = false) => {
+    // A shell expands braces before it reads a class (`.ss[[.h{],]}` is `.ss[[.h]` twice); `find`
+    // and git expand none: the word is read as written and as each alternative.
+    let alts = [raw];
+    if (raw.includes('{') && raw.includes('['))
+      try {
+        alts = [raw, ...expandBraces(raw)];
+      } catch (e) {
+        if (!(e instanceof Limit)) throw e; // too many to list: `reading` asks about the same braces
+      }
+    const paths = new Set<string>();
+    let whole = true;
+    let same = true;
+    for (const alt of alts) {
+      const own = new Set<string>();
+      whole = widenClasses(alt, own) && whole;
+      same &&= own.size === 1 && own.has(alt);
+      for (const p of own)
+        if (paths.size <= MAX_READINGS)
+          paths.add(p); // 64, and the one read past a cap
+        else whole &&= paths.has(p);
+    }
+    // No class changes any of them: the word's own braces are `reading`'s to expand, uncounted.
+    if (same) {
+      reading(raw, raw, base);
+      return;
+    }
+    // "A jq filter, a regex" is said of a quoted word only: the shell expands an unquoted one.
+    if (!whole) askGlob(raw, quoted ? `${GLOB_ASK}: ${redact(raw)}` : undefined);
+    // A file may have the word's own name, brackets and all.
+    for (const alt of alts) file(alt, base);
+    // Past a cap the readings found are still judged, and the word as written with them.
+    if (!whole) paths.add(raw);
     for (const path of paths) reading(raw, path, base);
   };
   /** One reading of a command word: its text, its braces and what it matches on disk. */
@@ -974,13 +1047,16 @@ export function decide(
       const expanded = new Set(
         parsed.segments.flat().flatMap((w) => (isRunTimeWord(w) ? [w.slice(1)] : [])),
       );
+      // Words a program gets as written: quoted, or with nothing for the shell to expand. (A masked
+      // command is recorded as written too, and a word's pattern form is in `words` only.)
+      const written = new Set(parsed.segments.flat().filter((w) => !expanded.has(w)));
       const bases = cdBases(parsed.segments, homes, cwd);
       if (bases === null) askGlob('cd');
       for (const base of bases ?? [cwd])
         for (const w of parsed.words)
           for (const home of homes) {
             const { full, suffixes } = wordPaths(w, home, base);
-            for (const p of full) word(p, base);
+            for (const p of full) word(p, base, written.has(w));
             if (suffixes === null) askGlob(w);
             // A quoted value is read as written (a long JSON body is one check), through real paths.
             else
@@ -1025,7 +1101,12 @@ export function decide(
           : ctx.canAsk === false
             ? 'block'
             : 'ask';
-  const win = checks.reduce((a, b) => (RANK[final(b)] > RANK[final(a)] ? b : a));
+  // The strictest wins, the first on a tie; a check with words of its own ("safe to allow if…")
+  // gives way to any other as strict, whose Yes those words would not cover.
+  const win = checks.reduce((a, b) => {
+    const [was, is] = [RANK[final(a)], RANK[final(b)]];
+    return is > was || (is === was && a.prompt && !b.prompt) ? b : a;
+  });
   const decision = final(win);
   const target = redact(win.target);
   let message = '';

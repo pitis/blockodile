@@ -171,22 +171,20 @@ to `apply` exits 1.
 - **Exit 1 is an allow in every agent**, and so is a hook that times out or is not found.
   Hence exit 2 for every failure, the watchdog, and the wrapper's mapping. Only the `Limit`
   class (a cap) becomes a `files:glob` ask; any other throw in a check is a bug and exits 2.
-- **`files:glob` is the hook's own ask, not a rule**: it can't tell which files a word names (a
-  cap hit, or a bracket pattern it can't read). Only the second, and only when it is asked, says
-  so in plain words (`GLOB_ASK` in `evaluate.ts`): "blockodile: confirmation needed: Blockodile
-  can't tell which files this word names, and Yes runs the command whatever they are. It is safe to
-  allow if the word isn't a file pattern (a jq filter, a regex): <word>". A cap (braces, a walk,
-  `cd`, `ln`, a flag cluster, a `file:` URI) keeps `confirmation needed for rule "files:glob"`, and
-  a block (unattended, or an agent that can't ask) the usual `blocked by rule` text.
-- **Readers end a bracket class in different places** (#18, checked against zsh 5.9, bash 5.3,
-  /bin/bash 3.2, macOS `find -path` and `git ls-files`): bash 5 and macOS's fnmatch know `[:…:]`,
-  `[=…=]` and `[.….]` (`find -name '.e[[=n=]]v'` matches `.env`), zsh and git only `[:…:]`; each
-  finds an element's close its own way, and an opener that never closes is plain characters (the
-  class goes on to a later `]`), except in bash 3.2, where the `[` is literal (`k[[.y]/f` is
-  `k[y/f`). So a class with an opener before its first `]` is read as ending at each `]` of its part
-  and as a literal `[`, each reading judged like any glob: `.a[] | [.b]` (a jq filter) is allowed,
-  `.ss[[.h.][.]/id_rsa` (bash 5.3's `.ss?/id_rsa`) blocks. Past three such classes (`MAX_FORKS`)
-  or 64 readings (`MAX_READINGS`) the word asks.
+- **`files:glob` is the hook's own ask, not a rule**: it can't tell which files a word names. One
+  of them says so in plain words (`GLOB_ASK` in `evaluate.ts`): a quoted word with more bracket
+  classes than the hook reads every way (below), when no other check of the command asks as
+  strictly. "blockodile: confirmation needed: Blockodile can't tell which files this word names,
+  and Yes runs the command whatever they are. It is safe to allow if the word isn't a file pattern
+  (a jq filter, a regex): <word>". An unquoted word is the shell's to expand, so it never gets those
+  words, and neither does a command the parser can't read (nothing says what was quoted). Every
+  other `files:glob` ask keeps `confirmation needed for rule "files:glob"`: a cap (braces, a
+  walk, `cd`, `ln`, a flag cluster), a `file:` URI that can't be decoded, a search glob the
+  matchers can't read (`\`, `@(…)`), a `.*` or `.?` part with more after it. A block (unattended,
+  or an agent that can't ask) has the usual `blocked by rule` text.
+- **Readers take a bracket class in different ways** (zsh, bash 5, bash 3.2, `find`, git), and a
+  command word is read every way: [[wiki/architecture/hook-bracket-classes|How the hook reads a
+  bracket class]]. Past three classes the readers end differently, or 64 readings, the word asks.
 - **A glob word is walked on disk, on a budget**: each word walks 10,000 steps and entries of its
   own (`MAX_GLOB_VISITS`), then draws on 50,000 the decision spares (`MAX_SPARE_VISITS`), so a
   costly word never starves a cheap one after it. A folder's listing is kept for the decision: a
