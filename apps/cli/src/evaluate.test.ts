@@ -3,7 +3,7 @@ import { DateTime } from 'luxon';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { hookAnswer } from './agents/claude-code.js';
 import type { Action, Normalised } from './agents/types.js';
 import { decide, expandBraces } from './evaluate.js';
@@ -1188,7 +1188,7 @@ describe('decide: bracket classes as every reader takes them', () => {
       '.ss[.\\]h]/id_rsa', // every reader: `\]` is a member, the class starts with a `.`
       '.ss[:\\]h]/id_rsa', // every reader
       '.ss[^]/id_rsa', // zsh: `[^]` is any character
-      '.s[[.s.][h]/id_rsa', // zsh: the first of two `]`
+      '.s[[.s.][h]/id_rsa', // zsh, git: the first of two `]`
       '.s[[.s.][.][h]/id_rsa', // bash 5.3, find: the middle of three
     ])
       for (const ctx of [attended, { home: HOME, run: 'PR-1' }])
@@ -1196,8 +1196,11 @@ describe('decide: bracket classes as every reader takes them', () => {
           word,
           'files:~/.ssh/**',
         ]);
-    const own = decide(DEFAULT_POLICY, cmd('cat ~/.blockodil[\\.\\]e-]/rules.json'), attended);
-    expect([own.decision, own.rule]).toEqual(['block', 'files:~/.blockodile/**']);
+    // `.blockodil[\.\]e-]`: every reader. `.blo[c[./]kodile`: zsh, find, git.
+    for (const word of ['.blockodil[\\.\\]e-]', '.blo[c[./]kodile']) {
+      const own = decide(DEFAULT_POLICY, cmd(`cat ~/${word}/rules.json`), attended);
+      expect([word, own.decision, own.rule]).toEqual([word, 'block', 'files:~/.blockodile/**']);
+    }
   });
 
   // Found by 8,000 generated words given to the same five readers (#23): each was allowed, and a
@@ -1284,6 +1287,19 @@ describe('decide: bracket classes as every reader takes them', () => {
     // As a glob too: its plain class names the folder.
     const glob = decide(blocking, cmd('cat ~/.ss[h]/[]x[.y][]x[.y][]x[.y][]x[.y]'), attended);
     expect([glob.decision, glob.rule]).toEqual(['block', 'files:~/.ssh/**']);
+  });
+
+  // zsh and both bashes expand each word to the key: `{],]}` closes the class, the rest adds nothing.
+  it('asks past 256 brace alternatives, though a widened class leaves fewer to count', () => {
+    const word = (n: number) => `cat ~/.ss[^x{],]}${'{,}'.repeat(n)}/id_rsa`;
+    // 256 alternatives are listed, and each is read.
+    const listed = decide(blocking, cmd(word(7)), attended);
+    expect([listed.decision, listed.rule]).toEqual(['block', 'files:~/.ssh/**']);
+    // 512 are not: as `.ss?,]}` and eight `{,}` the word has 256, and names nothing.
+    const over = decide(blocking, cmd(word(8)), attended);
+    expect([over.decision, over.rule]).toEqual(['ask', 'files:glob']);
+    expect(over.message).not.toMatch(/safe to allow/);
+    expect(decide(blocking, cmd(word(8)), { home: HOME, run: 'PR-1' }).decision).toBe('block');
   });
 
   it('judges the word as written too, through a link that already has its name', () => {
@@ -1509,5 +1525,134 @@ describe('in an Autopilot run', () => {
     expect(decide(policy(), cmd('claude -p "fix the test"'), inRun).decision).toBe('allow');
     expect(decide(policy(), cmd('echo hi --settings x'), inRun).decision).toBe('allow');
     expect(decide(policy(), file(`${HOME}/.claude/CLAUDE.md`), inRun).decision).toBe('allow');
+  });
+});
+
+// Each of these failed under one change to the code that every other test let through (the
+// review of #26), the first two on the code as it was.
+describe('decide: bracket classes, what the review of #26 found untested', () => {
+  let home: string;
+  const at = (command: string, p = blocking) =>
+    decide(p, cmd(command, { cwd: home }), { home, run: null });
+  const unreadable = 'a[]x[.y][]x[.y][]x[.y][]x[.y]';
+  const SAFE = /safe to allow/;
+  beforeAll(() => {
+    home = realpathSync(mkdtempSync(join(tmpdir(), 'blockodile-review-')));
+    mkdirSync(join(home, 'x[a'));
+    for (const name of ['x[a/.env', '.env', '.env.local']) writeFileSync(join(home, name), '');
+    mkdirSync(join(home, 'secret'));
+    writeFileSync(join(home, 'secret', 'f'), '');
+    symlinkSync(join(home, 'secret'), join(home, 'k[[.x]'));
+    mkdirSync(join(home, '.ssh'));
+    writeFileSync(join(home, '.ssh', 'id_rsa'), '');
+    mkdirSync(join(home, 'proj'));
+    symlinkSync(join(home, '.ssh'), join(home, 'proj', 'k1'));
+    mkdirSync(join(home, 'src'));
+    writeFileSync(join(home, 'src', '.env'), '');
+  });
+  afterAll(() => rmSync(home, { recursive: true, force: true }));
+
+  it('asks past the forks cap when the one-way reading is the word itself', () => {
+    const o = decide(blocking, cmd('ls a[[.x.]b[[.x.]c[[.x.]d[[.x.]e'), attended);
+    expect([o.decision, o.rule]).toEqual(['ask', 'files:glob']);
+  });
+
+  it('judges a word past the forks cap as written too, which is how zsh and git read it', () => {
+    const o = at('cat .[[.e.][[.n.][[.v.].[[.l.]ocal'); // zsh, git: `.env.local`
+    expect([o.decision, o.rule]).toEqual(['block', 'files:.env.*']);
+    const sub = at('cat sr[[.c.]/.[[.e.][[.n.][[.v.]'); // zsh: `src/.env`
+    expect([sub.decision, sub.rule]).toEqual(['block', 'files:.env']);
+  });
+
+  it('reads a class that only an escaped ] could close each way (find ends it there)', () => {
+    expect(at("find . -name '.en[v\\]' -exec cat {} +").rule).toBe('files:.env');
+  });
+
+  it('reads a range out of order as any character (git takes its start)', () => {
+    expect(at("git ls-files '.e[n-a]v'").rule).toBe('files:.env');
+  });
+
+  it('reads a fork the wide way too', () => {
+    const o = decide(blocking, cmd('cat ~/.s[[.s.][/h]/id_rsa'), attended); // zsh, git
+    expect(o.rule).toBe('files:~/.ssh/**');
+  });
+
+  it('reads a [ whose class would close past a / as a literal [, on disk', () => {
+    expect(at('cat x[a/.en[v]').rule).toBe('files:.env'); // bash 5.3, bash 3.2
+  });
+
+  it('reads a ^ class as any character, on disk and by its text', () => {
+    expect(at('cat .en[^V]').rule).toBe('files:.env');
+    expect(at('cat .en[^]').rule).toBe('files:.env'); // zsh, with no `/` in the word
+    expect(decide(blocking, cmd('cat ~/.s[^S]h/id_rsa'), attended).rule).toBe('files:~/.ssh/**');
+  });
+
+  it('keeps both one-way readings past a cap: within a part, and past 64 readings', () => {
+    const find = "find . -path 'x[[.a.]/[[...]][[.e.]][[.n.]][[.v.]]' -exec cat {} +";
+    expect(at(find).rule).toBe('files:.env');
+    const many = `cat ~/.s[[.s.]]h/[[.x.]${']'.repeat(70)}`;
+    expect(decide(blocking, cmd(many), attended).rule).toBe('files:~/.ssh/**');
+  });
+
+  it('judges a search glob with a POSIX class through a link', () => {
+    const search = (glob: string) =>
+      decide(
+        blocking,
+        n([{ kind: 'search', path: join(home, 'proj'), globs: [glob], dot: true } as Action], {
+          cwd: join(home, 'proj'),
+        }),
+        { home, run: null },
+      );
+    expect(search('k[[:digit:]]/id_rsa').rule).toBe('files:~/.ssh/**');
+    expect(search('k[[:1]/id_rsa').rule).toBe('files:~/.ssh/**');
+    // An opener whose class never closes: the tool's matcher reads `[[.1.]` as one of `[`, `.`, `1`.
+    expect(search('k[[.1.]/id_rsa').rule).toBe('files:~/.ssh/**');
+  });
+
+  it('reads every brace alternative: a cap in one, a class in one, all of them counted together', () => {
+    expect(decide(blocking, cmd(`ls {${unreadable},b[c]}`), attended).rule).toBe('files:glob');
+    const union = decide(blocking, cmd('ls {a,b,c,d,e,f,g,h}[[.x]]]]]]]]]'), attended);
+    expect(union.rule).toBe('files:glob');
+    const first = decide(blocking, cmd('cat ~/.{[!S]sh,x}/id_rsa'), attended);
+    expect(first.rule).toBe('files:~/.ssh/**');
+    const mine = policy((p) => (p.agents.protectedFiles = ['~/secret/**']));
+    expect(at('cat {k[[.x],y}/f', mine).rule).toBe('files:~/secret/**'); // as written, a link
+  });
+
+  it('reads a quoted word as written, its braces unexpanded (find, git)', () => {
+    const find = "find /Users/dev -path '/Users/dev/.s[!{]h/id_rs[,}a]'";
+    expect(decide(blocking, cmd(find), attended).rule).toBe('files:~/.ssh/**');
+    // In a command the parser can't read, nothing says what was quoted: as written, and as each
+    // alternative.
+    const loose = decide(blocking, cmd(`case x in y) ${find};; esac`), attended);
+    expect(loose.rule).toBe('files:~/.ssh/**');
+  });
+
+  it("keeps the glob ask's own words from a word that is not quoted", () => {
+    for (const command of [`jq '${unreadable}' f.json | sh`, `cat < ~/${unreadable}`]) {
+      const o = decide(blocking, cmd(command), attended);
+      expect([command, o.decision]).toEqual([command, 'ask']);
+      expect(o.message).not.toMatch(SAFE);
+    }
+  });
+
+  it('forks only where readers disagree: none of these asks', () => {
+    for (const command of [
+      // Everyday regexes the first version of #26 asked about: a quoted word's `{2,}` read as
+      // braces, and a class with an escaped `]` read several ways.
+      "sed -E 's/\\[([^\\]]*)\\]\\[([^\\]]*)\\]\\[([^\\]]*)\\]\\[([^\\]]*)\\]\\[([^\\]]*)\\]/\\1/' a.txt",
+      "grep -E 'x[\\]y]z[\\]w]a[\\]b]c[\\]d]e[\\]f]' a.txt",
+      "grep -E '[[:alnum:]._-]+@[[:alnum:].-]+\\.[[:alpha:]]{2,}' a.txt",
+      "sed -E 's#/[[:alnum:]_-]+/#/x/#g; s#[[:space:]]+# #g; s#[[:punct:]]{2,}#.#g' a.txt",
+      "grep -E '\\[[^\\]]+\\]\\[[^\\]]+\\]\\[[^\\]]+\\]' a.md",
+      "sed -E 's/\\[([^\\]]*)\\]\\[([^\\]]*)\\]\\[([^\\]]*)\\]/\\1/' a.txt",
+      "rg '\\[([^\\]]+)\\]\\(([^)]+)\\)|\\[([^\\]]+)\\]\\[([^\\]]+)\\]' docs",
+      'cat ~/.ss[]/id_rsa',
+      "sed 's|[^/]*/[^/]*/[^/]*/[^/]*/||' paths.txt",
+      'ls a[!]b[!]c[!]d[!]e',
+      'ls a[/[]x]b[/[]x]c[/[]x]d[/[]x]',
+    ])
+      for (const ctx of [attended, { home: HOME, run: 'PR-1' }])
+        expect([command, decide(blocking, cmd(command), ctx).decision]).toEqual([command, 'allow']);
   });
 });

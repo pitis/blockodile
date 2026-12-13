@@ -31,7 +31,7 @@ type Check = Verdict & {
 
 export const RANK: Record<Decision, number> = { allow: 0, warn: 1, ask: 2, block: 3 };
 const VERB = { block: 'blocked by', ask: 'confirmation needed for', warn: 'warning from' } as const;
-/** The hook's ask on a quoted word with more bracket classes than it reads every way (`files:glob`): what it can't tell, and when Yes is safe. */
+/** The hook's ask on a quoted word with more bracket readings than it takes (`files:glob`): what it can't tell, and when Yes is safe. */
 const GLOB_ASK =
   "blockodile: confirmation needed: Blockodile can't tell which files this word names, and Yes runs the command whatever they are. It is safe to allow if the word isn't a file pattern (a jq filter, a regex)";
 const RUN_TIME = /[$`]/;
@@ -137,7 +137,7 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&');
 /**
  * Where the `[` class at `i` ends before `stop` (how far it may run): a leading `]` (`[]a]`,
  * `[!]a]`) and a `\` escape are members, and `[:…:]`, `[=…=]` and `[.….]` one element each. -1:
- * not closed (the `[` is literal); -2: such an element never closes. `elements`: the openers this
+ * not closed (the `[` is literal); -2: such an element never closes before `stop`. `elements`: the openers this
  * reading knows (`''`: none, the first `]` ends it).
  */
 function classEnd(part: string, i: number, elements = ':=.', stop = part.length): number {
@@ -172,13 +172,19 @@ const NESTED = /\[[:=.]/;
  *   (`.s[/s]h` is `.ssh`), where bash ends the class's part and takes the `[` literally; and zsh
  *   reads `[^]` that no later `]` closes as any character. A reader takes every class of a word the
  *   same way, so that is two readings, not two for each class.
+ * - An escaped `]` is a member to every reader (`a[x\]b]` is `a]`, `ab` and `ax`); the matchers
+ *   here don't all take it so: a class that closes after one is `?`. (macOS's fnmatch also ends
+ *   the class at the escaped `]` once an earlier member has matched, `find -name 'a[x\]b]'`
+ *   matches `axb]`: a name with a `]` left in it, not read here.)
  * - Where a class ends, readers disagree when it holds an element opener (`[:`, `[=`, `[.`: bash 5
  *   and macOS's fnmatch know all three, zsh and git only `[:`, and each takes one that never closes
- *   its own way) or an escaped `]` (a reader without escapes ends there). Such a class is read as
- *   ending at each `]` after it, and as a literal `[` (`[[]`: Node's matcher takes no `\[`):
+ *   its own way), or when only an escaped `]` could close it (`find -name '.en[v\]'` matches
+ *   `.env`). Such a class is read as ending at each `]` after it, and as a literal `[`
+ *   (`[[]`: Node's matcher takes no `\[`):
  *   `.ss[[.h.][.]/id_rsa` is `.ss?/id_rsa` in bash 5.3, `.s[[.s.]h` is `.s?h` in zsh.
  * - Past a cap the word is read `once` more, one way: each such class ended after its closed
- *   elements, as bash 5 ends it (`[[...]][[.e.]][[.n.]][[.v.]]` is `????`, and finds `.env`).
+ *   elements, as bash 5 ends it (`[[...]][[.e.]][[.n.]][[.v.]]` is `????`, and finds `.env`). Its
+ *   caller judges it as written too, which `compile` gives to Node's matcher: zsh's and git's way.
  */
 function widenClasses(path: string, out: Set<string>): boolean {
   // No `]`, no class: thousands of `[` are one pass, not one scan each.
@@ -209,8 +215,11 @@ function widenClasses(path: string, out: Set<string>): boolean {
         }
         const end = classEnd(path, i, '', stop);
         const body = path.slice(start, Math.max(end, start));
-        if (end === close && !NESTED.test(body)) {
-          done += negated || body.includes('/') ? '?' : path.slice(i, end + 1);
+        if (end > 0 && !NESTED.test(body)) {
+          // Every reader closes it by `end`. Past an escaped `]` (`end` is not the first `]`) the
+          // matchers here take it each their own way: any character, like a negated one.
+          const any = negated || end !== close || body.includes('/');
+          done += any ? '?' : path.slice(i, end + 1);
           i = end;
         } else if (once) {
           const one = classEnd(path, i, ':=.', stop);
@@ -234,7 +243,8 @@ function widenClasses(path: string, out: Set<string>): boolean {
     else whole = false;
   };
   walk(0, '', 0, false);
-  if (whole) walk(0, '', 0, true);
+  // The same as bash's way without a `/` or a `[^]`: not walked twice.
+  if (whole && /\/|\[[!^]]/.test(path)) walk(0, '', 0, true);
   // shortcut: a word past `MAX_EXPAND_LENGTH` is not read this way (a scan at each class); it asks either way.
   if (!whole && path.length <= MAX_EXPAND_LENGTH) walk(0, '', 0, false, true);
   return whole;
@@ -246,7 +256,6 @@ function widenClasses(path: string, out: Set<string>): boolean {
  * ways than a text check keeps up with).
  */
 function compile(part: string): (name: string) => boolean {
-  const slow = (name: string) => matchesDot(name, part);
   let re = '';
   for (let i = 0; i < part.length; i++) {
     const c = part[i]!;
@@ -254,21 +263,27 @@ function compile(part: string): (name: string) => boolean {
     if (c === '\\' && i + 1 < part.length) re += escapeRe(part[++i]!);
     else if (c === '*') re += '.*';
     else if (c === '?') re += '.';
-    // A POSIX class (a search's glob: a command word's are widened first): Node's matcher knows them.
-    else if (end === -2 || (end > 0 && NESTED.test(part.slice(i + 1, end)))) return slow;
     else if (end > 0) {
       const body = part.slice(i + 1, end);
       const neg = body[0] === '!' || body[0] === '^';
-      re += `[${neg ? '^' : ''}${body.slice(neg ? 1 : 0).replace(/[\\\]^[]/g, '\\$&')}]`;
+      let cls = `[${neg ? '^' : ''}${body.slice(neg ? 1 : 0).replace(/[\\\]^[]/g, '\\$&')}]`;
+      try {
+        RegExp(cls);
+      } catch {
+        cls = '.'; // a range out of order: git takes its start (`[n-a]` is `n`), bash 3.2 and `find` more
+      }
+      re += cls;
       i = end;
     } else re += escapeRe(c);
   }
-  try {
-    const r = new RegExp(`^${re}$`, 'is');
-    return (name) => r.test(name);
-  } catch {
-    return slow; // a class no RegExp takes (`[z-a]`)
-  }
+  const r = new RegExp(`^${re}$`, 'is');
+  // An element opener after a `[` is Node's matcher's too (a search's glob, or a command word as
+  // written past a cap: its other readings are widened first). Node knows `[:…:]` only, and reads
+  // `k[[.1.]` as one of `[`, `.`, `1`, as zsh, git and the search tools do; the regex reads a
+  // literal `[` and a class, as bash 5 does.
+  return /\[.*\[[:=.]/s.test(part)
+    ? (name) => r.test(name) || matchesDot(name, part)
+    : (name) => r.test(name);
 }
 
 const compiled = new Map<string, (name: string) => boolean>();
@@ -849,21 +864,26 @@ export function decide(
   /** `quoted`: the shell hands the word to its program as written (a jq filter, a regex, or a pattern). */
   const word = (raw: string, base: string, quoted = false) => {
     // A shell expands braces before it reads a class (`.ss[[.h{],]}` is `.ss[[.h]` twice); `find`
-    // and git expand none: the word is read as written and as each alternative.
+    // and git expand none: the word is read as written and as each alternative. A quoted word's
+    // braces are nobody's to expand (a regex's `{2,}` would triple its readings).
     let alts = [raw];
-    if (raw.includes('{') && raw.includes('['))
+    if (!quoted && raw.includes('{') && raw.includes('['))
       try {
         alts = [raw, ...expandBraces(raw)];
       } catch (e) {
-        if (!(e instanceof Limit)) throw e; // too many to list: `reading` asks about the same braces
+        // Too many to list: the word asks. Its readings may not (a class widened to `?` takes a
+        // brace with it: `[^x{],]}` is `?,]}`, and the count halves).
+        capped(e, raw);
       }
     const paths = new Set<string>();
     let whole = true;
     let same = true;
     for (const alt of alts) {
       const own = new Set<string>();
-      whole = widenClasses(alt, own) && whole;
-      same &&= own.size === 1 && own.has(alt);
+      const read = widenClasses(alt, own);
+      whole &&= read;
+      // Past a cap `own` may hold the word alone (read one way, as written): it still asks.
+      same &&= read && own.size === 1 && own.has(alt);
       for (const p of own)
         if (paths.size <= MAX_READINGS)
           paths.add(p); // 64, and the one read past a cap

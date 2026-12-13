@@ -173,18 +173,20 @@ to `apply` exits 1.
   class (a cap) becomes a `files:glob` ask; any other throw in a check is a bug and exits 2.
 - **`files:glob` is the hook's own ask, not a rule**: it can't tell which files a word names. One
   of them says so in plain words (`GLOB_ASK` in `evaluate.ts`): a quoted word with more bracket
-  classes than the hook reads every way (below), when no other check of the command asks as
+  readings than the hook takes (below), when no other check of the command asks as
   strictly. "blockodile: confirmation needed: Blockodile can't tell which files this word names,
   and Yes runs the command whatever they are. It is safe to allow if the word isn't a file pattern
   (a jq filter, a regex): <word>". An unquoted word is the shell's to expand, so it never gets those
   words, and neither does a command the parser can't read (nothing says what was quoted). Every
   other `files:glob` ask keeps `confirmation needed for rule "files:glob"`: a cap (braces, a
   walk, `cd`, `ln`, a flag cluster), a `file:` URI that can't be decoded, a search glob the
-  matchers can't read (`\`, `@(…)`), a `.*` or `.?` part with more after it. A block (unattended,
+  matchers can't read (`\`, `@(…)`), a `.*`, `.?` or `.[…]` part with more after it. A block (unattended,
   or an agent that can't ask) has the usual `blocked by rule` text.
 - **Readers take a bracket class in different ways** (zsh, bash 5, bash 3.2, `find`, git), and a
   command word is read every way: [[wiki/architecture/hook-bracket-classes|How the hook reads a
-  bracket class]]. Past three classes the readers end differently, or 64 readings, the word asks.
+  bracket class]] (what each reader does, the caps, what was measured, what is not read and what
+  it costs). Past three classes the readers end differently, 64 readings or 256 brace
+  alternatives, the word asks.
 - **A glob word is walked on disk, on a budget**: each word walks 10,000 steps and entries of its
   own (`MAX_GLOB_VISITS`), then draws on 50,000 the decision spares (`MAX_SPARE_VISITS`), so a
   costly word never starves a cheap one after it. A folder's listing is kept for the decision: a
