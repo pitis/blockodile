@@ -4,8 +4,8 @@
 echo "claude $*" >> "$FAKE_LOG"
 echo "claude cwd $PWD" >> "$FAKE_LOG"
 echo "claude run ${BLOCKODILE_RUN:-}" >> "$FAKE_LOG"
-# A call whose arguments match the regex FAKE_SLOW takes a second, to tell reads made at once from reads one after another.
-[ -z "${FAKE_SLOW:-}" ] || ! [[ "$*" =~ $FAKE_SLOW ]] || sleep 1
+# A call whose arguments match the regex FAKE_SLOW takes two seconds, to tell reads made at once from reads one after another.
+[ -z "${FAKE_SLOW:-}" ] || ! [[ "$*" =~ $FAKE_SLOW ]] || sleep 2
 # `claude mcp list`: Atlassian's server connected, as claude.ai's connector names it (none with FAKE_MCP_NONE, another
 # status with FAKE_MCP_STATUS); FAKE_MCP_LIST_FAIL: it fails, saying that.
 if [ "${1:-}" = mcp ] && [ "${2:-}" = list ]; then

@@ -19,7 +19,8 @@ mcp_prefix() {
   line="$(grep -m1 ": https://$1[/ ]" <<<"$list")"
   [ -n "$line" ] || die "Claude Code has no connection to $1: add ${MCP_SERVICE:-it} in Claude's connectors${MCP_ELSE:-}"
   [[ "$line" == *"✔ Connected"* ]] || die "Claude Code's connection to $1 says \"${line##* - }\": sign in to it again (claude, then /mcp)"
-  printf 'mcp__%s__\n' "$(sed 's/[^A-Za-z0-9_-]/_/g' <<<"${line%%: https://*}")" > "$f" && cat "$f"
+  # Written aside, then moved: reads run at once, and another may be reading it.
+  printf 'mcp__%s__\n' "$(sed 's/[^A-Za-z0-9_-]/_/g' <<<"${line%%: https://*}")" > "$f.$BASHPID" && mv "$f.$BASHPID" "$f" && cat "$f"
 }
 
 # mcp_tool <host> <tool> <arguments as JSON>: the tool's answer, as the server gave it. The session Claude Code keeps of

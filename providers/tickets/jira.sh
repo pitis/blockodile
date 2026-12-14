@@ -45,7 +45,7 @@ else
     base="$(mcp_tool $ATL getAccessibleAtlassianResources '{}' | jq -r '[.[]?.url // empty] | join(" and ")')" || exit 1
     [[ "$base" != *" and "* ]] || die "the Atlassian connection reaches $base: set JIRA_URL to the one to use"
     [[ "$base" =~ ^https://[A-Za-z0-9.-]+$ ]] || die "the Atlassian connection reaches no Jira site"
-    echo "$base" > "$MCP_HOME/jira-site"
+    echo "$base" > "$MCP_HOME/jira-site.$BASHPID" && mv "$MCP_HOME/jira-site.$BASHPID" "$MCP_HOME/jira-site"
   fi
   # call <tool> <jq object of its arguments> [jq args]: on this site.
   call() { mcp_tool $ATL "$1" "$(jq -nc --arg c "${base#https://}" "{cloudId: \$c} + $2" "${@:3}")"; }
@@ -63,8 +63,10 @@ else
   }
   # Found once, as each call is a run of its own.
   my_id() {
-    [ -s "$MCP_HOME/jira-me" ] || mcp_tool $ATL atlassianUserInfo '{}' | jq -er '.account_id | strings' > "$MCP_HOME/jira-me" \
-      || { rm -f "$MCP_HOME/jira-me"; return 1; }
+    # Written aside, then moved: two trackers may ask at once. Named here: in the pipe $BASHPID is another.
+    local f="$MCP_HOME/jira-me" tmp="$MCP_HOME/jira-me.$BASHPID"
+    [ -s "$f" ] || { mcp_tool $ATL atlassianUserInfo '{}' | jq -er '.account_id | strings' > "$tmp" && mv "$tmp" "$f"; } \
+      || { rm -f "$tmp"; return 1; }
     cat "$MCP_HOME/jira-me"
   }
   comments() { issue "$1" comment | jq -c '.fields.comment // {comments: []}'; }

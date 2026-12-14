@@ -3,8 +3,8 @@
 # -q/--jq like gh does.
 F="$(cd "$(dirname "$0")/../fixtures" && pwd)"
 echo "gh $*" >> "$FAKE_LOG"
-# A call whose arguments match the regex FAKE_SLOW takes a second, to tell reads made at once from reads one after another.
-[ -z "${FAKE_SLOW:-}" ] || ! [[ "$*" =~ $FAKE_SLOW ]] || sleep 1
+# A call whose arguments match the regex FAKE_SLOW takes two seconds, to tell reads made at once from reads one after another.
+[ -z "${FAKE_SLOW:-}" ] || ! [[ "$*" =~ $FAKE_SLOW ]] || sleep 2
 [ -n "${FAKE_GH_FAIL:-}" ] && [[ "$*" == *"$FAKE_GH_FAIL"* ]] && { echo "fake gh: failing" >&2; exit 1; }
 # Like the real gh: everything after `--` is the search query, so a flag there would be searched for.
 [[ " $* " =~ \ --\ .*\ --(json|limit|jq)\  ]] && { echo "fake gh: flag after --" >&2; exit 1; }
