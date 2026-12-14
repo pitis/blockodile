@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [cli, hooks, agents, apply, traps]
 created: 2026-10-30
-updated: 2026-12-13
+updated: 2026-12-14
 sources:
   [
     apps/cli/src/main.ts,
@@ -32,7 +32,10 @@ and `.state/` of an Autopilot run from its folder into `~/.config/blockodile/con
 what's there, then `trust-guards` and `install`). `apply` copies the engine (what the guards hash,
 and `config.example.env`) from beside the bundle (`lib/agent`, or the repo the bundle was built in)
 into `<install dir>/lib/agent/`, plain files only: never through a symlink planted in the repo. `--off` removes them and the engine's
-emptied folders. Without an engine it says the agent isn't installed. The agent's commands refuse to
+emptied folders. Without an engine it says the agent isn't installed. In a terminal (stdin a TTY), an
+`apply` that changed the bundle or the engine asks at once: the engine's `trust-guards --ask` shows the changed
+guard files in the approval dialog and trusts them only on Approve. Otherwise the next run waits for the
+window's Approve ([[wiki/decisions/2026-12-14-own-text-and-install-approval|own text and install approval]]). The agent's commands refuse to
 run as root (your config, state and tick would end up root's). `status`
 lists the agent's queue (the engine's `status`); `--json` says only `agent.installed`, since the
 engine asks for it before every run. `--json` also says `userHook` (`on`, `missing` or `off`: your
