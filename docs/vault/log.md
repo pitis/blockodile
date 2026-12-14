@@ -274,3 +274,9 @@ page became the right panel's first tab, the same line (`desktop-queue.md`); `mo
 `architecture/desktop-queue.md`, `architecture/extension.md`: the engine, the window and the popup order Up next by
 `[queued, rank, id]`; `order` renumbers every queued item under one lock (a three-way tie jumped two places, two
 moves at once lost a queued time); the window's Now holds everything that waits on you and Earlier opens 30 at most.
+
+## [2026-12-14 18:30] fix | Every project in the sidebar keeps its Board and its own tickets (#35)
+
+`architecture/desktop-sidebar.md`, `architecture/desktop-projects.md`: a project Herdr dropped (no session open) was
+drawn as a header and "No sessions" only, and its running ticket sat in "Other tickets". Now it has its Board row
+(a click opens the project again and shows its board) and its tickets under it.
