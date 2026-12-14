@@ -162,7 +162,7 @@ couldn't be told. A class the readers (bash, zsh/git, BSD fnmatch) close in diff
 read each way and judged like any glob; past three such classes the word still asks, and that ask
 says in plain words what Blockodile can't tell. [[wiki/architecture/cli|CLI]], "Traps".
 
-## [2026-12-13 03:00] fix | Bracket readers corrected after review (#18, PR #20)
+## [2026-12-13 02:31] fix | Bracket readers corrected after review (#18, PR #20)
 
 The first model let through words that reach a protected file (`.ss[[.h.][.]/id_rsa` is
 `~/.ssh/id_rsa` in bash 5.3 and `find`): an element opener that never closes is plain characters
@@ -195,3 +195,28 @@ queueing rules live in `BoardReads` (`Ended`), `wait_within` waits for the pipes
 limit, the stop keeps the engine's last stderr line, and the changed-app notice comes back at each
 activation. The likely cause of #19 (a `tee` outliving `autopilot.sh`) is written down as not
 proven. [[wiki/architecture/desktop-ticket-board|Ticket board]].
+
+## [2026-12-13 18:12] fix | The hook reads a bracket class as every reader does (#23)
+
+The reviews run after #20's merge found words the hook allowed and a reader expands to a protected
+file (`.s[/s]h/id_rsa`, `.ss[^]/id_rsa`, `.ss[.\]h]/id_rsa`, `.ss[[.h{],]}/id_rsa`): 13 by hand,
+5 of them opened by #20. A word is now read bash's way and the wide way (a class may hold a `/`,
+zsh's `[^]`), an unquoted word's braces are expanded first, and a class that closes after an
+escaped `]` is `?`. Past a cap the word asks, and what was read is judged. The plain-words ask is
+for a quoted word only, and gives way to any other ask. Two sentences of the #18 entries above
+were wrong: an opener that never closes matches nothing in macOS's `find`, and bash 3.2 takes the
+`[` literally only for `[.`. [[wiki/architecture/hook-bracket-classes|How the hook reads a
+bracket class]].
+
+## [2026-12-13 19:40] fix | What the review of #26 found in the fix (#23)
+
+Five reviewers on PR #26's first commit. Three holes: past the forks cap a word whose one-way
+reading was itself skipped the ask (`cat .[[.e.][[.n.][[.v.].[[.l.]ocal`, new in that commit);
+past 256 brace alternatives nothing asked when a widened class took a brace with it (older); a
+search glob with an opener and no closed class (`k[[.1.]`) no longer went to Node's matcher (new).
+And asks main did not have: a quoted regex's `{2,}` read as braces, and a class with an escaped
+`]` forked, so five everyday regexes asked. All fixed; the generated comparison now also runs with
+files protected by name and with four to six classes a word, which the first one could not reach.
+The fixes' own review found two more: reading a class with an escaped `]` one way missed macOS
+`find`, which ends it there once a member matched (`find -name '.[e\]n[v]'` is `.env`), and a
+quoted word's braces were no longer expanded where a class takes one with it.
