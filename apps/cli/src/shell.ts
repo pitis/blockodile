@@ -84,7 +84,7 @@ const ANSI_C: Record<string, string> = {
 
 const basename = (w: string) => w.slice(w.lastIndexOf('/') + 1);
 // A quoted or escaped character, as a glob pattern writes it: literal, never expanded.
-const escapeGlob = (s: string) => s.replace(/[\\*?[\]{},]/g, '\\$&');
+export const escapeGlob = (s: string) => s.replace(/[\\*?[\]{},]/g, '\\$&');
 
 const PRE_WORDS = new Set([...KEYWORDS, '{', '}', '(', 'for', 'case', 'in']);
 

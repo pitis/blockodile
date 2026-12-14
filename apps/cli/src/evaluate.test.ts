@@ -1322,7 +1322,9 @@ describe('decide: bracket classes as every reader takes them', () => {
     const unreadable = 'a[]x[.y][]x[.y][]x[.y][]x[.y]';
     const SAFE = /safe to allow/;
     // A quoted word reaches its program as written: a jq filter, say.
-    expect(decide(blocking, cmd(`jq '${unreadable}' f.json`), attended).message).toMatch(SAFE);
+    expect(decide(blocking, cmd(`git ls-files '${unreadable}' f.json`), attended).message).toMatch(
+      SAFE,
+    );
     // An unquoted one is the shell's to expand, whatever the program is.
     const bare = decide(blocking, cmd(`cat ~/${unreadable}`), attended);
     expect([bare.decision, bare.message]).toEqual([
@@ -1332,7 +1334,7 @@ describe('decide: bracket classes as every reader takes them', () => {
     // Another ask in the command: Yes would answer that one too, so the text stays neutral.
     const two = decide(
       blocking,
-      cmd(`jq '${unreadable}' f.json && cat ~/{x{1..300},.ssh/id_rsa}`),
+      cmd(`git ls-files '${unreadable}' f.json && cat ~/{x{1..300},.ssh/id_rsa}`),
       attended,
     );
     expect(two.decision).toBe('ask');
@@ -1345,10 +1347,14 @@ describe('decide: bracket classes as every reader takes them', () => {
 
   it("keeps a secret, and a long word, out of the glob ask's words", () => {
     const unreadable = 'a[]x[.y][]x[.y][]x[.y][]x[.y]';
-    const secret = decide(blocking, cmd(`jq '${unreadable}${STRIPE}' f.json`), attended);
+    const secret = decide(blocking, cmd(`git ls-files '${unreadable}${STRIPE}' f.json`), attended);
     expect(secret.decision).toBe('ask');
     expect(secret.message).not.toContain(STRIPE);
-    const long = decide(blocking, cmd(`jq '${unreadable}${'a'.repeat(5000)}' f.json`), attended);
+    const long = decide(
+      blocking,
+      cmd(`git ls-files '${unreadable}${'a'.repeat(5000)}' f.json`),
+      attended,
+    );
     expect(long.decision).toBe('ask');
     expect(long.message.length).toBeLessThan(700);
   });
@@ -1653,8 +1659,8 @@ describe('decide: bracket classes, what the review of #26 found untested', () =>
 
   it('asks past six classes that may end at an escaped ]: 64 readings hold no more', () => {
     const six = 'x[a\\]b]'.repeat(6);
-    expect(decide(blocking, cmd(`grep -E '${six}' a.txt`), attended).decision).toBe('allow');
-    const o = decide(blocking, cmd(`grep -E '${six}x[a\\]b]' a.txt`), attended);
+    expect(decide(blocking, cmd(`find . -path '${six}'`), attended).decision).toBe('allow');
+    const o = decide(blocking, cmd(`find . -path '${six}x[a\\]b]'`), attended);
     expect([o.decision, o.rule]).toEqual(['ask', 'files:glob']);
     // Each is one call deeper: a long word of them is not walked to its end.
     const many = decide(blocking, cmd(`cat ${'[a\\]b]'.repeat(50_000)}`), attended);
@@ -1698,5 +1704,55 @@ describe('decide: bracket classes, what the review of #26 found untested', () =>
     ])
       for (const ctx of [attended, { home: HOME, run: 'PR-1' }])
         expect([command, decide(blocking, cmd(command), ctx).decision]).toEqual([command, 'allow']);
+  });
+});
+
+describe('decide: a quoted word its program reads as a filter, a regex or a body (#25)', () => {
+  const rows = (n: number) =>
+    JSON.stringify(Array.from({ length: n }, (_, i) => [i, [i + 1, i + 2]]));
+  const objects = JSON.stringify(Array.from({ length: 10 }, (_, i) => ({ id: i, name: 'a' })));
+
+  it('allows them, attended and in a run, however many [.x] groups or rows', () => {
+    for (const command of [
+      `jq '.a[] | [.b], .c[] | [.d], .e[] | [.f], .g[] | [.h]' f.json`,
+      `jq -n '${objects.replace(/"/g, '')} | map(.a)'`,
+      `gh api repos/o/r/pulls --jq '.[] | [.a], .[] | [.b], .[] | [.c], .[] | [.d]'`,
+      `curl -d '${rows(200)}' https://example.com`,
+      `curl -sS --data '${rows(6000)}' https://example.com`, // 108 KB
+      `curl --json='${objects}' https://example.com`,
+      `sed -n 's/^\\([a-z]*\\)=.*/\\1/p' app.conf`,
+      `find src -regex '.*/[a-z]+\\.test\\.ts'`,
+      `grep -o '[^/]*' paths.txt`,
+      `rg -o '[a-z/]*' paths.txt`,
+      `awk -F, '/^[[.a.][.]/ { print $1 }' a.csv`,
+    ])
+      for (const ctx of [attended, { home: HOME, run: 'PR-1' }])
+        expect([command.slice(0, 60), decide(blocking, cmd(command), ctx).decision]).toEqual([
+          command.slice(0, 60),
+          'allow',
+        ]);
+  });
+
+  it('still reads the same word as a pattern where a reader expands it', () => {
+    const word = '.ss[[.h.][.]/id_rsa'; // bash 5.3 and find read it as .ssh/id_rsa
+    for (const command of [
+      `find ~ -path '~/${word}'`,
+      `git ls-files '~/${word}'`,
+      `cat ~/${word}`,
+      `jq . f.json && find ~ -path '~/${word}'`,
+      `xargs jq '~/${word}' < list`,
+    ])
+      expect([command, decide(blocking, cmd(command), attended).decision], command).not.toEqual([
+        command,
+        'allow',
+      ]);
+    // A body is still the path it may be: jq opens it as written.
+    expect(decide(blocking, cmd(`jq . '${HOME}/.ssh/id_rsa'`), attended).rule).toBe(
+      'files:~/.ssh/**',
+    );
+    // The same text elsewhere in the command stays a pattern there.
+    expect(
+      decide(blocking, cmd(`jq '~/${word}' f && cat '~/${word}'`), attended).decision,
+    ).not.toBe('allow');
   });
 });

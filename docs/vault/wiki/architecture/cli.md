@@ -171,6 +171,18 @@ to `apply` exits 1.
 - **Exit 1 is an allow in every agent**, and so is a hook that times out or is not found.
   Hence exit 2 for every failure, the watchdog, and the wrapper's mapping. Only the `Limit`
   class (a cap) becomes a `files:glob` ask; any other throw in a check is a bug and exits 2.
+- **A quoted word its program reads as no glob is not a pattern** (#25, `BODIES` and `bodyWords`
+  in `evaluate.ts`): a quoted word whose only place in the command is a text a known program
+  takes as a filter, a regex, a script or a body (every argument of `jq`, `sed`, `awk`; `grep`'s
+  and `rg`'s but `--include`/`--exclude`, `-g`/`--glob`/`--iglob`/`--type-add`; `curl -d`,
+  `--data*`, `--json`; `find -regex`/`-iregex`; `gh --jq`) is judged only as the path it may also
+  be (`jq . '.env'` still blocks), not read as a glob: no shell expands it and neither find nor git
+  gets it. The same word anywhere else in the command, under a wrapper (`xargs jq …`) or a program
+  known only at run time stays a pattern. No size limit applies: a 108 KB `curl -d` body is
+  allowed in about 6 ms. Before, a jq filter with four `[.x]` groups hit `MAX_FORKS`, and a JSON
+  body of about 3 KB (or ten objects) asked with the neutral `files:glob` text (which cap: **unverified**).
+  Still asking: more than 64 brace alternatives beside a negated class in an unquoted word
+  (`ls {a,b,c,d}{a,b,c,d}{a,b,c,d}{1,2}[!0-9].txt`), the shell's own expansion.
 - **`files:glob` is the hook's own ask, not a rule**: it can't tell which files a word names. One
   of them says so in plain words (`GLOB_ASK` in `evaluate.ts`): a quoted word with more bracket
   readings than the hook takes (below), when no other check of the command asks as

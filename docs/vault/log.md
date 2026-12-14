@@ -237,3 +237,7 @@ tracker's line. [[wiki/architecture/extension|extension]].
   can't be kept says why. "Native host has exited." reads as the helper sending no answer.
 - With no tracker answering, each tracker's line shows, not only the first. A message the
   helper couldn't read is "Blockodile's helper failed", no longer "older than this extension".
+
+## [2026-12-14 14:05] update | A quoted filter, regex or body its program reads as no glob is not a pattern (#25)
+
+`architecture/cli.md`: `BODIES`; the jq, gh --jq, curl -d, sed and find -regex shapes that asked now allow.

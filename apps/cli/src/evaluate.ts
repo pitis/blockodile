@@ -17,7 +17,7 @@ import { lstatSync, readdirSync, realpathSync, statSync, type Dirent } from 'nod
 import { basename, dirname, isAbsolute, join, matchesGlob, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Normalised, Outcome } from './agents/types.js';
-import { parseCommand, runsProgram } from './shell.js';
+import { escapeGlob, parseCommand, runsProgram } from './shell.js';
 
 /** `uncertain`: an ask the hook raised because it can't be sure, not one a rule asked for. */
 /** `prompt`: what an ask says, when it is asked (a block or an unattended run gets the usual text). */
@@ -452,6 +452,59 @@ function expandKnown(word: string, home: string, cwd: string): string {
     .replace(/^~(?=\w[\w.-]*(?:\/|$))/, `${dirname(home)}/`)
     .replace(/\$(?:HOME\b|\{HOME\})/g, home)
     .replace(/\$(?:PWD\b|\{PWD\})/g, cwd);
+}
+
+// Programs that expand no glob in what they're given (a filter, a regex, a script, a body), and for
+// each the words of theirs that are such a text: `true` every word after the program, else a test
+// of the word before it (an option taking one) and of the word itself (`--data=…`). The options of
+// theirs that take a glob (`grep --include`, `rg -g`) are no such text, and stay patterns.
+type Body = true | { after: RegExp; self?: RegExp; glob?: RegExp };
+const NO_GLOB: Body = true;
+const BODIES: Record<string, Body> = {
+  jq: NO_GLOB,
+  sed: NO_GLOB,
+  gsed: NO_GLOB,
+  awk: NO_GLOB,
+  gawk: NO_GLOB,
+  mawk: NO_GLOB,
+  nawk: NO_GLOB,
+  grep: { after: /^/, glob: /^--(?:include|exclude)/ },
+  egrep: { after: /^/, glob: /^--(?:include|exclude)/ },
+  fgrep: { after: /^/, glob: /^--(?:include|exclude)/ },
+  rg: { after: /^/, glob: /^(?:-[^-]*g|--(?:i?glob|type-add|pre-glob))/ },
+  curl: {
+    after: /^(?:-[^-]*d|--data(?:-raw|-binary|-ascii|-urlencode)?|--json)$/,
+    self: /^--(?:data(?:-raw|-binary|-ascii|-urlencode)?|json)=/,
+  },
+  find: { after: /^-i?regex$/ },
+  gh: { after: /^(?:-q|--jq)$/, self: /^--jq=/ },
+};
+
+/**
+ * The quoted words no reader takes as a pattern: each one's only place in the command is a text a
+ * program in `BODIES` reads as no glob (`jq '<filter>'`, `curl -d '<body>'`, `grep '<regex>'`). A
+ * word anywhere else too, or under a program known only at run time or a wrapper (`xargs jq …`: its
+ * tail is a segment of its own), stays a pattern. Over-matching is the safe side.
+ */
+function bodyWords(segments: string[][]): Set<string> {
+  const bodies = new Set<string>();
+  const patterns = new Set<string>();
+  for (const seg of segments) {
+    const k = seg.findIndex((w) => !/^\w+=/.test(w));
+    const program = k < 0 || isRunTimeWord(seg[k]) ? undefined : BODIES[basename(seg[k]!)];
+    seg.forEach((raw, i) => {
+      const w = unmarked(raw);
+      const before = i > k ? unmarked(seg[i - 1]!) : '';
+      const body =
+        i > k &&
+        program !== undefined &&
+        (program === true ||
+          (program.after.test(before) && !program.glob?.test(before) && !program.glob?.test(w)) ||
+          program.self?.test(w) === true);
+      (body ? bodies : patterns).add(raw);
+    });
+  }
+  return new Set([...bodies].filter((w) => !patterns.has(w)));
 }
 
 /** The command's first two words, as written. */
@@ -1091,13 +1144,19 @@ export function decide(
       // Words a program gets as written: quoted, or with nothing for the shell to expand. (A masked
       // command is recorded as written too, and a word's pattern form is in `words` only.)
       const written = new Set(parsed.segments.flat().filter((w) => !expanded.has(w)));
+      // A filter, a regex or a body no reader expands is judged as the path it may also be, and
+      // so is its pattern form (its brackets escaped: the shell's reading of a quoted word).
+      const bodies = new Set([...bodyWords(parsed.segments)].filter((w) => written.has(w)));
+      for (const w of [...bodies]) bodies.add(escapeGlob(w));
       const bases = cdBases(parsed.segments, homes, cwd);
       if (bases === null) askGlob('cd');
       for (const base of bases ?? [cwd])
         for (const w of parsed.words)
           for (const home of homes) {
             const { full, suffixes } = wordPaths(w, home, base);
-            for (const p of full) word(p, base, written.has(w));
+            for (const p of full)
+              if (bodies.has(w)) file(p, base);
+              else word(p, base, written.has(w));
             if (suffixes === null) askGlob(w);
             // A quoted value is read as written (a long JSON body is one check), through real paths.
             else
