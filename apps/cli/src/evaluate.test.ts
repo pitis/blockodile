@@ -1568,6 +1568,16 @@ describe('decide: bracket classes, what the review of #26 found untested', () =>
     expect(at("find . -name '.en[v\\]' -exec cat {} +").rule).toBe('files:.env');
   });
 
+  it('reads a class as ending at an escaped ] after a member (macOS find, once one matched)', () => {
+    // `.[e\]n[v]` is `.env` to `find`: `e` matched, the class ends at the `\]`, and `n[v]` follows.
+    expect(at("find . -name '.[e\\]n[v]' -exec cat {} +").rule).toBe('files:.env');
+    expect(at("find . -name '.[d-f\\]n[v]' -exec cat {} +").rule).toBe('files:.env');
+    expect(at("find . -name '.[]e\\]n[v]' -exec cat {} +").rule).toBe('files:.env');
+    expect(at('cat ~/.ssh/i[d\\]_rs[a]').rule).toBe('files:~/.ssh/**');
+    // Not a negated class: a member matched, so no match.
+    expect(at("find . -name '.[^x\\]n[v]' -exec cat {} +").decision).toBe('allow');
+  });
+
   it('reads a range out of order as any character (git takes its start)', () => {
     expect(at("git ls-files '.e[n-a]v'").rule).toBe('files:.env');
   });
@@ -1628,6 +1638,37 @@ describe('decide: bracket classes, what the review of #26 found untested', () =>
     expect(loose.rule).toBe('files:~/.ssh/**');
   });
 
+  it("reads a quoted word's alternatives where a brace sits between its brackets", () => {
+    // A shell may still read it, another way round: its braces first, then `[[.h]`.
+    const piped = "printf '%s\\n' '/Users/dev/.ss[[.h{],]}/id_rsa' | xargs -I% sh -c 'cat %'";
+    expect(decide(blocking, cmd(piped), attended).rule).toBe('files:~/.ssh/**');
+    const negated = "echo '/Users/dev/.s[!S{],]}h/id_rsa'";
+    expect(decide(blocking, cmd(negated), attended).rule).toBe('files:~/.ssh/**');
+  });
+
+  it('judges the alternatives no class changes from the word as written', () => {
+    // To a shell `x[!y`, `.en*` and `z]`; as written, one class holds all three.
+    expect(at('cat {x[!y,.en*,z]}').rule).toBe('files:.env');
+  });
+
+  it('asks past six classes that may end at an escaped ]: 64 readings hold no more', () => {
+    const six = 'x[a\\]b]'.repeat(6);
+    expect(decide(blocking, cmd(`grep -E '${six}' a.txt`), attended).decision).toBe('allow');
+    const o = decide(blocking, cmd(`grep -E '${six}x[a\\]b]' a.txt`), attended);
+    expect([o.decision, o.rule]).toEqual(['ask', 'files:glob']);
+    // Each is one call deeper: a long word of them is not walked to its end.
+    const many = decide(blocking, cmd(`cat ${'[a\\]b]'.repeat(50_000)}`), attended);
+    expect([many.decision, many.rule]).toEqual(['ask', 'files:glob']);
+  });
+
+  it('counts only the alternatives a class changes: a JSON body of prose does not ask', () => {
+    const prose = Array.from({ length: 90 }, (_, i) => `w${i}`).join(', ');
+    // 93 alternatives, one of them with a class that is widened.
+    const command = `curl -s -d '{"title":"t","body":"${prose} [docs](https://example.com)","re":"[^a-z]","ids":[1,2]}' https://example.com`;
+    for (const ctx of [attended, { home: HOME, run: 'PR-1' }])
+      expect(decide(blocking, cmd(command), ctx).decision).toBe('allow');
+  });
+
   it("keeps the glob ask's own words from a word that is not quoted", () => {
     for (const command of [`jq '${unreadable}' f.json | sh`, `cat < ~/${unreadable}`]) {
       const o = decide(blocking, cmd(command), attended);
@@ -1642,6 +1683,9 @@ describe('decide: bracket classes, what the review of #26 found untested', () =>
       // braces, and a class with an escaped `]` read several ways.
       "sed -E 's/\\[([^\\]]*)\\]\\[([^\\]]*)\\]\\[([^\\]]*)\\]\\[([^\\]]*)\\]\\[([^\\]]*)\\]/\\1/' a.txt",
       "grep -E 'x[\\]y]z[\\]w]a[\\]b]c[\\]d]e[\\]f]' a.txt",
+      "grep -E '[a-z\\]]+=[a-z\\]]+;[0-9\\]]*' a.txt",
+      "grep -E '[[:alpha:]]{2,}[[:digit:]]+' a.txt",
+      "sed -E 's/[[:space:]]{2,}/ /g; s/[[:punct:]]+$//' a.txt",
       "grep -E '[[:alnum:]._-]+@[[:alnum:].-]+\\.[[:alpha:]]{2,}' a.txt",
       "sed -E 's#/[[:alnum:]_-]+/#/x/#g; s#[[:space:]]+# #g; s#[[:punct:]]{2,}#.#g' a.txt",
       "grep -E '\\[[^\\]]+\\]\\[[^\\]]+\\]\\[[^\\]]+\\]' a.md",

@@ -173,9 +173,10 @@ const NESTED = /\[[:=.]/;
  *   reads `[^]` that no later `]` closes as any character. A reader takes every class of a word the
  *   same way, so that is two readings, not two for each class.
  * - An escaped `]` is a member to every reader (`a[x\]b]` is `a]`, `ab` and `ax`); the matchers
- *   here don't all take it so: a class that closes after one is `?`. (macOS's fnmatch also ends
- *   the class at the escaped `]` once an earlier member has matched, `find -name 'a[x\]b]'`
- *   matches `axb]`: a name with a `]` left in it, not read here.)
+ *   here don't all take it so: a class that closes after one is `?`. macOS's fnmatch also ends
+ *   the class at the escaped `]` once an earlier member has matched (`find -name '.[e\]n[v]'`
+ *   matches `.env`): such a class is read as ending there too, unless it is negated (a member
+ *   matched: no match). These readings count toward `MAX_READINGS` only.
  * - Where a class ends, readers disagree when it holds an element opener (`[:`, `[=`, `[.`: bash 5
  *   and macOS's fnmatch know all three, zsh and git only `[:`, and each takes one that never closes
  *   its own way), or when only an escaped `]` could close it (`find -name '.en[v\]'` matches
@@ -193,6 +194,7 @@ function widenClasses(path: string, out: Set<string>): boolean {
     return true;
   }
   let whole = true;
+  let early = 0;
   const walk = (from: number, done: string, forks: number, wide: boolean, once = false): void => {
     // The next `/` and `]`, found again only once passed: a long word is not scanned at each `[`.
     let slash = wide ? -1 : -2;
@@ -216,6 +218,16 @@ function widenClasses(path: string, out: Set<string>): boolean {
         const end = classEnd(path, i, '', stop);
         const body = path.slice(start, Math.max(end, start));
         if (end > 0 && !NESTED.test(body)) {
+          // macOS's fnmatch: the class ends at an escaped `]` that has a member before it. Each
+          // doubles the readings: more of them deep than 64 readings hold is past that cap.
+          if (!negated && !once)
+            for (let at = close; at < end; at = path.indexOf(']', at + 1)) {
+              if (at - 1 === start) continue;
+              if (++early > Math.log2(MAX_READINGS)) whole = false;
+              else walk(at + 1, `${done}?`, forks, wide);
+              early--;
+              if (!whole) return; // a cap: what the other readings would be is not kept
+            }
           // Every reader closes it by `end`. Past an escaped `]` (`end` is not the first `]`) the
           // matchers here take it each their own way: any character, like a negated one.
           const any = negated || end !== close || body.includes('/');
@@ -864,10 +876,14 @@ export function decide(
   /** `quoted`: the shell hands the word to its program as written (a jq filter, a regex, or a pattern). */
   const word = (raw: string, base: string, quoted = false) => {
     // A shell expands braces before it reads a class (`.ss[[.h{],]}` is `.ss[[.h]` twice); `find`
-    // and git expand none: the word is read as written and as each alternative. A quoted word's
-    // braces are nobody's to expand (a regex's `{2,}` would triple its readings).
+    // and git expand none: the word is read as written and as each alternative. A quoted word
+    // reaches a shell only another way round (`xargs -I% sh -c 'cat %'`): its alternatives are
+    // read where a brace or a comma sits between its brackets, which a regex's `[a-z]{2,}` has not
+    // (that would triple its readings). Elsewhere the two orders give the same.
     let alts = [raw];
-    if (!quoted && raw.includes('{') && raw.includes('['))
+    const open = raw.indexOf('[');
+    const between = () => /[{},]/.test(raw.slice(open, raw.lastIndexOf(']') + 1));
+    if (open >= 0 && raw.includes('{') && (!quoted || between()))
       try {
         alts = [raw, ...expandBraces(raw)];
       } catch (e) {
@@ -883,7 +899,11 @@ export function decide(
       const read = widenClasses(alt, own);
       whole &&= read;
       // Past a cap `own` may hold the word alone (read one way, as written): it still asks.
-      same &&= read && own.size === 1 && own.has(alt);
+      const plain = read && own.size === 1 && own.has(alt);
+      same &&= plain;
+      // What no class changes is the word's own braces: `reading` expands those from the word as
+      // written, uncounted (the prose of a JSON body).
+      if (plain) continue;
       for (const p of own)
         if (paths.size <= MAX_READINGS)
           paths.add(p); // 64, and the one read past a cap
@@ -898,8 +918,9 @@ export function decide(
     if (!whole) askGlob(raw, quoted ? `${GLOB_ASK}: ${redact(raw)}` : undefined);
     // A file may have the word's own name, brackets and all.
     for (const alt of alts) file(alt, base);
-    // Past a cap the readings found are still judged, and the word as written with them.
-    if (!whole) paths.add(raw);
+    // Past a cap the readings found are still judged, and the word as written with them; so is a
+    // word with alternatives, for those no class changes.
+    if (!whole || alts.length > 1) paths.add(raw);
     for (const path of paths) reading(raw, path, base);
   };
   /** One reading of a command word: its text, its braces and what it matches on disk. */

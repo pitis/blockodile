@@ -217,3 +217,6 @@ search glob with an opener and no closed class (`k[[.1.]`) no longer went to Nod
 And asks main did not have: a quoted regex's `{2,}` read as braces, and a class with an escaped
 `]` forked, so five everyday regexes asked. All fixed; the generated comparison now also runs with
 files protected by name and with four to six classes a word, which the first one could not reach.
+The fixes' own review found two more: reading a class with an escaped `]` one way missed macOS
+`find`, which ends it there once a member matched (`find -name '.[e\]n[v]'` is `.env`), and a
+quoted word's braces were no longer expanded where a class takes one with it.

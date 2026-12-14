@@ -32,16 +32,22 @@ reading is judged like any glob (#18, #23). Each line below was checked in zsh 5
   after it in its part, and as a literal `[`. `.a[] | [.b]` (a jq filter) is allowed,
   `.ss[[.h.][.]/id_rsa` (bash 5.3's `.ss?/id_rsa`) blocks.
 - **An escaped `]`** is a member to every reader (`a[x\]b]` is `a]`, `ab` and `ax`). The matchers
-  here don't all take it so: a class that closes after one is `?`, no fork (a regex's `[^\]]`
-  any number of times is one reading). macOS's fnmatch also ends the class at the escaped `]`
-  once an earlier member has matched (`find -name 'a[x\]b]'` matches `axb]`, not `ax`): a name
-  with a `]` left in it, which is not read. A class that only an escaped `]` could close forks
+  here don't all take it so: a class that closes after one is `?`. macOS's fnmatch also ends the
+  class at the escaped `]` once an earlier member has matched: `find -name '.[e\]n[v]'` matches
+  `.env` (`e` matched, the class ends at the `\]`, `n[v]` follows). So such a class is read as
+  ending there too, where a member comes before the `\]` and the class is not negated (a member
+  matched: no match). A regex's `[^\]]` any number of times stays one reading; six classes like
+  `[a-z\]]` are 64 readings, a seventh asks. A class that only an escaped `]` could close forks
   like an opener (`find -name '.en[v\]'` matches `.env`).
 - **Braces.** A shell expands them before it reads a class (`.ss[[.h{],]}/id_rsa` is
   `.ss[[.h]/id_rsa` twice); `find` and git expand none. An unquoted word with both is read as
   written and as each alternative. Past 256 alternatives it asks: its readings can't be trusted to
   (a class widened to `?` takes a brace with it, `[^x{],]}` is `?,]}`, and they count half as
-  many). A quoted word's braces are nobody's to expand (a regex's `{2,}`).
+  many). A quoted word reaches a shell only another way round (`xargs -I% sh -c 'cat %'`): its
+  alternatives are read where a brace or a comma sits between its first `[` and last `]`, which a
+  regex's `[a-z]{2,}` has not; elsewhere the two orders give the same. An alternative no class
+  changes is not counted: the word as written is judged with the rest, and its own braces name
+  it (the prose of a JSON body).
 - **The caps.** Past three forks (`MAX_FORKS`) or 64 readings (`MAX_READINGS`) the word asks,
   whatever was read, and is still judged: as written, by the readings found, and once the single
   way the hook read before #18 (`[[...]][[.e.]][[.n.]][[.v.]]` is `????`, which finds `.env`: a
@@ -65,12 +71,14 @@ reading is judged like any glob (#18, #23). Each line below was checked in zsh 5
 - **Four to six classes a word** (past the forks cap; the review's 1,200 words and 800 from a
   fresh seed): a reader named a protected file with 863 and 562. Allowed by the hook of #20: 41
   and 31 (63 and 48 by name). Now: none; 10 and 12 asked (22 and 19 by name), the rest blocked.
+- **Classes with an escaped `]`** (1,500 words made for `find`'s early end): a reader named a
+  protected file with 885. Allowed by the hook of #20: 70 (187 by name). Now: none, all blocked.
 - No word of any set got a weaker verdict than before.
 - 142 everyday commands (sed, grep, awk, jq, gh, find, git, curl, rg, perl): the same verdicts as
   before.
-- **Time**, the median of 8 runs: 64 to 81 ms on 17 everyday commands (64 to 87 before); a 550 KB
-  JSON body 331 ms (280 before). A word that asks for its readings costs up to 80 ms more, each
-  of its 64 readings being judged: a 180 KB body with one 1.5 s (0.6 before). The hook stops at
+- **Time**, the median of 8 runs: 59 to 91 ms on 17 everyday commands (60 to 92 before); a 550 KB
+  JSON body 322 ms (268 before). A word that asks for its readings costs up to 80 ms more, each
+  of its 64 readings being judged: a 180 KB body with one 1.3 s (0.6 before). The hook stops at
   3 s and blocks: 500 such words in one command (0.9 s and an ask before), or 256 brace
   alternatives of a 200 KB word (0.6 s and an ask before).
 
@@ -85,5 +93,9 @@ reading is judged like any glob (#18, #23). Each line below was checked in zsh 5
   the folder holds a protected dotfile, as `grep -o '[^,]*' f` already was. `find . -name '[^/]*'`
   needs that reading. Unchanged: `'[^/]*$'`, `'[^/]+'`, `'s|[^/]*/||'`, `-F'[/]'`.
 - **More than 64 brace alternatives beside a class that is widened**
-  (`ls {a,b,c,d}{a,b,c,d}{a,b,c,d}{1,2}[!0-9].txt`) asks: each alternative is a reading.
+  (`ls {a,b,c,d}{a,b,c,d}{a,b,c,d}{1,2}[!0-9].txt`) asks: each alternative is a reading. So does
+  a quoted word like that with a brace or a comma between its brackets.
+- **A command string handed to a program the parser doesn't know as a shell** (`watch '…'`,
+  `fish -c`, `csh -c`, `su -c`) is one quoted word, not a command: `watch 'cat ~/.ssh/id_rsa'` is
+  allowed, before #23 and after (#27).
 - zsh with `extendedglob` was not checked.
