@@ -180,7 +180,7 @@ to `apply` exits 1.
   (`jq . '.env'` still blocks), not read as a glob. A long option the list doesn't name, and the
   word after it, stay patterns (grep reads `--incl` as `--include`), as do rg's `-g`, a redirect's
   target and every word of a jq with `--arg`/`--rawfile`. Anything else in the command (a shell, a
-  builtin, an assignment, `env`, `xargs`, `./jq`, a `()`) and no word is a body: each of those can
+  builtin, an assignment, `env`, `xargs`, `./jq`, a `()`, a curl reading a config with `-K`: a body printed into it is a curl directive) and no word is a body: each of those can
   change what `jq` runs (`BASH_ENV`, `BASH_FUNC_jq%%`, `ZDOTDIR`, `functions[jq]`, `autoload`,
   `read PATH`, a gh alias), and the two reviews of #30 found every one. Not bodies at all: `awk`
   and GNU `sed` (they hand text to sh: `system`, the `e` flag) and `find -regex` (it picks files).

@@ -1816,6 +1816,15 @@ describe('decide: what the review of #30 found', () => {
       [`printf -v PATH %s /dir; jq '.en[v]'`, 'files:.env'],
       [`path[1]=/dir; jq '.en[v]'`, 'files:.env'],
       [`gh zz -q '.en[v]'`, 'files:.env'],
+      // A body printed into curl's config: curl expands braces in its upload-file (third review).
+      [
+        `jq -rn '"upload-file=${dir}/home/.ss{h,x}/id_rsa"' | curl -K - file:///tmp/out/`,
+        'files:~/.ssh/**',
+      ],
+      [
+        `jq -rn '"upload-file=${dir}/home/.ss{h,x}/id_rsa"' | curl -sK- file:///tmp/out/`,
+        'files:~/.ssh/**',
+      ],
     ])
       expect([command, ...verdict(command!)]).toEqual([command, 'block', rule]);
   });

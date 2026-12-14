@@ -255,4 +255,5 @@ clustered `curl -od` is no `-d`. Each was a block on main the first version allo
 `architecture/cli.md`: after a second hunt found more ways to make `jq` run something else (a
 startup file, an exported function, zsh's tables, `read PATH`, a gh alias), a command with any
 program outside `BODIES` and `PLAIN` has no bodies; sed is out (its `e` flag runs sh); curl's `-d`
-counts only when it isn't another option's value; an unnamed long option keeps its value a pattern.
+counts only when it isn't another option's value; an unnamed long option keeps its value a pattern. A third hunt found `jq -rn '"upload-file=…"' | curl -K -`: curl takes
+its config from stdin and expands braces there, so a curl with `-K` in the command means no bodies.
