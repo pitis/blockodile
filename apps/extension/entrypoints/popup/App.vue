@@ -8,7 +8,17 @@ import DoneList from '../../components/DoneList.vue';
 import LaneBody from '../../components/LaneBody.vue';
 import ProjectsTab from '../../components/ProjectsTab.vue';
 import { host } from '../../lib/host';
-import { type Act, done, FINISHED, inLane, keptBoard, stateText, todayDone } from '../../lib/panel';
+import {
+  type Act,
+  done,
+  FINISHED,
+  inLane,
+  inWords,
+  keptBoard,
+  READ_LIMIT,
+  stateText,
+  todayDone,
+} from '../../lib/panel';
 
 const TABS = [
   { id: 'tickets', name: 'Tickets', lane: 0 },
@@ -19,8 +29,6 @@ const TABS = [
 const POLL = Duration.fromObject({ seconds: 3 });
 /** `board all` takes seconds (a Jira project through Claude Code's connection most of it): a read stays this long. */
 const BOARD_FRESH = Duration.fromObject({ minutes: 10 });
-const NOT_INSTALLED =
-  "Blockodile isn't installed on this Mac yet. Open Blockodile from Applications and click Install.";
 const NO_ANSWER = "Blockodile's helper sent no answer";
 
 const state = ref<PanelState | null>(null);
@@ -28,10 +36,15 @@ const error = ref<string | null>(null);
 // The last action's failure, until the next one.
 const said = ref<string | null>(null);
 const tab = ref<string>('tickets');
-// The last read of the boards, kept in storage.local so it shows at once; a failed read leaves it.
+// The background reads the boards into storage.local (a popup may close mid-read): the last read,
+// a failed one's reason (it leaves the last read) and when a running one started.
 const board = ref<{ data: PanelBoard; at: string } | null>(null);
 const boardError = ref<string | null>(null);
-const boardReading = ref(false);
+const readingSince = ref<string | null>(null);
+const boardReading = computed(() => {
+  const since = DateTime.fromISO(readingSince.value ?? '');
+  return since.isValid && since.plus(READ_LIMIT) > DateTime.now();
+});
 
 // The window's `Pending`: an action stays in flight until a state read that started after it
 // finished lands, so its button never comes back before the change it made shows.
@@ -56,18 +69,19 @@ async function read() {
   for (const [k, wait] of pending) if (wait != null && wait <= n) pending.delete(k);
 }
 
-async function readBoard() {
-  if (boardReading.value) return;
-  boardReading.value = true;
-  const reply = await host<PanelBoard>({ type: 'board' });
-  boardReading.value = false;
-  if (reply?.ok) {
-    // Stored before the ref wraps it: Chrome keeps a reactive proxy's arrays as plain objects.
-    const read = { data: reply.data, at: DateTime.now().toISO()! };
-    void browser.storage.local.set({ board: read });
-    [board.value, boardError.value] = [read, null];
-  } else boardError.value = reply?.error ?? NO_ANSWER;
+// The background never replies: the read lands in storage.local, and `kept` shows it.
+const readBoard = () => browser.runtime.sendMessage({ type: 'read-board' }).catch(() => {});
+
+function kept(v: Record<string, unknown>) {
+  if ('board' in v) board.value = keptBoard(v.board);
+  if ('boardError' in v) boardError.value = typeof v.boardError === 'string' ? v.boardError : null;
+  if ('boardReading' in v)
+    readingSince.value = typeof v.boardReading === 'string' ? v.boardReading : null;
 }
+const changed = (changes: Record<string, { newValue?: unknown }>, area: string) => {
+  if (area === 'local')
+    kept(Object.fromEntries(Object.entries(changes).map(([k, c]) => [k, c.newValue])));
+};
 
 // A read time that doesn't parse is stale: it would otherwise never compare as old.
 const boardStale = () => {
@@ -97,11 +111,7 @@ async function openWindow() {
 }
 
 const problems = computed(() => [
-  ...new Set(
-    [error.value, said.value]
-      .filter((e) => e != null)
-      .map((e) => (e === 'not-installed' ? NOT_INSTALLED : e)),
-  ),
+  ...new Set([error.value, said.value].filter((e) => e != null).map(inWords)),
 ]);
 const counts = computed(() => {
   const items = state.value?.items ?? [];
@@ -126,11 +136,15 @@ onMounted(async () => {
   timer = setInterval(() => {
     if (!reading) void read();
   }, POLL.toMillis());
-  const { tab: saved, board: kept } = await browser.storage.local.get(['tab', 'board']);
-  board.value = keptBoard(kept);
-  tab.value = TABS.find((t) => t.id === saved)?.id ?? tab.value;
+  browser.storage.onChanged.addListener(changed);
+  const saved = await browser.storage.local.get(['tab', 'board', 'boardError', 'boardReading']);
+  kept(saved);
+  tab.value = TABS.find((t) => t.id === saved.tab)?.id ?? tab.value;
 });
-onUnmounted(() => clearInterval(timer));
+onUnmounted(() => {
+  clearInterval(timer);
+  browser.storage.onChanged.removeListener(changed);
+});
 </script>
 
 <template>
@@ -164,7 +178,7 @@ onUnmounted(() => clearInterval(timer));
     <Alert v-for="p in problems" :key="p" status="danger">
       <Alert.Indicator />
       <Alert.Content>
-        <Alert.Description>{{ p }}</Alert.Description>
+        <Alert.Description class="whitespace-pre-line">{{ p }}</Alert.Description>
       </Alert.Content>
     </Alert>
 

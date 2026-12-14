@@ -1,11 +1,15 @@
 import { EXTENSION_ORIGIN } from '@blockodile/core';
 import { DateTime } from 'luxon';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 import { useFakeCli } from '../test/setup.js';
+import { engineDir } from './commands/apply.js';
 import {
   encodeMessage,
   handle,
+  hostDeps,
   nativeHost,
   readMessage,
   slimBoard,
@@ -306,8 +310,38 @@ describe('board', () => {
             held: null,
           },
         ],
+        failed: [],
       },
     });
+  });
+
+  it("passes on a tracker's reason while the others answered", async () => {
+    const reply = await handle(
+      { type: 'board' },
+      deps(engine(JSON.stringify(tickets), 0, 'jira: 401 Unauthorized\n\nlinear: timed out\n')),
+    );
+    expect(reply.ok && (reply.data as { failed: string[] }).failed).toEqual([
+      'jira: 401 Unauthorized',
+      'linear: timed out',
+    ]);
+  });
+
+  it('keeps the held status of the item for a ticket, an unfinished one first', () => {
+    const t = { ...tickets[0], mine: false };
+    const held = (...statuses: string[]) =>
+      slimBoard(
+        {
+          ...json,
+          ...snapshot(statuses.map((status, n) => item({ id: `K${n}`, key: t.key, status }))),
+        },
+        [t],
+      ).tickets[0];
+    expect(held('done')).toMatchObject({ held: 'done', mine: false });
+    expect(held('running', 'done')!.held).toBe('running');
+  });
+
+  it("refuses a state that isn't the agent's, never a blank board", () => {
+    expect(() => slimBoard({}, tickets)).toThrow('Not a board');
   });
 
   it('cuts titles and stays under the cap, too large being an answer', async () => {
@@ -325,10 +359,21 @@ describe('board', () => {
       ok: false,
       error: "Couldn't read your boards: no ticket tracker",
     });
-    expect(await handle({ type: 'board' }, deps(engine('nope')))).toEqual({
-      ok: false,
-      error: "Couldn't read your boards: not a board",
-    });
+    const says = async (e: Engine) =>
+      ((await handle({ type: 'board' }, deps(e))) as { error: string }).error;
+    expect(await says(engine('nope'))).toBe("Couldn't read your boards: `board all` sent no JSON");
+    expect(await says(engine(''))).toBe("Couldn't read your boards: `board all` sent nothing");
+    expect(await says(engine('{}'))).toBe(
+      "Couldn't read your boards: `board all` sent no list of tickets",
+    );
+    const noState = vi.fn<Engine>(async (argv) => ({
+      code: 0,
+      stdout: argv[0] === 'board' ? '[]' : '{}',
+      stderr: '',
+    }));
+    expect(await says(noState)).toBe(
+      "Couldn't read your boards: `json` sent no state of Autopilot's",
+    );
   });
 });
 
@@ -349,6 +394,35 @@ describe('queue', () => {
       deps(answer('', 1, 'no tracker reads https://example.com/x\n')),
     );
     expect(reply).toEqual({ ok: false, error: 'no tracker reads https://example.com/x' });
+  });
+
+  it("gives every tracker's line, so the link's own tracker's reason shows", async () => {
+    const reply = await handle(
+      { type: 'act', action: 'queue', url: 'https://acme.atlassian.net/browse/API-9' },
+      deps(answer('', 1, 'not a GitHub issue link\nAPI-9: no such issue\n')),
+    );
+    expect(reply).toEqual({ ok: false, error: 'not a GitHub issue link\nAPI-9: no such issue' });
+  });
+
+  it('runs the real engine with the link as its one argument', async () => {
+    // engineDir() is under the user's home, not BLOCKODILE_ROOT: a scratch HOME keeps the real one untouched.
+    const home = process.env.HOME;
+    process.env.HOME = process.env.BLOCKODILE_HOME;
+    try {
+      expect(engineDir().startsWith(process.env.BLOCKODILE_HOME!)).toBe(true);
+      const dir = engineDir();
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'autopilot.sh'), '#!/bin/sh\necho "$# $2"\nexit 1\n', {
+        mode: 0o755,
+      });
+      const url = 'https://github.com/acme/shop/issues/16?a=1&b=$(id)';
+      expect(await handle({ type: 'act', action: 'queue', url }, hostDeps())).toEqual({
+        ok: false,
+        error: `2 ${url}`,
+      });
+    } finally {
+      process.env.HOME = home;
+    }
   });
 });
 
@@ -388,8 +462,10 @@ describe('nativeHost', () => {
   });
 
   it('answers one message on stdout', async () => {
-    // No engine under a scratch root, whatever this Mac has installed.
-    process.env.BLOCKODILE_ROOT = process.env.BLOCKODILE_HOME;
+    // No engine under a scratch home, whatever this Mac has installed: engineDir() is the user's.
+    const home = process.env.HOME;
+    process.env.HOME = process.env.BLOCKODILE_HOME;
+    expect(engineDir().startsWith(process.env.BLOCKODILE_HOME!)).toBe(true);
     const stdin = vi
       .spyOn(process, 'stdin', 'get')
       .mockReturnValue(
@@ -409,7 +485,7 @@ describe('nativeHost', () => {
     } finally {
       stdin.mockRestore();
       out.mockRestore();
-      delete process.env.BLOCKODILE_ROOT;
+      process.env.HOME = home;
     }
   });
 });

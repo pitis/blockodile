@@ -1,6 +1,7 @@
 import {
   EXTENSION_ORIGIN,
   hostRequestSchema,
+  panelBoardSchema,
   type BoardTicket,
   type HostReply,
   type PanelBoard,
@@ -11,6 +12,7 @@ import { DateTime } from 'luxon';
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { z } from 'zod';
 import { engineDir } from './commands/apply.js';
 
 /** What the extension may send: a request is a few hundred bytes. */
@@ -21,7 +23,11 @@ const STATE_TIMEOUT = 15_000;
 const ACT_TIMEOUT = 30_000;
 /** `approve` and `retry` on a flagged item wait on a dialog that gives up after 120 s. */
 const DIALOG_TIMEOUT = 130_000;
-/** `resume` hands off to Herdr and returns, but `refresh` reads the tracker and code host before it detaches the rest: the window waits for both with no limit. */
+/**
+ * What reads the trackers: `refresh` (before it detaches the rest), `board`'s `board all` and its
+ * `json`, and Queue's `run <link>`; and `resume`, which hands off to Herdr. The window waits for
+ * these with no limit.
+ */
 const SLOW_TIMEOUT = 300_000;
 const KEEP_FINISHED = 50;
 const MAX_FINISHED = 200;
@@ -134,27 +140,58 @@ export function slimState(snapshot: unknown, today: string): PanelState {
 
 const text = (v: unknown) => (typeof v === 'string' ? v : '');
 
+// What the Projects tab needs of `json`: without its repos and items it isn't the agent's state.
+const boardStateSchema = z.looseObject({
+  repos: z.string(),
+  tracker: z.string().optional(),
+  trackerByRepo: z.string().optional(),
+  items: z.array(z.looseObject({ key: z.string().nullish(), status: z.string() })),
+});
+
+/** `out` as JSON that `schema` takes, else why not, naming the engine command that sent it. */
+function parseOut<T>(out: string, schema: z.ZodType<T>, name: string, what: string): T {
+  if (!out.trim()) throw new Error(`${name} sent nothing`);
+  let v: unknown;
+  try {
+    v = JSON.parse(out);
+  } catch {
+    throw new Error(`${name} sent no JSON`);
+  }
+  const parsed = schema.safeParse(v);
+  if (!parsed.success) throw new Error(`${name} sent ${what}`);
+  return parsed.data;
+}
+
 /**
  * What the Projects tab needs: the repos the agent works in (`json`'s, in its order) with where
- * their tickets come from, and `board all`'s open tickets with the fields the popup shows.
+ * their tickets come from, `board all`'s open tickets with the fields the popup shows, and why a
+ * tracker couldn't be read (`failed`) while the others answered.
  */
-export function slimBoard(snapshot: unknown, board: unknown): PanelBoard {
-  const s = snapshot as Record<string, unknown> | null;
-  if (typeof s !== 'object' || s === null || !Array.isArray(board)) throw new Error('Not a board');
+export function slimBoard(snapshot: unknown, board: unknown, failed: string[] = []): PanelBoard {
+  const s = boardStateSchema.safeParse(snapshot);
+  if (!s.success || !Array.isArray(board)) throw new Error('Not a board');
+  return boardFrom(s.data, board as unknown[], failed);
+}
+
+function boardFrom(
+  s: z.infer<typeof boardStateSchema>,
+  board: unknown[],
+  failed: string[],
+): PanelBoard {
   const own = text(s.trackerByRepo)
     .split(/\s+/)
     .filter((p) => p.includes('='))
     .map((p) => [p.slice(0, p.indexOf('=')), p.slice(p.indexOf('=') + 1)] as const);
-  const repos = [...new Set(text(s.repos).split(/\s+/).filter(Boolean))];
+  const repos = [...new Set(s.repos.split(/\s+/).filter(Boolean))];
   // Every item the agent has, finished ones too (the popup keeps only the newest): a ticket it ran
   // gets no Queue, as the window's `board_waiting`. An unfinished item's status wins.
   const held = new Map<string, string>();
-  for (const i of (Array.isArray(s.items) ? s.items : []) as PanelItem[]) {
+  for (const i of s.items) {
     const was = held.get(i.key ?? '');
     if (i.key && (was === undefined || (FINISHED.has(was) && !FINISHED.has(i.status))))
       held.set(i.key, i.status);
   }
-  return {
+  return panelBoardSchema.parse({
     projects: repos.map((repo) => {
       // Autopilot goes by a repo's first entry, whatever its letter case.
       const mine = own.find(([r]) => r.toLowerCase() === repo.toLowerCase());
@@ -172,10 +209,18 @@ export function slimBoard(snapshot: unknown, board: unknown): PanelBoard {
         repo: text(t.repo) || null,
         held: held.get(text(t.key)) ?? null,
       })),
-  };
+    failed,
+  });
 }
 
 const firstLine = (s: string) => s.split('\n')[0]!.trim().slice(0, 200);
+/** Each line that says something, a few at most: one per tracker that `run` or `board all` asked. */
+const lines = (s: string) =>
+  s
+    .split('\n')
+    .map((l) => l.trim().slice(0, 200))
+    .filter(Boolean)
+    .slice(0, 5);
 /** The engine's reason: it prints a refusal on stdout or stderr. */
 const reason = (o: { stdout: string; stderr: string }) =>
   firstLine(o.stdout) || firstLine(o.stderr);
@@ -212,13 +257,21 @@ async function readBoard(engine: Engine): Promise<HostReply<PanelBoard>> {
     }
   }
   try {
-    const data = slimBoard(JSON.parse(state.stdout), JSON.parse(board.stdout));
+    const data = boardFrom(
+      parseOut(state.stdout, boardStateSchema, '`json`', "no state of Autopilot's"),
+      parseOut(board.stdout, z.array(z.unknown()), '`board all`', 'no list of tickets'),
+      // `board all` answers when one tracker did; the others' reasons are on its stderr.
+      lines(board.stderr),
+    );
     encodeMessage({ ok: true, data }); // too large to send is an answer, not a failure
     return { ok: true, data };
   } catch (e) {
     return {
       ok: false,
-      error: e instanceof RangeError ? BOARD_TOO_LARGE : "Couldn't read your boards: not a board",
+      error:
+        e instanceof RangeError
+          ? BOARD_TOO_LARGE
+          : `Couldn't read your boards: ${(e as Error).message}`,
     };
   }
 }
@@ -263,9 +316,12 @@ export async function handle(
     return { ok: false, error: failed(e, timeout) };
   }
   if (req.type !== 'state') {
+    // `run <link>` asks each tracker in turn, a line each: the one the link is of may be any of them.
+    const why =
+      'url' in req ? [...lines(out.stdout), ...lines(out.stderr)].join('\n') : reason(out);
     return out.code === 0
       ? { ok: true, data: null }
-      : { ok: false, error: reason(out) || `Autopilot refused (exit ${out.code})` };
+      : { ok: false, error: why || `Autopilot refused (exit ${out.code})` };
   }
   try {
     if (out.code !== 0) throw new Error('exit');

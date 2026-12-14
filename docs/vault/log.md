@@ -220,3 +220,10 @@ files protected by name and with four to six classes a word, which the first one
 The fixes' own review found two more: reading a class with an escaped `]` one way missed macOS
 `find`, which ends it there once a member matched (`find -name '.[e\]n[v]'` is `.env`), and a
 quoted word's braces were no longer expanded where a class takes one with it.
+
+## [2026-12-14 10:00] update | The popup's board read lands though it closes, and a tracker that failed says so
+
+Issue #24, the review of PR #21: the service worker reads the boards into `storage.local`; the
+host passes a failed tracker's stderr lines as `failed` and checks the engine's output against
+core's new `panelBoardSchema`; Mine adds the agent's held tickets; a refused Queue gives every
+tracker's line. [[wiki/architecture/extension|extension]].

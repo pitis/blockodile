@@ -7,12 +7,33 @@ const NO_HOST = [
   'Access to the specified native messaging host is forbidden.',
 ];
 
+const failed = (error: string) =>
+  ({ ok: false, error: NO_HOST.includes(error) ? 'not-installed' : error }) as const;
+
 /** Asks the Mac, through the native-messaging host. `not-installed`: Chrome has no host to ask. */
 export async function host<T>(req: HostRequest): Promise<HostReply<T>> {
   try {
     return await browser.runtime.sendNativeMessage(NATIVE_HOST, req);
   } catch (e) {
-    const error = e instanceof Error ? e.message : String(e);
-    return { ok: false, error: NO_HOST.includes(error) ? 'not-installed' : error };
+    return failed(e instanceof Error ? e.message : String(e));
   }
+}
+
+/**
+ * `host` over a port, for the service worker: an open native-messaging port keeps it alive (Chrome
+ * 105+), where a `sendNativeMessage` longer than its 30 s idle timeout may be cut off.
+ */
+export function hostKeptAlive(req: HostRequest): Promise<HostReply<unknown>> {
+  return new Promise((resolve) => {
+    const port = browser.runtime.connectNative(NATIVE_HOST);
+    port.onMessage.addListener((reply: HostReply<unknown>) => {
+      resolve(reply);
+      port.disconnect();
+    });
+    // After a reply this changes nothing: a promise settles once.
+    port.onDisconnect.addListener(() =>
+      resolve(failed(browser.runtime.lastError?.message ?? "Blockodile's helper sent no answer")),
+    );
+    port.postMessage(req);
+  });
 }
