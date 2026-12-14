@@ -496,9 +496,10 @@ const PLAIN = new Set(['cat', 'head', 'tail', 'sort', 'uniq', 'wc', 'cut', 'tr',
 // gh's own commands: an alias or an extension may run a shell, but neither can take these names.
 const GH =
   /^(?:api|pr|issue|run|repo|release|search|workflow|label|project|gist|cache|org|status)$/;
-// curl reading its options from a file or stdin (`jq … | curl -K -`): a body printed into it is a
-// curl directive, and curl expands braces in `upload-file=` and `url=`.
-const CURL_CONFIG = /^(?:-[^-]*K|--conf)/;
+// The only options a curl may have beside its `BODIES` ones for the command to have bodies: any
+// other may read stdin or a file into its options (`jq … | curl -K -`, `--variable x@-` with
+// `--expand-upload-file`), where curl expands braces.
+const CURL_PLAIN = /^(?:-[HXo]|--(?:header|request|output))$/;
 
 /** An option word: `-x`, `--x`, `--x=y` (a lone `-` is stdin). */
 const isOption = (w: string) => w.length > 1 && w.startsWith('-');
@@ -514,10 +515,15 @@ const holdsValue = (w: string) => /^--[^=]+=/.test(w);
 function bodyWords(segments: string[][], command: string): Set<string> {
   const bodies = new Set<string>();
   const patterns = new Set<string>();
+  const c = BODIES.curl!;
+  const curlPlain = (w: string) =>
+    !isOption(w) || [c.takes!, c.self!, c.flags!, CURL_PLAIN].some((r) => r.test(w));
+  // A PLAIN program with no option at all: `sort --compress-program=sh` runs what it sorts.
   const plain = (seg: string[]) =>
     seg.length > 0 &&
-    (PLAIN.has(seg[0]!) || seg[0]! in BODIES) &&
-    !(seg[0] === 'curl' && seg.some((w) => CURL_CONFIG.test(unmarked(w))));
+    (seg[0]! in BODIES ||
+      (PLAIN.has(seg[0]!) && !seg.slice(1).some((w) => isOption(unmarked(w))))) &&
+    (seg[0] !== 'curl' || seg.every((w) => curlPlain(unmarked(w))));
   if (/\(\s*\)/.test(command) || !segments.every(plain)) return bodies;
   for (const seg of segments) {
     let program: Body | undefined = BODIES[seg[0]!];

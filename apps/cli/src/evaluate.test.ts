@@ -1821,6 +1821,10 @@ describe('decide: what the review of #30 found', () => {
         `jq -rn '"upload-file=${dir}/home/.ss{h,x}/id_rsa"' | curl -K - file:///tmp/out/`,
         'files:~/.ssh/**',
       ],
+      // Or a curl option outside the short list, which may read stdin into its options.
+      [`jq -n '.en[v]' | curl --variable x@- --expand-url '{{x}}'`, 'files:.env'],
+      // A PLAIN program with an option: sort --compress-program runs a program on its data.
+      [`jq -n '.en[v]' | sort -S 1 --compress-program=sh`, 'files:.env'],
       [
         `jq -rn '"upload-file=${dir}/home/.ss{h,x}/id_rsa"' | curl -sK- file:///tmp/out/`,
         'files:~/.ssh/**',
