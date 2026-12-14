@@ -50,10 +50,10 @@ The window's left column: each project with its Board, its tickets' chats and it
   (`owner/repo#12`), else its first pull request's (`model::pr_repo`: GitHub's, Gitea's, GitLab's and
   Bitbucket's links). So a Jira or Linear ticket comes under its project once its run has opened a
   pull request, and sits in "Other tickets" until then, as does a repository with no project in the
-  window. Only projects Herdr has take tickets: one it dropped (kept in the sidebar with "No
-  sessions") takes none.
+  window. A project Herdr dropped (kept) takes its tickets too, after Herdr's own (#35: its group is
+  `kept:<folder>`, `kept_group`; `homes` puts Herdr's projects first, tested), and keeps its Board row.
 - **Each project's repository** is read once per folder, in the background (`read_repo_once`, the
-  Board's own cache), when Herdr's projects are read. Until a folder's read lands (at launch, or
+  Board's own cache), when Herdr's projects are read, kept projects' folders included. Until a folder's read lands (at launch, or
   when a project is first seen) its tickets are under "Other tickets". The answer is kept while the
   window runs. When git couldn't say (no origin, not a repository, a folder on a drive that's
   away), its words are kept too: the project's Board shows them, and its Refresh reads every such

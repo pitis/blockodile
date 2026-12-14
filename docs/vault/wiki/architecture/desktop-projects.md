@@ -29,7 +29,9 @@ A project is a Herdr workspace. Split out of [[wiki/architecture/desktop|Desktop
   does not remove the project"): Herdr drops a workspace with its last pane (tried on 0.9.5: `pane
   close` on the only pane left `workspace list` empty). A project missing from a good snapshot is
   kept, with its name and folder, and drawn after Herdr's projects (before "Other tickets") as
-  its header, "No sessions", and a + that makes the workspace again in that folder. A kept project
+  its header, its **Board** row (#35: a click makes the workspace again and shows its board, the
+  page being a Herdr workspace's), its own tickets (or "No sessions" when none show), and a + that
+  makes the workspace again in that folder. A kept project
   is its name and folder together (two projects can share a folder): it stops being kept when one
   of that name and folder opens again, here or in Herdr's own TUI. ⌘K's **Remove project: <name>**
   (with the folder when two share a name; ↵ twice, it can't be undone) drops the row for good (the

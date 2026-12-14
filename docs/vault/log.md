@@ -286,3 +286,9 @@ the approval dialog. `architecture/cli.md` and `decisions/2026-11-07-approval-in
 `decisions/2026-12-14-own-text-and-install-approval.md`: `esc`/`line` drop NULs; `apply` in a terminal always asks the
 engine (a Node upgrade changes a guarded file `apply` didn't hash); `trust-guards --ask` says "trusted" only when it
 trusted; Jira and Linear tests for your own comments.
+
+## [2026-12-14 18:30] fix | Every project in the sidebar keeps its Board and its own tickets (#35)
+
+`architecture/desktop-sidebar.md`, `architecture/desktop-projects.md`: a project Herdr dropped (no session open) was
+drawn as a header and "No sessions" only, and its running ticket sat in "Other tickets". Now it has its Board row
+(a click opens the project again and shows its board) and its tickets under it.
