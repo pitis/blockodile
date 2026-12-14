@@ -275,6 +275,18 @@ page became the right panel's first tab, the same line (`desktop-queue.md`); `mo
 `[queued, rank, id]`; `order` renumbers every queued item under one lock (a three-way tie jumped two places, two
 moves at once lost a queued time); the window's Now holds everything that waits on you and Earlier opens 30 at most.
 
+## [2026-12-14 17:30] decision | Your own ticket text isn't screened, and an install you run asks right then (#28)
+
+`decisions/2026-12-14-own-text-and-install-approval.md`: the trackers head your own unedited ticket text "--- your
+comment:" and screening drops it, as for PR text; `apply` in a terminal asks to trust the guard files it changed, in
+the approval dialog. `architecture/cli.md` and `decisions/2026-11-07-approval-in-the-window.md` say so.
+
+## [2026-12-14 19:00] fix | Review of #34: a NUL can't fake your header, and an install says what it trusted
+
+`decisions/2026-12-14-own-text-and-install-approval.md`: `esc`/`line` drop NULs; `apply` in a terminal always asks the
+engine (a Node upgrade changes a guarded file `apply` didn't hash); `trust-guards --ask` says "trusted" only when it
+trusted; Jira and Linear tests for your own comments.
+
 ## [2026-12-14 18:30] fix | Every project in the sidebar keeps its Board and its own tickets (#35)
 
 `architecture/desktop-sidebar.md`, `architecture/desktop-projects.md`: a project Herdr dropped (no session open) was

@@ -1,6 +1,6 @@
 import { DEFAULT_POLICY, EXTENSION_ORIGIN, NATIVE_HOST } from '@blockodile/core';
 import { DateTime } from 'luxon';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
@@ -368,7 +368,7 @@ export type Mode = 'install' | 'off' | 'lock' | 'unlock';
  * stand-in (they are off under a test root).
  */
 export async function apply(
-  opts: { mode: Mode; stat?: Stat },
+  opts: { mode: Mode; stat?: Stat; tty?: boolean },
   io: Io = { write: (s) => void process.stdout.write(s) },
 ): Promise<number> {
   const root = rootDir();
@@ -390,7 +390,16 @@ export async function apply(
     ? (p) => checkParents(p, stat, owners)
     : (p) => (process.env.BLOCKODILE_ROOT ? null : checkParents(p, statSync, owners));
   try {
-    if (opts.mode === 'install') return install(io, parents);
+    if (opts.mode === 'install') {
+      const rc = install(io, parents);
+      // In a terminal, the engine approves now, in its own dialog, any guard file that changed (this
+      // install's: its bundle, node, wrapper or engine files); nothing changed, it asks nothing.
+      if (rc === 0 && (opts.tty ?? process.stdin.isTTY === true))
+        spawnSync(join(engineDir(), 'autopilot.sh'), ['trust-guards', '--ask'], {
+          stdio: 'inherit',
+        });
+      return rc;
+    }
     if (opts.mode === 'lock') return lock(root, io, parents);
     if (opts.mode === 'off') return off(userDir(), appliedPath(), io, parents);
     return off(join(root, lockDir()), lockAppliedPath(), io, parents);

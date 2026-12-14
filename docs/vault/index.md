@@ -3,7 +3,7 @@ type: index
 project: blockodile
 tags: [index]
 created: 2026-10-29
-updated: 2026-12-06
+updated: 2026-12-14
 sources: []
 ---
 
@@ -57,6 +57,7 @@ sources: []
 - [[wiki/decisions/2026-12-02-mit-license|Blockodile is MIT-licensed]]: the owner's choice for when the repo goes public, over Apache-2.0 and GPL-3.0.
 - [[wiki/decisions/2026-12-06-install-without-sudo|Install without sudo, with an opt-in Lock]]: `blockodile apply` as you, the hook merged into each agent's own settings, runs carrying it in `--settings`; the old root install is the Lock; the limits.
 - [[wiki/decisions/2026-12-06-brew-install|brew install]]: a cask in `pitis/homebrew-tap`; the app carries the CLI and the engine, its window takes its PATH from your login shell, Welcome installs with a click; `make release` by hand. Unsigned, nothing published yet, and Install fails with Homebrew's own Node (open, the owner's call).
+- [[wiki/decisions/2026-12-14-own-text-and-install-approval|Your own ticket text, and an install you run]]: your own description and comments on a ticket (nobody else edited them) aren't screened, as your PR comments; `blockodile apply` in a terminal asks to trust the guard files it changed right then, in the approval dialog (#28).
 - [[wiki/decisions/2026-12-09-tracker-per-project|A tracker per project]]: each project's tickets from its own GitHub, Jira project, Linear team or none (`trackerByRepo`), else the Mac's; Jira without a token through Claude Code's own Atlassian connection; each Board shows only its project's; New project asks (#6).
 
 ## Artifacts

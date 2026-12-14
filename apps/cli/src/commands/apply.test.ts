@@ -52,8 +52,9 @@ const lockAt = () => join(root, lockDir());
 const pathLink = () => join(process.env.HOME!, '.local/bin/blockodile');
 const sha = (b: string | Buffer) => createHash('sha256').update(b).digest('hex');
 
+// Never a terminal unless a test says so: an install in one asks the engine (`trust-guards --ask`).
 const run = (opts: Partial<Parameters<typeof apply>[0]> = {}) =>
-  apply({ mode: 'install', ...opts }, { write: (s) => void out.push(s) });
+  apply({ mode: 'install', tty: false, ...opts }, { write: (s) => void out.push(s) });
 const lock = (opts: Partial<Parameters<typeof apply>[0]> = {}) => run({ mode: 'lock', ...opts });
 
 beforeEach(() => {
@@ -830,5 +831,38 @@ describe("the hook in your agents' own settings", () => {
     expect(await run()).toBe(0);
     const s = read(join(process.env.HOME!, '.gemini/settings.json'));
     expect(s.hooks.BeforeTool[0].hooks[0].timeout).toBe(10000);
+  });
+});
+
+describe('an install that changes a guard file', () => {
+  // A stand-in engine that records how it was called: the engine's own dialog is tested in test/run.sh.
+  const asked = () => join(root, 'asked');
+  const withEngine = (body: string) => {
+    const repo = join(root, 'repo');
+    mkdirSync(repo, { recursive: true });
+    writeFileSync(
+      join(repo, 'autopilot.sh'),
+      `#!/bin/sh\necho "$*" >> "$BLOCKODILE_ROOT/asked"\n# ${body}\n`,
+    );
+    process.argv[1] = join(repo, 'apps/cli/dist/bundle.mjs');
+    mkdirSync(dirname(process.argv[1]), { recursive: true });
+    writeFileSync(process.argv[1], `console.log(${JSON.stringify(body)})`);
+  };
+
+  it('asks the engine for your click at once, in a terminal', async () => {
+    withEngine('one');
+    expect(await run({ tty: true })).toBe(0);
+    expect(readFileSync(asked(), 'utf8')).toBe('trust-guards --ask\n');
+    rmSync(asked());
+    // Nothing this install wrote changed: the engine is still asked, and it shows no dialog.
+    expect(await run({ tty: true })).toBe(0);
+    expect(readFileSync(asked(), 'utf8')).toBe('trust-guards --ask\n');
+  });
+
+  it('never asks without a terminal', async () => {
+    withEngine('two');
+    expect(await run({ tty: false })).toBe(0);
+    expect(existsSync(join(engineDir(), 'autopilot.sh'))).toBe(true);
+    expect(existsSync(asked())).toBe(false);
   });
 });

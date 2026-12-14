@@ -23,7 +23,8 @@ case "$1 $2" in
       *state*) echo "{\"state\": \"${FAKE_GH_STATE:-OPEN}\"}" | out ;;
       *) echo "fake gh: unexpected $*" >&2; exit 1 ;;
     esac ;;
-  "api graphql") case "$*" in *author:@me*) cat "${FAKE_GH_MINE:-$F/gh-mine.json}" ;; *ReviewText*) cat "${FAKE_GH_REVIEWS:-$F/gh-review-text.json}" ;; *) cat "$F/gh-pr-text.json" ;; esac ;;
+  "api graphql") case "$*" in *author:@me*) cat "${FAKE_GH_MINE:-$F/gh-mine.json}" ;; *ReviewText*) cat "${FAKE_GH_REVIEWS:-$F/gh-review-text.json}" ;;
+    *"issue(number:"*) cat "${FAKE_GH_ISSUE:-$F/gh-issue-text.json}" ;; *) cat "$F/gh-pr-text.json" ;; esac ;;
   "issue view") jq --arg s "${FAKE_ISSUE_STATE:-OPEN}" '. + {state: $s}' "$F/gh-issue.json" | out ;;
   "issue list") out < "${FAKE_ISSUES:-$F/gh-issue-list.json}" ;;
   "issue comment"|"issue edit"|"project item-edit") ;;

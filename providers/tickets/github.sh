@@ -142,11 +142,19 @@ case "${1:-}" in
       gh search issues --json number,title,url,repository,labels --limit 50 -- "$q" \
         | jq -c '.[] | {key: (.repository.nameWithOwner + "#" + (.number | tostring)), title, url, type: ([.labels[].name] | join(", "))}'
     fi ;;
-  show)
+  show)  # Your own description and comments (nobody else ever edited them) are headed "--- your comment:", as pr-text's.
     split_key "$2"
-    gh issue view "$num" --repo "$repo" --json title,body,url,comments \
-      | jq -c --arg k "$2" '{key: $k, title, url, type: "",
-          text: ("# " + .title + "\n\n" + (.body // "") + ([.comments[] | "\n--- comment by " + (.author.login // "?") + ":\n" + .body] | join("")))}' ;;
+    me="$(gh api user -q .login 2>/dev/null)"
+    gh api graphql --paginate -f o="${repo%%/*}" -f r="${repo#*/}" -F n="$num" -f query='query($o: String!, $r: String!, $n: Int!, $endCursor: String) {
+      repository(owner: $o, name: $r) { issue(number: $n) { title url body author { login } userContentEdits(first: 20) { ...E }
+        comments(first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes { body author { login } userContentEdits(first: 20) { ...E } } } } } }
+      fragment E on UserContentEditConnection { totalCount nodes { editor { login } } }' \
+      | jq -cs --arg k "$2" --arg me "$me" "$PR_TEXT_JQ"'def mine: $me != "" and .author.login == $me
+          and .userContentEdits.totalCount <= 20 and all(.userContentEdits.nodes[]; .editor.login == $me);
+        map(.data.repository.issue) | .[0] as $i
+        | {key: $k, title: $i.title, url: $i.url, type: "",
+           text: ("# " + ($i.title | line) + "\n\n" + (if $i | mine then "--- your comment:\n" else "" end) + ($i.body // "" | esc)
+             + ([.[].comments.nodes[] | comment(.author.login; .body; mine)] | join("")))}' ;;
   done)  # true when the issue is closed (#201): its state alone.
     split_key "$2"
     gh issue view "$num" --repo "$repo" --json state | jq -r '.state == "CLOSED"' ;;

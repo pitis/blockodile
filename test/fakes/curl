@@ -29,7 +29,7 @@ case "$method $url" in
   "GET "*/rest/api/3/issue/*fields=status,issuetype) echo "{\"key\": \"ABC-1\", \"fields\": {\"status\": {\"name\": \"${FAKE_JIRA_STATUS:-In Review}\"}, \"issuetype\": {\"name\": \"${FAKE_JIRA_TYPE:-Story}\", \"hierarchyLevel\": 0}}}" ;;
   "GET "*/rest/api/3/myself) echo '{"accountId": "me-1"}' ;;
   "GET "*/rest/api/3/issue/*/comment*) cat "${FAKE_JIRA_COMMENTS:-$F/jira-comments.json}" ;;
-  "GET "*/rest/api/3/issue/*) jq --arg c "${FAKE_JIRA_CATEGORY:-indeterminate}" '.fields.status = {statusCategory: {key: $c}}' "$F/jira-issue.json" ;;
+  "GET "*/rest/api/3/issue/*) jq --arg c "${FAKE_JIRA_CATEGORY:-indeterminate}" '.fields.status = {statusCategory: {key: $c}}' "${FAKE_JIRA_ISSUE:-$F/jira-issue.json}" ;;
   "POST "*/rest/api/3/issue/*/comment) echo '{"id": "100", "created": "2026-11-14T11:00:00.000+0100"}' ;;
   "POST https://api.linear.app/graphql")
     case "$data" in
@@ -38,7 +38,7 @@ case "$method $url" in
       *sortOrder*) cat "${FAKE_LINEAR_BOARD:-$F/linear-board.json}" ;;
       *"issues(filter"*) cat "$F/linear-issues.json" ;;
       *"team { states"*) cat "$F/linear-states.json" ;;
-      *"identifier title url description"*) cat "$F/linear-issue.json" ;;
+      *"identifier title url description"*) cat "${FAKE_LINEAR_ISSUE:-$F/linear-issue.json}" ;;
       *"{ state { type } }"*) echo "{\"data\": {\"issue\": {\"state\": {\"type\": \"${FAKE_LINEAR_TYPE:-started}\"}}}}" ;;
       *"{ state { name } }"*) echo "{\"data\": {\"issue\": {\"state\": {\"name\": \"${FAKE_LINEAR_STATE:-In Review}\"}}}}" ;;
       *issueUpdate*) echo '{"data": {"issueUpdate": {"success": true}}}' ;;

@@ -3,7 +3,7 @@ type: decision
 project: blockodile
 tags: [desktop, autopilot, guards, safety]
 created: 2026-11-07
-updated: 2026-12-03
+updated: 2026-12-14
 sources:
   [
     autopilot.sh,
@@ -74,6 +74,9 @@ under another.
   ask only when a change wasn't theirs, so a setting saved in the window wouldn't need the click. An app
   update is the hard case: Autopilot can't yet tell it from a run's edit.
 - **`trust-guards` in a terminal** still works, for a machine with no window.
+- **Since #34, an install you run asks then:** `blockodile apply` in a terminal shows the guard files it
+  changed in the same dialog (`trust-guards --ask`), so the next run isn't held
+  ([[wiki/decisions/2026-12-14-own-text-and-install-approval|own text and install approval]]).
 - **It names files, not what changed in them:** the manifest holds hashes, so there's no old version to
   compare with.
 - **`json` costs more on each 2 s read:** about 176 ms of wall time against 110, 9% of a core against 5%
