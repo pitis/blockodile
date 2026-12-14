@@ -25,7 +25,12 @@ export async function host<T>(req: HostRequest): Promise<HostReply<T>> {
  */
 export function hostKeptAlive(req: HostRequest): Promise<HostReply<unknown>> {
   return new Promise((resolve) => {
-    const port = browser.runtime.connectNative(NATIVE_HOST);
+    let port: ReturnType<typeof browser.runtime.connectNative>;
+    try {
+      port = browser.runtime.connectNative(NATIVE_HOST);
+    } catch (e) {
+      return resolve(failed(e instanceof Error ? e.message : String(e)));
+    }
     port.onMessage.addListener((reply: HostReply<unknown>) => {
       resolve(reply);
       port.disconnect();

@@ -152,6 +152,14 @@ describe('the background', () => {
       });
     });
 
+    it('two asks at once start one read', async () => {
+      await Promise.all([message({ type: 'read-board' }), message({ type: 'read-board' })]);
+      await flush();
+      expect(ports).toHaveLength(1);
+      ports[0]!.answer({ ok: true, data: board });
+      await flush();
+    });
+
     it('a read the worker lost ends, and the next ask reads again', async () => {
       await fakeBrowser.storage.local.set({
         boardReading: DateTime.now().minus({ minutes: 7 }).toISO(),

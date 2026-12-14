@@ -1,4 +1,4 @@
-import { panelBoardSchema, type PanelState } from '@blockodile/core';
+import { panelBoardSchema, type HostReply, type PanelState } from '@blockodile/core';
 import { DateTime } from 'luxon';
 import { browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
@@ -24,19 +24,32 @@ async function refreshBadge() {
  * close in the read's 17 s, the worker lives on. `boardReading` (when it started) and `boardError`
  * stay there too, so a popup opened mid-read shows it.
  */
+let reading = false;
 export async function readBoard() {
-  const { boardReading } = await browser.storage.local.get('boardReading');
-  const since = DateTime.fromISO(String(boardReading ?? ''));
-  if (since.isValid && since.plus(READ_LIMIT) > DateTime.now()) return;
-  await browser.storage.local.set({ boardReading: DateTime.now().toISO() });
-  const reply = await hostKeptAlive({ type: 'board' });
-  const board = reply.ok ? panelBoardSchema.safeParse(reply.data) : null;
+  // In this worker, and across a worker that stopped mid-read, until the read's time is up.
+  if (reading) return;
+  reading = true;
+  try {
+    const { boardReading } = await browser.storage.local.get('boardReading');
+    const since = DateTime.fromISO(String(boardReading ?? ''));
+    if (since.isValid && since.plus(READ_LIMIT) > DateTime.now()) return;
+    await browser.storage.local.set({ boardReading: DateTime.now().toISO() });
+    await keep(await hostKeptAlive({ type: 'board' }));
+  } finally {
+    reading = false;
+  }
+}
+
+async function keep(reply: HostReply<unknown> | undefined) {
+  const board = reply?.ok ? panelBoardSchema.safeParse(reply.data) : null;
   if (board?.success) {
     await browser.storage.local.set({ board: { data: board.data, at: DateTime.now().toISO() } });
     await browser.storage.local.remove(['boardError', 'boardReading']);
   } else {
     await browser.storage.local.set({
-      boardError: reply.ok ? "Couldn't read your boards: not a board" : reply.error,
+      boardError: reply?.ok
+        ? "Couldn't read your boards: not a board"
+        : (reply?.error ?? "Blockodile's helper sent no answer"),
     });
     await browser.storage.local.remove('boardReading');
   }

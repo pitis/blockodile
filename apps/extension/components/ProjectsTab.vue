@@ -95,7 +95,7 @@ onMounted(async () => {
     </div>
 
     <Alert
-      v-for="e in [errorText, ...(board?.data.failed ?? [])].filter(Boolean)"
+      v-for="e in new Set([errorText, ...(board?.data.failed ?? [])].filter(Boolean))"
       :key="e!"
       status="danger"
     >
