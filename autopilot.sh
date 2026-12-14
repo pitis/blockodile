@@ -1249,7 +1249,8 @@ ask_trust_guards() {
   local sums changes; sums="$(guard_sums)" || return 1; changes="$(guard_changes "$sums")"
   [ -n "$changes" ] || return 0
   [ "$(/usr/bin/uname 2>/dev/null)" = Darwin ] || { echo "no screen here for a dialog: approve them in the window"; return 1; }
-  dialog_approves "Trust the files this install changed?"$'\n\n'"$changes" || return 1
+  # Every changed guard file, not only the install's: a click trusts all of them.
+  dialog_approves "Blockodile's files changed since you last approved them. Trust all of these?"$'\n\n'"$changes" || return 1
   trust_guards "$(sum_of "$sums")"
 }
 # $1: guard_sums' output, when the caller has it.
