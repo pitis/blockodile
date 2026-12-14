@@ -130,6 +130,7 @@ const MODELS: [&str; 4] = ["fable", "opus", "sonnet", "haiku"];
 /// A model's name in `runModelByKind`, as autopilot.sh's `MODEL_PAIR` and `models` take it (a test
 /// holds them to it), then an optional `[1m]` (1M context): never an option, since it reaches
 /// claude's command line. A Bedrock id has `:`, a Vertex one `@`.
+#[cfg(test)]
 const MODEL_WORD: &str = "[A-Za-z0-9][A-Za-z0-9._:@/-]{0,99}";
 fn model_word(m: &str) -> bool {
     let m = m.strip_suffix("[1m]").unwrap_or(m);
