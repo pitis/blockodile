@@ -76,7 +76,7 @@ Each ticket is checked once; the first check looks back 7 days, then from the da
 
 Runs never merge or deploy. They work in worktrees under `$WORKSPACE/.worktrees`, never in your clones.
 
-A run thinks at `runEffort`, or at its kind's own in `runEffortByKind` (`fix=high mention=high`; `bug` is a ticket typed or labelled Bug): fix rounds and bug tickets are small, so they don't need a new ticket's effort.
+A run thinks at `runEffort`, or at its kind's own in `runEffortByKind` (`fix=high mention=high`; `bug` is a ticket typed or labelled Bug): fix rounds and bug tickets are small, so they don't need a new ticket's effort. Its model is `runModel`, or its kind's own in `runModelByKind` (`fix=sonnet mention=haiku`), the same way.
 
 A run has 30 minutes (`runMinutes`, 0 for no limit, and `runMinutesByRepo` for a project's own: `owner/repo=60 ABC=45`). At the limit it's stopped, and gets 5 minutes to push what it has and say what's left: the item fails with that, and Continue gives it another round. A run checks and reviews only what its change touches, once: a repository's whole suite and its review agents are for just before merge, and the PR says what it left out.
 
@@ -307,7 +307,7 @@ a design system rule), more tools to `EXTRA_ALLOWED_TOOLS`, more lanes to the en
 - **Settings in `settings.json`.** Autopilot's own settings can also live in the desktop window's
   `~/.config/blockodile/settings.json` (or `BLOCKODILE_SETTINGS`), under `"autopilot"`, on top of `config.env`
   (tokens, and the URLs and logins they are sent with, stay there): `tickets`, `codeHost`, `workspace`,
-  `repos`, `trackerByRepo`, `reviewAuthors`, `reviewers`, `branchPrefix`, `maxTickets`, `maxReviews`, `tickEvery`, `runModel`,
+  `repos`, `trackerByRepo`, `reviewAuthors`, `reviewers`, `branchPrefix`, `maxTickets`, `maxReviews`, `tickEvery`, `runModel`, `runModelByKind`,
   `runEffort`, `runEffortByKind`, `runMinutes`, `runMinutesByRepo`, `prScreenshots`, `reviewRules`, `reviewRulesByRepo`, `permissionMode`, `contextWindowTokens`, `screenWithClaude`, the lists `extraAllowedTools` and
   `extraDeniedTools`, and the trackers' `jiraJql`, `jiraBoard`, `jiraStartStatus`, `jiraReviewStatus`, `jiraMergedStatus`,
   `linearFilter` (its JSON as a string), `linearTeam`, `linearStartStatus`, `linearReviewStatus`, `linearMergedStatus`,

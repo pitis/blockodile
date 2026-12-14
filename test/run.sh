@@ -608,7 +608,7 @@ fails_ok "needs REPOS" p code bitbucket review-requests
 
 echo "# engine"
 A="$ROOT/autopilot.sh"
-cfg 'RUN_EFFORT=xhigh' 'RUN_EFFORT_BY_KIND="bug=high ticket=medium ticket=highest"' 'RUN_MINUTES_BY_REPO="other/repo=9 ABC=2"' 'REVIEW_RULES="no debug logs"' 'REVIEW_RULES_BY_REPO="other/repo: not this one | ABC: every fix has a test | group/sub/app: check the migrations"' 'TICKETS=jira' 'CODE_HOST=gitlab' 'JIRA_URL=https://acme.atlassian.net' 'JIRA_EMAIL=a@b.c' 'JIRA_TOKEN=t' \
+cfg 'RUN_EFFORT=xhigh' 'RUN_EFFORT_BY_KIND="bug=high ticket=medium ticket=highest"' 'RUN_MODEL=opus' 'RUN_MODEL_BY_KIND="ticket=sonnet fix=--evil"' 'RUN_MINUTES_BY_REPO="other/repo=9 ABC=2"' 'REVIEW_RULES="no debug logs"' 'REVIEW_RULES_BY_REPO="other/repo: not this one | ABC: every fix has a test | group/sub/app: check the migrations"' 'TICKETS=jira' 'CODE_HOST=gitlab' 'JIRA_URL=https://acme.atlassian.net' 'JIRA_EMAIL=a@b.c' 'JIRA_TOKEN=t' \
     'GITLAB_TOKEN=t' 'GITLAB_URL=https://gitlab.example.com' "WORKSPACE=$T/ws" "HERDR_SESSION=autopilot-test-$$" 'SHELL_WAIT=1' 'JIRA_BOARD=7'
 mkdir -p "$T/state" && touch "$T/state/PAUSED"    # nothing may start on its own during the tests
 eq "before any approval, json says so" "true|" "$("$A" json | jq -r '"\(.guards.fresh)|\(.guards.changed | join(" "))"')"
@@ -649,6 +649,10 @@ has "and pushes that skip hooks" "Bash(*--no-verify*)" "$(calls)"
 has "and moving tickets through Autopilot, with its tracker's token" "Bash(*autopilot.sh move*)" "$(calls)"
 has "and answering a run in your name" "Bash(*autopilot.sh reply*)" "$(calls)"
 has "a ticket runs at ticket's effort" "--effort medium" "$(calls)"
+has "and on ticket's model, not RUN_MODEL" "--model sonnet" "$(calls)"
+hasnt "never on a runModelByKind pair that isn't <kind>=<model>: it reaches a command line" "--evil" "$(calls)"
+has "which the log names" 'RUN_MODEL_BY_KIND has "fix=--evil"' "$(cat "$T/state/autopilot.log")"
+has "and doctor warns of" 'WARN RUN_MODEL_BY_KIND has "fix=--evil"' "$("$A" doctor 2>&1)"
 hasnt "a label that only holds \"bug\" isn't Bug" "--effort high" "$(calls)"
 hasnt "never at a runEffortByKind pair that isn't <kind>=<effort>: it reaches a command line" "highest" "$(calls)"
 has "which the log names" 'RUN_EFFORT_BY_KIND has "ticket=highest"' "$(cat "$T/state/autopilot.log")"
@@ -948,7 +952,11 @@ edit '.autopilot.runEffortByKind = "fixes=high"'; S trust-guards >/dev/null
 has "and a kind of run Autopilot has none of" "FAIL settings.json's autopilot settings can't be read" "$(S doctor 2>&1)"
 edit '.autopilot.runEffortByKind = " fix=high  bug=medium "'; S trust-guards >/dev/null
 hasnt "kind=effort pairs, space separated, are accepted" "FAIL settings.json" "$(S doctor 2>&1)"
-edit 'del(.autopilot.runEffortByKind)'; S trust-guards >/dev/null
+edit 'del(.autopilot.runEffortByKind) | .autopilot.runModelByKind = "fix=--model"'; S trust-guards >/dev/null
+has "a model by kind that isn't a model's name is refused: it reaches a command line" "FAIL settings.json's autopilot settings can't be read" "$(S doctor 2>&1)"
+edit '.autopilot.runModelByKind = " fix=sonnet  mention=claude-haiku-5-5 "'; S trust-guards >/dev/null
+hasnt "kind=model pairs, space separated, are accepted" "FAIL settings.json" "$(S doctor 2>&1)"
+edit 'del(.autopilot.runModelByKind)'; S trust-guards >/dev/null
 printf '{"autopilot": ' > "$T/settings.json"
 has "trusted settings in a file that broke stop commands, not quietly drop" "FAIL settings.json's autopilot settings can't be read" "$(S doctor 2>&1)"
 eq "json warns an approval would drop them" "true" "$(S json | jq -r .guards.dropped)"
