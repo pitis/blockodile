@@ -43,6 +43,9 @@ MAX_REVIEWS=1
 TICK_EVERY=300
 RUN_MODEL=""
 RUN_EFFORT=""
+# A kind of run's own model, as RUN_EFFORT_BY_KIND. By default the small ones, a red CI's round and a mention, on
+# Sonnet: cheaper and faster; tickets and reviews on RUN_MODEL (#39).
+RUN_MODEL_BY_KIND="ci=sonnet mention=sonnet"
 RUN_EFFORT_BY_KIND=""  # a kind of run's own, space separated: "fix=high mention=high" (bug: a ticket typed or labelled Bug)
 RUN_MINUTES=30  # how long a run may go before it's stopped and told to finish up; 0: no limit
 RUN_MINUTES_BY_REPO=""  # a project's own, space separated: "owner/repo=60 ABC=45" (a tracker's project key)
@@ -103,8 +106,10 @@ settings_shell() {
     def flag: if . == true or . == 1 then "1" elif . == false or . == 0 then "0" else error("not true or false") end;
     def path: if type != "string" then error("not a path") elif startswith("~/") then env.HOME + .[1:] elif startswith("/") then . else error("not an absolute path") end;
     def list: if type == "array" then map(tostring | @sh) | join(" ") else error("not a list") end;
-    def efforts: if type == "string" and all(splits(" +"); . == "" or test("\\A(ticket|bug|review|fix|mention|findings)=(low|medium|high|xhigh|max)\\z"))
+    def efforts: if type == "string" and all(splits(" +"); . == "" or test("\\A(ticket|bug|review|fix|ci|mention|findings)=(low|medium|high|xhigh|max)\\z"))
       then . else error("not kind=effort pairs") end;
+    def models: if type == "string" and all(splits(" +"); . == "" or test("\\A(ticket|bug|review|fix|ci|mention|findings)=[A-Za-z0-9][A-Za-z0-9._:@/-]{0,99}(\\[1m\\])?\\z"))
+      then . else error("not kind=model pairs") end;
     def trackers: if type == "string" and all(splits(" +"); . == "" or test("\\A[A-Za-z0-9._-]+/[A-Za-z0-9._-]+=(github|off|(jira|linear):[A-Z][A-Z0-9_]{0,19})\\z"))
       then . else error("not owner/repo=tracker pairs") end;
     . as $a
@@ -112,7 +117,7 @@ settings_shell() {
        repos: ["REPOS", "word"], reviewAuthors: ["REVIEW_AUTHORS", "word"], reviewers: ["REVIEWERS", "word"],
        branchPrefix: ["BRANCH_PREFIX", "word"], maxTickets: ["MAX_TICKETS", "count0"],
        maxReviews: ["MAX_REVIEWS", "count0"], tickEvery: ["TICK_EVERY", "count60"], runModel: ["RUN_MODEL", "word"],
-       runEffort: ["RUN_EFFORT", "word"], runEffortByKind: ["RUN_EFFORT_BY_KIND", "efforts"], runMinutes: ["RUN_MINUTES", "count0"], runMinutesByRepo: ["RUN_MINUTES_BY_REPO", "word"],
+       runModelByKind: ["RUN_MODEL_BY_KIND", "models"], runEffort: ["RUN_EFFORT", "word"], runEffortByKind: ["RUN_EFFORT_BY_KIND", "efforts"], runMinutes: ["RUN_MINUTES", "count0"], runMinutesByRepo: ["RUN_MINUTES_BY_REPO", "word"],
        prScreenshots: ["PR_SCREENSHOTS", "flag"], reviewRules: ["REVIEW_RULES", "word"], reviewRulesByRepo: ["REVIEW_RULES_BY_REPO", "word"],
        permissionMode: ["PERMISSION_MODE", "word"],
        contextWindowTokens: ["CONTEXT_WINDOW_TOKENS", "count0"], screenWithClaude: ["SCREEN_WITH_CLAUDE", "flag"],
@@ -128,7 +133,7 @@ settings_shell() {
     | to_entries[] | .key as $k | .value[0] as $var | .value[1] as $kind | select($a[$k] != null) | $a[$k]
     | if $kind == "list" then "\($var)=(\(list))"
       else (if $kind == "count0" then count(0) elif $kind == "count60" then count(60) elif $kind == "flag" then flag
-            elif $kind == "path" then path elif $kind == "efforts" then efforts elif $kind == "trackers" then trackers else word end) as $v | "\($var)=\($v | @sh)" end' <<<"$1"
+            elif $kind == "path" then path elif $kind == "efforts" then efforts elif $kind == "models" then models elif $kind == "trackers" then trackers else word end) as $v | "\($var)=\($v | @sh)" end' <<<"$1"
 }
 if [ -z "$CONFIG_UNTRUSTED" ]; then
   if ! auto="$(settings_autopilot)"; then auto=""; [ -f "$SETTINGS" ] && SETTINGS_UNTRUSTED="can't be read"; fi
@@ -972,21 +977,32 @@ run_limit() {
 }
 
 # One pair of RUN_EFFORT_BY_KIND. config.env's isn't checked as settings.json's is, and it reaches claude's command line.
-EFFORT_PAIR='^(ticket|bug|review|fix|mention|findings)=(low|medium|high|xhigh|max)$'
+EFFORT_PAIR='^(ticket|bug|review|fix|ci|mention|findings)=(low|medium|high|xhigh|max)$'
+# One pair of RUN_MODEL_BY_KIND, as settings_shell's `models` checks it: a model's name can't be an option. Claude
+# Code's aliases and ids, a Bedrock (`:`) or Vertex (`@`) one, and the 1M-context `[1m]`.
+MODEL_PAIR='^(ticket|bug|review|fix|ci|mention|findings)=[A-Za-z0-9][A-Za-z0-9._:@/-]{0,99}(\[1m\])?$'
 # The effort a run gets: its kind's in RUN_EFFORT_BY_KIND (a ticket typed or labelled Bug: bug's first), or RUN_EFFORT.
-run_effort() {
-  local kind pair effort="" bug=""
+run_effort() { local e; e="$(by_kind "$1" RUN_EFFORT_BY_KIND "$EFFORT_PAIR")"; echo "${e:-$RUN_EFFORT}"; }
+# The model a run gets: its kind's in RUN_MODEL_BY_KIND (bug's first, as effort), or RUN_MODEL.
+run_model() { local m; m="$(by_kind "$1" RUN_MODEL_BY_KIND "$MODEL_PAIR")"; echo "${m:-$RUN_MODEL}"; }
+# Item $1's kind's value in the by-kind list named $2 (pairs that match $3), a Bug ticket's bug= and a red CI's fix
+# round's ci= first; none: empty.
+by_kind() {
+  local kind pair pairs value="" bug="" ci=""
   kind="$(get "$1" .kind)"
-  for pair in $RUN_EFFORT_BY_KIND; do
-    [[ "$pair" =~ $EFFORT_PAIR ]] || { log "RUN_EFFORT_BY_KIND has \"$pair\", not <kind>=<effort>: $1 runs without it"; continue; }
-    [ "${pair%=*}" = "$kind" ] && effort="${pair#*=}"
+  read -ra pairs <<<"${!2}"  # not word-split unquoted: `[1m]` would glob
+  for pair in "${pairs[@]}"; do
+    [[ "$pair" =~ $3 ]] || { log "$2 has \"$pair\", not <kind>=<value>: $1 runs without it"; continue; }
+    [ "${pair%=*}" = "$kind" ] && value="${pair#*=}"
     [ "${pair%=*}" = bug ] && bug="${pair#*=}"
+    [ "${pair%=*}" = ci ] && ci="${pair#*=}"
   done
+  [ -n "$ci" ] && [ "$kind" = fix ] && [ "$(get "$1" .followup)" = ci ] && value="$ci"
   # The type the ticket was queued with: Jira's issue type, GitHub's and Linear's labels joined by ", ".
   # shortcut: GitHub's and Linear's show give no labels, so a ticket first queued from a link is never a bug; give
   # show the labels when that matters.
-  [ -n "$bug" ] && [ "$kind" = ticket ] && [ "$(get "$1" '(.type // "") | ascii_downcase | split(", ") | any(. == "bug")')" = true ] && effort="$bug"
-  echo "${effort:-$RUN_EFFORT}"
+  [ -n "$bug" ] && [ "$kind" = ticket ] && [ "$(get "$1" '(.type // "") | ascii_downcase | split(", ") | any(. == "bug")')" = true ] && value="$bug"
+  echo "$value"
 }
 
 # What the owner asks reviews to look for: every project's, then this project's in REVIEW_RULES_BY_REPO.
@@ -1360,7 +1376,8 @@ work() {
   prompt="$(render_prompt "$id")"
   local first=(--session-id "$sid")
   if [ -n "$resume_msg" ]; then first=(--resume "$sid"); prompt="$resume_msg"; put "$id" 'del(.resumeMsg)'; fi
-  [ -n "$RUN_MODEL" ] && args+=(--model "$RUN_MODEL")
+  local model; model="$(run_model "$id")"
+  [ -n "$model" ] && args+=(--model "$model")
   local effort; effort="$(run_effort "$id")"
   [ -n "$effort" ] && args+=(--effort "$effort")
   [ ${#EXTRA_ALLOWED_TOOLS[@]} -gt 0 ] && args+=(--allowedTools "${EXTRA_ALLOWED_TOOLS[@]}")
@@ -1767,6 +1784,7 @@ doctor() {
     *) echo "WARN talk is \"$TALK\": only terminal or comments, so terminal" ;;
   esac
   for t in $RUN_EFFORT_BY_KIND; do [[ "$t" =~ $EFFORT_PAIR ]] || echo "WARN RUN_EFFORT_BY_KIND has \"$t\", not <kind>=<effort>: runs leave it out"; done
+  read -ra t <<<"$RUN_MODEL_BY_KIND"; for t in "${t[@]}"; do [[ "$t" =~ $MODEL_PAIR ]] || echo "WARN RUN_MODEL_BY_KIND has \"$t\", not <kind>=<model>: runs leave it out"; done
   # One engine per person: another would take your tickets too, and read its runs' comments as your replies.
   # shortcut: launchd only; check crontab when a team runs the agent on Linux.
   t="$(grep -o '<string>[^<]*/autopilot\.sh</string>' "$PLIST" 2>/dev/null | head -1 | sed 's/<[^>]*>//g')"

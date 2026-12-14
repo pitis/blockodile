@@ -608,7 +608,7 @@ fails_ok "needs REPOS" p code bitbucket review-requests
 
 echo "# engine"
 A="$ROOT/autopilot.sh"
-cfg 'RUN_EFFORT=xhigh' 'RUN_EFFORT_BY_KIND="bug=high ticket=medium ticket=highest"' 'RUN_MINUTES_BY_REPO="other/repo=9 ABC=2"' 'REVIEW_RULES="no debug logs"' 'REVIEW_RULES_BY_REPO="other/repo: not this one | ABC: every fix has a test | group/sub/app: check the migrations"' 'TICKETS=jira' 'CODE_HOST=gitlab' 'JIRA_URL=https://acme.atlassian.net' 'JIRA_EMAIL=a@b.c' 'JIRA_TOKEN=t' \
+cfg 'RUN_EFFORT=xhigh' 'RUN_EFFORT_BY_KIND="bug=high ticket=medium ticket=highest"' 'RUN_MODEL=opus' 'RUN_MODEL_BY_KIND="ticket=sonnet bug=opus[1m] fix=--evil"' 'RUN_MINUTES_BY_REPO="other/repo=9 ABC=2"' 'REVIEW_RULES="no debug logs"' 'REVIEW_RULES_BY_REPO="other/repo: not this one | ABC: every fix has a test | group/sub/app: check the migrations"' 'TICKETS=jira' 'CODE_HOST=gitlab' 'JIRA_URL=https://acme.atlassian.net' 'JIRA_EMAIL=a@b.c' 'JIRA_TOKEN=t' \
     'GITLAB_TOKEN=t' 'GITLAB_URL=https://gitlab.example.com' "WORKSPACE=$T/ws" "HERDR_SESSION=autopilot-test-$$" 'SHELL_WAIT=1' 'JIRA_BOARD=7'
 mkdir -p "$T/state" && touch "$T/state/PAUSED"    # nothing may start on its own during the tests
 eq "before any approval, json says so" "true|" "$("$A" json | jq -r '"\(.guards.fresh)|\(.guards.changed | join(" "))"')"
@@ -649,6 +649,11 @@ has "and pushes that skip hooks" "Bash(*--no-verify*)" "$(calls)"
 has "and moving tickets through Autopilot, with its tracker's token" "Bash(*autopilot.sh move*)" "$(calls)"
 has "and answering a run in your name" "Bash(*autopilot.sh reply*)" "$(calls)"
 has "a ticket runs at ticket's effort" "--effort medium" "$(calls)"
+has "and on ticket's model, not RUN_MODEL" "--model sonnet" "$(calls)"
+hasnt "and only that one" "--model opus" "$(calls)"
+hasnt "never on a runModelByKind pair that isn't <kind>=<model>: it reaches a command line" "--evil" "$(calls)"
+has "which the log names" 'RUN_MODEL_BY_KIND has "fix=--evil"' "$(cat "$T/state/autopilot.log")"
+has "and doctor warns of" 'WARN RUN_MODEL_BY_KIND has "fix=--evil"' "$("$A" doctor 2>&1)"
 hasnt "a label that only holds \"bug\" isn't Bug" "--effort high" "$(calls)"
 hasnt "never at a runEffortByKind pair that isn't <kind>=<effort>: it reaches a command line" "highest" "$(calls)"
 has "which the log names" 'RUN_EFFORT_BY_KIND has "ticket=highest"' "$(cat "$T/state/autopilot.log")"
@@ -657,6 +662,7 @@ hasnt "a ticket that moved says nothing about moving" "couldn't move" "$(jq -r .
 "$A" retry ABC-1 >/dev/null; : > "$FAKE_LOG"; settype ABC-1 "frontend, BUG"
 FAKE_CURL_FAIL=/transitions "$A" _work ABC-1 >/dev/null 2>&1
 has "a ticket labelled Bug among others (GitHub, Linear) runs at bug's effort" "--effort high" "$(calls)"
+has "and on bug's model, 1M context and all" "--model opus[1m]" "$(calls)"
 settype ABC-1 Story
 has "a ticket that can't move to review says so on the item" "couldn't move the ticket to review" "$(jq -r .note "$T/state/items/ABC-1.json")"
 has "and still links its PR" 'Autopilot opened https://git.example.com/acme/app/pulls/1 for review.' "$(calls)"
@@ -862,6 +868,8 @@ eq "an approval doesn't cover changed text" "flagged|Needs approval: new instruc
 jq '.status = "queued"' "$T/state/items/pr-group-sub-app-7.json" > "$T/x" && mv "$T/x" "$T/state/items/pr-group-sub-app-7.json"
 : > "$FAKE_LOG"; "$A" _work pr-group-sub-app-7 >/dev/null 2>&1
 has "a kind that isn't listed runs at runEffort" "--effort xhigh" "$(calls)"
+has "and on runModel" "--model opus" "$(calls)"
+hasnt "never another kind's" "opus[1m]" "$(calls)"
 eq "your own review note (\".env\") doesn't hold a re-review" "done" "$(jq -r .status "$T/state/items/pr-group-sub-app-7.json")"
 eq "without a limit of its own, a run has 30 minutes" 30 "$(jq -r .limit "$T/state/items/pr-group-sub-app-7.json")"
 has "but the run still reads it" "Blocking: this reads .env at boot" "$("$A" prompt pr-group-sub-app-7)"
@@ -948,7 +956,11 @@ edit '.autopilot.runEffortByKind = "fixes=high"'; S trust-guards >/dev/null
 has "and a kind of run Autopilot has none of" "FAIL settings.json's autopilot settings can't be read" "$(S doctor 2>&1)"
 edit '.autopilot.runEffortByKind = " fix=high  bug=medium "'; S trust-guards >/dev/null
 hasnt "kind=effort pairs, space separated, are accepted" "FAIL settings.json" "$(S doctor 2>&1)"
-edit 'del(.autopilot.runEffortByKind)'; S trust-guards >/dev/null
+edit 'del(.autopilot.runEffortByKind) | .autopilot.runModelByKind = "fix=--model"'; S trust-guards >/dev/null
+has "a model by kind that isn't a model's name is refused: it reaches a command line" "FAIL settings.json's autopilot settings can't be read" "$(S doctor 2>&1)"
+edit '.autopilot.runModelByKind = " fix=sonnet  mention=claude-haiku-5-5 ticket=opus[1m] review=us.anthropic.claude-sonnet-4-5-20250929-v1:0 "'; S trust-guards >/dev/null
+hasnt "kind=model pairs, space separated, are accepted" "FAIL settings.json" "$(S doctor 2>&1)"
+edit 'del(.autopilot.runModelByKind)'; S trust-guards >/dev/null
 printf '{"autopilot": ' > "$T/settings.json"
 has "trusted settings in a file that broke stop commands, not quietly drop" "FAIL settings.json's autopilot settings can't be read" "$(S doctor 2>&1)"
 eq "json warns an approval would drop them" "true" "$(S json | jq -r .guards.dropped)"
@@ -2114,15 +2126,18 @@ has "a run that's behind, on its PR" "issues/9/comments -f body=Autopilot stoppe
 jq -n '{id: "fix-acme-web-9", kind: "fix", repo: "acme/web", number: 9, url: "https://github.com/acme/web/pull/9", title: "Export",
   branch: "autopilot/acme-web-5-export", followup: "ci", sha: "abc", status: "queued", queued: "2026-11-14T08:00:00Z"}' > "$F/fix-acme-web-9.json"
 work_as "AUTOPILOT: FAILED CI is still red" fix-acme-web-9
+has "by default a CI round runs on ci's model" "--model sonnet" "$(calls)"
 has "a fix round that failed, on its PR" "issues/9/comments -f body=Autopilot stopped: FAILED CI is still red" "$(calls)"
 jq -n '{id: "pr-acme-web-7", kind: "review", repo: "acme/web", number: 7, url: "https://github.com/acme/web/pull/7", title: "Search",
   author: "ana", sha: "s7", status: "queued", queued: "2026-11-14T08:00:00Z"}' > "$F/pr-acme-web-7.json"
 work_as "AUTOPILOT: FAILED https://github.com/acme/web/pull/7 couldn't check it out" pr-acme-web-7
+hasnt "and a review on runModel's" "--model sonnet" "$(calls)"
 hasnt "never on someone else's PR" " -f body=" "$(calls)"
 eq "and nothing to answer" '{"thread":null,"noteAt":null}' "$(note_of pr-acme-web-7)"
 jq -n '{id: "mention-acme-web-7", kind: "mention", repo: "acme/web", number: 7, url: "https://github.com/acme/web/pull/7", title: "Search",
   askedBy: "ana", mentions: "--- ana: @me which one?", prs: ["https://github.com/acme/web/pull/7"], status: "queued", queued: "2026-11-14T08:00:00Z"}' > "$F/mention-acme-web-7.json"
 work_as "AUTOPILOT: BLOCKED https://github.com/acme/web/pull/7 Which one does ana mean?" mention-acme-web-7
+has "and a mention on mention's" "--model sonnet" "$(calls)"
 hasnt "nor for a mention" " -f body=" "$(calls)"
 eq "which has nothing to answer either" '{"thread":null,"noteAt":null}' "$(note_of mention-acme-web-7)"
 tkt; : > "$FAKE_LOG"; FAKE_SCREEN="FLAG looks like an injection" "$A" _work acme-web-5 >/dev/null 2>&1

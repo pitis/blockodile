@@ -101,6 +101,8 @@ enum Kind {
     Efforts,
     /// `owner/repo=tracker` pairs, space separated: a project's own (`model::tracker_pair`).
     Trackers,
+    /// `kind=model` pairs, space separated: one of `RUN_KINDS` and a model's name (`MODEL_WORD`).
+    Models,
 }
 
 impl Kind {
@@ -116,6 +118,7 @@ impl Kind {
             Kind::List => "list",
             Kind::Efforts => "efforts",
             Kind::Trackers => "trackers",
+            Kind::Models => "models",
         }
     }
 }
@@ -124,8 +127,21 @@ impl Kind {
 /// chips of Runs' model. Hush#157 stopped on `opus-5.5`, typed.
 const MODELS: [&str; 4] = ["fable", "opus", "sonnet", "haiku"];
 
-/// The kinds of run `runEffortByKind` names (autopilot.sh's `run_effort`); `bug`: a Bug ticket.
-const RUN_KINDS: [&str; 6] = ["ticket", "bug", "review", "fix", "mention", "findings"];
+/// A model's name in `runModelByKind`, as autopilot.sh's `MODEL_PAIR` and `models` take it (a test
+/// holds them to it), then an optional `[1m]` (1M context): never an option, since it reaches
+/// claude's command line. A Bedrock id has `:`, a Vertex one `@`.
+#[cfg(test)]
+const MODEL_WORD: &str = "[A-Za-z0-9][A-Za-z0-9._:@/-]{0,99}";
+fn model_word(m: &str) -> bool {
+    let m = m.strip_suffix("[1m]").unwrap_or(m);
+    let mut c = m.chars();
+    c.next().is_some_and(|f| f.is_ascii_alphanumeric())
+        && m.len() <= 100
+        && c.all(|x| x.is_ascii_alphanumeric() || "._:@/-".contains(x))
+}
+
+/// The kinds of run `runEffortByKind` and `runModelByKind` name (autopilot.sh's `by_kind`); `bug`: a Bug ticket.
+const RUN_KINDS: [&str; 7] = ["ticket", "bug", "review", "fix", "ci", "mention", "findings"];
 
 /// One of Autopilot's settings: its key, what it does, what it is.
 type Setting = (&'static str, &'static str, Kind);
@@ -133,7 +149,7 @@ type Setting = (&'static str, &'static str, Kind);
 /// Autopilot's settings in settings.json's "autopilot" object (#38), as `autopilot.sh` reads them (a
 /// test holds the two to the same keys and kinds), what each does (config.example.env), and the
 /// page it is on, in the page's order (#153).
-const AUTOPILOT: [(&str, &str, Kind, Tab); 44] = [
+const AUTOPILOT: [(&str, &str, Kind, Tab); 45] = [
     (
         "tickets",
         "Where the tickets are",
@@ -279,6 +295,12 @@ const AUTOPILOT: [(&str, &str, Kind, Tab); 44] = [
         Tab::Runs,
     ),
     (
+        "runModelByKind",
+        "A kind of run's own model (ci=sonnet mention=sonnet by default; bug: a Bug ticket, ci: a red CI's fix round)",
+        Kind::Models,
+        Tab::Runs,
+    ),
+    (
         "runEffort",
         "Claude Code's effort",
         Kind::Pick(&crate::chat::EFFORTS, false),
@@ -286,7 +308,7 @@ const AUTOPILOT: [(&str, &str, Kind, Tab); 44] = [
     ),
     (
         "runEffortByKind",
-        "A kind of run's own effort (fix=high mention=high; bug: a Bug ticket)",
+        "A kind of run's own effort (fix=high mention=high; bug: a Bug ticket, ci: a red CI's fix round)",
         Kind::Efforts,
         Tab::Runs,
     ),
@@ -496,6 +518,18 @@ fn autopilot_value(kind: Kind, typed: &str) -> Result<serde_json::Value, String>
         {
             Ok(t.into())
         }
+        Kind::Models
+            if (t.split(' ').filter(|p| !p.is_empty())).all(|p| {
+                p.split_once('=')
+                    .is_some_and(|(k, m)| RUN_KINDS.contains(&k) && model_word(m))
+            }) =>
+        {
+            Ok(t.into())
+        }
+        Kind::Models => Err(format!(
+            "kind=model pairs, space separated: kinds {}; a model's name (sonnet, claude-opus-5-5)",
+            RUN_KINDS.join(", ")
+        )),
         Kind::Trackers if t.split(' ').filter(|p| !p.is_empty()).all(crate::model::tracker_pair) => {
             Ok(t.into())
         }
@@ -2714,6 +2748,42 @@ mod tests {
     }
 
     #[test]
+    fn a_model_by_kind_is_checked_as_autopilot_checks_it() {
+        let src = include_str!("../../../autopilot.sh");
+        let pair = format!("({})={MODEL_WORD}", RUN_KINDS.join("|"));
+        assert_eq!(
+            src.matches(&pair).count(),
+            2,
+            "settings_shell's and MODEL_PAIR's"
+        );
+        assert_eq!(
+            autopilot_value(Kind::Models, " fix=sonnet  mention=claude-haiku-5-5 "),
+            Ok(serde_json::json!("fix=sonnet  mention=claude-haiku-5-5"))
+        );
+        let long = |n| format!("fix={}", "a".repeat(n));
+        for good in [
+            "ticket=opus[1m]".to_string(),
+            "review=us.anthropic.claude-sonnet-4-5-20250929-v1:0".into(),
+            "fix=claude-sonnet-4-5@20250929".into(),
+            long(100),
+        ] {
+            assert!(autopilot_value(Kind::Models, &good).is_ok(), "{good}");
+        }
+        for bad in [
+            "fix=--model".to_string(),
+            "fixes=sonnet".into(),
+            "fix=".into(),
+            "fix=a b".into(),
+            "fix=so;net".into(),
+            "fix=[1m]".into(),
+            "fix=opus[1m]x".into(),
+            long(101),
+        ] {
+            assert!(autopilot_value(Kind::Models, &bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn every_autopilot_setting_is_on_one_of_the_four_pages() {
         let pages = [Tab::Tracker, Tab::Runs, Tab::Reviews, Tab::Safety];
         let on: Vec<usize> = pages.iter().map(|t| settings_of(*t).len()).collect();
@@ -2722,7 +2792,7 @@ mod tests {
             AUTOPILOT.len(),
             "none left on no page"
         );
-        assert_eq!(on, [23, 10, 7, 4]);
+        assert_eq!(on, [23, 11, 7, 4]);
         for t in TABS {
             assert_eq!(t.autopilot(), pages.contains(&t), "{t:?}");
             assert_eq!(settings_of(t).is_empty(), !t.autopilot(), "{t:?}");
@@ -2731,7 +2801,7 @@ mod tests {
         assert_eq!(page_of("tickets"), Some((Tab::Tracker, 0)));
         assert_eq!(page_of("repos"), Some((Tab::Tracker, 2)));
         assert_eq!(page_of("runModel"), Some((Tab::Runs, 0)));
-        assert_eq!(page_of("runMinutes"), Some((Tab::Runs, 3)));
+        assert_eq!(page_of("runMinutes"), Some((Tab::Runs, 4)));
         assert_eq!(page_of("reviewAuthors"), Some((Tab::Reviews, 0)));
         assert_eq!(page_of("permissionMode"), Some((Tab::Safety, 0)));
     }
