@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Autopilot: picks up tickets and review requests and works each one in its own headless Claude Code session.
 # Usage: autopilot.sh tick|scan|refresh|json|board [all]|check <tracker> <repo>|ticket-text <key>|move <key> <status>|status|doctor|clone|tail <id>|run <id>|run <ticket link>|next|fix-pr <repo>#<n>
-#        |cancel <id>|pause [<id>]|resume|unpause <id>|continue <id>|reply <id>|retry <id>|skip <id>|approve <id>|prompt <id>
+#        |cancel <id>|forget-repo <owner/repo>|pause [<id>]|resume|unpause <id>|continue <id>|reply <id>|retry <id>|skip <id>|approve <id>|prompt <id>
 #        |order <id> up|down [<places>]
 #        |focus <id>|takeover <id>|herdr|trust-guards|install|uninstall|ended|mentions-on|mentions-off
 set -uo pipefail
@@ -1776,6 +1776,20 @@ stop_run() {
 
 cancel() { valid_id "$1"; put "$1" '.status="cancelled"'; stop_run "$1"; log "cancelled $1"; echo "cancelled $1"; continue_after; }
 
+# forget-repo <owner/repo>: the window's Remove project and delete its tickets. That repository's tickets and reviews
+# that aren't done are deleted, one with a run stopped first; done ones stay, as usage counts them. Worktrees stay on disk.
+forget_repo() {
+  [[ "${1:-}" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || { echo "usage: forget-repo <owner/repo>" >&2; exit 1; }
+  local r="${1,,}" id n=0 stopped=""
+  for id in $(ids_where "(.status != \"done\") and (((.repo // \"\") | ascii_downcase) == \"$r\" or ((.key // \"\") | ascii_downcase | startswith(\"$r#\")))"); do
+    if [ -n "$(get "$id" .pid)" ] || [ "$(get "$id" .status)" = running ]; then stop_run "$id"; stopped=1; fi
+    rm -f "$(item "$id")" "$STATE/text/$id.txt"
+    log "forgot $id ($1's project was removed)"; n=$((n + 1))
+  done
+  echo "forgot $n of $1's tickets"
+  [ -z "$stopped" ] || continue_after
+}
+
 # Pause one item: stop it but keep its session; it stays out of the queue until unpaused.
 pause_item() {
   valid_id "$1"
@@ -1987,6 +2001,7 @@ main() {
       put "$id" '.manual=true'; start_mine "$id" && echo "started $id" ;;
     run) valid_id "$2"; [ -f "$(item "$2")" ] || { echo "unknown $2"; exit 1; }; put "$2" '.manual=true'; start_mine "$2" ;;
     cancel) cancel "$2" ;;
+    forget-repo) forget_repo "${2:-}" ;;
     pause) if [ -n "${2:-}" ]; then pause_item "$2"; else touch "$STATE/PAUSED" && log "autopilot off" && echo "stopped: running items finish, nothing new starts"; fi ;;
     resume) rm -f "$STATE/PAUSED"; log "autopilot on"; echo "on"; tick ;;
     unpause) valid_id "$2"; [ "$(get "$2" .status)" = paused ] || { echo "$2 isn't paused"; exit 1; }

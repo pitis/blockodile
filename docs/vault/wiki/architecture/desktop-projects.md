@@ -3,8 +3,8 @@ type: architecture
 project: blockodile
 tags: [desktop, herdr, sidebar]
 created: 2026-11-01
-updated: 2026-12-03
-sources: [apps/desktop/src/projects.rs, apps/desktop/src/main.rs, apps/desktop/src/cli.rs]
+updated: 2026-12-15
+sources: [apps/desktop/src/projects.rs, apps/desktop/src/main.rs, apps/desktop/src/cli.rs, apps/desktop/src/project_settings.rs, autopilot.sh]
 ---
 
 # The window's projects
@@ -62,6 +62,16 @@ A project is a Herdr workspace. Split out of [[wiki/architecture/desktop|Desktop
   kept rows too, and a read in flight is skipped, `projects_from`). Not found and drive not connected offer
   nothing: they may come back. A kept row whose folder is gone says so in place of "No sessions",
   with Remove project (it has no sessions to lose).
+- **Remove project and delete its tickets: <name>** (2026-12-15; the owner removed a project and still
+  saw its unfinished tickets in the Queue: "the data should also be deleted if the user said so"). Beside
+  each Remove project in ⌘K when the project's repository is known (`Cmd::ForgetProject`, ↵ twice): the
+  same Remove project, then `autopilot.sh forget-repo <owner/repo>` deletes that repository's tickets and
+  reviews that aren't done (a run, or a taken-over session's tab, stopped first; matched by `.repo` or
+  the key's `owner/repo#`, any case), and the repo leaves settings.json's `autopilot` (`forgotten`: off
+  `repos`, its `trackerByRepo`, `runMinutesByRepo` and `reviewRulesByRepo` entries; only the settings that
+  had it are written), so a scan doesn't bring them back. That change waits for Approve at the top, as
+  any settings change does. Done ones stay (Usage counts them); worktrees stay on disk (#5 is the
+  ticket-by-ticket Remove that checks a worktree before deleting it).
 - **Traps:** Herdr hands a closed workspace's id out again after a restart, and a new session
   starts its ids over: a known id under another name whose session isn't inside the old folder is
   taken for a new project, and the old one is kept (a rename in its folder is the same project; a

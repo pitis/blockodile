@@ -141,7 +141,9 @@ fn model_word(m: &str) -> bool {
 }
 
 /// The kinds of run `runEffortByKind` and `runModelByKind` name (autopilot.sh's `by_kind`); `bug`: a Bug ticket.
-const RUN_KINDS: [&str; 7] = ["ticket", "bug", "review", "fix", "ci", "mention", "findings"];
+const RUN_KINDS: [&str; 7] = [
+    "ticket", "bug", "review", "fix", "ci", "mention", "findings",
+];
 
 /// One of Autopilot's settings: its key, what it does, what it is.
 type Setting = (&'static str, &'static str, Kind);

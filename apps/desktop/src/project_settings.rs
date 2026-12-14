@@ -150,6 +150,65 @@ fn change(list: &str, by: ByProject, repo: &str, value: &str) -> Option<String> 
     (own(list, by, repo).unwrap_or_default() != value).then(|| with_own(list, by, repo, value))
 }
 
+/// settings.json's `autopilot` without `repo` (Remove project and delete its tickets): off `repos`, and
+/// its tracker, time limit and review rules gone, the other projects' as they are. Only the settings
+/// that had it are written, from what is in force (`now`). None: Autopilot never had it.
+pub(crate) fn forgotten(file: &Value, now: &InForce, repo: &str) -> Result<Option<Value>, String> {
+    let Some(mut auto) = (match file {
+        Value::Null => Some(serde_json::Map::new()),
+        Value::Object(o) => Some(o.clone()),
+        _ => None,
+    }) else {
+        return Err("settings.json: autopilot isn't an object: fix it by hand first".into());
+    };
+    let not_its = |list: &str, mine: &dyn Fn(&str) -> bool| {
+        (list.split_whitespace())
+            .filter(|e| !mine(e))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let name = name_in(&now.repos, repo).unwrap_or(repo);
+    let tracker = |e: &str| {
+        e.split_once('=')
+            .is_some_and(|(r, _)| r.eq_ignore_ascii_case(repo))
+    };
+    let lists = [
+        (
+            "repos",
+            &now.repos,
+            not_its(&now.repos, &|r| r.eq_ignore_ascii_case(repo)),
+        ),
+        (
+            "trackerByRepo",
+            &now.trackers,
+            not_its(&now.trackers, &tracker),
+        ),
+        (
+            MINUTES.0,
+            &now.minutes,
+            change(&now.minutes, MINUTES, name, "").unwrap_or_default(),
+        ),
+        (
+            RULES.0,
+            &now.rules,
+            change(&now.rules, RULES, name, "").unwrap_or_default(),
+        ),
+    ];
+    let mut wrote = false;
+    for (key, was, new) in lists {
+        let had = match key {
+            "runMinutesByRepo" => own(was, MINUTES, name).is_some(),
+            "reviewRulesByRepo" => own(was, RULES, name).is_some(),
+            _ => new != not_its(was, &|_| false),
+        };
+        if had {
+            auto.insert(key.into(), new.into());
+            wrote = true;
+        }
+    }
+    Ok(wrote.then_some(Value::Object(auto)))
+}
+
 /// Whether Autopilot sourced config.env for its snapshot: not before the first approval, nor while
 /// config.env itself waits for one (the guard's only absolute path beside the settings' own line).
 /// Its values read as empty then, and a write from them would hide config.env's other projects.
@@ -236,6 +295,41 @@ fn typed(row: Row, text: &str) -> Result<String, String> {
 }
 
 impl Desktop {
+    /// Remove project and delete its tickets: Autopilot deletes `repo`'s tickets that aren't done,
+    /// stopping one that runs (`autopilot.sh forget-repo`), then `repo` leaves its settings
+    /// (`forgotten`), which Autopilot waits on until it's approved at the top. Done ones stay, as
+    /// Usage counts them; worktrees stay on disk.
+    pub(crate) fn forget_project(&mut self, repo: String, cx: &mut Context<Self>) {
+        let cli = self.cli.clone();
+        cx.spawn(async move |this, cx| {
+            let args = ["forget-repo".to_string(), repo.clone()];
+            let read = (cx.background_executor())
+                .spawn(async move { Ok::<_, String>((cli.autopilot(&args)?, cli.autopilot_snapshot()?)) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let done = read.and_then(|(said, s)| {
+                    let said = said.trim().to_string();
+                    let file = read_autopilot()?;
+                    match forgotten(&file, &in_force(&file, &s)?, &repo)? {
+                        None => Ok(said),
+                        Some(auto) => {
+                            crate::settings::set(&crate::settings::path(), &["autopilot"], auto)?;
+                            Ok(format!(
+                                "{said}, and {repo} is out of Autopilot's settings: approve that at the top"
+                            ))
+                        }
+                    }
+                });
+                match done {
+                    Ok(said) => this.show(said, false, cx),
+                    Err(why) => this.show(format!("Couldn't delete {repo}'s tickets: {why}"), true, cx),
+                }
+                this.refresh(cx);
+            });
+        })
+        .detach();
+    }
+
     /// The projects with a page in Settings: each one's workspace and name, in the sidebar's order.
     pub(crate) fn settings_projects(&self) -> Vec<(String, String)> {
         (self.herdr.projects(&[]).into_iter())
@@ -1187,6 +1281,36 @@ mod tests {
             .unwrap()
             .extend(more.as_object().unwrap().clone());
         serde_json::from_value(s).unwrap()
+    }
+
+    #[test]
+    fn a_removed_project_leaves_autopilots_settings_and_only_it() {
+        let s = snapshot(json!({
+            "tracker": "github", "repos": "a/B c/d e/f",
+            "runMinutesByRepo": "a/B=5 c/d=9", "reviewRulesByRepo": "a/B: brief | c/d: tests",
+            "trackerByRepo": "a/B=jira:AB c/d=github",
+        }));
+        // Its name in any case; what isn't in settings.json comes from what's in force.
+        let file = json!({"tickets": "github", "maxTickets": 2});
+        let now = in_force(&file, &s).unwrap();
+        let auto = forgotten(&file, &now, "a/b").unwrap().unwrap();
+        assert_eq!(
+            auto,
+            json!({
+                "tickets": "github", "maxTickets": 2, "repos": "c/d e/f",
+                "trackerByRepo": "c/d=github", "runMinutesByRepo": "c/d=9",
+                "reviewRulesByRepo": "c/d: tests",
+            })
+        );
+        // Only what had it changes: e/f has no tracker, time limit or rules of its own.
+        let auto = forgotten(&file, &now, "e/f").unwrap().unwrap();
+        assert_eq!(
+            auto,
+            json!({"tickets": "github", "maxTickets": 2, "repos": "a/B c/d"})
+        );
+        // A project Autopilot never had: nothing to write.
+        assert_eq!(forgotten(&file, &now, "x/y").unwrap(), None);
+        assert!(forgotten(&json!("odd"), &now, "a/b").is_err());
     }
 
     #[test]

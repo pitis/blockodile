@@ -311,3 +311,10 @@ prices per project, over 7 days, 30 days or all, with runs per day and Export CS
 `architecture/desktop-ticket-board.md`: `board all` took 16–17.5 s on the owner's Mac, every read waiting for the one
 before (Jira's two `claude -p` connection calls, GitHub's board and each repo's issue list). Now the trackers, Jira's
 two reads and GitHub's open and closed issue lists go at once: 5.6–7.2 s (16–18.7 s before), the same 188 tickets.
+
+## [2026-12-15 00:50] feature | Remove project and delete its tickets
+
+`architecture/desktop-projects.md`: Remove project only closed the Herdr workspace; the project's unfinished tickets
+stayed in the Queue and its repo in Autopilot's settings, so its tracker was still read. ⌘K now has "Remove project and
+delete its tickets: <name>" beside it: `autopilot.sh forget-repo` deletes the repo's tickets that aren't done, and the
+repo leaves `repos`, `trackerByRepo`, `runMinutesByRepo` and `reviewRulesByRepo` (approved at the top).
