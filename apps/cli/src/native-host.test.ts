@@ -173,6 +173,12 @@ describe('act', () => {
     expect(engine).toHaveBeenLastCalledWith(['approve', 'ABC-1'], 130_000);
   });
 
+  it('a moved row reaches the engine as order <id> up|down', async () => {
+    const engine = answer('');
+    await handle({ type: 'act', action: 'order', id: 'ABC-1', to: 'down' }, deps(engine));
+    expect(engine).toHaveBeenCalledWith(['order', 'ABC-1', 'down'], 30_000);
+  });
+
   it("gives the engine's first line when it says no", async () => {
     const reply = await handle(
       { type: 'act', action: 'approve', id: 'A-1' },

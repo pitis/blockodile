@@ -55,6 +55,13 @@ export const hostRequestSchema = z.union([
   // The window's ▶ Start: `run <link>` takes a ticket the agent has no item for yet.
   z.strictObject({ type: z.literal('act'), action: z.literal('queue'), url: ticketUrl }),
   z.strictObject({ type: z.literal('act'), action: z.enum(ITEM_ACTIONS), id: itemId }),
+  // Up next, a row moved one place: the engine's `order <id> up|down`.
+  z.strictObject({
+    type: z.literal('act'),
+    action: z.literal('order'),
+    id: itemId,
+    to: z.enum(['up', 'down']),
+  }),
   z.strictObject({ type: z.literal('act'), action: z.enum(ENGINE_ACTIONS) }),
 ]);
 

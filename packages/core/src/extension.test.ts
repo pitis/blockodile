@@ -21,6 +21,7 @@ describe('hostRequestSchema', () => {
       { type: 'act', action: 'continue', id: 'ABC-12' },
       { type: 'act', action: 'refresh' },
       { type: 'board' },
+      { type: 'act', action: 'order', id: 'ABC-12', to: 'up' },
       { type: 'act', action: 'queue', url: 'https://github.com/acme/shop/issues/16' },
       { type: 'act', action: 'queue', url: 'https://acme.atlassian.net/browse/API-9' },
     ]) {
@@ -37,6 +38,9 @@ describe('hostRequestSchema', () => {
       { type: 'act', action: 'skip', id: '-rf' },
       { type: 'act', action: 'skip', id: '..' },
       { type: 'state', extra: 1 },
+      { type: 'act', action: 'order', id: 'ABC-12' },
+      { type: 'act', action: 'order', id: 'ABC-12', to: 'top' },
+      { type: 'act', action: 'order', id: '-rf', to: 'up' },
       { type: 'policy' },
       { type: 'log', kind: 'secret', decision: 'block', rule: 'secrets:x' },
       { type: 'shell', cmd: 'ls' },

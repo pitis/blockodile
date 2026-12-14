@@ -2,6 +2,7 @@
 # Autopilot: picks up tickets and review requests and works each one in its own headless Claude Code session.
 # Usage: autopilot.sh tick|scan|refresh|json|board [all]|check <tracker> <repo>|ticket-text <key>|move <key> <status>|status|doctor|clone|tail <id>|run <id>|run <ticket link>|next|fix-pr <repo>#<n>
 #        |cancel <id>|pause [<id>]|resume|unpause <id>|continue <id>|reply <id>|retry <id>|skip <id>|approve <id>|prompt <id>
+#        |order <id> up|down
 #        |focus <id>|takeover <id>|herdr|trust-guards|install|uninstall|ended|mentions-on|mentions-off
 set -uo pipefail
 # A bare PATH (Chrome's native host, a released window) finds macOS's bash 3.2: run again under Homebrew's. Up to the
@@ -1135,6 +1136,25 @@ confirm_approval() {
 # A start you asked for: when runs wait, say why now (that runs wait may have been told hours ago).
 start_mine() { start "$1"; local rc=$?; [ "$rc" = 2 ] && notify "$1 waits" "$POLICY_WAIT"; return "$rc"; }
 
+# Up next, a row moved (the window's and the popup's arrows): a queued item trades its place ([queued, rank], the
+# order runs start in) with the nearest queued one that way. Paused rows keep theirs.
+order_item() {
+  local id="$1" to="$2" ids i n=-1 other="" a b
+  valid_id "$id"
+  [[ "$to" =~ ^(up|down)$ ]] || { echo "usage: order <id> up|down" >&2; exit 1; }
+  [ "$(get "$id" .status)" = queued ] || { echo "$id isn't queued" >&2; exit 1; }
+  mapfile -t ids < <(ids_where '.status=="queued"')
+  for i in "${!ids[@]}"; do [ "${ids[$i]}" != "$id" ] || n="$i"; done
+  if [ "$to" = up ]; then [ "$n" -le 0 ] || other="${ids[$((n - 1))]}"; else other="${ids[$((n + 1))]:-}"; fi
+  [ -n "$other" ] || { echo "$id is already $([ "$to" = up ] && echo first || echo last)"; return 0; }
+  a="$(jq -c '{queued, rank: (.rank // 0)}' "$(item "$id")")"; b="$(jq -c '{queued, rank: (.rank // 0)}' "$(item "$other")")"
+  # Queued in the same second at the same rank, a swap would change nothing: the moved one goes just past instead.
+  [ "$a" != "$b" ] || b="$(jq -c --argjson d "$([ "$to" = up ] && echo -1 || echo 1)" '.rank += $d' <<<"$b")"
+  put "$id" --argjson p "$b" '.queued = $p.queued | .rank = $p.rank'
+  put "$other" --argjson p "$a" '.queued = $p.queued | .rank = $p.rank'
+  log "$id moved $to, past $other"; echo "moved $id $to"
+}
+
 # $2: more of a jq filter for which queued ones may start.
 dispatch() {
   local kind="$1" max running
@@ -1909,6 +1929,7 @@ main() {
       fi ;;
     retry) valid_id "$2"; { [ "$(get "$2" .status)" != flagged ] || confirm_approval "$2"; } || exit 1; put "$2" '.status="queued" | del(.note, .session, .resumeMsg, .prEnded, .ticketClosed, .manual, .questions)' && echo "$2 queued" ;;
     skip) valid_id "$2"; put "$2" '.status="skipped"' && echo "$2 skipped" ;;
+    order) order_item "${2:-}" "${3:-}" ;;
     # On from now: what came while off is left alone (the next read only notes the time).
     mentions-on) touch "$STATE/MENTIONS_ON" && rm -f "$STATE/mentions-since" && log "mentions on" \
       && echo "mentions on: @mentions of you from now on become mention items$([ -z "$REPOS" ] && echo ", but REPOS is empty: no repository is read")" ;;

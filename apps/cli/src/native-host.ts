@@ -305,6 +305,8 @@ export async function handle(
     // The link is one argument of an argv, never a shell's; `run` reads the tracker to know it.
     argv = ['run', req.url];
     timeout = SLOW_TIMEOUT;
+  } else if ('to' in req) {
+    argv = ['order', req.id, req.to];
   } else if ('id' in req) {
     argv = [req.action, req.id];
     if (req.action === 'approve' || req.action === 'retry') timeout = DIALOG_TIMEOUT;
