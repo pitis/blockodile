@@ -249,3 +249,10 @@ protected dotfile ([[wiki/architecture/hook-bracket-classes|bracket classes]]).
 `architecture/cli.md`: awk and `find -regex` are no bodies (awk runs sh, `-regex` picks files);
 jq with `--arg`, a redirect's target, `./jq`, a function or `PATH=` keep every word a pattern; a
 clustered `curl -od` is no `-d`. Each was a block on main the first version allowed.
+
+## [2026-12-14 16:30] fix | Bodies count only in a command of plain, known programs (second review of #30)
+
+`architecture/cli.md`: after a second hunt found more ways to make `jq` run something else (a
+startup file, an exported function, zsh's tables, `read PATH`, a gh alias), a command with any
+program outside `BODIES` and `PLAIN` has no bodies; sed is out (its `e` flag runs sh); curl's `-d`
+counts only when it isn't another option's value; an unnamed long option keeps its value a pattern.

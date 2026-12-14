@@ -90,7 +90,7 @@ reading is judged like any glob (#18, #23). Each line below was checked in zsh 5
   `evaluate.ts`.
 - **A quoted pattern that is a class holding a `/`, then `*`** (`find . -name '[^/]*'`,
   `git ls-files '[a-z/]*'`) is `?*` in the wide reading, which names every file of the folder: a
-  block where the folder holds a protected dotfile. Since #25 a grep, rg, sed or jq program is no
+  block where the folder holds a protected dotfile. Since #25 a grep, rg or jq program is no
   pattern (`cli.md`, `BODIES`): `grep -o '[^/]*' f` allows.
 - **More than 64 brace alternatives beside a class that is widened**
   (`ls {a,b,c,d}{a,b,c,d}{a,b,c,d}{1,2}[!0-9].txt`) asks: each alternative is a reading. So does

@@ -454,68 +454,85 @@ function expandKnown(word: string, home: string, cwd: string): string {
     .replace(/\$(?:PWD\b|\{PWD\})/g, cwd);
 }
 
-// Programs that expand no glob in what they're given (a filter, a regex, a script, a body), run
-// nothing from it, and open no file it names but as written; for each, the words of theirs that are
-// such a text: `true` every word after the program, else a test of the word before it (an option
-// taking one) and of the word itself (`--data=…`). The options of theirs that take a glob (`grep
-// --include`, `rg -g`) are no such text, and stay patterns; `unless`: a segment with one of these
-// options has no bodies (jq's `--arg` values are data it prints, as into `xargs sh -c`). Not awk,
-// which hands its words to sh (`system`, `| getline`), nor find, whose `-regex` picks files.
-type Body = true | { after?: RegExp; self?: RegExp; glob?: RegExp; unless?: RegExp };
-const GREP: Body = { after: /^/, glob: /^--(?:include|exclude)/ };
+// Programs that expand no glob in what they're given (a filter, a regex, a body), run nothing from
+// it, and open no file it names but as written. For each: `free`, its words outside an option are
+// such a text; `takes`, the options whose value is one, when the option is not itself another's
+// value (`curl -o -d <url>`); `self`, an option holding one (`--data=…`); `flags`, options of
+// theirs that take no value; `glob`, short options of theirs that take a glob (`rg -g`); `unless`,
+// options that make every word data it may print (jq's `--arg`, as into `xargs sh -c`). Any other
+// long option, and the word after it, are no such text (grep reads `--incl` as `--include`). Not
+// awk or sed, which hand words to sh (`system`, sed's `e`), nor find, whose `-regex` picks files.
+type Body = {
+  free: boolean;
+  takes?: RegExp;
+  self?: RegExp;
+  flags?: RegExp;
+  glob?: RegExp;
+  unless?: RegExp;
+};
+const GREP: Body = { free: true, takes: /^(?:-e|--regexp)$/, self: /^--regexp=/ };
 const BODIES: Record<string, Body> = {
-  jq: { after: /^/, unless: /^--(?:arg|argjson|args|jsonargs|slurpfile|rawfile)$/ },
-  sed: true,
-  gsed: true,
+  jq: { free: true, unless: /^--(?:arg|args|jsonargs|slurpfile|rawfile)/ },
   grep: GREP,
   egrep: GREP,
   fgrep: GREP,
-  rg: { after: /^/, glob: /^(?:-[^-]*g|--(?:i?glob|type-add|pre-glob))/ },
-  // `-d` alone: in a cluster (`-od`) the d is another option's value, and the next word a URL.
+  rg: { ...GREP, glob: /^-[^-]*g/ },
   curl: {
-    after: /^(?:-d|--data(?:-raw|-binary|-ascii|-urlencode)?|--json)$/,
+    free: false,
+    takes: /^(?:-d|--data(?:-raw|-binary|-ascii|-urlencode)?|--json)$/,
     self: /^--(?:data(?:-raw|-binary|-ascii|-urlencode)?|json)=/,
+    flags:
+      /^(?:-[sSLfkvqiIN#]+|--(?:silent|show-error|fail|fail-with-body|location|compressed|insecure|verbose|include|no-progress-meter))$/,
   },
-  gh: { after: /^(?:-q|--jq)$/, self: /^--jq=/ },
+  gh: { free: false, takes: /^(?:-q|--jq)$/, self: /^--jq=/ },
 };
 
-// Words that may make a name run something else: a function, an alias, a sourced file, the hash
-// table or PATH. `jq() {…}` leaves no word of its own: `FUNCTION` finds it in the command's text.
-const RENAMES =
-  /^(?:function|alias|source|\.|hash|enable|builtin|(?:PATH|path|FPATH|fpath)\+?=.*)$/;
-const FUNCTION = /([\w.-]+)\s*\(\s*\)/g;
+// The programs a command may hold beside `BODIES`' for any word of it to be a body: none can change
+// what a name runs. That takes a function, an alias, `eval`, a sourced or startup file (`BASH_ENV`,
+// `ZDOTDIR`), PATH (`read PATH`, `printf -v PATH`), zsh's tables or `autoload`: a builtin, an
+// assignment or a shell, so any other program, an assignment, a program named by a path or known
+// only at run time, or a `()` anywhere (`name() {…}` leaves no word of its own) and nothing is.
+const PLAIN = new Set(['cat', 'head', 'tail', 'sort', 'uniq', 'wc', 'cut', 'tr', 'echo']);
+// gh's own commands: an alias or an extension may run a shell, but neither can take these names.
+const GH =
+  /^(?:api|pr|issue|run|repo|release|search|workflow|label|project|gist|cache|org|status)$/;
+
+/** An option word: `-x`, `--x`, `--x=y` (a lone `-` is stdin). */
+const isOption = (w: string) => w.length > 1 && w.startsWith('-');
+/** `--x=y`: an option holding its value, so the next word is not it. */
+const holdsValue = (w: string) => /^--[^=]+=/.test(w);
 
 /**
  * The quoted words no reader takes as a pattern: each one's only place in the command is a text a
  * program in `BODIES` reads as no glob (`jq '<filter>'`, `curl -d '<body>'`, `grep '<regex>'`). A
- * word anywhere else too stays a pattern: under a wrapper (`xargs jq …`, `sudo jq …`: the word is
- * also in the wrapper's segment, where it is no body), under a program named by a path or known
- * only at run time, or in a command that may change what a name runs. Over-matching is the safe side.
+ * word anywhere else too stays a pattern, and a command with anything but `BODIES` and `PLAIN`
+ * programs has none (`xargs jq …`, `bash -c "jq …"`, `PATH=. jq …`). Over-matching is the safe side.
  */
 function bodyWords(segments: string[][], command: string): Set<string> {
   const bodies = new Set<string>();
   const patterns = new Set<string>();
-  const renamed =
-    segments.some((seg) => seg.some((raw) => RENAMES.test(unmarked(raw)))) ||
-    [...command.matchAll(FUNCTION)].some((m) => m[1]! in BODIES);
+  const plain = (seg: string[]) => seg.length > 0 && (PLAIN.has(seg[0]!) || seg[0]! in BODIES);
+  if (/\(\s*\)/.test(command) || !segments.every(plain)) return bodies;
   for (const seg of segments) {
-    const k = seg.findIndex((w) => !/^\w+=/.test(w));
-    const name = k < 0 || renamed || isRunTimeWord(seg[k]!) ? '' : seg[k]!;
-    // By its bare name only: `./jq` or `/opt/x/jq` may be any program.
-    let program = name.includes('/') ? undefined : BODIES[name];
-    const unless = program === true ? undefined : program?.unless;
-    if (unless && seg.some((w) => unless.test(unmarked(w)))) program = undefined;
+    let program: Body | undefined = BODIES[seg[0]!];
+    if (seg[0] === 'gh' && !GH.test(seg[1] ?? '')) program = undefined;
+    if (program?.unless && seg.some((w) => program!.unless!.test(unmarked(w)))) program = undefined;
+    const p = program;
+    const noValue = (w: string) => !isOption(w) || holdsValue(w) || p?.flags?.test(w) === true;
+    // Whether the word at `i`, after `before`, is a body of `p`'s.
+    const after = (p: Body, before: string, i: number) => {
+      if (p.takes?.test(before) && (i === 2 || noValue(unmarked(seg[i - 2]!)))) return true;
+      if (!isOption(before) || holdsValue(before)) return p.free;
+      if (before.startsWith('--')) return false;
+      return p.free && !p.glob?.test(before);
+    };
     seg.forEach((raw, i) => {
       const w = unmarked(raw);
-      const before = i > k ? unmarked(seg[i - 1]!) : '';
+      const before = i > 1 ? unmarked(seg[i - 1]!) : '';
       const body =
-        i > k &&
-        program !== undefined &&
-        (program === true ||
-          (program.after?.test(before) === true &&
-            !program.glob?.test(before) &&
-            !program.glob?.test(w)) ||
-          program.self?.test(w) === true);
+        i > 0 &&
+        p !== undefined &&
+        (p.self?.test(w) === true || (!isOption(w) && after(p, before, i)));
       (body ? bodies : patterns).add(raw);
     });
   }
