@@ -264,4 +264,6 @@ with any option (`sort --compress-program`), means no bodies.
 `autopilot.sh order <id> up|down` moves a queued item one place in the order runs start (`[queued, rank]`): it trades
 both with the nearest queued item that way, so a paused row keeps its place; two queued in the same second at the same
 rank get the moved one's rank nudged past. The native host takes `{type: act, action: order, id, to}` (core's
-`hostRequestSchema`) and runs it. Still to do for #31: the window's right-panel Queue timeline and the popup's Queue tab.
+`hostRequestSchema`) and runs it; `places` moves it that many at once (a drag). The popup's Queue tab replaces
+Tickets, Reviews and Done with one timeline (Earlier, Now, Up next, My open PRs; `extension.md`). Still to do for #31:
+the window's right-panel Queue tab in place of the Queue page.
