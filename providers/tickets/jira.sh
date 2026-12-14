@@ -97,8 +97,8 @@ case "${1:-}" in
       | jq -c --arg b "$base" '.issues[] | {key, title: .fields.summary, url: ($b + "/browse/" + .key), type: (.fields.issuetype.name // "")}' ;;
   show)  # Your own comments, never edited, are headed "--- your comment:"; Jira doesn't say who edited the description.
     safe_key "$2"
-    me="$(api GET "$base/rest/api/3/myself" | jq -r .accountId)" || me=""
-    api GET "$base/rest/api/3/issue/$2?fields=summary,description,comment,issuetype" | jq -c --arg b "$base" --arg me "$me" "$ADF$PR_TEXT_JQ"'
+    me="$(my_id)" || me=""
+    issue "$2" summary,description,comment,issuetype | jq -c --arg b "$base" --arg me "$me" "$ADF$PR_TEXT_JQ"'
       {key, title: .fields.summary, url: ($b + "/browse/" + .key), type: (.fields.issuetype.name // ""),
        text: ("# " + (.fields.summary | line) + "\n\n" + (.fields.description | txt | esc)
               + ([.fields.comment.comments[]? | comment(.author.displayName // "?"; .body | txt;

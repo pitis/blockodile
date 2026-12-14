@@ -832,3 +832,35 @@ describe("the hook in your agents' own settings", () => {
     expect(s.hooks.BeforeTool[0].hooks[0].timeout).toBe(10000);
   });
 });
+
+describe('an install that changes a guard file', () => {
+  // A stand-in engine that records how it was called: the engine's own dialog is tested in test/run.sh.
+  const asked = () => join(root, 'asked');
+  const withEngine = (body: string) => {
+    const repo = join(root, 'repo');
+    mkdirSync(repo, { recursive: true });
+    writeFileSync(
+      join(repo, 'autopilot.sh'),
+      `#!/bin/sh\necho "$*" >> "$BLOCKODILE_ROOT/asked"\n# ${body}\n`,
+    );
+    process.argv[1] = join(repo, 'apps/cli/dist/bundle.mjs');
+    mkdirSync(dirname(process.argv[1]), { recursive: true });
+    writeFileSync(process.argv[1], `console.log(${JSON.stringify(body)})`);
+  };
+
+  it('asks the engine for your click at once, in a terminal', async () => {
+    withEngine('one');
+    expect(await run({ tty: true })).toBe(0);
+    expect(readFileSync(asked(), 'utf8')).toBe('trust-guards --ask\n');
+    rmSync(asked());
+    expect(await run({ tty: true })).toBe(0);
+    expect(existsSync(asked())).toBe(false); // nothing changed: nothing to ask
+  });
+
+  it('never asks without a terminal', async () => {
+    withEngine('two');
+    expect(await run({ tty: false })).toBe(0);
+    expect(existsSync(join(engineDir(), 'autopilot.sh'))).toBe(true);
+    expect(existsSync(asked())).toBe(false);
+  });
+});
