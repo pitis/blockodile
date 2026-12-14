@@ -202,11 +202,19 @@ case "${1:-}" in
          type: ((.labels // []) | join(", ")), status: (.status // "No status"), assignee: ((.assignees // []) | join(", ")),
          mine: (if $me == "" then null else (.assignees // []) | index([$me]) != null end),
          ready: (.status == $s), done: ((.status // "" | ascii_downcase) == "done")})')" || exit 1
-    loose="$(loose_issues "$lines" Open | jq -c --arg all "${2:-}" 'select(.ready or $all == "all")')" || exit 1
+    # The closed ones are read while the open ones are.
+    pid=""
     if [ "${2:-}" = all ]; then
-      closed="$(loose_issues "$lines" Done --state closed --limit 30)" || exit 1
-      [ -z "$closed" ] || loose+=$'\n'"$closed"
+      closed="$(mktemp)" || exit 1
+      loose_issues "$lines" Done --state closed --limit 30 > "$closed" & pid=$!
     fi
+    loose="$(loose_issues "$lines" Open | jq -c --arg all "${2:-}" 'select(.ready or $all == "all")')"; rc=$?
+    if [ -n "$pid" ]; then
+      wait "$pid" || rc=1
+      [ ! -s "$closed" ] || loose+=$'\n'"$(cat "$closed")"
+      rm -f "$closed"
+    fi
+    [ "$rc" = 0 ] || exit 1
     print_tickets "$lines" "$loose" ;;
   move)  # Takes the ticket to the status named $3 on each board that has it (the window's Board tab, by dragging).
     split_key "$2"

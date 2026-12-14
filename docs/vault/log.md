@@ -305,3 +305,9 @@ Each ended run is a line of the engine's `usage.jsonl`; `autopilot.sh usage`, `b
 the window's Usage page (sidebar, ⌘K) sum runs, PRs opened and merged, run time and cost at API
 prices per project, over 7 days, 30 days or all, with runs per day and Export CSV.
 [[wiki/architecture/usage|Usage]].
+
+## [2026-12-14 23:50] perf | The board reads its trackers at the same time
+
+`architecture/desktop-ticket-board.md`: `board all` took 16–17.5 s on the owner's Mac, every read waiting for the one
+before (Jira's two `claude -p` connection calls, GitHub's board and each repo's issue list). Now the trackers, Jira's
+two reads and GitHub's open and closed issue lists go at once: 5.6–7.2 s (16–18.7 s before), the same 188 tickets.

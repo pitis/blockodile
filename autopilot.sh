@@ -383,17 +383,27 @@ enqueue_tickets() {
 # Every source's board, a ticket of a project's own Jira project or Linear team saying whose (repo). One that fails
 # says why on stderr and in autopilot.log, and the others still answer: it fails only with none answering.
 # shortcut: a failing source's projects show an empty Board, the reason only in autopilot.log; carry it to the window
-# if that is felt. And the sources are read one after another, one through Claude Code's connection taking ~10 s:
-# read them at once if the Board is felt to be slow.
+# if that is felt. Every source is read at once (Jira through Claude Code's connection takes seconds): the board waits
+# for the slowest, not for each in turn. Each one's errors are told with its result, in the sources' order.
 board_all() {
-  local src out answered=""
+  local src out answered="" dir i srcs=() pids=()
+  dir="$(mktemp -d)" || { log "board: no temp folder (mktemp -d failed)"; return 1; }
   while read -r src <&3; do
     [ -n "$src" ] || continue
-    if out="$(SOURCE="$src" PROVIDER_ERR=/dev/stderr provider tickets board "$1" 2> >(tee -a "$STATE/autopilot.log" >&2))" \
+    i=${#srcs[@]}; srcs+=("$src")
+    SOURCE="$src" PROVIDER_ERR=/dev/stderr provider tickets board "$1" > "$dir/$i" 2> "$dir/$i.err" &
+    pids+=($!)
+  done 3<<<"$(ticket_sources)"
+  for i in "${!srcs[@]}"; do
+    # Its own status: a read that failed or was stopped is no answer, whatever it wrote.
+    wait "${pids[$i]}"; local rc=$?
+    tee -a "$STATE/autopilot.log" < "$dir/$i.err" >&2
+    if [ "$rc" = 0 ] && out="$(cat "$dir/$i")" \
       && { [ -z "$out" ] || jq -c --arg map "$TRACKER_BY_REPO" --arg def "$TICKETS" "$OURS_JQ"'select(ours) | tagged' <<<"$out"; }; then
       answered=1
-    else log "board: $src couldn't be read"; fi
-  done 3<<<"$(ticket_sources)"
+    else log "board: ${srcs[$i]} couldn't be read"; fi
+  done
+  rm -rf "$dir"
   [ -n "$answered" ]
 }
 
