@@ -258,3 +258,19 @@ program outside `BODIES` and `PLAIN` has no bodies; sed is out (its `e` flag run
 counts only when it isn't another option's value; an unnamed long option keeps its value a pattern. A third hunt found `jq -rn '"upload-file=…"' | curl -K -`: curl takes
 its config from stdin and expands braces there, so a curl with any option outside a short list, or a `PLAIN` program
 with any option (`sort --compress-program`), means no bodies.
+
+## 2026-12-14 · pitis/blockodile#31 (part): the queue's order is the engine's
+
+`autopilot.sh order <id> up|down` moves a queued item one place in the order runs start (`[queued, rank]`): it trades
+both with the nearest queued item that way, so a paused row keeps its place; two queued in the same second at the same
+rank get the moved one's rank nudged past. The native host takes `{type: act, action: order, id, to}` (core's
+`hostRequestSchema`) and runs it; `places` moves it that many at once (a drag). The popup's Queue tab replaces
+Tickets, Reviews and Done with one timeline (Earlier, Now, Up next, My open PRs; `extension.md`). The window's Queue
+page became the right panel's first tab, the same line (`desktop-queue.md`); `model::queue_groups`, `GROUPS` and
+`DONE_SHOWN` went with the page.
+
+## [2026-12-14 17:10] fix | Review of #33: moves among tied items are one place, nothing waiting is folded away
+
+`architecture/desktop-queue.md`, `architecture/extension.md`: the engine, the window and the popup order Up next by
+`[queued, rank, id]`; `order` renumbers every queued item under one lock (a three-way tie jumped two places, two
+moves at once lost a queued time); the window's Now holds everything that waits on you and Earlier opens 30 at most.

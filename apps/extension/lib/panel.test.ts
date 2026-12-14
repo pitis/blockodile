@@ -4,16 +4,17 @@ import { describe, expect, it } from 'vitest';
 import {
   done,
   heldStatus,
-  inLane,
   inProject,
   inWords,
   keptBoard,
   label,
   needsYou,
   needsYouActions,
+  placesTo,
   projectRows,
   queueActions,
   readAt,
+  runDetail,
   stateText,
   summary,
   ticketShort,
@@ -72,23 +73,49 @@ describe('needs you and its actions', () => {
 });
 
 describe('the lists', () => {
-  it('puts tickets in lane 0 and reviews, fixes, mentions and findings in lane 1', () => {
-    expect(inLane(item('queued'), 0)).toBe(true);
-    for (const kind of ['review', 'fix', 'mention', 'findings'])
-      expect(inLane(item('queued', { kind }), 1)).toBe(true);
-    expect(inLane(item('queued', { kind: 'review' }), 0)).toBe(false);
-  });
-
-  it('upNext sorts queued by queued time then rank, with paused after', () => {
+  it('upNext sorts by queued time then rank, a paused one in its place', () => {
     const items = [
-      item('paused', { id: 'p' }),
+      item('paused', { id: 'p', queued: '2026-11-01T12:00:00Z' }),
       item('queued', { id: 'late', queued: '2026-11-02T10:00:00Z' }),
       item('queued', { id: 'rank2', queued: '2026-11-01T10:00:00Z', rank: 2 }),
       item('queued', { id: 'rank1', queued: '2026-11-01T10:00:00Z', rank: 1 }),
       item('queued', { id: 'unrecorded' }),
       item('running', { id: 'r' }),
     ];
-    expect(ids(upNext(items))).toEqual(['unrecorded', 'rank1', 'rank2', 'late', 'p']);
+    expect(ids(upNext(items))).toEqual(['unrecorded', 'rank1', 'rank2', 'p', 'late']);
+  });
+
+  it('upNext breaks a tie by id, as the engine does', () => {
+    const at = '2026-11-09T00:00:09Z';
+    const items = ['pr-b', 'pr-a', 'pr-c'].map((id) => item('queued', { id, queued: at }));
+    expect(ids(upNext(items))).toEqual(['pr-a', 'pr-b', 'pr-c']);
+  });
+
+  it('placesTo: how far a dragged row moves, paused rows not counted', () => {
+    const rows = ['a', 'b', 'p', 'c', 'd'].map((id) =>
+      item(id === 'p' ? 'paused' : 'queued', { id }),
+    );
+    expect(placesTo(rows, 'd', 'a')).toBe(-3);
+    expect(placesTo(rows, 'a', 'c')).toBe(2);
+    // Dropped on a paused row: beside it, on the side it came from.
+    expect(placesTo(rows, 'a', 'p')).toBe(1);
+    expect(placesTo(rows, 'd', 'p')).toBe(-1);
+    expect(placesTo(rows, 'p', 'a')).toBe(0);
+  });
+
+  it('runDetail: start, step, what it does and the time used of its limit', () => {
+    const now = DateTime.fromISO('2026-11-01T10:12:30Z');
+    const run = item('running', {
+      started: '2026-11-01T10:00:00Z',
+      steps: ['a', 'b', 'c'],
+      step: 2,
+      doing: 'tests',
+      limit: 30,
+    });
+    expect(runDetail(run, now)).toBe(
+      `started ${DateTime.fromISO('2026-11-01T10:00:00Z').toFormat('HH:mm')} · 2/3 · tests · 12 of 30 min`,
+    );
+    expect(runDetail({ ...run, limit: 0 }, now)).toContain('· 12 min');
   });
 
   it('done puts the newest first and items with no finish time last', () => {

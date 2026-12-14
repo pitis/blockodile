@@ -1085,28 +1085,6 @@ pub enum Group {
     Done,
 }
 
-pub const GROUPS: [Group; 6] = [
-    Group::Answer,
-    Group::Review,
-    Group::Stopped,
-    Group::Running,
-    Group::Next,
-    Group::Done,
-];
-
-impl Group {
-    pub fn title(self) -> &'static str {
-        match self {
-            Group::Answer => "Waiting for your answer",
-            Group::Review => "Ready for your review",
-            Group::Stopped => "Stopped",
-            Group::Running => "Running",
-            Group::Next => "Up next",
-            Group::Done => "Done",
-        }
-    }
-}
-
 /// The Queue page's group for an item: exactly one, whatever its status. A finished ticket whose
 /// pull request is open is yours to review (`ready_for_you`), not done. What failed, fell behind
 /// main or was flagged is Stopped, and so is a status the window doesn't know: there it is seen.
@@ -1119,20 +1097,6 @@ pub fn queue_group(i: &Item) -> Group {
         s if FINISHED.contains(&s) => Group::Done,
         _ => Group::Stopped,
     }
-}
-
-/// The Queue page's list: each group with its items. Up next in the order Autopilot starts them
-/// (`up_next`), Done newest first (`done`), the others as `json` lists them.
-pub fn queue_groups(items: &[Item]) -> Vec<(Group, Vec<&Item>)> {
-    fn of(g: Group, from: Vec<&Item>) -> Vec<&Item> {
-        (from.into_iter()).filter(|i| queue_group(i) == g).collect()
-    }
-    let listed = |g| match g {
-        Group::Next => of(g, up_next(items)),
-        Group::Done => of(g, done(items)),
-        _ => of(g, items.iter().collect()),
-    };
-    GROUPS.iter().map(|&g| (g, listed(g))).collect()
 }
 
 /// Whether an item waits on you: an answer, a review, or a run that stopped.
@@ -1310,11 +1274,6 @@ pub fn queue_buttons(i: &Item) -> (Option<&'static str>, Vec<Action>) {
     actions.retain(|a| *a != Action::Approve);
     (open, actions)
 }
-
-/// How many finished rows the Queue's Done group draws.
-// shortcut: the newest 30, autopilot.sh never deletes an item and the page is drawn at every frame
-// a terminal prints; fold the older ones behind a click when someone wants them there.
-pub const DONE_SHOWN: usize = 30;
 
 /// How many wait on you: questions (blocked runs, and the `asking` sessions whose agent asks in its
 /// terminal), finished tickets whose pull request is open, and stopped runs. The Queue's first
@@ -1850,12 +1809,52 @@ pub fn tickets_moved(before: &[Item], now: &[Item]) -> bool {
     !runs(before).eq(runs(now))
 }
 
-/// Queued in the order Autopilot starts them (queued time, then rank), then paused.
+/// Up next, in the order Autopilot starts them (queued time, then rank, as `ids_where` sorts); a
+/// paused one keeps its place (#31).
 pub fn up_next(items: &[Item]) -> Vec<&Item> {
-    let mut queued: Vec<&Item> = items.iter().filter(|i| i.status == "queued").collect();
-    queued.sort_by(|a, b| (&a.queued, a.rank.unwrap_or(0)).cmp(&(&b.queued, b.rank.unwrap_or(0))));
-    queued.extend(items.iter().filter(|i| i.status == "paused"));
-    queued
+    let mut next: Vec<&Item> = (items.iter())
+        .filter(|i| i.status == "queued" || i.status == "paused")
+        .collect();
+    // As the engine orders them: queued time, rank, then id (a scan's reviews share a second).
+    next.sort_by(|a, b| {
+        (&a.queued, a.rank.unwrap_or(0), &a.id).cmp(&(&b.queued, b.rank.unwrap_or(0), &b.id))
+    });
+    next
+}
+
+/// How many places (down positive) a queued row dropped on `to` moves in `next` (`up_next`'s
+/// order). Paused rows don't count, as they keep theirs: dropped on one, it lands beside it, on the
+/// side it came from.
+pub fn places_to(next: &[&Item], from: &str, to: &str) -> i64 {
+    let queued: Vec<&str> = (next.iter())
+        .filter(|i| i.status == "queued")
+        .map(|i| i.id.as_str())
+        .collect();
+    let (Some(a), Some(b)) = (
+        queued.iter().position(|i| *i == from),
+        next.iter().position(|i| i.id == to),
+    ) else {
+        return 0;
+    };
+    let at = queued.iter().position(|i| *i == to).unwrap_or_else(|| {
+        let above = next[..b].iter().filter(|i| i.status == "queued").count();
+        if above > a { above - 1 } else { above }
+    });
+    at as i64 - a as i64
+}
+
+/// The Queue panel's line (#31), top to bottom: Earlier (what ran: finished, stopped or ready for
+/// your review, oldest first), Now (what runs, then what's held on you) and Up next (`up_next`).
+pub fn timeline(items: &[Item]) -> [Vec<&Item>; 3] {
+    // What waits on you is never folded into Earlier: a failed run's Retry, a review, an unknown status.
+    let now = |i: &Item| i.status == "flagged" || waits(i) || queue_group(i) == Group::Running;
+    let mut earlier: Vec<&Item> = (items.iter())
+        .filter(|i| !now(i) && queue_group(i) != Group::Next)
+        .collect();
+    earlier.sort_by(|a, b| a.finished.cmp(&b.finished));
+    let mut held: Vec<&Item> = items.iter().filter(|i| now(i)).collect();
+    held.sort_by_key(|i| i.status != "running");
+    [earlier, held, up_next(items)]
 }
 
 /// Newest first; ISO 8601 UTC times sort as text, and an item without a finish time goes last.
@@ -2097,6 +2096,10 @@ pub enum Action {
     /// #119): the panel's Reviews switch.
     MentionsOn,
     MentionsOff,
+    /// A queued item one place earlier or later in the order runs start (`autopilot.sh order <id>
+    /// up|down`, #31).
+    MoveUp,
+    MoveDown,
 }
 
 impl Action {
@@ -2105,7 +2108,12 @@ impl Action {
     pub fn waits_for_approval(self) -> bool {
         !matches!(
             self,
-            Action::Pause | Action::Skip | Action::TrustGuards | Action::MentionsOff
+            Action::Pause
+                | Action::Skip
+                | Action::TrustGuards
+                | Action::MentionsOff
+                | Action::MoveUp
+                | Action::MoveDown
         )
     }
 
@@ -2127,6 +2135,8 @@ impl Action {
             Action::Reply => "Send",
             Action::MentionsOn => "Answer mentions",
             Action::MentionsOff => "Leave mentions",
+            Action::MoveUp => "↑",
+            Action::MoveDown => "↓",
         }
     }
 
@@ -2158,11 +2168,17 @@ impl Action {
             Action::TrustGuards => "trust-guards",
             Action::MentionsOn => "mentions-on",
             Action::MentionsOff => "mentions-off",
+            Action::MoveUp | Action::MoveDown => "order",
         };
-        let if_idle = (self == Action::OpenSession).then_some("--if-idle");
+        let after = match self {
+            Action::OpenSession => Some("--if-idle"),
+            Action::MoveUp => Some("up"),
+            Action::MoveDown => Some("down"),
+            _ => None,
+        };
         std::iter::once(command)
             .chain(id)
-            .chain(if_idle)
+            .chain(after)
             .map(String::from)
             .collect()
     }
@@ -4207,7 +4223,8 @@ mod tests {
         );
         assert_eq!(
             ids(up_next(&s.items)),
-            ["BLK-145", "BLK-147", "pr-acme-shop-62", "BLK-150"]
+            ["BLK-150", "BLK-145", "BLK-147", "pr-acme-shop-62"],
+            "a paused one in its place"
         );
         assert_eq!(
             ids(done(&s.items)),
@@ -4431,6 +4448,94 @@ mod tests {
         assert_eq!(Resume.argv(None), ["resume"]);
         assert_eq!(MentionsOn.argv(None), ["mentions-on"]);
         assert_eq!(MentionsOff.argv(None), ["mentions-off"]);
+        assert_eq!(MoveUp.argv(id), ["order", "BLK-1", "up"]);
+        assert_eq!(MoveDown.argv(id), ["order", "BLK-1", "down"]);
+    }
+
+    #[test]
+    fn the_queue_panel_runs_down_one_line() {
+        let s = demo();
+        let [earlier, now, next] = timeline(&s.items);
+        assert_eq!(
+            ids(earlier),
+            ["BLK-118", "BLK-120", "pr-acme-shop-55"],
+            "what ran, oldest first: only what's over"
+        );
+        assert_eq!(
+            ids(now),
+            [
+                "BLK-142",
+                "pr-acme-storefront-61",
+                "BLK-139",
+                "BLK-131",
+                "BLK-128"
+            ],
+            "what runs, then what waits on you (held, ready for review, stopped), as the snapshot lists them"
+        );
+        assert_eq!(ids(next), ids(up_next(&s.items)));
+    }
+
+    #[test]
+    fn up_next_breaks_a_tie_by_id_as_the_engine_does() {
+        let q = |id: &str| Item {
+            id: id.into(),
+            status: "queued".into(),
+            queued: Some("2026-11-09T00:00:09Z".into()),
+            ..Item::default()
+        };
+        let items = [q("pr-b"), q("pr-a"), q("pr-c")];
+        assert_eq!(ids(up_next(&items)), ["pr-a", "pr-b", "pr-c"]);
+    }
+
+    #[test]
+    fn what_waits_on_you_is_in_now_never_folded_into_earlier() {
+        let at = |id: &str, status: &str, finished: Option<&str>| Item {
+            id: id.into(),
+            status: status.into(),
+            finished: finished.map(Into::into),
+            ..Item::default()
+        };
+        let items = [
+            at("failed-early", "failed", Some("2026-11-01T09:00:00Z")),
+            at("d1", "done", Some("2026-11-01T10:00:00Z")),
+            at("d2", "done", Some("2026-11-01T11:00:00Z")),
+            at("d3", "done", Some("2026-11-01T12:00:00Z")),
+            at("odd", "a-status-the-window-doesnt-know", None),
+        ];
+        let [earlier, now, _] = timeline(&items);
+        assert_eq!(ids(earlier), ["d1", "d2", "d3"], "only what's over");
+        assert_eq!(
+            ids(now),
+            ["failed-early", "odd"],
+            "Retry, Skip, or an unknown status: in sight"
+        );
+    }
+
+    #[test]
+    fn a_dragged_row_moves_past_queued_ones_only() {
+        let with = |id: &str, status: &str| Item {
+            id: id.into(),
+            status: status.into(),
+            ..Item::default()
+        };
+        let items = [
+            ("a", "queued"),
+            ("b", "queued"),
+            ("p", "paused"),
+            ("c", "queued"),
+            ("d", "queued"),
+        ]
+        .map(|(id, st)| with(id, st));
+        let next: Vec<&Item> = items.iter().collect();
+        assert_eq!(places_to(&next, "d", "a"), -3);
+        assert_eq!(places_to(&next, "a", "c"), 2);
+        assert_eq!(
+            places_to(&next, "a", "p"),
+            1,
+            "beside the paused one, above it"
+        );
+        assert_eq!(places_to(&next, "d", "p"), -1, "beside it, below");
+        assert_eq!(places_to(&next, "p", "a"), 0, "a paused one doesn't move");
     }
 
     #[test]
@@ -4527,21 +4632,16 @@ mod tests {
     }
 
     #[test]
-    fn every_item_is_in_exactly_one_group_of_the_queue() {
+    fn every_item_is_on_the_queue_s_line_once_in_one_group() {
         let s = demo();
-        let groups = queue_groups(&s.items);
-        assert_eq!(
-            groups.iter().map(|(g, _)| *g).collect::<Vec<_>>(),
-            GROUPS,
-            "every group, in the page's order, empty ones too"
-        );
-        let listed: usize = groups.iter().map(|(_, items)| items.len()).sum();
+        let line = timeline(&s.items);
+        let listed: usize = line.iter().map(Vec::len).sum();
         assert_eq!(listed, s.items.len(), "none twice, none left out");
         for i in &s.items {
-            let n = (groups.iter()).filter(|(_, items)| items.iter().any(|x| x.id == i.id));
+            let n = (line.iter()).filter(|part| part.iter().any(|x| x.id == i.id));
             assert_eq!(n.count(), 1, "{}", i.id);
         }
-        let of = |g: Group| ids(groups.iter().find(|(x, _)| *x == g).unwrap().1.clone());
+        let of = |g: Group| ids(s.items.iter().filter(|i| queue_group(i) == g).collect());
         assert_eq!(of(Group::Answer), ["BLK-139"]);
         assert_eq!(
             of(Group::Review),
@@ -4550,12 +4650,6 @@ mod tests {
         );
         assert_eq!(of(Group::Stopped), ["pr-acme-storefront-61", "BLK-131"]);
         assert_eq!(of(Group::Running), ["BLK-142"]);
-        assert_eq!(
-            of(Group::Next),
-            ids(up_next(&s.items)),
-            "in the order Autopilot starts them, then what you paused"
-        );
-        assert_eq!(of(Group::Done), ["pr-acme-shop-55", "BLK-120", "BLK-118"]);
         // Whatever the record says, one group: a status the window doesn't know is seen, not filed away.
         let with = |status: &str, pr: bool, ended: Option<&str>| Item {
             status: status.into(),

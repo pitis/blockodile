@@ -2,6 +2,7 @@
 # Autopilot: picks up tickets and review requests and works each one in its own headless Claude Code session.
 # Usage: autopilot.sh tick|scan|refresh|json|board [all]|check <tracker> <repo>|ticket-text <key>|move <key> <status>|status|doctor|clone|tail <id>|run <id>|run <ticket link>|next|fix-pr <repo>#<n>
 #        |cancel <id>|pause [<id>]|resume|unpause <id>|continue <id>|reply <id>|retry <id>|skip <id>|approve <id>|prompt <id>
+#        |order <id> up|down [<places>]
 #        |focus <id>|takeover <id>|herdr|trust-guards|install|uninstall|ended|mentions-on|mentions-off
 set -uo pipefail
 # A bare PATH (Chrome's native host, a released window) finds macOS's bash 3.2: run again under Homebrew's. Up to the
@@ -264,7 +265,8 @@ put() {
   rmdir "$lock" 2>/dev/null
 }
 alive() { local pid; pid="$(get "$1" .pid)"; [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; }
-ids_where() { jq -rs "map(select($1)) | sort_by([.queued, (.rank // 0)]) | .[].id" "$ITEMS"/*.json 2>/dev/null; }
+# The order runs start in: queued time, rank, then id (reviews found in one scan share a second and have no rank).
+ids_where() { jq -rs "map(select($1)) | sort_by([.queued, (.rank // 0), .id]) | .[].id" "$ITEMS"/*.json 2>/dev/null; }
 valid_id() { [[ "$1" =~ ^[A-Za-z0-9._-]+$ ]] || { log "refused malformed id"; echo "bad id" >&2; exit 1; }; }
 id_for() { sed 's/[^A-Za-z0-9._-]/-/g' <<<"$1"; }
 new_uuid() { uuidgen 2>/dev/null | tr 'A-Z' 'a-z' || cat /proc/sys/kernel/random/uuid; }
@@ -1135,6 +1137,35 @@ confirm_approval() {
 # A start you asked for: when runs wait, say why now (that runs wait may have been told hours ago).
 start_mine() { start "$1"; local rc=$?; [ "$rc" = 2 ] && notify "$1 waits" "$POLICY_WAIT"; return "$rc"; }
 
+# Up next, a row moved (the window's and the popup's arrows; a drag moves it <places> at once): the queued items take
+# the new order, each the queued time of its new place and its place as rank, so ties order too. One lock for the
+# whole move: two at once would each write from the order the other changes. Paused rows keep their own time and place.
+order_item() {
+  local id="$1" to="$2" places="${3:-1}" lock="$STATE/order.lock" n=0 plan line mid
+  valid_id "$id"
+  [[ "$to" =~ ^(up|down)$ && "$places" =~ ^[1-9][0-9]{0,2}$ ]] || { echo "usage: order <id> up|down [<places>]" >&2; exit 1; }
+  [ "$(get "$id" .status)" = queued ] || { echo "$id isn't queued" >&2; exit 1; }
+  until mkdir "$lock" 2>/dev/null; do sleep 0.1; n=$((n + 1)); [ "$n" -gt 100 ] && rm -rf "$lock"; done
+  trap "rmdir $(printf %q "$lock") 2>/dev/null" EXIT  # its path now: \$lock is gone once this returns
+  plan="$(jq -cs --arg id "$id" --argjson by "$([ "$to" = up ] && echo "-$places" || echo "$places")" '
+    (map(select(.status == "queued")) | sort_by([.queued, (.rank // 0), .id])) as $q
+    | ($q | map(.id)) as $ids | ($ids | index($id)) as $n
+    | if $n == null then error("not queued") else . end
+    | ([0, ([$n + $by, ($q | length) - 1] | min)] | max) as $m
+    | if $m == $n then {} else
+        ($ids | del(.[$n]) | .[:$m] + [$id] + .[$m:]) as $new
+        | {moves: [range(0; $new | length) as $i | {id: $new[$i], queued: $q[$i].queued, rank: $i}]}
+      end' "$ITEMS"/*.json 2>/dev/null)" || { echo "couldn't read the queue to move $id" >&2; exit 1; }
+  [ "$(jq '.moves | length' <<<"$plan")" -gt 0 ] || { echo "$id is already $([ "$to" = up ] && echo first || echo last)"; return 0; }
+  while read -r line; do
+    mid="$(jq -r .id <<<"$line")"
+    put "$mid" --argjson p "$line" '.queued = $p.queued | .rank = $p.rank'
+    [ "$(get "$mid" .rank)" = "$(jq -r .rank <<<"$line")" ] || { echo "couldn't move $id: $mid wasn't written" >&2; exit 1; }
+  done < <(jq -c '.moves[]' <<<"$plan")
+  log "$id moved $to $places"
+  echo "moved $id $to"
+}
+
 # $2: more of a jq filter for which queued ones may start.
 dispatch() {
   local kind="$1" max running
@@ -1909,6 +1940,7 @@ main() {
       fi ;;
     retry) valid_id "$2"; { [ "$(get "$2" .status)" != flagged ] || confirm_approval "$2"; } || exit 1; put "$2" '.status="queued" | del(.note, .session, .resumeMsg, .prEnded, .ticketClosed, .manual, .questions)' && echo "$2 queued" ;;
     skip) valid_id "$2"; put "$2" '.status="skipped"' && echo "$2 skipped" ;;
+    order) order_item "${2:-}" "${3:-}" "${4:-1}" ;;
     # On from now: what came while off is left alone (the next read only notes the time).
     mentions-on) touch "$STATE/MENTIONS_ON" && rm -f "$STATE/mentions-since" && log "mentions on" \
       && echo "mentions on: @mentions of you from now on become mention items$([ -z "$REPOS" ] && echo ", but REPOS is empty: no repository is read")" ;;

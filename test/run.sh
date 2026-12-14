@@ -1912,6 +1912,43 @@ eq "a retry is no start: it waits for the switch" "queued/null" "$(st acme-web-2
 set_st acme-web-23 done; rm "$AUTOPILOT_STATE/PAUSED"
 AUTOPILOT_IN_HERDR=1 "$A" _continue >/dev/null 2>&1
 eq "on, the queue goes in order again" "running/null" "$(st acme-web-22)"
+
+echo "# up next, reordered"
+# A row moved in the window or the popup changes which item the engine starts next; a paused one keeps its place.
+for f in "$F"/*.json; do jq '.status = "done" | del(.pid)' "$f" > "$T/f.json" && mv "$T/f.json" "$f"; done
+touch "$AUTOPILOT_STATE/PAUSED"; : > "$FAKE_HERDR/tabs"
+tk acme-web-31 queued 2026-11-09T00:00:01Z; tk acme-web-32 paused 2026-11-09T00:00:02Z
+tk acme-web-33 queued 2026-11-09T00:00:03Z; tk acme-web-34 queued 2026-11-09T00:00:03Z
+upnext() { jq -rs 'map(select(.status == "queued" or .status == "paused")) | sort_by([.queued, (.rank // 0), .id]) | map(.id) | join(" ")' "$F"/*.json; }
+eq "moved up, a row trades places with the queued one before it" "moved acme-web-33 up" "$("$A" order acme-web-33 up 2>&1)"
+eq "and a paused one between them keeps its place" "acme-web-33 acme-web-32 acme-web-31 acme-web-34" "$(upnext)"
+"$A" order acme-web-31 down >/dev/null 2>&1
+eq "queued in the same second, a move still moves it" "acme-web-33 acme-web-32 acme-web-34 acme-web-31" "$(upnext)"
+eq "the first stays first" "acme-web-33 is already first" "$("$A" order acme-web-33 up 2>&1)"
+"$A" order acme-web-33 down 2 >/dev/null 2>&1
+eq "a drag moves it several places at once, the paused one still in its place" "acme-web-34 acme-web-32 acme-web-31 acme-web-33" "$(upnext)"
+"$A" order acme-web-33 up 5 >/dev/null 2>&1
+eq "and no further than the first" "acme-web-33 acme-web-32 acme-web-34 acme-web-31" "$(upnext)"
+fails_ok "a number of places is only a number" "$A" order acme-web-33 up 1x
+fails_ok "a paused one isn't moved" "$A" order acme-web-32 down
+fails_ok "nor any way but up or down" "$A" order acme-web-33 left
+rm "$AUTOPILOT_STATE/PAUSED"
+AUTOPILOT_IN_HERDR=1 "$A" _continue >/dev/null 2>&1
+eq "and the engine starts the one moved to the top" "running queued queued" "$(st acme-web-33 acme-web-34 acme-web-31 | sed 's#/[a-z]*##g')"
+# Reviews found in one scan share a second and have no rank: the engine starts them by id, as the screens list them,
+# and a move is one place, not past every one it ties with.
+touch "$AUTOPILOT_STATE/PAUSED"
+for f in "$F"/*.json; do jq '.status = "done" | del(.pid)' "$f" > "$T/f.json" && mv "$T/f.json" "$f"; done
+tk pr-acme-shop-3 queued 2026-11-09T00:00:09Z; tk pr-acme-shop-1 queued 2026-11-09T00:00:09Z; tk pr-acme-shop-2 queued 2026-11-09T00:00:09Z
+"$A" order pr-acme-shop-3 up >/dev/null 2>&1
+eq "three tied, a move up is one place" "pr-acme-shop-1 pr-acme-shop-3 pr-acme-shop-2" "$(upnext)"
+"$A" order pr-acme-shop-1 down >/dev/null 2>&1
+eq "and a move down is one place" "pr-acme-shop-3 pr-acme-shop-1 pr-acme-shop-2" "$(upnext)"
+"$A" order pr-acme-shop-2 up >/dev/null 2>&1
+eq "the last one up is one place too" "pr-acme-shop-3 pr-acme-shop-2 pr-acme-shop-1" "$(upnext)"
+echo '{' > "$F/zz-broken.json"
+fails_ok "an item file it can't read fails the move: it isn't 'already first'" "$A" order pr-acme-shop-1 up
+rm -f "$F/zz-broken.json" "$AUTOPILOT_STATE/PAUSED"
 rm -f "$AUTOPILOT_STATE/limits.env"
 
 echo "# the agent's launchd job"

@@ -785,6 +785,8 @@ struct Desktop {
     /// The right-hand dock's open panels (`dock.rs`), the TODO queues as last read, the task being
     /// typed for one, and the sends not yet seen taken (by terminal).
     dock: Vec<dock::Panel>,
+    /// The Queue panel's Earlier shows all, not only the newest few (`queue_page.rs`).
+    queue_all_earlier: bool,
     queue: queue::Queues,
     queue_typing: Option<(String, String)>,
     queue_waiting: HashMap<String, Instant>,
@@ -1097,6 +1099,7 @@ impl Desktop {
             chat_drafts: HashMap::new(),
             chat_scroll: ScrollHandle::new(),
             dock: Vec::new(),
+            queue_all_earlier: false,
             queue: queue::Queues::default(),
             queue_typing: None,
             queue_waiting: HashMap::new(),
@@ -3835,7 +3838,7 @@ impl Desktop {
                 false => self.queue_key(k, window, cx),
             };
         }
-        if self.page_key(k, cx) || self.ticket_key(k, cx) {
+        if self.queue_move_key(k, cx) || self.page_key(k, cx) || self.ticket_key(k, cx) {
             return cx.stop_propagation();
         }
         if self.keys.is_mod_digit(k) {
@@ -5544,7 +5547,6 @@ impl Render for Desktop {
                     .when(!self.sidebar_hidden, |d| d.child(self.sidebar(cx)))
                     .child(match &self.page {
                         Some(project_page::Page::Project(w)) => self.page_view(w, cx),
-                        Some(project_page::Page::Queue) => self.queue_view(cx),
                         Some(project_page::Page::Welcome) => self.welcome_view(cx),
                         None => self.blocks(cx).into_any_element(),
                     })

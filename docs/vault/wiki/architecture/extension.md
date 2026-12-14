@@ -36,8 +36,12 @@ against pasting secrets into AI sites; the owner dropped it (2026-12-03), and it
   the read failed, the needs-you count in systemYellow (`!` when only Autopilot's guard approval
   waits), `off` when stopped, the running count on LIME, the queued count on LINE2. The background
   reads it every minute (`alarms`), and the popup asks for a refresh after each action.
-- **The popup** is `Desktop::bar_panel`: Tickets, Reviews, Done and Projects, Autopilot's switch, Needs you,
-  Now, Paused, queued items, My open PRs. It reads every 3 s while open. Approve runs the engine's
+- **The popup** is `Desktop::bar_panel`: Queue and Projects (#31: Queue replaced Tickets, Reviews and Done),
+  Autopilot's switch. Queue (`components/QueueTab.vue`) is one timeline: Earlier (finished, oldest at the top, the
+  last 3, "Show N earlier" for the rest, today's count and cost), Now (running: start, step, minutes of its limit,
+  Pause; what waits on you, with its actions), Up next (`upNext`: queued and paused by `[queued, rank, id]`, the engine's order, numbered;
+  a queued row moves by its arrows, Alt+Up/Down or a drag, each the host's `order` act, the engine's
+  `order <id> up|down [<places>]`; a paused row keeps its place and shows Unpause), then My open PRs. It reads every 3 s while open. Approve runs the engine's
   `approve <id>`, which asks in the engine's own macOS dialog (`confirm_approval`), so a page can't
   approve anything. Autopilot's guard approval (`trust-guards`) is never offered: the popup says
   "Open the window to approve".
@@ -177,8 +181,8 @@ with the real engine, nothing installed, and opened `chrome-extension://<id>/pop
   happy-dom's storage fake keeps the proxy as it is, so a unit test can't see it: store the plain
   value, then put it in the ref (PR #21's first round stored `board.value`, and every reopen threw
   `tickets.filter is not a function`).
-- **Four tabs fit 400px only with less padding**: heroui's tab has 16px a side; the main tabs use
-  `px-2 gap-1` (measured at 4 tabs with heroui's own: the last tab ended at 415px of 400).
+- **Four tabs fit 400px only with less padding** (heroui's tab has 16px a side: the last of 4 ended at 415px of
+  400). Since #31 there are two, at heroui's own padding.
 - **Chrome cuts a popup off at 600px.** With Autopilot's approval waiting, a long list made the
   popup 650px; the popup is capped at 600 and its list (a `ScrollShadow`) gives way first
   (`App.vue`).
