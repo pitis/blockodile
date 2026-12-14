@@ -1925,6 +1925,11 @@ eq "and a paused one between them keeps its place" "acme-web-33 acme-web-32 acme
 "$A" order acme-web-31 down >/dev/null 2>&1
 eq "queued in the same second, a move still moves it" "acme-web-33 acme-web-32 acme-web-34 acme-web-31" "$(upnext)"
 eq "the first stays first" "acme-web-33 is already first" "$("$A" order acme-web-33 up 2>&1)"
+"$A" order acme-web-33 down 2 >/dev/null 2>&1
+eq "a drag moves it several places at once, the paused one still in its place" "acme-web-34 acme-web-32 acme-web-31 acme-web-33" "$(upnext)"
+"$A" order acme-web-33 up 5 >/dev/null 2>&1
+eq "and no further than the first" "acme-web-33 acme-web-32 acme-web-34 acme-web-31" "$(upnext)"
+fails_ok "a number of places is only a number" "$A" order acme-web-33 up 1x
 fails_ok "a paused one isn't moved" "$A" order acme-web-32 down
 fails_ok "nor any way but up or down" "$A" order acme-web-33 left
 rm "$AUTOPILOT_STATE/PAUSED"

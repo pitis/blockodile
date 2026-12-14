@@ -81,7 +81,7 @@ describe('the popup', () => {
         : new Promise((resolve) => (finish = resolve)),
     );
     const popup = await open();
-    expect(popup.text()).toContain('Needs you');
+    expect(popup.text()).toContain('Now');
     expect(popup.text()).toContain('Rate-limit checkout');
     for (const name of ['Approve', 'Retry', 'Skip']) expect(button(popup, name)).toBeDefined();
 
@@ -154,15 +154,81 @@ describe('the popup', () => {
     );
   });
 
-  it("Done says today's count and cost, even with nothing finished to list", async () => {
+  it("Earlier says today's count and cost, even with nothing finished to list", async () => {
     // A failed run is no Done item, but what it cost today still counts, as in the window.
     serve(
       state({ items: [ticket({ status: 'failed', finished: DateTime.local().toISO(), cost: 2 })] }),
     );
+    // A tab kept from before (Tickets, Reviews, Done are gone) opens Queue.
     await fakeBrowser.storage.local.set({ tab: 'done' });
     const popup = await open();
     expect(popup.text()).toContain('Nothing finished yet');
     expect(popup.text()).toContain('Today: 0 done, $2.00');
+  });
+
+  it('Queue runs down one line: Earlier oldest first, Now, then Up next in start order', async () => {
+    const at = (h: number) => DateTime.local().set({ hour: h, minute: 0 }).toUTC().toISO()!;
+    serve(
+      state({
+        items: [
+          ...[8, 9, 10, 11].map((h) =>
+            ticket({ id: `D-${h}`, key: `D-${h}`, status: 'done', finished: at(h) }),
+          ),
+          ticket({ id: 'R-1', key: 'R-1', status: 'running', started: at(11), limit: 30 }),
+          ticket({ id: 'Q-2', key: 'Q-2', queued: '2026-11-09T00:00:02Z' }),
+          ticket({ id: 'P-1', key: 'P-1', status: 'paused', queued: '2026-11-09T00:00:01Z' }),
+          ticket({ id: 'Q-1', key: 'Q-1', queued: '2026-11-09T00:00:00Z' }),
+        ],
+      }),
+    );
+    const popup = await open();
+    const text = popup.text();
+    // The last three of Earlier, oldest at the top; the fourth behind its button.
+    expect(text).not.toContain('D-8');
+    expect(text.indexOf('D-9')).toBeLessThan(text.indexOf('D-11'));
+    await button(popup, 'Show 1 earlier today')!.trigger('click');
+    expect(popup.text().indexOf('D-8')).toBeLessThan(popup.text().indexOf('D-9'));
+    expect(text.indexOf('D-11')).toBeLessThan(text.indexOf('R-1'));
+    expect(text).toContain('of 30 min');
+    // Up next, numbered, a paused one in its place with Unpause.
+    const rows = popup.findAll('li');
+    expect(rows.map((r) => r.text().replace(/^(\d+)\D*([QP]-\d).*$/s, '$1 $2'))).toEqual([
+      '1 Q-1',
+      '2 P-1',
+      '3 Q-2',
+    ]);
+    expect(rows[1]!.text()).toContain('Unpause');
+    expect(rows[1]!.find('[aria-label="Move up"]').exists()).toBe(false);
+  });
+
+  it('moving an Up next row asks the engine to reorder: arrows, Alt+Up/Down and a drag', async () => {
+    serve(
+      state({
+        items: [
+          ticket({ id: 'Q-1', key: 'Q-1', queued: '2026-11-09T00:00:00Z' }),
+          ticket({ id: 'P-1', key: 'P-1', status: 'paused', queued: '2026-11-09T00:00:01Z' }),
+          ticket({ id: 'Q-2', key: 'Q-2', queued: '2026-11-09T00:00:02Z' }),
+          ticket({ id: 'Q-3', key: 'Q-3', queued: '2026-11-09T00:00:03Z' }),
+        ],
+      }),
+    );
+    const popup = await open();
+    const row = (id: string) => popup.findAll('li').find((r) => r.text().includes(id))!;
+    expect(row('Q-1').find('[aria-label="Move up"]').attributes()).toHaveProperty('disabled');
+    await row('Q-2').find('[aria-label="Move up"]').trigger('click');
+    await flushPromises();
+    expect(acts()).toEqual([{ type: 'act', action: 'order', id: 'Q-2', to: 'up' }]);
+
+    vi.mocked(host).mockClear();
+    await row('Q-1').trigger('keydown', { key: 'ArrowDown', altKey: true });
+    await flushPromises();
+    expect(acts()).toEqual([{ type: 'act', action: 'order', id: 'Q-1', to: 'down' }]);
+
+    vi.mocked(host).mockClear();
+    await row('Q-3').trigger('dragstart');
+    await row('Q-1').trigger('drop');
+    await flushPromises();
+    expect(acts()).toEqual([{ type: 'act', action: 'order', id: 'Q-3', to: 'up', places: 2 }]);
   });
 
   it('Check GitHub says it is checking until the refresh lands', async () => {
@@ -183,7 +249,7 @@ describe('the popup', () => {
     expect(button(popup, 'Check GitHub')!.attributes()).not.toHaveProperty('data-pending');
   });
 
-  it('Reviews lists my PRs', async () => {
+  it('Queue lists my PRs', async () => {
     const url = 'https://github.com/acme/shop/pull/55';
     serve(
       state({
@@ -201,10 +267,6 @@ describe('the popup', () => {
       }),
     );
     const popup = await open();
-    await popup.findAll('[role="tab"]')[1]!.trigger('mousedown', { button: 0 });
-    await flushPromises();
-    expect(await fakeBrowser.storage.local.get('tab')).toEqual({ tab: 'reviews' });
-
     const link = popup.findAll('a').find((a) => a.text() === 'Cache the cart')!;
     expect(link.attributes('href')).toBe(url);
     expect(popup.text()).toContain('Waiting for review');

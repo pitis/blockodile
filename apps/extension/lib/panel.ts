@@ -33,13 +33,37 @@ export const needsYou = (items: PanelItem[]) => items.filter((i) => NEEDS_YOU.in
 const by = (a: string | null | undefined, b: string | null | undefined) =>
   (a ?? '') < (b ?? '') ? -1 : (a ?? '') > (b ?? '') ? 1 : 0;
 
-/** Queued in the order Autopilot starts them (queued time, then rank), then paused. */
-export const upNext = (items: PanelItem[]) => [
-  ...items
-    .filter((i) => i.status === 'queued')
-    .sort((a, b) => by(a.queued, b.queued) || (a.rank ?? 0) - (b.rank ?? 0)),
-  ...items.filter((i) => i.status === 'paused'),
-];
+/** Up next, in the order Autopilot starts them (queued time, then rank); a paused row keeps its place. */
+export const upNext = (items: PanelItem[]) =>
+  items
+    .filter((i) => i.status === 'queued' || i.status === 'paused')
+    .sort((a, b) => by(a.queued, b.queued) || (a.rank ?? 0) - (b.rank ?? 0));
+
+/** How many places (down positive) a queued row dragged onto `to` moves; paused rows don't count, as they keep theirs. */
+export function placesTo(rows: PanelItem[], from: string, to: string) {
+  const queued = rows.filter((i) => i.status === 'queued').map((i) => i.id);
+  const [a, b] = [queued.indexOf(from), rows.findIndex((i) => i.id === to)];
+  if (a < 0 || b < 0) return 0;
+  // Dropped on a paused row: beside it, on the side the row came from.
+  const above = rows.slice(0, b).filter((i) => i.status === 'queued').length;
+  const at = rows[b]!.status === 'queued' ? queued.indexOf(to) : above > a ? above - 1 : above;
+  return at - a;
+}
+
+/** A run: when it started, its step and what it's doing, and the time it used of its limit. */
+export function runDetail(i: PanelItem, now: DateTime = DateTime.now()) {
+  const start = DateTime.fromISO(i.started ?? '');
+  const m = i.steps?.length;
+  const used = start.isValid ? Math.max(0, Math.floor(now.diff(start, 'minutes').minutes)) : null;
+  return [
+    start.isValid ? `started ${start.toFormat('HH:mm')}` : null,
+    m ? `${Math.min(i.step ?? 0, m)}/${m}` : null,
+    i.doing,
+    used == null ? null : i.limit ? `${used} of ${i.limit} min` : `${used} min`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
 
 /** Newest first; ISO 8601 UTC times sort as text, and an item without a finish time goes last. */
 export const done = (items: PanelItem[]) =>

@@ -4,15 +4,12 @@ import { Alert, Avatar, Button, Chip, ScrollShadow, Spinner, Switch, Tabs } from
 import { DateTime, Duration } from 'luxon';
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { browser } from 'wxt/browser';
-import DoneList from '../../components/DoneList.vue';
-import LaneBody from '../../components/LaneBody.vue';
 import ProjectsTab from '../../components/ProjectsTab.vue';
+import QueueTab from '../../components/QueueTab.vue';
 import { host } from '../../lib/host';
 import {
   type Act,
-  done,
   FINISHED,
-  inLane,
   inWords,
   keptBoard,
   READ_LIMIT,
@@ -21,9 +18,7 @@ import {
 } from '../../lib/panel';
 
 const TABS = [
-  { id: 'tickets', name: 'Tickets', lane: 0 },
-  { id: 'reviews', name: 'Reviews', lane: 1 },
-  { id: 'done', name: 'Done' },
+  { id: 'queue', name: 'Queue' },
   { id: 'projects', name: 'Projects' },
 ] as const;
 const POLL = Duration.fromObject({ seconds: 3 });
@@ -35,7 +30,7 @@ const state = ref<PanelState | null>(null);
 const error = ref<string | null>(null);
 // The last action's failure, until the next one.
 const said = ref<string | null>(null);
-const tab = ref<string>('tickets');
+const tab = ref<string>('queue');
 // The background reads the boards into storage.local (a popup may close mid-read): the last read,
 // a failed one's reason (it leaves the last read) and when a running one started.
 const board = ref<{ data: PanelBoard; at: string } | null>(null);
@@ -113,12 +108,9 @@ async function openWindow() {
 const problems = computed(() => [
   ...new Set([error.value, said.value].filter((e) => e != null).map(inWords)),
 ]);
-const counts = computed(() => {
-  const items = state.value?.items ?? [];
-  const open = (lane: 0 | 1) =>
-    items.filter((i) => inLane(i, lane) && !FINISHED.includes(i.status)).length;
-  return { tickets: open(0), reviews: open(1), done: done(items).length };
-});
+const openCount = computed(
+  () => (state.value?.items ?? []).filter((i) => !FINISHED.includes(i.status)).length,
+);
 const today = computed(() => {
   const { n, cost } = todayDone(state.value?.items ?? [], DateTime.local().toISODate()!);
   return `Today: ${n} done, $${cost.toFixed(2)}`;
@@ -200,10 +192,9 @@ onUnmounted(() => {
     <Tabs v-model="tab" class="min-h-0">
       <Tabs.ListContainer>
         <Tabs.List aria-label="Lists" class="w-full">
-          <!-- Four tabs fit 400px only with less than heroui's 16px a side. -->
-          <Tabs.Tab v-for="t in TABS" :id="t.id" :key="t.id" class="gap-1 px-2">
+          <Tabs.Tab v-for="t in TABS" :id="t.id" :key="t.id" class="gap-1">
             {{ t.name }}
-            <Chip v-if="t.id !== 'projects'" size="sm" variant="soft">{{ counts[t.id] }}</Chip>
+            <Chip v-if="t.id === 'queue'" size="sm" variant="soft">{{ openCount }}</Chip>
             <Tabs.Indicator />
           </Tabs.Tab>
         </Tabs.List>
@@ -220,16 +211,7 @@ onUnmounted(() => {
             :busy="busy"
             @act="act"
           />
-          <template v-else-if="state">
-            <DoneList v-if="t.id === 'done'" :items="state.items" :today-says="today" />
-            <LaneBody
-              v-else-if="'lane' in t"
-              :lane="t.lane"
-              :state="state"
-              :busy="busy"
-              @act="act"
-            />
-          </template>
+          <QueueTab v-else-if="state" :state="state" :busy="busy" :today-says="today" @act="act" />
           <p v-else-if="error" class="py-8 text-center text-sm text-muted">No status to show</p>
           <div v-else class="flex justify-center py-8"><Spinner size="sm" /></div>
         </Tabs.Panel>

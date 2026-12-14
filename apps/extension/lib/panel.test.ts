@@ -11,9 +11,11 @@ import {
   label,
   needsYou,
   needsYouActions,
+  placesTo,
   projectRows,
   queueActions,
   readAt,
+  runDetail,
   stateText,
   summary,
   ticketShort,
@@ -79,16 +81,43 @@ describe('the lists', () => {
     expect(inLane(item('queued', { kind: 'review' }), 0)).toBe(false);
   });
 
-  it('upNext sorts queued by queued time then rank, with paused after', () => {
+  it('upNext sorts by queued time then rank, a paused one in its place', () => {
     const items = [
-      item('paused', { id: 'p' }),
+      item('paused', { id: 'p', queued: '2026-11-01T12:00:00Z' }),
       item('queued', { id: 'late', queued: '2026-11-02T10:00:00Z' }),
       item('queued', { id: 'rank2', queued: '2026-11-01T10:00:00Z', rank: 2 }),
       item('queued', { id: 'rank1', queued: '2026-11-01T10:00:00Z', rank: 1 }),
       item('queued', { id: 'unrecorded' }),
       item('running', { id: 'r' }),
     ];
-    expect(ids(upNext(items))).toEqual(['unrecorded', 'rank1', 'rank2', 'late', 'p']);
+    expect(ids(upNext(items))).toEqual(['unrecorded', 'rank1', 'rank2', 'p', 'late']);
+  });
+
+  it('placesTo: how far a dragged row moves, paused rows not counted', () => {
+    const rows = ['a', 'b', 'p', 'c', 'd'].map((id) =>
+      item(id === 'p' ? 'paused' : 'queued', { id }),
+    );
+    expect(placesTo(rows, 'd', 'a')).toBe(-3);
+    expect(placesTo(rows, 'a', 'c')).toBe(2);
+    // Dropped on a paused row: beside it, on the side it came from.
+    expect(placesTo(rows, 'a', 'p')).toBe(1);
+    expect(placesTo(rows, 'd', 'p')).toBe(-1);
+    expect(placesTo(rows, 'p', 'a')).toBe(0);
+  });
+
+  it('runDetail: start, step, what it does and the time used of its limit', () => {
+    const now = DateTime.fromISO('2026-11-01T10:12:30Z');
+    const run = item('running', {
+      started: '2026-11-01T10:00:00Z',
+      steps: ['a', 'b', 'c'],
+      step: 2,
+      doing: 'tests',
+      limit: 30,
+    });
+    expect(runDetail(run, now)).toBe(
+      `started ${DateTime.fromISO('2026-11-01T10:00:00Z').toFormat('HH:mm')} · 2/3 · tests · 12 of 30 min`,
+    );
+    expect(runDetail({ ...run, limit: 0 }, now)).toContain('· 12 min');
   });
 
   it('done puts the newest first and items with no finish time last', () => {

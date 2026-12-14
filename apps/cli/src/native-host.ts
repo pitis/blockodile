@@ -93,6 +93,7 @@ const ITEM_KEYS = [
   'steps',
   'step',
   'started',
+  'limit',
 ] as const satisfies readonly (keyof PanelItem)[];
 
 const FINISHED = new Set(['done', 'cancelled', 'skipped']);
@@ -306,7 +307,7 @@ export async function handle(
     argv = ['run', req.url];
     timeout = SLOW_TIMEOUT;
   } else if ('to' in req) {
-    argv = ['order', req.id, req.to];
+    argv = ['order', req.id, req.to, String(req.places ?? 1)];
   } else if ('id' in req) {
     argv = [req.action, req.id];
     if (req.action === 'approve' || req.action === 'retry') timeout = DIALOG_TIMEOUT;

@@ -176,7 +176,9 @@ describe('act', () => {
   it('a moved row reaches the engine as order <id> up|down', async () => {
     const engine = answer('');
     await handle({ type: 'act', action: 'order', id: 'ABC-1', to: 'down' }, deps(engine));
-    expect(engine).toHaveBeenCalledWith(['order', 'ABC-1', 'down'], 30_000);
+    expect(engine).toHaveBeenCalledWith(['order', 'ABC-1', 'down', '1'], 30_000);
+    await handle({ type: 'act', action: 'order', id: 'ABC-1', to: 'up', places: 3 }, deps(engine));
+    expect(engine).toHaveBeenLastCalledWith(['order', 'ABC-1', 'up', '3'], 30_000);
   });
 
   it("gives the engine's first line when it says no", async () => {
