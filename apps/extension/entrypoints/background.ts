@@ -22,42 +22,49 @@ async function refreshBadge() {
 /**
  * Reads the boards and keeps the answer in `storage.local`, which the popup shows: the popup may
  * close in the read's 17 s, the worker lives on. `boardReading` (when it started) and `boardError`
- * stay there too, so a popup opened mid-read shows it.
+ * stay there too, so a popup opened mid-read shows it. The read is this worker's: a worker that
+ * stopped took its port with it, and Chrome's start clears what it left.
  */
 let reading = false;
 export async function readBoard() {
-  // In this worker, and across a worker that stopped mid-read, until the read's time is up.
   if (reading) return;
   reading = true;
   try {
-    const { boardReading } = await browser.storage.local.get('boardReading');
-    const since = DateTime.fromISO(String(boardReading ?? ''));
-    if (since.isValid && since.plus(READ_LIMIT) > DateTime.now()) return;
     await browser.storage.local.set({ boardReading: DateTime.now().toISO() });
-    await keep(await hostKeptAlive({ type: 'board' }));
+    const reply = await hostKeptAlive(
+      { type: 'board' },
+      READ_LIMIT,
+      `Your boards didn't answer in ${READ_LIMIT.as('minutes')} minutes`,
+    );
+    await keep(reply);
+  } catch (e) {
+    await browser.storage.local
+      .set({ boardError: `Couldn't keep your boards: ${e instanceof Error ? e.message : e}` })
+      .catch(() => {});
   } finally {
     reading = false;
+    await browser.storage.local.remove('boardReading').catch(() => {});
   }
 }
 
-async function keep(reply: HostReply<unknown> | undefined) {
-  const board = reply?.ok ? panelBoardSchema.safeParse(reply.data) : null;
+async function keep(reply: HostReply<unknown>) {
+  const board = reply.ok ? panelBoardSchema.safeParse(reply.data) : null;
   if (board?.success) {
     await browser.storage.local.set({ board: { data: board.data, at: DateTime.now().toISO() } });
-    await browser.storage.local.remove(['boardError', 'boardReading']);
-  } else {
-    await browser.storage.local.set({
-      boardError: reply?.ok
-        ? "Couldn't read your boards: not a board"
-        : (reply?.error ?? "Blockodile's helper sent no answer"),
-    });
-    await browser.storage.local.remove('boardReading');
+    await browser.storage.local.remove('boardError');
+    return;
   }
+  if (board) console.error('not a board', board.error);
+  await browser.storage.local.set({
+    boardError: reply.ok ? "Couldn't read your boards: not a board" : reply.error,
+  });
 }
 
 export default defineBackground(() => {
   // Browsers may drop alarms on restart, so both events set it again.
   const start = () => {
+    // No read runs yet: one a stopped worker left would show "reading" and nothing would end it.
+    void browser.storage.local.remove('boardReading');
     void browser.alarms.create(POLL, { periodInMinutes: 1 });
     void refreshBadge();
   };

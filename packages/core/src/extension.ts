@@ -137,7 +137,8 @@ export const panelBoardSchema = z.object({
   projects: z.array(boardProjectSchema),
   tickets: z.array(boardTicketSchema),
   /** Why a tracker couldn't be read, one line each, while the others answered. */
-  failed: z.array(z.string()),
+  // A CLI older than this field sends none: its board is still a board.
+  failed: z.array(z.string()).default([]),
 });
 
 export type BoardTicket = z.infer<typeof boardTicketSchema>;

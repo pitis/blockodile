@@ -252,6 +252,9 @@ describe('the Projects tab', () => {
   it('keeps a stored read only whole: each malformed shape on its own is dropped', () => {
     const at = DateTime.now().toISO()!;
     expect(keptBoard({ data: board, at })).toEqual({ data: board, at });
+    // A read kept by the popup before `failed` existed, or sent by an older CLI.
+    const older = { projects: board.projects, tickets: board.tickets };
+    expect(keptBoard({ data: older, at })).toEqual({ data: { ...older, failed: [] }, at });
     const ticket = board.tickets[0]!;
     for (const bad of [
       null,
@@ -262,7 +265,7 @@ describe('the Projects tab', () => {
       { at },
       { data: { ...board, projects: { 0: board.projects[0] } }, at },
       { data: { ...board, tickets: { 0: ticket } }, at },
-      { data: { projects: board.projects, tickets: board.tickets }, at },
+      { data: { projects: board.projects }, at },
       { data: { ...board, tickets: [{ ...ticket, key: '' }] }, at },
       { data: { ...board, tickets: [{ ...ticket, ready: 'yes' }] }, at },
       { data: { ...board, tickets: [{ ...ticket, held: undefined }] }, at },

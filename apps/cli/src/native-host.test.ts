@@ -359,6 +359,16 @@ describe('board', () => {
       ok: false,
       error: "Couldn't read your boards: no ticket tracker",
     });
+    // None answered: each one's reason, not only the first.
+    expect(
+      await handle(
+        { type: 'board' },
+        deps(engine('', 1, 'github.sh: not logged in\njira.sh: 401\n')),
+      ),
+    ).toEqual({
+      ok: false,
+      error: "Couldn't read your boards: github.sh: not logged in\njira.sh: 401",
+    });
     const says = async (e: Engine) =>
       ((await handle({ type: 'board' }, deps(e))) as { error: string }).error;
     expect(await says(engine('nope'))).toBe("Couldn't read your boards: `board all` sent no JSON");
@@ -465,7 +475,6 @@ describe('nativeHost', () => {
     // No engine under a scratch home, whatever this Mac has installed: engineDir() is the user's.
     const home = process.env.HOME;
     process.env.HOME = process.env.BLOCKODILE_HOME;
-    expect(engineDir().startsWith(process.env.BLOCKODILE_HOME!)).toBe(true);
     const stdin = vi
       .spyOn(process, 'stdin', 'get')
       .mockReturnValue(
@@ -475,6 +484,7 @@ describe('nativeHost', () => {
       .spyOn(process.stdout, 'write')
       .mockImplementation(((_: Buffer, cb: () => void) => (cb(), true)) as never);
     try {
+      expect(engineDir().startsWith(process.env.BLOCKODILE_HOME!)).toBe(true);
       expect(await nativeHost(EXTENSION_ORIGIN)).toBe(0);
       const sent = out.mock.calls[0]![0] as unknown as Buffer;
       expect(JSON.parse(sent.subarray(4).toString())).toEqual({
@@ -486,6 +496,25 @@ describe('nativeHost', () => {
       stdin.mockRestore();
       out.mockRestore();
       process.env.HOME = home;
+    }
+  });
+
+  it("a message it can't read is the helper's failure, not an older CLI", async () => {
+    const stdin = vi
+      .spyOn(process, 'stdin', 'get')
+      .mockReturnValue(Readable.from([frame('{not json')]) as unknown as typeof process.stdin);
+    const out = vi
+      .spyOn(process.stdout, 'write')
+      .mockImplementation(((_: Buffer, cb: () => void) => (cb(), true)) as never);
+    try {
+      expect(await nativeHost(EXTENSION_ORIGIN)).toBe(0);
+      const sent = out.mock.calls[0]![0] as unknown as Buffer;
+      const reply = JSON.parse(sent.subarray(4).toString()) as { ok: boolean; error: string };
+      expect(reply.ok).toBe(false);
+      expect(reply.error).toMatch(/^Blockodile's helper failed: /);
+    } finally {
+      stdin.mockRestore();
+      out.mockRestore();
     }
   });
 });

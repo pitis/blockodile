@@ -2,6 +2,7 @@ import { DateTime } from 'luxon';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
 import background from '../entrypoints/background';
+import { READ_LIMIT } from './panel';
 
 const send = vi.fn();
 const action = {
@@ -77,7 +78,12 @@ describe('the background', () => {
       failed: ['jira: 401 Unauthorized'],
     };
     // A native port: what it was sent, and a way to answer or to drop it.
-    let ports: { sent: unknown[]; answer: (m: unknown) => void; drop: (why?: string) => void }[];
+    let ports: {
+      sent: unknown[];
+      answer: (m: unknown) => void;
+      drop: (why?: string) => void;
+      disconnect: ReturnType<typeof vi.fn>;
+    }[];
     beforeEach(() => {
       ports = [];
       const connectNative = vi.fn(() => {
@@ -86,6 +92,7 @@ describe('the background', () => {
         const port = {
           sent: [] as unknown[],
           answer: (m: unknown) => onMessage.forEach((f) => f(m)),
+          disconnect: vi.fn(),
         } as (typeof ports)[number];
         port.drop = (why) => {
           Object.assign(fakeBrowser.runtime, { lastError: why ? { message: why } : undefined });
@@ -94,7 +101,7 @@ describe('the background', () => {
         ports.push(port);
         return {
           postMessage: (m: unknown) => port.sent.push(m),
-          disconnect: vi.fn(),
+          disconnect: port.disconnect,
           onMessage: { addListener: (f: (m: unknown) => void) => onMessage.push(f) },
           onDisconnect: { addListener: (f: () => void) => onDisconnect.push(f) },
         };
@@ -160,13 +167,62 @@ describe('the background', () => {
       await flush();
     });
 
-    it('a read the worker lost ends, and the next ask reads again', async () => {
-      await fakeBrowser.storage.local.set({
-        boardReading: DateTime.now().minus({ minutes: 7 }).toISO(),
-      });
+    it('a read a stopped worker left is cleared when Chrome starts, and the next ask reads', async () => {
+      await fakeBrowser.storage.local.set({ boardReading: DateTime.now().toISO() });
+      await fakeBrowser.runtime.onStartup.trigger();
+      await flush();
+      expect(await kept()).toEqual({});
       await message({ type: 'read-board' });
       await flush();
       expect(ports).toHaveLength(1);
+      // Each test ends its read: the worker's read is one at a time, across tests too.
+      ports[0]!.answer({ ok: true, data: board });
+      await flush();
+    });
+
+    it("keeps an older CLI's board, which has no failed trackers", async () => {
+      await message({ type: 'read-board' });
+      await flush();
+      const older = { projects: board.projects, tickets: board.tickets };
+      ports[0]!.answer({ ok: true, data: older });
+      await flush();
+      expect((await kept()).board).toMatchObject({ data: { ...older, failed: [] } });
+    });
+
+    it('a helper that exits without an answer says so in plain words', async () => {
+      await message({ type: 'read-board' });
+      await flush();
+      ports[0]!.drop('Native host has exited.');
+      await flush();
+      expect(await kept()).toEqual({ boardError: "Blockodile's helper sent no answer" });
+    });
+
+    it('a read that never answers ends at its limit, and the next ask reads again', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        await message({ type: 'read-board' });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(ports).toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(READ_LIMIT.toMillis());
+        expect(ports[0]!.disconnect).toHaveBeenCalled();
+        expect(await kept()).toEqual({ boardError: "Your boards didn't answer in 6 minutes" });
+        await message({ type: 'read-board' });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(ports).toHaveLength(2);
+        ports[1]!.answer({ ok: true, data: board });
+        await vi.advanceTimersByTimeAsync(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("a read that can't be kept still ends, and says why", async () => {
+      await message({ type: 'read-board' });
+      await flush();
+      vi.spyOn(fakeBrowser.storage.local, 'set').mockRejectedValueOnce(new Error('quota'));
+      ports[0]!.answer({ ok: true, data: board });
+      await flush();
+      expect(await kept()).toEqual({ boardError: "Couldn't keep your boards: quota" });
     });
   });
 });

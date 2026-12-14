@@ -67,7 +67,9 @@ Native messaging, **one message per process**. Each `sendNativeMessage` makes Ch
   `url`, `status`, `ready`, `mine`, `repo`, and `held`: the status of the agent's item for it from
   the whole snapshot, finished ones too, an unfinished one first; and `failed`, `board all`'s stderr
   lines (5 at most) when it exits 0: it answers when one tracker does, and a tracker that couldn't be
-  read says why only there. `json` must carry `repos` and `items` and `board all` must be a JSON array,
+  read says why there (and in `autopilot.log`). Every line counts, though a tracker that answered
+  may print there too: not every failure is a provider's `<name>.sh:` line. With none answering, the
+  reply gives each line, not only the first. `json` must carry `repos` and `items` and `board all` must be a JSON array,
   and what goes out must parse as core's `panelBoardSchema`; else the reply names which command sent
   nothing, no JSON, or not that (issue #24). Too large is "Your boards are too large to show here".
 - `act`: an item action (`approve`, `continue`, `retry`, `skip`, `run`, `unpause`, `pause`) with an

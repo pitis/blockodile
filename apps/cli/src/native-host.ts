@@ -247,7 +247,8 @@ async function readBoard(engine: Engine): Promise<HostReply<PanelBoard>> {
   }
   for (const out of [board, state]) {
     if (out.code !== 0) {
-      const why = reason(out);
+      // None answered: every tracker's reason (one line each), not only the first.
+      const why = (out === board && lines(out.stderr).join('\n')) || reason(out);
       return {
         ok: false,
         error: why
@@ -260,7 +261,9 @@ async function readBoard(engine: Engine): Promise<HostReply<PanelBoard>> {
     const data = boardFrom(
       parseOut(state.stdout, boardStateSchema, '`json`', "no state of Autopilot's"),
       parseOut(board.stdout, z.array(z.unknown()), '`board all`', 'no list of tickets'),
-      // `board all` answers when one tracker did; the others' reasons are on its stderr.
+      // `board all` answers when one tracker did; the others' reasons are on its stderr. A tracker
+      // that answered may print there too: shown rather than risk hiding one that failed, as not
+      // every failure is a provider's `<name>.sh:` line (`gh api user || exit 1`).
       lines(board.stderr),
     );
     encodeMessage({ ok: true, data }); // too large to send is an answer, not a failure
@@ -366,8 +369,12 @@ export async function nativeHost(origin: string): Promise<number> {
   let reply: Awaited<ReturnType<typeof handle>>;
   try {
     reply = await handle(await readMessage(process.stdin), hostDeps());
-  } catch {
-    reply = refused;
+  } catch (e) {
+    // Not `refused`: the popup says that one is an older CLI, and this is not.
+    reply = {
+      ok: false,
+      error: `Blockodile's helper failed: ${firstLine(String((e as Error).message ?? e))}`,
+    };
   }
   await new Promise<void>((resolve) => process.stdout.write(encodeMessage(reply), () => resolve()));
   return 0;
