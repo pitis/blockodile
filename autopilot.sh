@@ -349,7 +349,7 @@ reap() {
     t="$(now)"
     put "$id" --arg t "$t" --arg p "$pid" \
       'if .status == "running" and ((.pid // "") | tostring) == $p then .status="failed" | .note="worker died" | .finished=$t | del(.pid) else . end'
-    [ "$(get "$id" .note)" = "worker died" ] && [ "$(get "$id" .finished)" = "$t" ] && log "$id worker died"
+    [ "$(get "$id" .note)" = "worker died" ] && [ "$(get "$id" .finished)" = "$t" ] && { log "$id worker died"; ledger "$id" failed 0; }
   done
   # A pid left on an item that isn't running is a session you took over. Its shell gone without `_resume`'s own
   # cleanup (its tab closed, a reboot), nobody holds it: or the window would say to talk to it in a terminal
@@ -1447,12 +1447,13 @@ ledger() {
 
 # usage [week|month|all] [--json|--csv]: runs, the PRs tickets opened and how many of those merged since, run time and
 # cost at API prices, per project and in all, over the last 7 or 30 days or all of it, and runs per day for the last 7.
-# A run before usage.jsonl counts once, from its item (its last run).
+# A run from before usage.jsonl began counts once, from its item (its last run); an item Claude never ran (flagged,
+# unreadable) has no session and isn't a run.
 # shortcut: days are UTC's, as the records' times; use the Mac's zone if a late evening's runs land on the wrong day.
 USAGE_JQ='def secs: sub("\\.[0-9]+"; "") | fromdateiso8601;
   def proj: .repo // ((.key // .id) | split("#")[0] | if test("/") then . else sub("-[^-]*$"; "") end);
   def sums($merged): ([.[] | select(.kind == "ticket") | .prs[]?] | unique) as $o
-    | {runs: length, opened: ($o | length), merged: ([$o[] | select(. as $u | any($merged[]; . == $u))] | length),
+    | {runs: length, opened: ($o | length), merged: ([$o[] | select($merged[.])] | length),
        seconds: (map((.finished | secs) - (.started | secs)) | add // 0 | floor), cost: (map(.cost) | add // 0)};
   def pad($w): tostring | if length < $w then . + (" " * ($w - length)) else . end;
   def lpad($w): tostring | if length < $w then (" " * ($w - length)) + . else . end;
@@ -1460,11 +1461,12 @@ USAGE_JQ='def secs: sub("\\.[0-9]+"; "") | fromdateiso8601;
   def hm: (. / 3600 | floor) as $h | ((. % 3600) / 60 | floor) as $m | if $h > 0 then "\($h)h \($m)m" else "\($m)m" end;
   def row: [(.project | pad(24)), (.runs | lpad(5)), (.opened | lpad(11)), (.merged | lpad(7)), (.seconds | hm | lpad(9)), (.cost | usd | lpad(9))] | join("  ");
   ($now | secs) as $n | {week: 7, month: 30}[$period] as $d
-  | ([$runs[].id] | unique) as $seen
-  | ($runs + [$items[] | select(.started and .finished) | select(.id as $i | $seen | index([$i]) | not)
+  | ([$runs[] | {(.id): true}] | add // {}) as $seen
+  | ([$runs[].finished] | min // "9999") as $began
+  | ($runs + [$items[] | select(.session and .started and .finished and .finished < $began and ($seen[.id] | not))
       | {id, project: proj, kind, started, finished, status, cost: (.cost // 0), prs: (.prs // [])}]) as $all
-  | [$all[] | select(.started and .finished and ($d == null or (.started | secs) >= $n - $d * 86400))] as $in
-  | ([$items[] | select(.prEnded == "merged") | .prs[]?] | unique) as $merged
+  | [$all[] | select(.started and .finished and ($d == null or .started[0:10] >= ($n - ($d - 1) * 86400 | strftime("%Y-%m-%d"))))] as $in
+  | ([$items[] | select(.prEnded == "merged") | .prs[]? | {(.): true}] | add // {}) as $merged
   | {period: $period, projects: ($in | group_by(.project) | map({project: .[0].project} + sums($merged)) | sort_by(-.cost)),
      all: ({project: "All"} + ($in | sums($merged))),
      days: [range(6; -1; -1) as $k | ($n - $k * 86400 | strftime("%Y-%m-%d")) as $day
@@ -1484,7 +1486,9 @@ usage() {
       *) echo "usage: usage [week|month|all] [--json|--csv]" >&2; exit 1 ;; esac
   done
   [ -f "$f" ] || f=/dev/null
-  jq -rn --arg now "$(now)" --arg period "$period" --arg as "$as" --slurpfile runs "$f" \
+  # A line cut short (a full disk) is skipped, not the whole file.
+  jq -rn --arg now "$(now)" --arg period "$period" --arg as "$as" \
+    --slurpfile runs <(jq -cR 'fromjson? | select(type == "object")' "$f") \
     --slurpfile items <(cat "$ITEMS"/*.json 2>/dev/null) "$USAGE_JQ"
 }
 

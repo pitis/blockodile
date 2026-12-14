@@ -658,6 +658,21 @@ eq "and every project's" "true" "$(jq '.all.runs >= 1 and (.days | length) == 7'
 has "as CSV, with a header" "project,runs,prs_opened,prs_merged,run_seconds,cost_usd" "$("$A" usage week --csv)"
 has "and as a table" '$0.42' "$("$A" usage week)"
 fails_ok "a period it doesn't know is refused" "$A" usage year
+jq -n '{id: "XYZ-9", kind: "ticket", key: "XYZ-9", status: "flagged", started: "2026-12-01T10:00:00Z", finished: "2026-12-03T10:00:00Z"}' > "$T/state/items/XYZ-9.json"
+jq -n '{id: "OLD-1", kind: "ticket", key: "OLD-1", session: "s1", status: "done", started: "2020-01-01T10:00:00Z", finished: "2020-01-01T10:20:00Z", cost: 1, prs: []}' > "$T/state/items/OLD-1.json"
+eq "a ticket that never ran (flagged, then closed) isn't a run; one from before usage.jsonl is" "1|true|1200" \
+  "$("$A" usage all --json | jq -r --argjson b "$(jq .all.runs <<<"$u")" '[.all.runs - $b, ([.projects[].project] | index("XYZ") == null), (.projects[] | select(.project == "OLD") | .seconds)] | map(tostring) | join("|")')"
+rm -f "$T/state/items/XYZ-9.json" "$T/state/items/OLD-1.json"
+cp "$T/state/usage.jsonl" "$T/usage.keep"
+jq -n '{id: "MRG-1", kind: "ticket", key: "MRG-1", status: "done", prEnded: "merged", prs: ["https://x/m/1"]}' > "$T/state/items/MRG-1.json"
+{ jq -nc '{id: "MRG-1", project: "MRG", kind: "ticket", started: "2026-12-14T08:00:00Z", finished: "2026-12-14T08:10:00Z", status: "done", cost: 1, prs: ["https://x/m/1"]}'
+  jq -nc '{id: "MRG-0", project: "MRG", kind: "ticket", started: "2020-01-01T08:00:00Z", finished: "2020-01-01T08:10:00Z", status: "done", cost: 2, prs: []}'
+  echo '{"id": "cut sho'; } >> "$T/state/usage.jsonl"
+eq "a ticket's PR that merged counts as merged; a line cut short is skipped" "2|1|1" \
+  "$("$A" usage all --json | jq -r '.projects[] | select(.project == "MRG") | "\(.runs)|\(.opened)|\(.merged)"')"
+eq "and a run from before the period isn't in it" "" \
+  "$("$A" usage week --json | jq -r '.projects[] | select(.project == "MRG" and .runs == 2) | .project')"
+mv "$T/usage.keep" "$T/state/usage.jsonl"; rm -f "$T/state/items/MRG-1.json"
 has "and on ticket's model, not RUN_MODEL" "--model sonnet" "$(calls)"
 hasnt "and only that one" "--model opus" "$(calls)"
 hasnt "never on a runModelByKind pair that isn't <kind>=<model>: it reaches a command line" "--evil" "$(calls)"
@@ -1037,6 +1052,7 @@ item2 --argjson p "$gone" '.status = "running" | .pid = $p | del(.note, .finishe
 eq "a run whose process is gone is marked failed" "failed|worker died|" \
   "$(jq -r '[.status, .note, (.pid // "" | tostring)] | join("|")' "$T/state/items/ABC-2.json")"
 has "and says so in the log" "ABC-2 worker died" "$(cat "$T/state/autopilot.log")"
+eq "and it's a run in usage.jsonl" "ABC-2|failed" "$(jq -r 'select(.id == "ABC-2") | "\(.id)|\(.status)"' "$T/state/usage.jsonl" | tail -1)"
 sleep 30 & live2=$!
 item2 --argjson p "$live2" '.status = "running" | .pid = $p | del(.note, .finished)'
 "$A" scan >/dev/null 2>&1
