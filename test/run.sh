@@ -649,6 +649,15 @@ has "and pushes that skip hooks" "Bash(*--no-verify*)" "$(calls)"
 has "and moving tickets through Autopilot, with its tracker's token" "Bash(*autopilot.sh move*)" "$(calls)"
 has "and answering a run in your name" "Bash(*autopilot.sh reply*)" "$(calls)"
 has "a ticket runs at ticket's effort" "--effort medium" "$(calls)"
+eq "a run that ended is a line in usage.jsonl, its PR and cost with it" 'ABC-1|ticket|done|0.42|https://git.example.com/acme/app/pulls/1' \
+  "$(jq -r '[.id, .kind, .status, (.cost | tostring), (.prs | join(" "))] | join("|")' "$T/state/usage.jsonl" | tail -1)"
+u="$("$A" usage all --json)"
+eq "usage: a project's runs, PRs opened, run time and cost" "ABC|1|1|0|0.42" \
+  "$(jq -r '.projects[] | select(.project == "ABC") | [.project, .runs, .opened, .merged, .cost] | map(tostring) | join("|")' <<<"$u")"
+eq "and every project's" "true" "$(jq '.all.runs >= 1 and (.days | length) == 7' <<<"$u")"
+has "as CSV, with a header" "project,runs,prs_opened,prs_merged,run_seconds,cost_usd" "$("$A" usage week --csv)"
+has "and as a table" '$0.42' "$("$A" usage week)"
+fails_ok "a period it doesn't know is refused" "$A" usage year
 has "and on ticket's model, not RUN_MODEL" "--model sonnet" "$(calls)"
 hasnt "and only that one" "--model opus" "$(calls)"
 hasnt "never on a runModelByKind pair that isn't <kind>=<model>: it reaches a command line" "--evil" "$(calls)"

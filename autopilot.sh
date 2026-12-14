@@ -1437,6 +1437,57 @@ detach() {
 }
 continue_after() { detach "$BASH" "$SELF" _continue; }
 
+# A run that ended, as a line of usage.jsonl (#38): the usage view's record, one per run (an item keeps only its last
+# run's cost and times). $1 the item, $2 how it ended, $3 its cost at API prices.
+ledger() {
+  jq -c --arg p "$(project_of "$1")" --arg s "$2" --arg f "$(now)" --arg c "${3:-0}" \
+    '{id, project: $p, kind, started, finished: $f, status: $s, cost: ($c | tonumber? // 0), prs: (.prs // [])}' \
+    "$(item "$1")" >> "$STATE/usage.jsonl" 2>/dev/null || log "$1: its usage line couldn't be written"
+}
+
+# usage [week|month|all] [--json|--csv]: runs, the PRs tickets opened and how many of those merged since, run time and
+# cost at API prices, per project and in all, over the last 7 or 30 days or all of it, and runs per day for the last 7.
+# A run before usage.jsonl counts once, from its item (its last run).
+# shortcut: days are UTC's, as the records' times; use the Mac's zone if a late evening's runs land on the wrong day.
+USAGE_JQ='def secs: sub("\\.[0-9]+"; "") | fromdateiso8601;
+  def proj: .repo // ((.key // .id) | split("#")[0] | if test("/") then . else sub("-[^-]*$"; "") end);
+  def sums($merged): ([.[] | select(.kind == "ticket") | .prs[]?] | unique) as $o
+    | {runs: length, opened: ($o | length), merged: ([$o[] | select(. as $u | any($merged[]; . == $u))] | length),
+       seconds: (map((.finished | secs) - (.started | secs)) | add // 0 | floor), cost: (map(.cost) | add // 0)};
+  def pad($w): tostring | if length < $w then . + (" " * ($w - length)) else . end;
+  def lpad($w): tostring | if length < $w then (" " * ($w - length)) + . else . end;
+  def usd: (. * 100 | round) as $c | "$\($c / 100 | floor).\($c % 100 | tostring | if length < 2 then "0" + . else . end)";
+  def hm: (. / 3600 | floor) as $h | ((. % 3600) / 60 | floor) as $m | if $h > 0 then "\($h)h \($m)m" else "\($m)m" end;
+  def row: [(.project | pad(24)), (.runs | lpad(5)), (.opened | lpad(11)), (.merged | lpad(7)), (.seconds | hm | lpad(9)), (.cost | usd | lpad(9))] | join("  ");
+  ($now | secs) as $n | {week: 7, month: 30}[$period] as $d
+  | ([$runs[].id] | unique) as $seen
+  | ($runs + [$items[] | select(.started and .finished) | select(.id as $i | $seen | index([$i]) | not)
+      | {id, project: proj, kind, started, finished, status, cost: (.cost // 0), prs: (.prs // [])}]) as $all
+  | [$all[] | select(.started and .finished and ($d == null or (.started | secs) >= $n - $d * 86400))] as $in
+  | ([$items[] | select(.prEnded == "merged") | .prs[]?] | unique) as $merged
+  | {period: $period, projects: ($in | group_by(.project) | map({project: .[0].project} + sums($merged)) | sort_by(-.cost)),
+     all: ({project: "All"} + ($in | sums($merged))),
+     days: [range(6; -1; -1) as $k | ($n - $k * 86400 | strftime("%Y-%m-%d")) as $day
+       | {day: $day, runs: ([$all[] | select(.started[0:10] == $day)] | length)}]}
+  | if $as == "json" then tojson
+    elif $as == "csv" then "project,runs,prs_opened,prs_merged,run_seconds,cost_usd",
+      ((.projects[], .all) | [.project, .runs, .opened, .merged, .seconds, (.cost * 100 | round / 100)] | @csv)
+    else ("Usage, " + ({week: "the last 7 days", month: "the last 30 days", all: "all of it"}[$period]) + ", at API prices"),
+      ([("" | pad(24)), ("runs" | lpad(5)), ("PRs opened" | lpad(11)), ("merged" | lpad(7)), ("run time" | lpad(9)), ("cost" | lpad(9))] | join("  ")),
+      (.projects[], .all | row),
+      ("per day: " + ([.days[] | "\(.day[5:]) \(.runs)"] | join("  ")))
+    end'
+usage() {
+  local period=week as=table a f="$STATE/usage.jsonl"
+  for a in "$@"; do
+    case "$a" in week|month|all) period="$a" ;; --json) as=json ;; --csv) as=csv ;;
+      *) echo "usage: usage [week|month|all] [--json|--csv]" >&2; exit 1 ;; esac
+  done
+  [ -f "$f" ] || f=/dev/null
+  jq -rn --arg now "$(now)" --arg period "$period" --arg as "$as" --slurpfile runs "$f" \
+    --slurpfile items <(cat "$ITEMS"/*.json 2>/dev/null) "$USAGE_JQ"
+}
+
 finalize() {
   local id="$1" logf="$2" rc="${3:-0}" out_of_time="${4:-}" result cost marker status note key prs
   result="$(jq -rRs '[split("\n")[] | fromjson? | select(.type=="result")] | last | .result // ""' "$logf")"
@@ -1454,6 +1505,7 @@ finalize() {
      && [ "$(get "$id" '.apiRetries // 0')" -lt 2 ]; then
     put "$id" --arg c "${cost:-0}" '.status="queued" | .apiRetries=((.apiRetries // 0) + 1) | .cost=((.cost // 0) + ($c|tonumber)) | del(.pid)
       | .resumeMsg="The previous turn was cut off by an API error, not by anything you did. Check where you are (git status, the PR) and continue exactly where you stopped. End with the AUTOPILOT line."'
+    ledger "$id" api-error "${cost:-0}"
     log "$id: API error, resuming in 2 minutes"
     detach /bin/sh -c "sleep 120; exec $(printf '%q %q' "$BASH" "$SELF") _continue"
     return 0
@@ -1464,6 +1516,7 @@ finalize() {
   put "$id" --arg s "$status" --arg n "$note" --arg c "${cost:-0}" --arg t "$(now)" --argjson p "$prs" \
     '.status=$s | .note=$n | .cost=($c|tonumber) | .finished=$t | .prs=(if ($p|length) > 0 then $p else .prs end) | del(.pid, .apiRetries, .prEnded, .ticketClosed)'
   log "$id $status: $note (\$$cost)"
+  ledger "$id" "$status" "${cost:-0}"
   if [ "$(get "$id" .kind)" = ticket ]; then
     key="$(get "$id" .key)"
     case "$status" in
@@ -1895,6 +1948,7 @@ main() {
       [ "$tickets_ok" = 0 ] || { echo "couldn't read tickets from a tracker: see autopilot.log" >&2; exit 1; }
       echo refreshed ;;
     json) json ;;
+    usage) shift; usage "$@" ;;
     ended) mark_ended ;;
     board) [ -n "$(ticket_sources)" ] || { echo "no ticket tracker: set TICKETS in config.env" >&2; exit 1; }
       # A ticket two sources list (the Mac's own Jira board and a project's own Jira project) once, as the first says it.

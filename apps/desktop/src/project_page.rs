@@ -29,6 +29,8 @@ pub enum Page {
     Project(String),
     /// The welcome guide (`welcome.rs`).
     Welcome,
+    /// The Usage page (`usage.rs`).
+    Usage,
 }
 
 #[derive(Default)]
@@ -285,7 +287,7 @@ pub fn type_key(draft: &mut String, k: &Keystroke) -> Typed {
 pub fn board_has_keys(page: Option<&Page>, tab: bool) -> bool {
     match page {
         Some(Page::Project(_)) => true,
-        Some(Page::Welcome) => false,
+        Some(Page::Welcome | Page::Usage) => false,
         None => tab,
     }
 }
@@ -327,7 +329,7 @@ impl Desktop {
     pub(crate) fn page_project(&self) -> Option<&str> {
         match self.page.as_ref()? {
             Page::Project(w) => Some(w),
-            Page::Welcome => None,
+            Page::Welcome | Page::Usage => None,
         }
     }
 
@@ -420,8 +422,8 @@ impl Desktop {
 
     /// The page's keys, each to whose it is (`page_step`).
     pub(crate) fn page_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) -> bool {
-        // The welcome guide's own key is Escape, back to the selection; any other is the window's.
-        if matches!(self.page, Some(Page::Welcome)) {
+        // The welcome guide's and Usage's own key is Escape, back to the selection; any other is the window's.
+        if matches!(self.page, Some(Page::Welcome | Page::Usage)) {
             let back = k.key == "escape" && !k.modifiers.modified();
             if back {
                 self.leave_page(cx);
@@ -759,6 +761,7 @@ impl Desktop {
     pub(crate) fn page_keys_line(&self) -> &'static str {
         match self.box_typing() {
             _ if self.page == Some(Page::Welcome) => "click a step's button to do it · Esc back",
+            _ if self.page == Some(Page::Usage) => "Esc back",
             true => "↵ send · ⇧↵ new line · Tab board · Esc clear, then board",
             false => "←→↑↓ pick · ↵ details · ⌘↵ start · / find · type to write · Esc back",
         }

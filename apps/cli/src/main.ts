@@ -21,6 +21,7 @@ const COMMANDS: Record<string, string> = {
   pause: 'Pause an item, or the agent with no id',
   resume: 'Turn the agent back on',
   tail: "Follow an item's run",
+  usage: 'Runs, PRs and cost per project: [week|month|all] [--json|--csv]',
   agent: 'Set the agent up: install [--from <folder>], uninstall, doctor, trust',
 };
 
