@@ -454,44 +454,57 @@ function expandKnown(word: string, home: string, cwd: string): string {
     .replace(/\$(?:PWD\b|\{PWD\})/g, cwd);
 }
 
-// Programs that expand no glob in what they're given (a filter, a regex, a script, a body), and for
-// each the words of theirs that are such a text: `true` every word after the program, else a test
-// of the word before it (an option taking one) and of the word itself (`--data=…`). The options of
-// theirs that take a glob (`grep --include`, `rg -g`) are no such text, and stay patterns.
-type Body = true | { after: RegExp; self?: RegExp; glob?: RegExp };
-const NO_GLOB: Body = true;
+// Programs that expand no glob in what they're given (a filter, a regex, a script, a body), run
+// nothing from it, and open no file it names but as written; for each, the words of theirs that are
+// such a text: `true` every word after the program, else a test of the word before it (an option
+// taking one) and of the word itself (`--data=…`). The options of theirs that take a glob (`grep
+// --include`, `rg -g`) are no such text, and stay patterns; `unless`: a segment with one of these
+// options has no bodies (jq's `--arg` values are data it prints, as into `xargs sh -c`). Not awk,
+// which hands its words to sh (`system`, `| getline`), nor find, whose `-regex` picks files.
+type Body = true | { after?: RegExp; self?: RegExp; glob?: RegExp; unless?: RegExp };
+const GREP: Body = { after: /^/, glob: /^--(?:include|exclude)/ };
 const BODIES: Record<string, Body> = {
-  jq: NO_GLOB,
-  sed: NO_GLOB,
-  gsed: NO_GLOB,
-  awk: NO_GLOB,
-  gawk: NO_GLOB,
-  mawk: NO_GLOB,
-  nawk: NO_GLOB,
-  grep: { after: /^/, glob: /^--(?:include|exclude)/ },
-  egrep: { after: /^/, glob: /^--(?:include|exclude)/ },
-  fgrep: { after: /^/, glob: /^--(?:include|exclude)/ },
+  jq: { after: /^/, unless: /^--(?:arg|argjson|args|jsonargs|slurpfile|rawfile)$/ },
+  sed: true,
+  gsed: true,
+  grep: GREP,
+  egrep: GREP,
+  fgrep: GREP,
   rg: { after: /^/, glob: /^(?:-[^-]*g|--(?:i?glob|type-add|pre-glob))/ },
+  // `-d` alone: in a cluster (`-od`) the d is another option's value, and the next word a URL.
   curl: {
-    after: /^(?:-[^-]*d|--data(?:-raw|-binary|-ascii|-urlencode)?|--json)$/,
+    after: /^(?:-d|--data(?:-raw|-binary|-ascii|-urlencode)?|--json)$/,
     self: /^--(?:data(?:-raw|-binary|-ascii|-urlencode)?|json)=/,
   },
-  find: { after: /^-i?regex$/ },
   gh: { after: /^(?:-q|--jq)$/, self: /^--jq=/ },
 };
+
+// Words that may make a name run something else: a function, an alias, a sourced file, the hash
+// table or PATH. `jq() {…}` leaves no word of its own: `FUNCTION` finds it in the command's text.
+const RENAMES =
+  /^(?:function|alias|source|\.|hash|enable|builtin|(?:PATH|path|FPATH|fpath)\+?=.*)$/;
+const FUNCTION = /([\w.-]+)\s*\(\s*\)/g;
 
 /**
  * The quoted words no reader takes as a pattern: each one's only place in the command is a text a
  * program in `BODIES` reads as no glob (`jq '<filter>'`, `curl -d '<body>'`, `grep '<regex>'`). A
- * word anywhere else too, or under a program known only at run time or a wrapper (`xargs jq …`: its
- * tail is a segment of its own), stays a pattern. Over-matching is the safe side.
+ * word anywhere else too stays a pattern: under a wrapper (`xargs jq …`, `sudo jq …`: the word is
+ * also in the wrapper's segment, where it is no body), under a program named by a path or known
+ * only at run time, or in a command that may change what a name runs. Over-matching is the safe side.
  */
-function bodyWords(segments: string[][]): Set<string> {
+function bodyWords(segments: string[][], command: string): Set<string> {
   const bodies = new Set<string>();
   const patterns = new Set<string>();
+  const renamed =
+    segments.some((seg) => seg.some((raw) => RENAMES.test(unmarked(raw)))) ||
+    [...command.matchAll(FUNCTION)].some((m) => m[1]! in BODIES);
   for (const seg of segments) {
     const k = seg.findIndex((w) => !/^\w+=/.test(w));
-    const program = k < 0 || isRunTimeWord(seg[k]) ? undefined : BODIES[basename(seg[k]!)];
+    const name = k < 0 || renamed || isRunTimeWord(seg[k]!) ? '' : seg[k]!;
+    // By its bare name only: `./jq` or `/opt/x/jq` may be any program.
+    let program = name.includes('/') ? undefined : BODIES[name];
+    const unless = program === true ? undefined : program?.unless;
+    if (unless && seg.some((w) => unless.test(unmarked(w)))) program = undefined;
     seg.forEach((raw, i) => {
       const w = unmarked(raw);
       const before = i > k ? unmarked(seg[i - 1]!) : '';
@@ -499,7 +512,9 @@ function bodyWords(segments: string[][]): Set<string> {
         i > k &&
         program !== undefined &&
         (program === true ||
-          (program.after.test(before) && !program.glob?.test(before) && !program.glob?.test(w)) ||
+          (program.after?.test(before) === true &&
+            !program.glob?.test(before) &&
+            !program.glob?.test(w)) ||
           program.self?.test(w) === true);
       (body ? bodies : patterns).add(raw);
     });
@@ -1145,8 +1160,22 @@ export function decide(
       // command is recorded as written too, and a word's pattern form is in `words` only.)
       const written = new Set(parsed.segments.flat().filter((w) => !expanded.has(w)));
       // A filter, a regex or a body no reader expands is judged as the path it may also be, and
-      // so is its pattern form (its brackets escaped: the shell's reading of a quoted word).
-      const bodies = new Set([...bodyWords(parsed.segments)].filter((w) => written.has(w)));
+      // so is its pattern form (its glob characters escaped: the shell's reading of a quoted word).
+      // A word the parser also lists outside its segments (a redirect's target, `> .en[v]`) is
+      // read there as a path or a pattern: each of its own uses lists it once, and its escaped
+      // pattern form once.
+      const flat = parsed.segments.flat();
+      const count = (list: string[], w: string) => list.filter((x) => x === w).length;
+      const alone = (w: string) => {
+        const n = count(flat, w);
+        const e = escapeGlob(w);
+        return (
+          count(parsed.words, w) === n && (e === w || count(parsed.words, e) === n + count(flat, e))
+        );
+      };
+      const bodies = new Set(
+        [...bodyWords(parsed.segments, a.command)].filter((w) => written.has(w) && alone(w)),
+      );
       for (const w of [...bodies]) bodies.add(escapeGlob(w));
       const bases = cdBases(parsed.segments, homes, cwd);
       if (bases === null) askGlob('cd');

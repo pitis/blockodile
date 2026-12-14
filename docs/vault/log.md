@@ -240,4 +240,12 @@ tracker's line. [[wiki/architecture/extension|extension]].
 
 ## [2026-12-14 14:05] update | A quoted filter, regex or body its program reads as no glob is not a pattern (#25)
 
-`architecture/cli.md`: `BODIES`; the jq, gh --jq, curl -d, sed and find -regex shapes that asked now allow.
+`architecture/cli.md`: `BODIES`; the jq, gh --jq, curl -d and sed shapes that asked now allow,
+and so do grep and rg regexes with a class like `[^/]*` that blocked in a folder holding a
+protected dotfile ([[wiki/architecture/hook-bracket-classes|bracket classes]]).
+
+## [2026-12-14 15:40] fix | What the review of #30 found: awk, find -regex and more stay patterns
+
+`architecture/cli.md`: awk and `find -regex` are no bodies (awk runs sh, `-regex` picks files);
+jq with `--arg`, a redirect's target, `./jq`, a function or `PATH=` keep every word a pattern; a
+clustered `curl -od` is no `-d`. Each was a block on main the first version allowed.
