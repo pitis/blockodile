@@ -600,11 +600,12 @@ enum Then {
     Board,
 }
 
-/// A kept project's group (one Herdr dropped, `kept_rows`): its folder, so it keeps its Board and its
-/// own tickets with no session open (#35).
+/// A kept project's group (one Herdr dropped, `kept_project`): its name and folder, as a kept project
+/// is (two can share a folder; a name has no line break), so it keeps its Board and its own tickets
+/// with no session open (#35).
 const KEPT: &str = "kept:";
-fn kept_group(folder: &str) -> String {
-    format!("{KEPT}{folder}")
+fn kept_group(k: &projects::Project) -> String {
+    format!("{KEPT}{}\n{}", k.label, k.folder)
 }
 
 /// Where the sidebar files an item (`model::item_project`): Herdr's projects first, then the kept ones.
@@ -1455,7 +1456,7 @@ impl Desktop {
     fn rows(&self) -> Vec<(String, Row)> {
         let hidden = self.shell_tabs();
         let kept: Vec<(String, Option<&str>)> = (self.projects.kept.iter())
-            .map(|k| (kept_group(&k.folder), self.repo_of(&k.folder).map(|r| r.0.as_str())))
+            .map(|k| (kept_group(k), self.repo_of(&k.folder).map(|r| r.0.as_str())))
             .collect();
         let (repos, now) = (homes(self.project_repos(), &kept), model::now());
         let items = model::sidebar(self.items(), self.show_over).into_iter();
@@ -2220,11 +2221,14 @@ impl Desktop {
     /// the project's folder again.
     /// `alone`: none of its tickets show, so its Board row and "No sessions" are here; else they come
     /// from its group's lines (`kept_group`).
-    fn kept_rows(&self, alone: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let groups: HashSet<String> = self.rows().into_iter().map(|(g, _)| g).collect();
-        let mine = |k: &projects::Project| groups.contains(&kept_group(&k.folder));
-        (self.projects.kept.iter().enumerate())
-            .filter(|(_, k)| alone != mine(k))
+    fn kept_project(
+        &self,
+        i: usize,
+        k: &projects::Project,
+        alone: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        Some((i, k))
             .map(|(i, k)| {
                 let (folder, label) = (k.folder.clone(), k.label.clone());
                 let open = cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -2263,7 +2267,7 @@ impl Desktop {
                                 .on_click(open),
                             ),
                     )
-                    .when(alone, |d| d.child(self.board_row(kept_group(&k.folder), cx)))
+                    .when(alone, |d| d.child(self.board_row(kept_group(k), cx)))
                     .children(self.gone_note(k.clone(), None, cx).or_else(|| {
                         alone.then(|| {
                             div()
@@ -2276,7 +2280,7 @@ impl Desktop {
                     }))
                     .into_any_element()
             })
-            .collect()
+            .unwrap()
     }
 
     /// What is typed for `n`, while it is being named.
@@ -3565,8 +3569,8 @@ impl Desktop {
     }
 
     /// A Herdr workspace in `folder` named `label` (New project, or a kept project's +): its first
-    /// session is selected, and the folder is the project's from now on. `ask` (New project): its
-    /// Settings page then asks where its tickets come from (#6).
+    /// session is selected, and the folder is the project's from now on. `then`: New project's Settings
+    /// page then asks where its tickets come from (#6); a kept project's Board row shows its board (#35).
     fn open_project(&mut self, folder: String, label: String, then: Then, cx: &mut Context<Self>) {
         // A name the window takes for Autopilot's runs (a planted projects.json could hold it) is
         // made a project's, as New project's `project_label` does.
@@ -6027,6 +6031,27 @@ impl Desktop {
         }
     }
 
+    /// Every kept project in its saved order, each with its group's lines (`lines`, by `kept_group`).
+    fn kept_projects(
+        &self,
+        mut list: Stateful<Div>,
+        lines: &mut HashMap<String, Vec<Line>>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        for (i, k) in self.projects.kept.iter().enumerate() {
+            let mine = lines.remove(&kept_group(k));
+            list = list.child(self.kept_project(i, k, mine.is_none(), cx));
+            for line in mine.into_iter().flatten() {
+                list = match line {
+                    Line::Board(w) => list.child(self.board_row(w, cx)),
+                    Line::Row(n, row) => list.child(self.row(n, row, cx)),
+                    Line::Header(..) => list,
+                };
+            }
+        }
+        list
+    }
+
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut list = div()
             .id("sidebar")
@@ -6034,20 +6059,24 @@ impl Desktop {
             .overflow_y_scroll()
             .px(px(8.))
             .py(px(4.));
-        // Herdr's projects with their tickets, the ones it dropped, then "Other tickets".
-        let mut kept = Some(self.kept_rows(true, cx));
-        let mut with_tickets = self.kept_rows(false, cx).into_iter();
+        // Herdr's projects with their tickets, the ones it dropped (each in its saved order, with its
+        // group's lines), then "Other tickets".
+        let mut kept_lines: HashMap<String, Vec<Line>> = HashMap::new();
+        let mut in_kept: Option<String> = None;
+        let mut kept_drawn = false;
         for line in sidebar_lines(self.rows(), &self.folded) {
+            if let Line::Header(g, _) = &line {
+                in_kept = g.starts_with(KEPT).then(|| g.clone());
+            }
+            if let Some(g) = &in_kept {
+                kept_lines.entry(g.clone()).or_default().push(line);
+                continue;
+            }
             match line {
-                // A kept project with tickets: its own header, in `kept_rows`' order.
-                Line::Header(g, _) if g.starts_with(KEPT) => {
-                    list = list.children(with_tickets.next());
-                }
                 Line::Header(g, count) => {
-                    if g == OTHER
-                        && let Some(k) = kept.take()
-                    {
-                        list = list.children(k);
+                    if g == OTHER && !kept_drawn {
+                        kept_drawn = true;
+                        list = self.kept_projects(list, &mut kept_lines, cx);
                     }
                     list = list.child(self.group_header(&g, count, cx));
                     let saved = self.projects.folders.get(&g).cloned();
@@ -6058,7 +6087,9 @@ impl Desktop {
                 Line::Row(n, row) => list = list.child(self.row(n, row, cx)),
             }
         }
-        list = list.children(kept.into_iter().flatten());
+        if !kept_drawn {
+            list = self.kept_projects(list, &mut kept_lines, cx);
+        }
         // Not those taken off the list: Show hidden's, once the finished ones show.
         let off = &self.projects.hidden;
         let over = (model::sidebar(self.items(), true).into_iter())
@@ -6291,8 +6322,7 @@ impl Desktop {
             .child(div().flex_1().child("Board"))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 // A kept project has no Herdr workspace for a page: + 's, then its board.
-                let kept = (w.strip_prefix(KEPT))
-                    .and_then(|f| this.projects.kept.iter().find(|k| k.folder == f).cloned());
+                let kept = (this.projects.kept.iter()).find(|k| kept_group(k) == w).cloned();
                 match kept {
                     Some(k) => this.open_project(k.folder, k.label, Then::Board, cx),
                     None => this.open_page(w.clone(), window, cx),
@@ -7156,9 +7186,18 @@ mod tests {
             "id": "pitis-blockodile-28", "kind": "ticket", "key": "pitis/blockodile#28", "status": "running"
         }))
         .unwrap();
-        let kept = [(kept_group("/u/blockodile"), Some("pitis/blockodile"))];
+        let project = |label: &str| projects::Project {
+            label: label.into(),
+            folder: "/u/blockodile".into(),
+        };
+        let (main, review) = (kept_group(&project("blockodile")), kept_group(&project("review")));
+        assert_ne!(main, review, "two kept projects in one folder are two groups");
+        let kept = [
+            (main.clone(), Some("pitis/blockodile")),
+            (review, Some("pitis/blockodile")),
+        ];
         let home = model::item_project(&run, &homes(vec![("w1", Some("acme/shop"))], &kept));
-        assert_eq!(home, Some("kept:/u/blockodile"), "not Other tickets");
+        assert_eq!(home, Some(main.as_str()), "not Other tickets: the first of the two");
         let row = Row {
             sel: Sel::Item(run.id.clone()),
             mark: Mark::Idle,
@@ -7176,7 +7215,7 @@ mod tests {
                 Line::Row(n, _) => format!("row {n}"),
             })
             .collect();
-        assert_eq!(drawn, ["kept:/u/blockodile (1)", "kept:/u/blockodile board", "row 1"]);
+        assert_eq!(drawn, [format!("{main} (1)"), format!("{main} board"), "row 1".into()]);
         // A live clone of the same repository takes its tickets first.
         let live = homes(vec![("w2", Some("pitis/blockodile"))], &kept);
         assert_eq!(model::item_project(&run, &live), Some("w2"));
