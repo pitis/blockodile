@@ -11,16 +11,17 @@ import {
   Spinner,
   Tabs,
 } from 'heroui-vue';
-import { DateTime } from 'luxon';
 import { computed, onMounted, ref, watch } from 'vue';
 import { browser } from 'wxt/browser';
 import {
   type Act,
   heldStatus,
+  inWords,
   isWebLink,
   MARKS,
   projectRows,
   type ProjectView,
+  readAt,
   ticketShort,
   trackerLabel,
   viewCount,
@@ -46,13 +47,14 @@ const find = ref('');
 const open = ref<string[]>([]);
 
 const rows = computed(() =>
-  props.board ? projectRows(props.board.data, view.value, find.value) : [],
+  props.board ? projectRows(props.board.data, view.value, find.value, props.items) : [],
 );
 const expanded = computed(() =>
   find.value.trim() ? rows.value.map((r) => r.project.repo) : open.value,
 );
-const readAt = computed(() =>
-  props.board ? `read ${DateTime.fromISO(props.board.at).toFormat('HH:mm')}` : '',
+// The top alert already explains a missing host.
+const errorText = computed(() =>
+  props.error && props.error !== 'not-installed' ? inWords(props.error) : null,
 );
 const queue = (url: string): Act => ({ type: 'act', action: 'queue', url });
 
@@ -78,7 +80,9 @@ onMounted(async () => {
           <Tabs.List aria-label="Projects' tickets">
             <Tabs.Tab v-for="v in VIEWS" :id="v.id" :key="v.id" class="gap-1.5">
               {{ v.name }}
-              <Chip v-if="board" size="sm" variant="soft">{{ viewCount(board.data, v.id) }}</Chip>
+              <Chip v-if="board" size="sm" variant="soft">{{
+                viewCount(board.data, v.id, items)
+              }}</Chip>
               <Tabs.Indicator />
             </Tabs.Tab>
           </Tabs.List>
@@ -86,14 +90,18 @@ onMounted(async () => {
       </Tabs>
       <span class="flex flex-none items-center gap-1.5 text-xs text-muted">
         <template v-if="reading"><Spinner size="sm" />reading</template>
-        <template v-else>{{ readAt }}</template>
+        <template v-else-if="board">{{ readAt(board.at) }}</template>
       </span>
     </div>
 
-    <Alert v-if="error" status="danger">
+    <Alert
+      v-for="e in new Set([errorText, ...(board?.data.failed ?? [])].filter(Boolean))"
+      :key="e!"
+      status="danger"
+    >
       <Alert.Indicator />
       <Alert.Content>
-        <Alert.Description>{{ error }}</Alert.Description>
+        <Alert.Description>{{ e }}</Alert.Description>
       </Alert.Content>
     </Alert>
 

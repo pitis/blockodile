@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [extension, chrome, native-messaging, popup, heroui-vue]
 created: 2026-12-03
-updated: 2026-12-13
+updated: 2026-12-14
 sources:
   [
     apps/extension/wxt.config.ts,
@@ -36,7 +36,7 @@ against pasting secrets into AI sites; the owner dropped it (2026-12-03), and it
   the read failed, the needs-you count in systemYellow (`!` when only Autopilot's guard approval
   waits), `off` when stopped, the running count on LIME, the queued count on LINE2. The background
   reads it every minute (`alarms`), and the popup asks for a refresh after each action.
-- **The popup** is `Desktop::bar_panel`: Tickets, Reviews and Done, Autopilot's switch, Needs you,
+- **The popup** is `Desktop::bar_panel`: Tickets, Reviews, Done and Projects, Autopilot's switch, Needs you,
   Now, Paused, queued items, My open PRs. It reads every 3 s while open. Approve runs the engine's
   `approve <id>`, which asks in the engine's own macOS dialog (`confirm_approval`), so a page can't
   approve anything. Autopilot's guard approval (`trust-guards`) is never offered: the popup says
@@ -65,13 +65,21 @@ Native messaging, **one message per process**. Each `sendNativeMessage` makes Ch
   the projects (`json`'s `repos` in order, each with its own tracker from `trackerByRepo`, else
   `tracker`, and `own`) and the open tickets (`done` dropped) with `key`, `title` (200 characters),
   `url`, `status`, `ready`, `mine`, `repo`, and `held`: the status of the agent's item for it from
-  the whole snapshot, finished ones too, an unfinished one first. Too large is "Your boards are too large to show here".
+  the whole snapshot, finished ones too, an unfinished one first; and `failed`, `board all`'s stderr
+  lines (5 at most) when it exits 0: it answers when one tracker does, and a tracker that couldn't be
+  read says why there (and in `autopilot.log`). Every line counts, though a tracker that answered
+  may print there too: not every failure is a provider's `<name>.sh:` line. With none answering, the
+  reply gives each line, not only the first. `json` must carry `repos` and `items` and `board all` must be a JSON array,
+  and what goes out must parse as core's `panelBoardSchema`; else the reply names which command sent
+  nothing, no JSON, or not that (issue #24). Too large is "Your boards are too large to show here".
 - `act`: an item action (`approve`, `continue`, `retry`, `skip`, `run`, `unpause`, `pause`) with an
   id checked first (`isItemId`: alphanumeric first, then `[A-Za-z0-9._-]`, 200 at most), or an
   engine action (`stop` → `pause`, `start` → `resume`, `refresh`, `window` → `open -a Blockodile`),
   or `queue` with a ticket's `url` (`https://`, 2,000 characters at most, no whitespace or control
   character) → `run <url>`, the window's ▶ Start. Engine commands run with `execFile` and an argv
-  array, never a shell.
+  array, never a shell; the pattern alone doesn't stop shell syntax (`https://x/$(id)` passes), the
+  argv and the engine's quoted `"$1"` do. A refused `queue` gives every line `run` printed (one per
+  tracker it asked, 5 at most), so a Jira link's own reason shows beside GitHub's.
 
 The engine is `engineDir()/autopilot.sh` (installed by `blockodile apply`). Without it, the
 reply is `not-installed` and the popup says to open the window and click Install. Waits: 15 s for
@@ -141,16 +149,30 @@ with the real engine, nothing installed, and opened `chrome-extension://<id>/pop
 - **The running item needs a live pid**: `autopilot.sh json` marks a running item whose pid is gone
   as failed, so give `BLK-142.json` the pid of a `sleep`.
 - **The popup remembers its tab** (`storage.local`), so a reused profile opens on the last one.
+- **The background reads the boards, not the popup** (issue #24): Chrome closes a popup on any click
+  outside it, which ended its read, so the read never landed until someone held the popup open for
+  all of it. The popup sends `read-board`; the service worker (`readBoard` in `background.ts`) asks
+  the host over `connectNative`, and writes `board`, `boardError` (a failed read's reason, the
+  last read kept) and `boardReading` (when a read started) to `storage.local`, which the popup
+  follows (`storage.onChanged`): the spinner, a failure and the read all survive a reopen. Relied on
+  (Chrome's service worker lifecycle page, from memory, **unverified** against the page in this
+  run): a worker stops after 30 s idle, and an open native-messaging port keeps it alive since
+  Chrome 105, where a `sendNativeMessage` past 30 s has no such promise. A read still marked after
+  6 minutes (the host's 300 s, and one more) is taken as lost and the next ask reads again. A
+  Queue's `act` stays in the popup: the click reaches the engine anyway; only a refusal shown in
+  the popup's alert is lost if it closes first.
 - **The Projects tab keeps its last read** in `storage.local` (`board`, with when it landed) and
   shows it at once: `board all` took 18 s on the owner's Mac, a Jira project read through Claude
   Code's connection most of it. It reads again when the tab opens and that read is over 10 minutes
   old, and after Check GitHub; a failed read shows the engine's reason and keeps the last one. Its
   open projects (`openProjects`) and sub-tab (`projectsView`) are remembered too. Can start is
-  `ready`, yours first; Mine is `mine !== false` (the window's `yours`: an engine that can't say who
-  you are lists them all). A ticket the agent has any item for, finished too (same `key`), shows that
+  `ready`, yours first; Mine is the window's `yours`, `mine !== false` or held by the agent (an
+  engine that can't say who you are lists them all). "read 14:02" names the day when it isn't today's.
+  `not-installed` shows nothing in the tab (the top alert explains it) and `refused` (an installed
+  CLI older than the extension) says to install again (`inWords`). A ticket the agent has any item for, finished too (same `key`), shows that
   item's state in place of Queue, as the window's `board_waiting` hides ▶: `run <link>` on a done
-  item runs it again (`lib/panel.ts`, `projectRows`, `heldStatus`). A kept read whose `projects`
-  or `tickets` aren't arrays, or whose `at` doesn't parse, is dropped and read again (`keptBoard`).
+  item runs it again (`lib/panel.ts`, `projectRows`, `heldStatus`). A kept read that doesn't parse
+  as `panelBoardSchema`, or whose `at` doesn't parse, is dropped and read again (`keptBoard`).
 - **Chrome's `storage.local` keeps a Vue reactive proxy's arrays as objects** (`{"0": …}`), and
   happy-dom's storage fake keeps the proxy as it is, so a unit test can't see it: store the plain
   value, then put it in the ref (PR #21's first round stored `board.value`, and every reopen threw

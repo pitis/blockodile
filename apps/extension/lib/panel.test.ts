@@ -5,11 +5,15 @@ import {
   done,
   heldStatus,
   inLane,
+  inProject,
+  inWords,
+  keptBoard,
   label,
   needsYou,
   needsYouActions,
   projectRows,
   queueActions,
+  readAt,
   stateText,
   summary,
   ticketShort,
@@ -184,6 +188,7 @@ describe('the Projects tab', () => {
       t('API-10', { repo: 'acme/api' }),
       t('WEB-1'),
     ],
+    failed: [],
   };
   const keys = (rows: ReturnType<typeof projectRows>) =>
     rows.map((r) => [r.project.repo, r.tickets.map((x) => x.key)]);
@@ -207,6 +212,84 @@ describe('the Projects tab', () => {
     expect(viewCount(board, 'mine')).toBe(4);
   });
 
+  it("mine: a ticket the agent holds is yours, though it isn't assigned to you", () => {
+    const held = {
+      ...board,
+      tickets: [t('acme/shop#4', { held: 'done' }), t('API-10', { repo: 'acme/api' })],
+    };
+    expect(keys(projectRows(held, 'mine')).flatMap(([, k]) => k)).toEqual(['acme/shop#4']);
+    // A live item counts as well, before a read of the board sees it.
+    const live = [item('queued', { id: 'q', key: 'API-10' })];
+    expect(keys(projectRows(held, 'mine', '', live)).flatMap(([, k]) => k)).toEqual([
+      'acme/shop#4',
+      'API-10',
+    ]);
+    expect(viewCount(held, 'mine', live)).toBe(2);
+  });
+
+  it('counts a ticket once though it shows in each project without its own tracker', () => {
+    const two = {
+      ...board,
+      projects: [
+        { repo: 'acme/web', tracker: 'jira WEB', own: false },
+        { repo: 'acme/site', tracker: 'jira WEB', own: false },
+      ],
+      tickets: [t('WEB-1')],
+    };
+    expect(keys(projectRows(two, 'start'))).toEqual([
+      ['acme/web', ['WEB-1']],
+      ['acme/site', ['WEB-1']],
+    ]);
+    expect(viewCount(two, 'start')).toBe(1);
+  });
+
+  it("a ticket's repo matches its project whatever the letter case", () => {
+    expect(inProject(t('API-9', { repo: 'Acme/API' }), board.projects[1]!)).toBe(true);
+    expect(inProject(t('Acme/Shop#4'), board.projects[0]!)).toBe(true);
+    expect(inProject(t('API-9', { repo: 'acme/apis' }), board.projects[1]!)).toBe(false);
+  });
+
+  it('keeps a stored read only whole: each malformed shape on its own is dropped', () => {
+    const at = DateTime.now().toISO()!;
+    expect(keptBoard({ data: board, at })).toEqual({ data: board, at });
+    // A read kept by the popup before `failed` existed, or sent by an older CLI.
+    const older = { projects: board.projects, tickets: board.tickets };
+    expect(keptBoard({ data: older, at })).toEqual({ data: { ...older, failed: [] }, at });
+    const ticket = board.tickets[0]!;
+    for (const bad of [
+      null,
+      'board',
+      { data: board },
+      { data: board, at: 'yesterday' },
+      { data: board, at: 7 },
+      { at },
+      { data: { ...board, projects: { 0: board.projects[0] } }, at },
+      { data: { ...board, tickets: { 0: ticket } }, at },
+      { data: { projects: board.projects }, at },
+      { data: { ...board, tickets: [{ ...ticket, key: '' }] }, at },
+      { data: { ...board, tickets: [{ ...ticket, ready: 'yes' }] }, at },
+      { data: { ...board, tickets: [{ ...ticket, held: undefined }] }, at },
+      { data: { ...board, projects: [{ repo: 'acme/shop', tracker: 'github' }] }, at },
+    ])
+      expect(keptBoard(bad), JSON.stringify(bad)).toBeNull();
+  });
+
+  it("says the read's day when it isn't today's", () => {
+    const now = DateTime.now().set({ hour: 14, minute: 2 });
+    expect(readAt(now.toISO()!)).toBe('read 14:02');
+    expect(readAt(now.minus({ days: 3 }).toISO()!)).toBe(
+      `read ${now.minus({ days: 3 }).toFormat('d LLL')} 14:02`,
+    );
+  });
+
+  it("puts the host's codes in words", () => {
+    expect(inWords('not-installed')).toContain("isn't installed on this Mac");
+    expect(inWords('refused')).toBe(
+      'Blockodile on this Mac is older than this extension. Open Blockodile from Applications and click Install.',
+    );
+    expect(inWords('Autopilot refused (exit 1)')).toBe('Autopilot refused (exit 1)');
+  });
+
   it('the search keeps the projects with a match, over keys and titles', () => {
     expect(keys(projectRows(board, 'start', ' CURRENCY '))).toEqual([
       ['acme/shop', ['acme/shop#4']],
@@ -226,6 +309,8 @@ describe('the Projects tab', () => {
     // Past what the state keeps, or before it's read: the board's own mark.
     expect(heldStatus([], t('acme/shop#9', { held: 'done' }))).toBe('done');
     expect(heldStatus(items, t('acme/shop#9'))).toBeUndefined();
+    // The live item beats the board's mark, which is as old as the read.
+    expect(heldStatus(items, t('acme/shop#16', { held: 'done' }))).toBe('running');
   });
 
   it('names trackers and keys as the window does', () => {

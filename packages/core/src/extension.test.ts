@@ -46,6 +46,7 @@ describe('hostRequestSchema', () => {
       { type: 'act', action: 'queue', url: 'http://github.com/a/b/issues/1' },
       { type: 'act', action: 'queue', url: 'file:///etc/passwd' },
       { type: 'act', action: 'queue', url: '--help' },
+      { type: 'act', action: 'queue', url: '--from=https://github.com/a/b/issues/1' },
       { type: 'act', action: 'queue', url: 'https://' },
       { type: 'act', action: 'queue', url: 'https://a.b/x y' },
       { type: 'act', action: 'queue', url: 'https://a.b/x\ny' },

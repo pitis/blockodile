@@ -38,7 +38,11 @@ export const isItemId = (s: unknown): s is string => typeof s === 'string' && IT
 
 const itemId = z.string().refine(isItemId, 'Not an item id');
 
-/** A ticket's link for the engine's `run <link>`: a web page, one argument, nothing a shell or a flag could read. */
+/**
+ * A ticket's link for the engine's `run <link>`: a web page, so it can't be read as a flag. The pattern
+ * doesn't stop shell syntax (`https://x/$(id)` passes): what keeps a shell out is that the host runs the
+ * engine with `execFile` and an argv, and the engine quotes it as `"$1"`.
+ */
 const ticketUrl = z
   .string()
   .max(2000)
@@ -105,23 +109,38 @@ export type PanelState = {
 };
 
 /** One open ticket of a board (`BoardTicket` in model.rs), as much as the popup shows. */
-export type BoardTicket = {
-  key: string;
-  title: string;
-  url: string;
+const boardTicketSchema = z.object({
+  key: z.string().min(1),
+  title: z.string(),
+  url: z.string(),
   /** The tracker's own status. */
-  status: string;
+  status: z.string(),
   /** In the status the agent starts from. */
-  ready: boolean;
+  ready: z.boolean(),
   /** Assigned to you; null from an engine that doesn't say. */
-  mine: boolean | null;
+  mine: z.boolean().nullable(),
   /** The project whose own Jira project or Linear team it is from. */
-  repo: string | null;
+  repo: z.string().nullable(),
   /** The status of the agent's item for it, an unfinished one first; null when it has none. */
-  held: string | null;
-};
+  held: z.string().nullable(),
+});
 
 /** A repo the agent works in, and where its tickets come from: its own tracker (`own`), else the Mac's. */
-export type BoardProject = { repo: string; tracker: string; own: boolean };
+const boardProjectSchema = z.object({
+  repo: z.string().min(1),
+  tracker: z.string(),
+  own: z.boolean(),
+});
 
-export type PanelBoard = { projects: BoardProject[]; tickets: BoardTicket[] };
+/** The Projects tab's read: checked by the host before it sends it, and by the extension when it lands and when it's kept. */
+export const panelBoardSchema = z.object({
+  projects: z.array(boardProjectSchema),
+  tickets: z.array(boardTicketSchema),
+  /** Why a tracker couldn't be read, one line each, while the others answered. */
+  // A CLI older than this field sends none: its board is still a board.
+  failed: z.array(z.string()).default([]),
+});
+
+export type BoardTicket = z.infer<typeof boardTicketSchema>;
+export type BoardProject = z.infer<typeof boardProjectSchema>;
+export type PanelBoard = z.infer<typeof panelBoardSchema>;

@@ -1,14 +1,15 @@
 // A port of the window's panel logic (apps/desktop/src/model.rs): same rules, same names.
-import type {
-  BoardProject,
-  BoardTicket,
-  HostRequest,
-  ItemAction,
-  PanelBoard,
-  PanelItem,
-  PanelState,
+import {
+  panelBoardSchema,
+  type BoardProject,
+  type BoardTicket,
+  type HostRequest,
+  type ItemAction,
+  type PanelBoard,
+  type PanelItem,
+  type PanelState,
 } from '@blockodile/core';
-import { DateTime } from 'luxon';
+import { DateTime, Duration } from 'luxon';
 
 /** What a button asks of the engine: an item's action, or Autopilot's own. */
 export type Act = Extract<HostRequest, { type: 'act' }>;
@@ -150,14 +151,30 @@ export function heldStatus(items: PanelItem[], t: BoardTicket) {
 
 /** A read of the boards as `storage.local` kept it, or null when it can't be used. */
 export function keptBoard(v: unknown): { data: PanelBoard; at: string } | null {
-  const b = v as { data?: Partial<PanelBoard>; at?: unknown } | null;
-  return b?.data &&
-    Array.isArray(b.data.projects) &&
-    Array.isArray(b.data.tickets) &&
-    typeof b.at === 'string' &&
-    DateTime.fromISO(b.at).isValid
-    ? (b as { data: PanelBoard; at: string })
+  const b = v as { data?: unknown; at?: unknown } | null;
+  const data = panelBoardSchema.safeParse(b?.data);
+  return data.success && typeof b?.at === 'string' && DateTime.fromISO(b.at).isValid
+    ? { data: data.data, at: b.at }
     : null;
+}
+
+const NOT_INSTALLED =
+  "Blockodile isn't installed on this Mac yet. Open Blockodile from Applications and click Install.";
+// The host's answer to a request it doesn't know, as a CLI older than the extension gives `board` and `queue`.
+const REFUSED =
+  'Blockodile on this Mac is older than this extension. Open Blockodile from Applications and click Install.';
+
+/** A host's failure in words: its codes `not-installed` and `refused` as what to do. */
+export const inWords = (e: string) =>
+  e === 'not-installed' ? NOT_INSTALLED : e === 'refused' ? REFUSED : e;
+
+/** How long a board read may run: the host's 300 s, and a minute more; one the worker lost ends then. */
+export const READ_LIMIT = Duration.fromObject({ minutes: 6 });
+
+/** "read 14:02", with the day when it isn't today's. */
+export function readAt(at: string) {
+  const t = DateTime.fromISO(at);
+  return `read ${t.toFormat(t.hasSame(DateTime.now(), 'day') ? 'HH:mm' : 'd LLL HH:mm')}`;
 }
 
 /** "GitHub", "Jira API", "Linear ENG": a project's tracker as `json` names it (`jira:API`, or TICKETS' `jira API`). */
@@ -186,12 +203,18 @@ export type ProjectView = 'start' | 'mine';
  * Each project's tickets for a sub-tab: Can start (`ready`, yours first) or Mine (not someone else's),
  * less what `find` doesn't match in its key or title. Every project shows while `find` is empty.
  */
-export function projectRows(board: PanelBoard, view: ProjectView, find = '') {
+export function projectRows(
+  board: PanelBoard,
+  view: ProjectView,
+  find = '',
+  items: PanelItem[] = [],
+) {
   const q = find.trim().toLowerCase();
   const shown = board.tickets.filter(
     (t) =>
-      // Mine as the window's `yours`: an engine that can't say who you are counts them all.
-      (view === 'start' ? t.ready : t.mine !== false) &&
+      // Mine as the window's `yours`: an engine that can't say who you are counts them all, and
+      // a ticket the agent holds is yours.
+      (view === 'start' ? t.ready : t.mine !== false || !!heldStatus(items, t)) &&
       (!q || `${t.key} ${t.title}`.toLowerCase().includes(q)),
   );
   // A stable sort: the tracker's order within yours and the rest.
@@ -202,5 +225,5 @@ export function projectRows(board: PanelBoard, view: ProjectView, find = '') {
 }
 
 /** A sub-tab's count: each ticket once, though the Mac's tracker's show in several projects. */
-export const viewCount = (board: PanelBoard, view: ProjectView) =>
-  new Set(projectRows(board, view).flatMap((r) => r.tickets.map((t) => t.key))).size;
+export const viewCount = (board: PanelBoard, view: ProjectView, items: PanelItem[] = []) =>
+  new Set(projectRows(board, view, '', items).flatMap((r) => r.tickets.map((t) => t.key))).size;

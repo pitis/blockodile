@@ -220,3 +220,20 @@ files protected by name and with four to six classes a word, which the first one
 The fixes' own review found two more: reading a class with an escaped `]` one way missed macOS
 `find`, which ends it there once a member matched (`find -name '.[e\]n[v]'` is `.env`), and a
 quoted word's braces were no longer expanded where a class takes one with it.
+
+## [2026-12-14 10:00] update | The popup's board read lands though it closes, and a tracker that failed says so
+
+Issue #24, the review of PR #21: the service worker reads the boards into `storage.local`; the
+host passes a failed tracker's stderr lines as `failed` and checks the engine's output against
+core's new `panelBoardSchema`; Mine adds the agent's held tickets; a refused Queue gives every
+tracker's line. [[wiki/architecture/extension|extension]].
+
+## [2026-12-14 15:30] fix | What the review of #29 found in the popup's board read (#24)
+
+- An older CLI's board (no `failed`) is still a board: core's schema defaults it to `[]`, so a
+  new extension beside an old install, and a read kept from before, still show.
+- The worker's read ends at `READ_LIMIT` (the port is closed, Chrome stops the helper), and
+  always clears `boardReading`; Chrome's start clears one a stopped worker left. A read that
+  can't be kept says why. "Native host has exited." reads as the helper sending no answer.
+- With no tracker answering, each tracker's line shows, not only the first. A message the
+  helper couldn't read is "Blockodile's helper failed", no longer "older than this extension".

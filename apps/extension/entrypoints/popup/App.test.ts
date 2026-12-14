@@ -11,10 +11,11 @@ import { DateTime } from 'luxon';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { isProxy } from 'vue';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
-import { host } from '../../lib/host';
+import { host, hostKeptAlive } from '../../lib/host';
+import { readBoard } from '../background';
 import App from './App.vue';
 
-vi.mock('../../lib/host', () => ({ host: vi.fn() }));
+vi.mock('../../lib/host', () => ({ host: vi.fn(), hostKeptAlive: vi.fn() }));
 
 const state = (over: Partial<PanelState> = {}): PanelState => ({
   paused: false,
@@ -48,7 +49,10 @@ const acts = () =>
     .mock.calls.map(([req]) => req)
     .filter((req) => req.type === 'act');
 
-const sendMessage = vi.fn(async () => undefined);
+// The background as it is: `read-board` reads into storage.local.
+const sendMessage = vi.fn(async (m: { type?: string }) => {
+  if (m?.type === 'read-board') await readBoard();
+});
 const createTab = vi.fn(async () => ({}));
 
 async function open() {
@@ -257,17 +261,16 @@ describe('the popup', () => {
           held: null,
         },
       ],
+      failed: [],
     };
-    const serveBoard = (s: PanelState, reply: HostReply<PanelBoard>) =>
-      vi
-        .mocked(host)
-        .mockImplementation(async (req: HostRequest) =>
-          req.type === 'state'
-            ? { ok: true, data: s }
-            : req.type === 'board'
-              ? reply
-              : { ok: true, data: null },
-        );
+    const serveBoard = (s: PanelState, reply: HostReply<PanelBoard>) => {
+      serve(s);
+      vi.mocked(hostKeptAlive).mockResolvedValue(reply);
+    };
+    const boardReads = () => vi.mocked(hostKeptAlive).mock.calls.length;
+    // The projects' headers: each one's name, tracker and count, and whether it's open.
+    const headers = (popup: Awaited<ReturnType<typeof open>>) =>
+      popup.findAll('button[aria-expanded]').map((b) => [b.text(), b.attributes('aria-expanded')]);
     const projects = async () => {
       await fakeBrowser.storage.local.set({ tab: 'projects', openProjects: ['acme/shop'] });
       const popup = await open();
@@ -281,10 +284,13 @@ describe('the popup', () => {
         data: board,
       });
       const popup = await projects();
-      expect(vi.mocked(host).mock.calls.some(([r]) => r.type === 'board')).toBe(true);
+      expect(boardReads()).toBe(1);
       expect(popup.text()).toContain('Can start');
-      expect(popup.text()).toContain('GitHub');
-      expect(popup.text()).toContain('Jira API');
+      // The open projects come back as they were left.
+      expect(headers(popup)).toEqual([
+        ['shopGitHub3', 'true'],
+        ['apiJira API0', 'false'],
+      ]);
       expect(popup.text()).toContain('Yours');
       expect(popup.text()).toContain('#16');
       // The agent holds #4: its state where Queue would be.
@@ -316,11 +322,99 @@ describe('the popup', () => {
     it('keeps plain data, real arrays, never a reactive proxy', async () => {
       const set = vi.spyOn(fakeBrowser.storage.local, 'set');
       serveBoard(state(), { ok: true, data: board });
-      await projects();
+      const popup = await projects();
+      await popup.findAll('button[aria-expanded]')[1]!.trigger('click');
+      await popup
+        .findAll('[role="tab"]')
+        .find((t) => t.text().startsWith('Mine'))!
+        .trigger('click');
+      await flushPromises();
       const kept = set.mock.calls.map(([v]) => v as Record<string, unknown>).find((v) => v.board);
       const b = kept!.board as { data: PanelBoard };
       expect(isProxy(b) || isProxy(b.data) || isProxy(b.data.tickets)).toBe(false);
       expect(Array.isArray(b.data.projects) && Array.isArray(b.data.tickets)).toBe(true);
+      // Chrome clones what it stores: a proxy at any depth throws.
+      expect(set.mock.calls.some(([v]) => 'openProjects' in v)).toBe(true);
+      for (const [v] of set.mock.calls) expect(() => structuredClone(v)).not.toThrow();
+    });
+
+    it('a read the popup closed on lands, and the next open shows it at once', async () => {
+      serve(state());
+      let answer!: (r: HostReply<PanelBoard>) => void;
+      vi.mocked(hostKeptAlive).mockReturnValue(new Promise((r) => (answer = r)));
+      const first = await projects();
+      expect(first.text()).toContain('reading');
+      first.unmount();
+      // Reopened mid-read: still reading, and no second read.
+      const again = await open();
+      expect(again.text()).toContain('reading');
+      again.unmount();
+      answer({ ok: true, data: board });
+      await flushPromises();
+      const last = await open();
+      expect(last.text()).toContain('Checkout keeps the cart');
+      expect(last.text()).not.toContain('reading');
+      expect(boardReads()).toBe(1);
+    });
+
+    it("says why a tracker couldn't be read, above the others' tickets", async () => {
+      serveBoard(state(), { ok: true, data: { ...board, failed: ['jira: 401 Unauthorized'] } });
+      const popup = await projects();
+      expect(popup.text()).toContain('jira: 401 Unauthorized');
+      expect(popup.text()).toContain('Checkout keeps the cart');
+    });
+
+    it('puts the bare codes in words, and leaves a missing host to the top alert', async () => {
+      serveBoard(state(), { ok: false, error: 'refused' });
+      const popup = await projects();
+      expect(popup.text()).not.toContain('refused');
+      expect(popup.text()).toContain('older than this extension');
+
+      serveBoard(state(), { ok: false, error: 'not-installed' });
+      await fakeBrowser.storage.local.remove(['boardError', 'board']);
+      const none = await projects();
+      expect(none.text()).not.toContain('not-installed');
+      expect(none.text()).not.toContain("isn't installed");
+    });
+
+    it('queues two tickets at once: each its own link', async () => {
+      serve(state());
+      vi.mocked(hostKeptAlive).mockResolvedValue({
+        ok: true,
+        data: { ...board, tickets: board.tickets.map((t) => ({ ...t, held: null })) },
+      });
+      vi.mocked(host).mockImplementation(async (req: HostRequest) =>
+        req.type === 'state' ? { ok: true, data: state() } : new Promise(() => {}),
+      );
+      const popup = await projects();
+      const queues = popup.findAll('button').filter((b) => b.text() === 'Queue');
+      expect(queues).toHaveLength(3);
+      await queues[0]!.trigger('click');
+      await queues[1]!.trigger('click');
+      await flushPromises();
+      expect(acts().map((a) => 'url' in a && a.url)).toEqual([
+        'https://github.com/acme/shop/issues/16',
+        'https://github.com/acme/shop/issues/4',
+      ]);
+    });
+
+    it("mine: the tracker's status, and no Queue on a ticket not ready or without a link", async () => {
+      await fakeBrowser.storage.local.set({ projectsView: 'mine', openProjects: ['acme/api'] });
+      const mine = {
+        ...board,
+        // Only the API project's: a closed project's tickets stay in the page.
+        tickets: [
+          board.tickets[3]!,
+          { ...board.tickets[0]!, key: 'API-11', url: '', repo: 'acme/api', title: 'No link' },
+        ],
+      };
+      serveBoard(state(), { ok: true, data: mine });
+      await fakeBrowser.storage.local.set({ tab: 'projects' });
+      const popup = await open();
+      await flushPromises();
+      expect(popup.text()).toContain('In Progress');
+      expect(popup.text()).toContain('No link');
+      expect(popup.findAll('button').filter((b) => b.text() === 'Queue')).toHaveLength(0);
     });
 
     it("drops a kept read it can't use, and reads again", async () => {
@@ -333,7 +427,7 @@ describe('the popup', () => {
       });
       serveBoard(state(), { ok: true, data: board });
       const popup = await projects();
-      expect(vi.mocked(host).mock.calls.some(([r]) => r.type === 'board')).toBe(true);
+      expect(boardReads()).toBe(1);
       expect(popup.text()).toContain('Checkout keeps the cart');
     });
 
@@ -341,10 +435,13 @@ describe('the popup', () => {
       await fakeBrowser.storage.local.set({ board: { data: board, at: DateTime.now().toISO() } });
       serveBoard(state(), { ok: true, data: board });
       const popup = await projects();
-      expect(vi.mocked(host).mock.calls.some(([r]) => r.type === 'board')).toBe(false);
-      await popup.find('input[type="search"], input').setValue('rates');
+      expect(boardReads()).toBe(0);
+      // A word only in a title: the match stays, the rest of its project and the other go.
+      await popup.find('input[type="search"], input').setValue('currency');
       await flushPromises();
-      expect(popup.text()).not.toContain('shop');
+      expect(popup.text()).toContain('Prices show the wrong currency');
+      expect(popup.text()).not.toContain('Checkout keeps the cart');
+      expect(headers(popup).map(([h]) => h)).toEqual(['shopGitHub1']);
       await popup.find('input').setValue('zzz');
       await flushPromises();
       expect(popup.text()).toContain('No ticket matches.');
