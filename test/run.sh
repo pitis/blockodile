@@ -21,6 +21,9 @@ fails_ok() { if "${@:2}" >/dev/null 2>&1; then bad "$1"; else ok "$1"; fi; }
 cfg() { printf '%s\n' "$@" "AUTOPILOT_DIALOG=$ROOT/test/fakes/osascript" > "$T/config.env"; export AUTOPILOT_CONFIG="$T/config.env"; : > "$FAKE_LOG"; }
 p() { "$ROOT/providers/$1/$2.sh" "${@:3}"; }
 calls() { cat "$FAKE_LOG"; }
+# quick <name> <seconds> <command…>: the command ends within that many seconds.
+quick() { local s=$EPOCHREALTIME; "${@:3}" >/dev/null 2>&1; local took; took="$(bc <<<"$EPOCHREALTIME - $s")"
+  if [ "$(bc <<<"$took < $2")" = 1 ]; then ok "$1"; else bad "$1"; echo "     took ${took}s"; fi; }
 # A notification with a link goes out in the background (notify): give it a moment to reach the log.
 told() { local n=0; until grep -qF -- "$2" "$FAKE_LOG" || [ "$n" -ge 50 ]; do sleep 0.1; n=$((n + 1)); done; has "$1" "$2" "$(calls)"; }
 
@@ -104,6 +107,7 @@ eq "board all lists every status, saying what can start and what's done" "ABC-3|
   "$(FAKE_JIRA_REST="$T/jira-rest.json" JIRA_BOARD=7 p tickets jira board all | jq -r '[.key, .status, .ready, .done] | join("|")' | paste -sd' ' -)"
 has "asking for what can start in a page of its own, so the rest can't crowd it out" "jql=statusCategory%20%3D%20%22To%20Do%22" "$(calls)"
 has "then what's going, and what got done lately" "statusCategory%20%3D%20Done%20AND%20updated%20%3E%3D%20-14d" "$(calls)"
+FAKE_SLOW=board/7/issue JIRA_BOARD=7 quick "its two reads go at once" 1.8 p tickets jira board all
 : > "$FAKE_LOG"; FAKE_CURL_FAIL=updated JIRA_BOARD=7 fails_ok "a second read that fails fails the board" p tickets jira board all
 eq "and the plain board is all ready" "true true" "$(JIRA_BOARD=7 p tickets jira board | jq -r .ready | paste -sd' ' -)"
 : > "$FAKE_LOG"; p tickets jira move ABC-3 'In Review'
@@ -462,6 +466,7 @@ eq "the plain board is what can start" "true true" "$(p tickets github board | j
 eq "a repo with no card adds its closed issues, as done" "acme/web#6 acme/loose#31 acme/loose#32" \
   "$(REPOS='acme/web acme/loose' p tickets github board all | jq -r 'select(.done) | .key' | paste -sd' ' -)"
 has "reading them" "--state closed --limit 30" "$(calls)"
+REPOS=acme/loose FAKE_SLOW="issue list" quick "at the same time as the open ones" 1.8 p tickets github board all
 : > "$FAKE_LOG"; REPOS='acme/web acme/loose' p tickets github board >/dev/null
 hasnt "and the plain board doesn't ask" "--state closed" "$(calls)"
 : > "$FAKE_LOG"; p tickets github move 'acme/web#4' 'In Review'
@@ -2329,6 +2334,7 @@ has "and a Jira ticket moves in Jira" "mcp transitionJiraIssue" "$(calls)"
 board="$(FAKE_ISSUES="$T/pp-list.json" FAKE_GH_FAIL='--repo acme/ls' "$A" board | jq -r '.[] | "\(.key)@\(.repo // "")"' | sort -u | paste -sd' ' -)"
 eq "the board has every project's, each Jira ticket saying whose; no GitHub issue of a project on Jira, whose issues aren't even read" \
   "ABC-3@acme/ls ABC-4@acme/ls acme/web#5@" "$board"
+FAKE_ISSUES="$T/pp-list.json" FAKE_SLOW="searchJiraIssuesUsingJql|issue list" quick "the trackers are read at the same time" 1.8 "$A" board
 pp_cfg 'TICKETS=jira' 'TRACKER_BY_REPO="acme/ls=jira:ABC acme/web=github"'
 board="$(FAKE_ISSUES="$T/pp-list.json" "$A" board 2>/dev/null | jq -r '.[] | "\(.key)@\(.repo // "")"' | paste -sd' ' -)"
 eq "the Mac's own Jira through the connection has no board: the projects' own still show" "ABC-3@acme/ls ABC-4@acme/ls acme/web#5@" "$board"

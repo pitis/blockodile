@@ -166,13 +166,20 @@ case "${1:-}" in
       esac
     fi
     me="$(my_id)" || me=""  # unread: the board still comes, `mine` unsaid
-    for jql in "${queries[@]}"; do
-      if [ -n "$SCOPE" ]; then r="$(search "$(in_scope "$jql ORDER BY priority DESC, created ASC")" summary,issuetype,status,assignee)" || exit 1
-      else board_get "/issue?jql=$(urlenc "$jql$sprint")&fields=summary,issuetype,status,assignee&maxResults=50"; fi
-      jq -e '.issues | arrays' <<<"$r" >/dev/null 2>&1 || die "board ${JIRA_BOARD:-$SCOPE}: Jira's answer has no issues"
-      jq -c --arg b "$base" --arg me "$me" '.issues[] | {key, title: .fields.summary, url: ($b + "/browse/" + .key), type: (.fields.issuetype.name // ""),
-        status: (.fields.status.name // ""), assignee: (.fields.assignee.displayName // ""), mine: (if $me == "" then null else .fields.assignee.accountId == $me end),
-        ready: (.fields.status.statusCategory.key == "new"), done: (.fields.status.statusCategory.key == "done")}' <<<"$r"
-    done ;;
+    # Both reads at once (through the connection each is a Claude Code call of seconds), printed in their order.
+    dir="$(mktemp -d)" || exit 1; pids=()
+    for i in "${!queries[@]}"; do
+      jql="${queries[$i]}"
+      ( if [ -n "$SCOPE" ]; then r="$(search "$(in_scope "$jql ORDER BY priority DESC, created ASC")" summary,issuetype,status,assignee)" || exit 1
+        else board_get "/issue?jql=$(urlenc "$jql$sprint")&fields=summary,issuetype,status,assignee&maxResults=50"; fi
+        jq -e '.issues | arrays' <<<"$r" >/dev/null 2>&1 || die "board ${JIRA_BOARD:-$SCOPE}: Jira's answer has no issues"
+        jq -c --arg b "$base" --arg me "$me" '.issues[] | {key, title: .fields.summary, url: ($b + "/browse/" + .key), type: (.fields.issuetype.name // ""),
+          status: (.fields.status.name // ""), assignee: (.fields.assignee.displayName // ""), mine: (if $me == "" then null else .fields.assignee.accountId == $me end),
+          ready: (.fields.status.statusCategory.key == "new"), done: (.fields.status.statusCategory.key == "done")}' <<<"$r" ) > "$dir/$i" &
+      pids+=($!)
+    done
+    for p in "${pids[@]}"; do wait "$p" || { wait; rm -rf "$dir"; exit 1; }; done
+    for i in "${!queries[@]}"; do cat "$dir/$i"; done
+    rm -rf "$dir" ;;
   *) die "usage: list | board [all] | move <key> <status> | show <key> | done <key> | key <link> | start <key> | review <key> | merged <key> <status> | comment <key> <text> | replies <key> <since>" ;;
 esac

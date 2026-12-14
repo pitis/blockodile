@@ -13,6 +13,8 @@ while [ $# -gt 0 ]; do
   shift
 done
 echo "$method $url $data" >> "$FAKE_LOG"
+# A call whose arguments match the regex FAKE_SLOW takes a second, to tell reads made at once from reads one after another.
+[ -z "${FAKE_SLOW:-}" ] || ! [[ "$url $data" =~ $FAKE_SLOW ]] || sleep 1
 # A request whose "URL data" contains FAKE_CURL_FAIL fails as curl --fail-with-body does (answering FAKE_CURL_FAIL_BODY);
 # one with FAKE_CURL_EMPTY answers nothing.
 [ -n "${FAKE_CURL_FAIL:-}" ] && [[ "$url $data" == *"$FAKE_CURL_FAIL"* ]] \

@@ -386,14 +386,24 @@ enqueue_tickets() {
 # if that is felt. And the sources are read one after another, one through Claude Code's connection taking ~10 s:
 # read them at once if the Board is felt to be slow.
 board_all() {
-  local src out answered=""
+  local src out answered="" dir i srcs=() pids=()
+  dir="$(mktemp -d)" || return 1
+  # Every tracker at once (Jira through the connection takes seconds): the board waits for the slowest, not for each in turn.
   while read -r src <&3; do
     [ -n "$src" ] || continue
-    if out="$(SOURCE="$src" PROVIDER_ERR=/dev/stderr provider tickets board "$1" 2> >(tee -a "$STATE/autopilot.log" >&2))" \
+    i=${#srcs[@]}; srcs+=("$src")
+    { SOURCE="$src" PROVIDER_ERR=/dev/stderr provider tickets board "$1" > "$dir/$i" 2> >(tee -a "$STATE/autopilot.log" >&2) \
+        || rm -f "$dir/$i"; } &
+    pids+=($!)
+  done 3<<<"$(ticket_sources)"
+  [ ${#pids[@]} = 0 ] || wait "${pids[@]}"
+  for i in "${!srcs[@]}"; do
+    if [ -f "$dir/$i" ] && out="$(cat "$dir/$i")" \
       && { [ -z "$out" ] || jq -c --arg map "$TRACKER_BY_REPO" --arg def "$TICKETS" "$OURS_JQ"'select(ours) | tagged' <<<"$out"; }; then
       answered=1
-    else log "board: $src couldn't be read"; fi
-  done 3<<<"$(ticket_sources)"
+    else log "board: ${srcs[$i]} couldn't be read"; fi
+  done
+  rm -rf "$dir"
   [ -n "$answered" ]
 }
 

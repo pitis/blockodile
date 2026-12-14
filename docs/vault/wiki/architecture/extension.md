@@ -167,7 +167,7 @@ with the real engine, nothing installed, and opened `chrome-extension://<id>/pop
   the popup's alert is lost if it closes first.
 - **The Projects tab keeps its last read** in `storage.local` (`board`, with when it landed) and
   shows it at once: `board all` took 18 s on the owner's Mac, a Jira project read through Claude
-  Code's connection most of it. It reads again when the tab opens and that read is over 10 minutes
+  Code's connection most of it (5.7 s since its reads go at once, 2026-12-14). It reads again when the tab opens and that read is over 10 minutes
   old, and after Check GitHub; a failed read shows the engine's reason and keeps the last one. Its
   open projects (`openProjects`) and sub-tab (`projectsView`) are remembered too. Can start is
   `ready`, yours first; Mine is the window's `yours`, `mine !== false` or held by the agent (an

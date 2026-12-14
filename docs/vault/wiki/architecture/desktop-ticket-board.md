@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [desktop, tickets, board, autopilot]
 created: 2026-11-07
-updated: 2026-12-13
+updated: 2026-12-14
 sources:
   [
     apps/desktop/src/ticket_board.rs,
@@ -37,7 +37,12 @@ holds tasks written here: the two aren't joined.
   board is left as the board says. Jira: To Do, then in
   a second read what's going and what got done in 14 days, so those can't crowd To Do out of the page;
   a project's own Jira project is a search of it (Claude Code's connection has no board API).
-  Linear: what's not finished, and what finished in 14 days. Fixtures only, both. Every source in
+  Linear: what's not finished, and what finished in 14 days. Fixtures only, both.
+- **The reads go at once** (2026-12-14): every tracker (`board_all`), Jira's two reads, and GitHub's
+  open and closed issues of the repos on no board. On the owner's Mac `board all` went from 16–17.5 s
+  to 5.6–5.8 s, the same 188 tickets: Jira through Claude Code's connection was two `claude -p` calls
+  of about 5 s each, GitHub's `gh project item-list` 3.4 s then each issue list in turn, all one after
+  another. A Jira read through the connection is still about 5 s on its own. Every source in
   use is read (`board_all`): one that fails says why on stderr and in autopilot.log and its projects'
   Boards are empty, the others' still come; only none answering fails the read. A ticket two sources
   list shows once, as the first says it (`test/run.sh`, "a tracker per project").
