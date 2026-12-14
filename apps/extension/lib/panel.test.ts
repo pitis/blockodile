@@ -4,7 +4,6 @@ import { describe, expect, it } from 'vitest';
 import {
   done,
   heldStatus,
-  inLane,
   inProject,
   inWords,
   keptBoard,
@@ -74,13 +73,6 @@ describe('needs you and its actions', () => {
 });
 
 describe('the lists', () => {
-  it('puts tickets in lane 0 and reviews, fixes, mentions and findings in lane 1', () => {
-    expect(inLane(item('queued'), 0)).toBe(true);
-    for (const kind of ['review', 'fix', 'mention', 'findings'])
-      expect(inLane(item('queued', { kind }), 1)).toBe(true);
-    expect(inLane(item('queued', { kind: 'review' }), 0)).toBe(false);
-  });
-
   it('upNext sorts by queued time then rank, a paused one in its place', () => {
     const items = [
       item('paused', { id: 'p', queued: '2026-11-01T12:00:00Z' }),
@@ -91,6 +83,12 @@ describe('the lists', () => {
       item('running', { id: 'r' }),
     ];
     expect(ids(upNext(items))).toEqual(['unrecorded', 'rank1', 'rank2', 'p', 'late']);
+  });
+
+  it('upNext breaks a tie by id, as the engine does', () => {
+    const at = '2026-11-09T00:00:09Z';
+    const items = ['pr-b', 'pr-a', 'pr-c'].map((id) => item('queued', { id, queued: at }));
+    expect(ids(upNext(items))).toEqual(['pr-a', 'pr-b', 'pr-c']);
   });
 
   it('placesTo: how far a dragged row moves, paused rows not counted', () => {

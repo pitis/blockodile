@@ -24,20 +24,17 @@ export const FINISHED = ['done', 'cancelled', 'skipped'];
 /** A pull request's item: a review, a fix round, a mention or a review for you. */
 export const isReview = (i: PanelItem) => ['review', 'fix', 'mention', 'findings'].includes(i.kind);
 
-/** Whether `i` is in lane `lane`: tickets 0, reviews 1. */
-export const inLane = (i: PanelItem, lane: 0 | 1) => Number(isReview(i)) === lane;
-
 export const needsYou = (items: PanelItem[]) => items.filter((i) => NEEDS_YOU.includes(i.status));
 
 // Absent sorts first, as the window's Option does.
 const by = (a: string | null | undefined, b: string | null | undefined) =>
   (a ?? '') < (b ?? '') ? -1 : (a ?? '') > (b ?? '') ? 1 : 0;
 
-/** Up next, in the order Autopilot starts them (queued time, then rank); a paused row keeps its place. */
+/** Up next, in the order Autopilot starts them (queued time, rank, then id); a paused row keeps its place. */
 export const upNext = (items: PanelItem[]) =>
   items
     .filter((i) => i.status === 'queued' || i.status === 'paused')
-    .sort((a, b) => by(a.queued, b.queued) || (a.rank ?? 0) - (b.rank ?? 0));
+    .sort((a, b) => by(a.queued, b.queued) || (a.rank ?? 0) - (b.rank ?? 0) || by(a.id, b.id));
 
 /** How many places (down positive) a queued row dragged onto `to` moves; paused rows don't count, as they keep theirs. */
 export function placesTo(rows: PanelItem[], from: string, to: string) {

@@ -39,7 +39,7 @@ against pasting secrets into AI sites; the owner dropped it (2026-12-03), and it
 - **The popup** is `Desktop::bar_panel`: Queue and Projects (#31: Queue replaced Tickets, Reviews and Done),
   Autopilot's switch. Queue (`components/QueueTab.vue`) is one timeline: Earlier (finished, oldest at the top, the
   last 3, "Show N earlier" for the rest, today's count and cost), Now (running: start, step, minutes of its limit,
-  Pause; what waits on you, with its actions), Up next (`upNext`: queued and paused by `[queued, rank]`, numbered;
+  Pause; what waits on you, with its actions), Up next (`upNext`: queued and paused by `[queued, rank, id]`, the engine's order, numbered;
   a queued row moves by its arrows, Alt+Up/Down or a drag, each the host's `order` act, the engine's
   `order <id> up|down [<places>]`; a paused row keeps its place and shows Unpause), then My open PRs. It reads every 3 s while open. Approve runs the engine's
   `approve <id>`, which asks in the engine's own macOS dialog (`confirm_approval`), so a page can't

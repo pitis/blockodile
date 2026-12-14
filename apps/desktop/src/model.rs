@@ -1815,7 +1815,10 @@ pub fn up_next(items: &[Item]) -> Vec<&Item> {
     let mut next: Vec<&Item> = (items.iter())
         .filter(|i| i.status == "queued" || i.status == "paused")
         .collect();
-    next.sort_by(|a, b| (&a.queued, a.rank.unwrap_or(0)).cmp(&(&b.queued, b.rank.unwrap_or(0))));
+    // As the engine orders them: queued time, rank, then id (a scan's reviews share a second).
+    next.sort_by(|a, b| {
+        (&a.queued, a.rank.unwrap_or(0), &a.id).cmp(&(&b.queued, b.rank.unwrap_or(0), &b.id))
+    });
     next
 }
 
@@ -1843,9 +1846,8 @@ pub fn places_to(next: &[&Item], from: &str, to: &str) -> i64 {
 /// The Queue panel's line (#31), top to bottom: Earlier (what ran: finished, stopped or ready for
 /// your review, oldest first), Now (what runs, then what's held on you) and Up next (`up_next`).
 pub fn timeline(items: &[Item]) -> [Vec<&Item>; 3] {
-    let now = |i: &Item| {
-        i.status == "flagged" || matches!(queue_group(i), Group::Answer | Group::Running)
-    };
+    // What waits on you is never folded into Earlier: a failed run's Retry, a review, an unknown status.
+    let now = |i: &Item| i.status == "flagged" || waits(i) || queue_group(i) == Group::Running;
     let mut earlier: Vec<&Item> = (items.iter())
         .filter(|i| !now(i) && queue_group(i) != Group::Next)
         .collect();
@@ -4456,21 +4458,57 @@ mod tests {
         let [earlier, now, next] = timeline(&s.items);
         assert_eq!(
             ids(earlier),
-            [
-                "BLK-118",
-                "BLK-120",
-                "BLK-128",
-                "pr-acme-shop-55",
-                "BLK-131"
-            ],
-            "what ran, oldest first: finished, ready for your review, stopped"
+            ["BLK-118", "BLK-120", "pr-acme-shop-55"],
+            "what ran, oldest first: only what's over"
         );
         assert_eq!(
             ids(now),
-            ["BLK-142", "pr-acme-storefront-61", "BLK-139"],
-            "what runs, then what's held on you, as the snapshot lists them"
+            [
+                "BLK-142",
+                "pr-acme-storefront-61",
+                "BLK-139",
+                "BLK-131",
+                "BLK-128"
+            ],
+            "what runs, then what waits on you (held, ready for review, stopped), as the snapshot lists them"
         );
         assert_eq!(ids(next), ids(up_next(&s.items)));
+    }
+
+    #[test]
+    fn up_next_breaks_a_tie_by_id_as_the_engine_does() {
+        let q = |id: &str| Item {
+            id: id.into(),
+            status: "queued".into(),
+            queued: Some("2026-11-09T00:00:09Z".into()),
+            ..Item::default()
+        };
+        let items = [q("pr-b"), q("pr-a"), q("pr-c")];
+        assert_eq!(ids(up_next(&items)), ["pr-a", "pr-b", "pr-c"]);
+    }
+
+    #[test]
+    fn what_waits_on_you_is_in_now_never_folded_into_earlier() {
+        let at = |id: &str, status: &str, finished: Option<&str>| Item {
+            id: id.into(),
+            status: status.into(),
+            finished: finished.map(Into::into),
+            ..Item::default()
+        };
+        let items = [
+            at("failed-early", "failed", Some("2026-11-01T09:00:00Z")),
+            at("d1", "done", Some("2026-11-01T10:00:00Z")),
+            at("d2", "done", Some("2026-11-01T11:00:00Z")),
+            at("d3", "done", Some("2026-11-01T12:00:00Z")),
+            at("odd", "a-status-the-window-doesnt-know", None),
+        ];
+        let [earlier, now, _] = timeline(&items);
+        assert_eq!(ids(earlier), ["d1", "d2", "d3"], "only what's over");
+        assert_eq!(
+            ids(now),
+            ["failed-early", "odd"],
+            "Retry, Skip, or an unknown status: in sight"
+        );
     }
 
     #[test]

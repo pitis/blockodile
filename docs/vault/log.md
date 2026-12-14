@@ -268,3 +268,9 @@ rank get the moved one's rank nudged past. The native host takes `{type: act, ac
 Tickets, Reviews and Done with one timeline (Earlier, Now, Up next, My open PRs; `extension.md`). The window's Queue
 page became the right panel's first tab, the same line (`desktop-queue.md`); `model::queue_groups`, `GROUPS` and
 `DONE_SHOWN` went with the page.
+
+## [2026-12-14 17:10] fix | Review of #33: moves among tied items are one place, nothing waiting is folded away
+
+`architecture/desktop-queue.md`, `architecture/extension.md`: the engine, the window and the popup order Up next by
+`[queued, rank, id]`; `order` renumbers every queued item under one lock (a three-way tie jumped two places, two
+moves at once lost a queued time); the window's Now holds everything that waits on you and Earlier opens 30 at most.

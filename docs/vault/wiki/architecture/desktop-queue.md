@@ -23,16 +23,23 @@ icon, first on the rail and first in the column; `queue_panel`). The sidebar's Q
 footer's count and ⌘K's Open queue open it (`open_queue`); its ✕ or rail icon closes it. It is one
 line, time running down it (`model::timeline`, tested on the demo data):
 
-- **Earlier**: what ran (finished, stopped, or ready for your review), oldest at the top, each with
-  its result and its buttons; the newest 3 show (`EARLIER_SHOWN`), "Show N earlier today" opens the
-  rest. Today's count and cost beside its name.
-- **Now** (lime, with the clock): what runs, the sessions asking in their terminals, then what's held
-  on you (blocked, flagged) with Approve / Read it / Skip as before.
-- **Up next** (a dashed line): queued and paused by `[queued, rank]`, the order `ids_where` starts
-  them (`model::up_next`; a paused one keeps its place), numbered. A queued row moves by its ↑/↓
+- **Earlier**: what's over (done, cancelled, skipped), oldest at the top, each with its result; the
+  newest 3 show (`EARLIER_SHOWN`), "Show N earlier today" opens up to 30 (`EARLIER_MOST`, a
+  `shortcut:`: every item ever, redrawn as terminals print, would stutter). Today's count and cost
+  beside its name.
+- **Now** (lime, with the clock): what runs, the sessions asking in their terminals, then everything
+  that waits on you (`model::waits`: blocked, flagged, ready for your review, stopped or a status
+  the window doesn't know), so nothing the sidebar counts is ever folded away (review of #33).
+- **Up next** (a dashed line): queued and paused by `[queued, rank, id]`, the order `ids_where` starts
+  them (id breaks a tie: a scan's reviews share a second and have no rank) (`model::up_next`; a paused one keeps its place), numbered. A queued row moves by its ↑/↓
   (bright on hover), Alt+↑/↓ on the selected item, or a drag onto another row
-  (`model::places_to`, tested), each one `autopilot.sh order <id> up|down <places>` (`reorder`), so
-  the next start goes by the new order (`test/run.sh` "# up next, reordered").
+  (`model::places_to`, tested), each one `autopilot.sh order <id> up|down <places>` (`reorder`, one
+  at a time per row, 30 s at most), so the next start goes by the new order (`test/run.sh` "# up
+  next, reordered"). The engine takes one lock for the whole move and gives every queued item the
+  queued time of its new place and its place as rank, so a move among items tied to the second is
+  one place, and two moves at once can't each write from the order the other changed. Up next is
+  one list of both lanes; tickets and reviews still start in their own slots (`MAX_*`), so a ticket
+  moved above a review starts no sooner (a ruling of the review of #33).
 
 The rest of this page describes what the panel kept from the page: its top (start switch, at-once
 limits, ▶ Start copied ticket, Check GitHub), its rows' buttons and the sidebar and footer counts.

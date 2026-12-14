@@ -73,7 +73,8 @@ const dragging = ref<string | null>(null);
 function drop(target: PanelItem) {
   const from = next.value.find((i) => i.id === dragging.value);
   dragging.value = null;
-  if (!from) return;
+  // Not while that row's last move runs: it would move from the order that one changes.
+  if (!from || props.busy(order(from, 'up')) || props.busy(order(from, 'down'))) return;
   const n = placesTo(next.value, from.id, target.id);
   if (n) emit('act', order(from, n < 0 ? 'up' : 'down', Math.abs(n)));
 }

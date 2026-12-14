@@ -265,7 +265,8 @@ put() {
   rmdir "$lock" 2>/dev/null
 }
 alive() { local pid; pid="$(get "$1" .pid)"; [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; }
-ids_where() { jq -rs "map(select($1)) | sort_by([.queued, (.rank // 0)]) | .[].id" "$ITEMS"/*.json 2>/dev/null; }
+# The order runs start in: queued time, rank, then id (reviews found in one scan share a second and have no rank).
+ids_where() { jq -rs "map(select($1)) | sort_by([.queued, (.rank // 0), .id]) | .[].id" "$ITEMS"/*.json 2>/dev/null; }
 valid_id() { [[ "$1" =~ ^[A-Za-z0-9._-]+$ ]] || { log "refused malformed id"; echo "bad id" >&2; exit 1; }; }
 id_for() { sed 's/[^A-Za-z0-9._-]/-/g' <<<"$1"; }
 new_uuid() { uuidgen 2>/dev/null | tr 'A-Z' 'a-z' || cat /proc/sys/kernel/random/uuid; }
@@ -1136,29 +1137,32 @@ confirm_approval() {
 # A start you asked for: when runs wait, say why now (that runs wait may have been told hours ago).
 start_mine() { start "$1"; local rc=$?; [ "$rc" = 2 ] && notify "$1 waits" "$POLICY_WAIT"; return "$rc"; }
 
-# Up next, a row moved (the window's and the popup's arrows; a drag moves it <places> at once): a queued item trades
-# its place ([queued, rank], the order runs start in) with the nearest queued one that way, a place at a time. Paused
-# rows keep theirs.
+# Up next, a row moved (the window's and the popup's arrows; a drag moves it <places> at once): the queued items take
+# the new order, each the queued time of its new place and its place as rank, so ties order too. One lock for the
+# whole move: two at once would each write from the order the other changes. Paused rows keep their own time and place.
 order_item() {
-  local id="$1" to="$2" places="${3:-1}" ids i n other a b moved=0
+  local id="$1" to="$2" places="${3:-1}" lock="$STATE/order.lock" n=0 plan line mid
   valid_id "$id"
   [[ "$to" =~ ^(up|down)$ && "$places" =~ ^[1-9][0-9]{0,2}$ ]] || { echo "usage: order <id> up|down [<places>]" >&2; exit 1; }
   [ "$(get "$id" .status)" = queued ] || { echo "$id isn't queued" >&2; exit 1; }
-  while [ "$moved" -lt "$places" ]; do
-    mapfile -t ids < <(ids_where '.status=="queued"')
-    n=-1; other=""
-    for i in "${!ids[@]}"; do [ "${ids[$i]}" != "$id" ] || n="$i"; done
-    [ "$n" -ge 0 ] || break  # it started meanwhile
-    if [ "$to" = up ]; then [ "$n" = 0 ] || other="${ids[$((n - 1))]}"; else other="${ids[$((n + 1))]:-}"; fi
-    [ -n "$other" ] || break
-    a="$(jq -c '{queued, rank: (.rank // 0)}' "$(item "$id")")"; b="$(jq -c '{queued, rank: (.rank // 0)}' "$(item "$other")")"
-    # Queued in the same second at the same rank, a swap would change nothing: the moved one goes just past instead.
-    [ "$a" != "$b" ] || b="$(jq -c --argjson d "$([ "$to" = up ] && echo -1 || echo 1)" '.rank += $d' <<<"$b")"
-    put "$id" --argjson p "$b" '.queued = $p.queued | .rank = $p.rank'
-    put "$other" --argjson p "$a" '.queued = $p.queued | .rank = $p.rank'
-    log "$id moved $to, past $other"; moved=$((moved + 1))
-  done
-  [ "$moved" -gt 0 ] || { echo "$id is already $([ "$to" = up ] && echo first || echo last)"; return 0; }
+  until mkdir "$lock" 2>/dev/null; do sleep 0.1; n=$((n + 1)); [ "$n" -gt 100 ] && rm -rf "$lock"; done
+  trap "rmdir $(printf %q "$lock") 2>/dev/null" EXIT  # its path now: \$lock is gone once this returns
+  plan="$(jq -cs --arg id "$id" --argjson by "$([ "$to" = up ] && echo "-$places" || echo "$places")" '
+    (map(select(.status == "queued")) | sort_by([.queued, (.rank // 0), .id])) as $q
+    | ($q | map(.id)) as $ids | ($ids | index($id)) as $n
+    | if $n == null then error("not queued") else . end
+    | ([0, ([$n + $by, ($q | length) - 1] | min)] | max) as $m
+    | if $m == $n then {} else
+        ($ids | del(.[$n]) | .[:$m] + [$id] + .[$m:]) as $new
+        | {moves: [range(0; $new | length) as $i | {id: $new[$i], queued: $q[$i].queued, rank: $i}]}
+      end' "$ITEMS"/*.json 2>/dev/null)" || { echo "couldn't read the queue to move $id" >&2; exit 1; }
+  [ "$(jq '.moves | length' <<<"$plan")" -gt 0 ] || { echo "$id is already $([ "$to" = up ] && echo first || echo last)"; return 0; }
+  while read -r line; do
+    mid="$(jq -r .id <<<"$line")"
+    put "$mid" --argjson p "$line" '.queued = $p.queued | .rank = $p.rank'
+    [ "$(get "$mid" .rank)" = "$(jq -r .rank <<<"$line")" ] || { echo "couldn't move $id: $mid wasn't written" >&2; exit 1; }
+  done < <(jq -c '.moves[]' <<<"$plan")
+  log "$id moved $to $places"
   echo "moved $id $to"
 }
 

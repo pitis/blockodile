@@ -1919,7 +1919,7 @@ for f in "$F"/*.json; do jq '.status = "done" | del(.pid)' "$f" > "$T/f.json" &&
 touch "$AUTOPILOT_STATE/PAUSED"; : > "$FAKE_HERDR/tabs"
 tk acme-web-31 queued 2026-11-09T00:00:01Z; tk acme-web-32 paused 2026-11-09T00:00:02Z
 tk acme-web-33 queued 2026-11-09T00:00:03Z; tk acme-web-34 queued 2026-11-09T00:00:03Z
-upnext() { jq -rs 'map(select(.status == "queued" or .status == "paused")) | sort_by([.queued, (.rank // 0)]) | map(.id) | join(" ")' "$F"/*.json; }
+upnext() { jq -rs 'map(select(.status == "queued" or .status == "paused")) | sort_by([.queued, (.rank // 0), .id]) | map(.id) | join(" ")' "$F"/*.json; }
 eq "moved up, a row trades places with the queued one before it" "moved acme-web-33 up" "$("$A" order acme-web-33 up 2>&1)"
 eq "and a paused one between them keeps its place" "acme-web-33 acme-web-32 acme-web-31 acme-web-34" "$(upnext)"
 "$A" order acme-web-31 down >/dev/null 2>&1
@@ -1935,6 +1935,20 @@ fails_ok "nor any way but up or down" "$A" order acme-web-33 left
 rm "$AUTOPILOT_STATE/PAUSED"
 AUTOPILOT_IN_HERDR=1 "$A" _continue >/dev/null 2>&1
 eq "and the engine starts the one moved to the top" "running queued queued" "$(st acme-web-33 acme-web-34 acme-web-31 | sed 's#/[a-z]*##g')"
+# Reviews found in one scan share a second and have no rank: the engine starts them by id, as the screens list them,
+# and a move is one place, not past every one it ties with.
+touch "$AUTOPILOT_STATE/PAUSED"
+for f in "$F"/*.json; do jq '.status = "done" | del(.pid)' "$f" > "$T/f.json" && mv "$T/f.json" "$f"; done
+tk pr-acme-shop-3 queued 2026-11-09T00:00:09Z; tk pr-acme-shop-1 queued 2026-11-09T00:00:09Z; tk pr-acme-shop-2 queued 2026-11-09T00:00:09Z
+"$A" order pr-acme-shop-3 up >/dev/null 2>&1
+eq "three tied, a move up is one place" "pr-acme-shop-1 pr-acme-shop-3 pr-acme-shop-2" "$(upnext)"
+"$A" order pr-acme-shop-1 down >/dev/null 2>&1
+eq "and a move down is one place" "pr-acme-shop-3 pr-acme-shop-1 pr-acme-shop-2" "$(upnext)"
+"$A" order pr-acme-shop-2 up >/dev/null 2>&1
+eq "the last one up is one place too" "pr-acme-shop-3 pr-acme-shop-2 pr-acme-shop-1" "$(upnext)"
+echo '{' > "$F/zz-broken.json"
+fails_ok "an item file it can't read fails the move: it isn't 'already first'" "$A" order pr-acme-shop-1 up
+rm -f "$F/zz-broken.json" "$AUTOPILOT_STATE/PAUSED"
 rm -f "$AUTOPILOT_STATE/limits.env"
 
 echo "# the agent's launchd job"

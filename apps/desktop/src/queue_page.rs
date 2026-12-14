@@ -1,10 +1,12 @@
 //! The Queue (#150, a page; #31, the right panel's first tab): every ticket, review and fix round
 //! Blockodile holds, in every project. The owner, 2026-11-11: "we can see a real queue of all the
 //! tasks". Since #31 it is one line, time running down it (`model::timeline`): Earlier, what ran,
-//! oldest first; Now, what runs and what's held on you; Up next, numbered in the order Autopilot
+//! oldest first; Now, what runs and what waits on you; Up next, numbered in the order Autopilot
 //! starts them, each queued row moved by its arrows, Alt+↑/↓ (the selected one) or a drag
 //! (`autopilot.sh order`). Its top holds what the title bar held: whether assigned tickets start by
 //! themselves, how many run at once, the copied ticket and Check GitHub.
+
+use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -20,6 +22,9 @@ use crate::{
 
 /// Earlier shows this many, the newest; "Show N earlier" opens the rest.
 const EARLIER_SHOWN: usize = 3;
+// shortcut: "Show earlier" opens the newest 30 only; every item ever, redrawn as terminals print, would stutter. A
+// list that scrolls by itself, when someone needs older ones.
+const EARLIER_MOST: usize = 30;
 
 /// An Up next row being dragged to a new place.
 #[derive(Clone)]
@@ -46,7 +51,8 @@ impl Desktop {
         } else {
             Action::MoveDown
         };
-        if by == 0 || !self.pending.start(action, Some(&id)) {
+        // One move of a row at a time, either way: two would each move from the order the other changes.
+        if by == 0 || self.pending.busy(&id) || !self.pending.start(action, Some(&id)) {
             return;
         }
         cx.notify();
@@ -56,7 +62,7 @@ impl Desktop {
         cx.spawn(async move |this, cx| {
             let ran = argv.clone();
             let r = (cx.background_executor())
-                .spawn(async move { cli.autopilot(&ran) })
+                .spawn(async move { cli.autopilot_within(&ran, Duration::from_secs(30)) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.pending.finish(action, Some(&id), this.reads + 1);
@@ -532,7 +538,7 @@ impl Desktop {
             let stale = |d: Div| d.when(self.autopilot_error.is_some(), |d| d.opacity(STALE));
             // Earlier: the newest few, oldest at the top; the rest behind a button.
             let hidden = match self.queue_all_earlier {
-                true => 0,
+                true => earlier.len().saturating_sub(EARLIER_MOST),
                 false => earlier.len().saturating_sub(EARLIER_SHOWN),
             };
             let today = |i: &&Item| {
@@ -540,7 +546,7 @@ impl Desktop {
                     .and_then(|f| model::when(f, model::today()))
                     .is_some_and(|w| w.1)
             };
-            let more = (hidden > 0).then(|| {
+            let more = (hidden > 0 && !self.queue_all_earlier).then(|| {
                 let when = if earlier[..hidden].iter().all(today) {
                     " today"
                 } else {
