@@ -265,5 +265,6 @@ with any option (`sort --compress-program`), means no bodies.
 both with the nearest queued item that way, so a paused row keeps its place; two queued in the same second at the same
 rank get the moved one's rank nudged past. The native host takes `{type: act, action: order, id, to}` (core's
 `hostRequestSchema`) and runs it; `places` moves it that many at once (a drag). The popup's Queue tab replaces
-Tickets, Reviews and Done with one timeline (Earlier, Now, Up next, My open PRs; `extension.md`). Still to do for #31:
-the window's right-panel Queue tab in place of the Queue page.
+Tickets, Reviews and Done with one timeline (Earlier, Now, Up next, My open PRs; `extension.md`). The window's Queue
+page became the right panel's first tab, the same line (`desktop-queue.md`); `model::queue_groups`, `GROUPS` and
+`DONE_SHOWN` went with the page.

@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [desktop, queue, autopilot, tickets]
 created: 2026-11-11
-updated: 2026-12-03
+updated: 2026-12-14
 sources:
   [
     apps/desktop/src/queue_page.rs,
@@ -11,12 +11,33 @@ sources:
     apps/desktop/src/model.rs,
     apps/desktop/src/main.rs,
     apps/desktop/src/layouts.rs,
+    apps/desktop/src/dock.rs,
+    autopilot.sh,
   ]
 ---
 
-# The Queue page
+# The Queue page (the Queue panel since #31)
 
-Every ticket, review and fix round Blockodile holds, in every project, in place of the blocks (part
+**Since #31 it is no longer a page: it is the right panel's first tab** (`Panel::Queue`, the list
+icon, first on the rail and first in the column; `queue_panel`). The sidebar's Queue row, the
+footer's count and ⌘K's Open queue open it (`open_queue`); its ✕ or rail icon closes it. It is one
+line, time running down it (`model::timeline`, tested on the demo data):
+
+- **Earlier**: what ran (finished, stopped, or ready for your review), oldest at the top, each with
+  its result and its buttons; the newest 3 show (`EARLIER_SHOWN`), "Show N earlier today" opens the
+  rest. Today's count and cost beside its name.
+- **Now** (lime, with the clock): what runs, the sessions asking in their terminals, then what's held
+  on you (blocked, flagged) with Approve / Read it / Skip as before.
+- **Up next** (a dashed line): queued and paused by `[queued, rank]`, the order `ids_where` starts
+  them (`model::up_next`; a paused one keeps its place), numbered. A queued row moves by its ↑/↓
+  (bright on hover), Alt+↑/↓ on the selected item, or a drag onto another row
+  (`model::places_to`, tested), each one `autopilot.sh order <id> up|down <places>` (`reorder`), so
+  the next start goes by the new order (`test/run.sh` "# up next, reordered").
+
+The rest of this page describes what the panel kept from the page: its top (start switch, at-once
+limits, ▶ Start copied ticket, Check GitHub), its rows' buttons and the sidebar and footer counts.
+
+Every ticket, review and fix round Blockodile holds, in every project (part
 of [[wiki/decisions/2026-11-11-ticket-first-window|the ticket-first window]]). The
 owner: "we can see a real queue of all the tasks". Before, they were spread over the sidebar, the
 Needs you and Queue blocks (added from ⌘K) and the menu bar panel.
