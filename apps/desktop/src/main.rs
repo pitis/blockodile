@@ -44,6 +44,7 @@ mod spec_edit;
 mod specs;
 mod status_bar;
 mod terminal;
+mod usage;
 mod ticket_board;
 mod ticket_spec;
 mod web;
@@ -248,6 +249,8 @@ enum Cmd {
     QueuePage,
     /// The welcome guide (`welcome.rs`).
     Welcome,
+    /// The Usage page (`usage.rs`).
+    Usage,
     /// The Changes tab: the selected ticket's pull request, read in the window (`pr_view.rs`).
     Changes,
     /// Approves the pull request at this link, as the owner, of this head commit (the one on screen).
@@ -800,6 +803,8 @@ struct Desktop {
     run_trees: Option<(String, model::Worktrees)>,
     /// A project's page in place of the blocks, and its box (`project_page.rs`).
     page: Option<project_page::Page>,
+    /// The Usage page's period and its last read (`usage.rs`).
+    usage: usage::State,
     start: project_page::Start,
     /// The chat block's Claude session and its transcript as read so far, each session's draft (by
     /// pane), and its scroll (kept at the newest line as lines come).
@@ -1110,6 +1115,7 @@ impl Desktop {
             pr_costs: HashMap::new(),
             run_trees: None,
             page: None,
+            usage: Default::default(),
             start: Default::default(),
             board_stale: false,
             board_read_at: None,
@@ -4121,6 +4127,7 @@ fn palette_entries(
     e.push(Entry::new("Install Blockodile", "App", None, Cmd::Install));
     e.push(Entry::new("Open queue", "Autopilot", None, Cmd::QueuePage));
     e.push(Entry::new("Welcome guide", "App", None, Cmd::Welcome));
+    e.push(Entry::new("Usage", "Autopilot", None, Cmd::Usage));
     e.push(Entry::new(
         "Start copied ticket",
         "Autopilot",
@@ -4655,6 +4662,7 @@ impl Desktop {
             Some(Cmd::ProjectSettings(w)) => self.open_project_settings(w, window, cx),
             Some(Cmd::QueuePage) => self.open_queue(window, cx),
             Some(Cmd::Welcome) => self.open_welcome(window, cx),
+            Some(Cmd::Usage) => self.open_usage(window, cx),
             Some(Cmd::Changes) => self.show_changes(window, cx),
             Some(Cmd::PrApprove(url, head)) => self.pr_review(url, Some(head), None, cx),
             Some(Cmd::PrMerge(url, head)) => self.pr_merge(url, head, cx),
@@ -5594,6 +5602,7 @@ impl Render for Desktop {
                     .child(match &self.page {
                         Some(project_page::Page::Project(w)) => self.page_view(w, cx),
                         Some(project_page::Page::Welcome) => self.welcome_view(cx),
+                        Some(project_page::Page::Usage) => self.usage_view(cx),
                         None => self.blocks(cx).into_any_element(),
                     })
                     .children(self.dock_view(cx))
@@ -6115,6 +6124,17 @@ impl Desktop {
                 ),
             );
         }
+        list = list.child(
+            div().flex().px(px(6.)).mt(px(6.)).child(
+                button("usage", "Usage", self.page == Some(project_page::Page::Usage), true)
+                    .tooltip(|_, cx| {
+                        cx.new(|_| dock::Tip("Runs, PRs and cost per project".into())).into()
+                    })
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.open_usage(window, cx)
+                    })),
+            ),
+        );
         let off = self.hidden_count();
         if off > 0 {
             list = list.child(
@@ -7585,6 +7605,7 @@ mod tests {
         );
         assert_eq!(find(&e, "Open queue"), Some(Cmd::QueuePage));
         assert_eq!(find(&e, "Welcome guide"), Some(Cmd::Welcome));
+        assert_eq!(find(&e, "Usage"), Some(Cmd::Usage));
         assert_eq!(find(&e, "Leave fullscreen"), Some(Cmd::Grid(GridKey::Full)));
         assert_eq!(
             find(&e, "Start Autopilot"),

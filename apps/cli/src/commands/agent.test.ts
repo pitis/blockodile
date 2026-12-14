@@ -117,6 +117,7 @@ it.each([
   ['pause', 'pause'],
   ['resume', 'resume'],
   ['tail', 'tail'],
+  ['usage', 'usage'],
 ])('blockodile %s reaches the engine as %s', async (cli, eng) => {
   installEngine();
   expect(await main([cli, 'ABC-1'])).toBe(0);

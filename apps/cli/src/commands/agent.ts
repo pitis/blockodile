@@ -17,6 +17,7 @@ export const AGENT_COMMANDS: Record<string, string> = {
   pause: 'pause',
   resume: 'resume',
   tail: 'tail',
+  usage: 'usage',
 };
 
 type Io = { write: (s: string) => void };

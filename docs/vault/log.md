@@ -298,3 +298,10 @@ drawn as a header and "No sessions" only, and its running ticket sat in "Other t
 `architecture/autopilot-settings.md`: `runModelByKind` (`RUN_MODEL_BY_KIND`), `kind=model` pairs as `runEffortByKind`'s,
 checked in `settings_shell`, by `MODEL_PAIR` before it reaches `--model`, and in the window's Runs page. A new kind, `ci`
 (a red CI's fix round), for effort and model. Default `ci=sonnet mention=sonnet`; tickets and reviews stay on `runModel`.
+
+## [2026-12-14 21:00] feature | Usage per project (#38)
+
+Each ended run is a line of the engine's `usage.jsonl`; `autopilot.sh usage`, `blockodile usage` and
+the window's Usage page (sidebar, ⌘K) sum runs, PRs opened and merged, run time and cost at API
+prices per project, over 7 days, 30 days or all, with runs per day and Export CSV.
+[[wiki/architecture/usage|Usage]].
