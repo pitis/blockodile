@@ -27,8 +27,6 @@ use crate::{
 pub enum Page {
     /// A project's, by its Herdr workspace.
     Project(String),
-    /// The Queue: every ticket Blockodile holds, in every project (`queue_page.rs`).
-    Queue,
     /// The welcome guide (`welcome.rs`).
     Welcome,
 }
@@ -282,12 +280,12 @@ pub fn type_key(draft: &mut String, k: &Keystroke) -> Typed {
 }
 
 /// Whether the keys are the board's: on a project's page always; with no page, on the Board tab
-/// while its block is focused (`tab`). Never on the Queue or the welcome guide: the grid under them
-/// is hidden, and ⌘↵ on its Board tab would start the picked card's run unseen.
+/// while its block is focused (`tab`). Never on the welcome guide: the grid under it is hidden,
+/// and ⌘↵ on its Board tab would start the picked card's run unseen.
 pub fn board_has_keys(page: Option<&Page>, tab: bool) -> bool {
     match page {
         Some(Page::Project(_)) => true,
-        Some(Page::Queue | Page::Welcome) => false,
+        Some(Page::Welcome) => false,
         None => tab,
     }
 }
@@ -329,7 +327,7 @@ impl Desktop {
     pub(crate) fn page_project(&self) -> Option<&str> {
         match self.page.as_ref()? {
             Page::Project(w) => Some(w),
-            Page::Queue | Page::Welcome => None,
+            Page::Welcome => None,
         }
     }
 
@@ -422,9 +420,8 @@ impl Desktop {
 
     /// The page's keys, each to whose it is (`page_step`).
     pub(crate) fn page_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) -> bool {
-        // The Queue's and the welcome guide's own key is Escape, back to the selection; any other
-        // is the window's.
-        if matches!(self.page, Some(Page::Queue | Page::Welcome)) {
+        // The welcome guide's own key is Escape, back to the selection; any other is the window's.
+        if matches!(self.page, Some(Page::Welcome)) {
             let back = k.key == "escape" && !k.modifiers.modified();
             if back {
                 self.leave_page(cx);
@@ -761,7 +758,6 @@ impl Desktop {
     /// The footer's keys while a page shows.
     pub(crate) fn page_keys_line(&self) -> &'static str {
         match self.box_typing() {
-            _ if self.page == Some(Page::Queue) => "click a row to open it · Esc back",
             _ if self.page == Some(Page::Welcome) => "click a step's button to do it · Esc back",
             true => "↵ send · ⇧↵ new line · Tab board · Esc clear, then board",
             false => "←→↑↓ pick · ↵ details · ⌘↵ start · / find · type to write · Esc back",
@@ -782,10 +778,6 @@ mod tests {
             "its page is its board"
         );
         assert!(board_has_keys(None, true) && !board_has_keys(None, false));
-        assert!(
-            !board_has_keys(Some(&Page::Queue), true),
-            "the Board tab focused in the grid the Queue hides: ⌘↵ would start a run unseen"
-        );
         assert!(
             !board_has_keys(Some(&Page::Welcome), true),
             "nor under the welcome guide, on the very first launch"

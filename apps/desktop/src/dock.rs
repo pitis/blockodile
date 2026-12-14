@@ -20,6 +20,8 @@ use crate::{spec_edit, specs};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Panel {
+    /// The queue as one line (#31): what ran, what runs, what's next (`queue_page.rs`).
+    Queue,
     Specs,
     Files,
     Todo,
@@ -30,9 +32,10 @@ pub enum Panel {
 /// How often the Specs panel looks for specs again while it's open.
 const SPECS_EVERY: Duration = Duration::from_secs(10);
 
-/// The rail's order, ThinkRail's: what you read on top, what you hand the agent below; then ours,
-/// what the hook enforces and decided (#59).
-pub const PANELS: [Panel; 5] = [
+/// The rail's order: the queue first (#31); then ThinkRail's, what you read on top, what you hand
+/// the agent below; then ours, what the hook enforces and decided (#59).
+pub const PANELS: [Panel; 6] = [
+    Panel::Queue,
     Panel::Specs,
     Panel::Files,
     Panel::Todo,
@@ -43,6 +46,7 @@ pub const PANELS: [Panel; 5] = [
 impl Panel {
     pub fn name(self) -> &'static str {
         match self {
+            Panel::Queue => "Queue",
             Panel::Specs => "Specs",
             Panel::Files => "Files",
             Panel::Todo => "TODO list",
@@ -53,6 +57,7 @@ impl Panel {
 
     fn icon(self) -> &'static str {
         match self {
+            Panel::Queue => "icons/list-todo.svg",
             Panel::Specs => "icons/book-open.svg",
             Panel::Files => "icons/file.svg",
             Panel::Todo => "icons/square-check.svg",
@@ -244,6 +249,8 @@ impl Desktop {
                     self.queue_typing = None;
                 }
             }
+            // First in the column, as on the rail.
+            None if p == Panel::Queue => self.dock.insert(0, p),
             None if p == Panel::Specs => {
                 self.dock.push(p);
                 self.sync_specs(true, cx);
@@ -659,6 +666,7 @@ impl Desktop {
     pub(crate) fn dock_view(&self, cx: &mut Context<Self>) -> Option<Div> {
         (!self.dock.is_empty()).then(|| {
             let panels = self.dock.iter().map(|p| match p {
+                Panel::Queue => self.queue_panel(cx),
                 Panel::Specs => self.specs_panel(cx),
                 Panel::Files => self.files_panel(cx),
                 Panel::Todo => self.todo_panel(cx),
