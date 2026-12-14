@@ -23,7 +23,9 @@ api() {
 # only these headers start a comment, and only your own get "--- your comment:" (left out of screening).
 # "Your own" means nobody else ever edited it: others with write access can edit your comments. Hosts without
 # an edit history count a comment as yours only if it was never edited (created and updated in the same second).
-PR_TEXT_JQ='def esc: gsub("(?<![^\n])---"; " ---"); def line: . // "" | gsub("\\s+"; " ");
+# A NUL goes first: the shell's $(...) drops it, so a "---" after one would start a line.
+PR_TEXT_JQ='def nonul: explode | map(select(. != 0)) | implode;
+  def esc: nonul | gsub("(?<![^\n])---"; " ---"); def line: . // "" | nonul | gsub("\\s+"; " ");
   def unedited($created; $updated): ($created // "") != "" and $created[0:19] == ($updated // "")[0:19];
   def comment($who; $body; $mine):
     "\n" + (if $mine then "--- your comment:" else "--- comment by " + ($who | line) + ":" end) + "\n" + ($body // "" | esc);'

@@ -391,10 +391,10 @@ export async function apply(
     : (p) => (process.env.BLOCKODILE_ROOT ? null : checkParents(p, statSync, owners));
   try {
     if (opts.mode === 'install') {
-      const before = guardSums();
       const rc = install(io, parents);
-      // In a terminal, a guard file this install changed is approved now, in the engine's own dialog.
-      if (rc === 0 && (opts.tty ?? process.stdin.isTTY === true) && guardSums() !== before)
+      // In a terminal, the engine approves now, in its own dialog, any guard file that changed (this
+      // install's: its bundle, node, wrapper or engine files); nothing changed, it asks nothing.
+      if (rc === 0 && (opts.tty ?? process.stdin.isTTY === true))
         spawnSync(join(engineDir(), 'autopilot.sh'), ['trust-guards', '--ask'], {
           stdio: 'inherit',
         });
@@ -527,18 +527,6 @@ function runtime(at: string, real: string, fix: string, put: Put): string {
   put(wrapper, wrapperScript(real, fix), 0o755);
   return wrapper;
 }
-
-/** What this install writes that the engine guards: the CLI's bundle and the engine's files. */
-const guardSums = () =>
-  [join(userDir(), 'lib', 'blockodile.mjs'), ...readdirTree(engineDir())]
-    .map((f) => (lstatOrNull(f)?.isFile() ? sha(readFileSync(f)) : ''))
-    .join();
-const readdirTree = (d: string): string[] =>
-  lstatOrNull(d)?.isDirectory()
-    ? readdirSync(d, { withFileTypes: true }).flatMap((e) =>
-        e.isDirectory() ? readdirTree(join(d, e.name)) : [join(d, e.name)],
-      )
-    : [];
 
 /** `blockodile apply`: the CLI, the engine and Chrome's host, in your folder. */
 function install(io: Io, parents: ParentCheck): number {

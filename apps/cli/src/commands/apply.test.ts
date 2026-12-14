@@ -52,8 +52,9 @@ const lockAt = () => join(root, lockDir());
 const pathLink = () => join(process.env.HOME!, '.local/bin/blockodile');
 const sha = (b: string | Buffer) => createHash('sha256').update(b).digest('hex');
 
+// Never a terminal unless a test says so: an install in one asks the engine (`trust-guards --ask`).
 const run = (opts: Partial<Parameters<typeof apply>[0]> = {}) =>
-  apply({ mode: 'install', ...opts }, { write: (s) => void out.push(s) });
+  apply({ mode: 'install', tty: false, ...opts }, { write: (s) => void out.push(s) });
 const lock = (opts: Partial<Parameters<typeof apply>[0]> = {}) => run({ mode: 'lock', ...opts });
 
 beforeEach(() => {
@@ -853,8 +854,9 @@ describe('an install that changes a guard file', () => {
     expect(await run({ tty: true })).toBe(0);
     expect(readFileSync(asked(), 'utf8')).toBe('trust-guards --ask\n');
     rmSync(asked());
+    // Nothing this install wrote changed: the engine is still asked, and it shows no dialog.
     expect(await run({ tty: true })).toBe(0);
-    expect(existsSync(asked())).toBe(false); // nothing changed: nothing to ask
+    expect(readFileSync(asked(), 'utf8')).toBe('trust-guards --ask\n');
   });
 
   it('never asks without a terminal', async () => {

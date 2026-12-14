@@ -1245,13 +1245,14 @@ trust_guards() {
 # with the sum it showed only on its Approve. A run reaching this only shows you a dialog. Nothing changed or nothing
 # trusted yet (`blockodile agent install` trusts them): no dialog. No screen: the next run waits for the window's Approve.
 ask_trust_guards() {
-  [ -f "$GUARD_MANIFEST" ] || return 0
+  [ -f "$GUARD_MANIFEST" ] || { echo "nothing to approve yet: blockodile agent install trusts the files first"; return 0; }
   local sums changes; sums="$(guard_sums)" || return 1; changes="$(guard_changes "$sums")"
-  [ -n "$changes" ] || return 0
+  [ -n "$changes" ] || { echo "nothing changed since you last approved"; return 0; }
   [ "$(/usr/bin/uname 2>/dev/null)" = Darwin ] || { echo "no screen here for a dialog: approve them in the window"; return 1; }
   # Every changed guard file, not only the install's: a click trusts all of them.
-  dialog_approves "Blockodile's files changed since you last approved them. Trust all of these?"$'\n\n'"$changes" || return 1
-  trust_guards "$(sum_of "$sums")"
+  dialog_approves "Blockodile's files changed since you last approved them. Trust all of these?"$'\n\n'"$changes" \
+    || { echo "not trusted: the next run waits for your Approve in the window"; return 1; }
+  trust_guards "$(sum_of "$sums")" && echo "guard files trusted"
 }
 # $1: guard_sums' output, when the caller has it.
 guard_changes() {
@@ -1965,7 +1966,7 @@ main() {
         put "$id" --arg t "$(now)" '.status="skipped" | .note="Mentions switched off" | .finished=$t'
       done
       echo "mentions off: @mentions of you are left alone" ;;
-    trust-guards) if [ "${2:-}" = --ask ]; then ask_trust_guards; else trust_guards "${2:-}"; fi && echo "guard files trusted" ;;
+    trust-guards) if [ "${2:-}" = --ask ]; then ask_trust_guards; else trust_guards "${2:-}" && echo "guard files trusted"; fi ;;
     install) install ;;
     uninstall) launchctl unload "$PLIST" 2>/dev/null; rm -f "$PLIST"; echo "uninstalled" ;;
     *) sed -n '3,5p' "$SELF" | sed 's/^# //'; exit 1 ;;
