@@ -95,12 +95,14 @@ case "${1:-}" in
   list)
     search "$(in_scope "$JQL")" summary,issuetype \
       | jq -c --arg b "$base" '.issues[] | {key, title: .fields.summary, url: ($b + "/browse/" + .key), type: (.fields.issuetype.name // "")}' ;;
-  show)
+  show)  # Your own comments, never edited, are headed "--- your comment:"; Jira doesn't say who edited the description.
     safe_key "$2"
-    issue "$2" summary,description,comment,issuetype | jq -c --arg b "$base" "$ADF"'
+    me="$(api GET "$base/rest/api/3/myself" | jq -r .accountId)" || me=""
+    api GET "$base/rest/api/3/issue/$2?fields=summary,description,comment,issuetype" | jq -c --arg b "$base" --arg me "$me" "$ADF$PR_TEXT_JQ"'
       {key, title: .fields.summary, url: ($b + "/browse/" + .key), type: (.fields.issuetype.name // ""),
-       text: ("# " + .fields.summary + "\n\n" + (.fields.description | txt)
-              + ([.fields.comment.comments[]? | "\n--- comment by " + (.author.displayName // "?") + ":\n" + (.body | txt)] | join("")))}' ;;
+       text: ("# " + (.fields.summary | line) + "\n\n" + (.fields.description | txt | esc)
+              + ([.fields.comment.comments[]? | comment(.author.displayName // "?"; .body | txt;
+                  $me != "" and .author.accountId == $me and unedited(.created; .updated))] | join("")))}' ;;
   done)  # true when its status is in the Done category (#201): its status alone.
     safe_key "$2"
     issue "$2" status | jq -r '.fields.status.statusCategory.key // empty | . == "done"' ;;
