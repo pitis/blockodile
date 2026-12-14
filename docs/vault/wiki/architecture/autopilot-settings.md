@@ -29,7 +29,9 @@ stops commands (as an untrusted config.env does) until `trust-guards`; the windo
 `~/`, expanded; `runEffortByKind` a string of `kind=effort` pairs, each a known kind and one of Claude Code's
 five efforts, as it reaches claude's command line ([[wiki/decisions/2026-12-02-run-effort-and-turbo-cache|a kind's effort]]);
 `runModelByKind` likewise `kind=model` pairs, a model's name starting with a letter or digit (#39: `MODEL_PAIR`, the
-window's `MODEL_WORD`, held to the same text by a test); a run's model is its kind's, a Bug ticket's `bug=` first, else `runModel`;
+window's `MODEL_WORD`, held to the same text by a test; `:` and `@` for Bedrock and Vertex ids, a trailing `[1m]`); a run's
+model is its kind's (a Bug ticket's `bug=`, a red CI's fix round's `ci=` first), else `runModel`; by default `ci=sonnet
+mention=sonnet` (#39); the kinds, `ci` included, are effort's too;
 other keys strings or arrays of them; the tool lists arrays), `null` keeping the default; anything
 else fails the whole read and stops commands. Found in review: without the checks a trusted string
 `tickEvery` reached bash arithmetic, which runs a subscript as a command, `2.0` slipped past the

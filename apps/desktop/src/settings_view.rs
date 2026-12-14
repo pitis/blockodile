@@ -128,17 +128,19 @@ impl Kind {
 const MODELS: [&str; 4] = ["fable", "opus", "sonnet", "haiku"];
 
 /// A model's name in `runModelByKind`, as autopilot.sh's `MODEL_PAIR` and `models` take it (a test
-/// holds them to it): never an option, since it reaches claude's command line.
-const MODEL_WORD: &str = "[A-Za-z0-9][A-Za-z0-9._-]{0,63}";
+/// holds them to it), then an optional `[1m]` (1M context): never an option, since it reaches
+/// claude's command line. A Bedrock id has `:`, a Vertex one `@`.
+const MODEL_WORD: &str = "[A-Za-z0-9][A-Za-z0-9._:@/-]{0,99}";
 fn model_word(m: &str) -> bool {
+    let m = m.strip_suffix("[1m]").unwrap_or(m);
     let mut c = m.chars();
     c.next().is_some_and(|f| f.is_ascii_alphanumeric())
-        && m.len() <= 64
-        && c.all(|x| x.is_ascii_alphanumeric() || ".-_".contains(x))
+        && m.len() <= 100
+        && c.all(|x| x.is_ascii_alphanumeric() || "._:@/-".contains(x))
 }
 
-/// The kinds of run `runEffortByKind` and `runModelByKind` name (autopilot.sh's `run_effort`); `bug`: a Bug ticket.
-const RUN_KINDS: [&str; 6] = ["ticket", "bug", "review", "fix", "mention", "findings"];
+/// The kinds of run `runEffortByKind` and `runModelByKind` name (autopilot.sh's `by_kind`); `bug`: a Bug ticket.
+const RUN_KINDS: [&str; 7] = ["ticket", "bug", "review", "fix", "ci", "mention", "findings"];
 
 /// One of Autopilot's settings: its key, what it does, what it is.
 type Setting = (&'static str, &'static str, Kind);
@@ -293,7 +295,7 @@ const AUTOPILOT: [(&str, &str, Kind, Tab); 45] = [
     ),
     (
         "runModelByKind",
-        "A kind of run's own model (fix=sonnet mention=haiku; bug: a Bug ticket)",
+        "A kind of run's own model (ci=sonnet mention=sonnet by default; bug: a Bug ticket, ci: a red CI's fix round)",
         Kind::Models,
         Tab::Runs,
     ),
@@ -305,7 +307,7 @@ const AUTOPILOT: [(&str, &str, Kind, Tab); 45] = [
     ),
     (
         "runEffortByKind",
-        "A kind of run's own effort (fix=high mention=high; bug: a Bug ticket)",
+        "A kind of run's own effort (fix=high mention=high; bug: a Bug ticket, ci: a red CI's fix round)",
         Kind::Efforts,
         Tab::Runs,
     ),
@@ -2757,8 +2759,26 @@ mod tests {
             autopilot_value(Kind::Models, " fix=sonnet  mention=claude-haiku-5-5 "),
             Ok(serde_json::json!("fix=sonnet  mention=claude-haiku-5-5"))
         );
-        for bad in ["fix=--model", "fixes=sonnet", "fix=", "fix=a b", "fix=so;net"] {
-            assert!(autopilot_value(Kind::Models, bad).is_err(), "{bad}");
+        let long = |n| format!("fix={}", "a".repeat(n));
+        for good in [
+            "ticket=opus[1m]".to_string(),
+            "review=us.anthropic.claude-sonnet-4-5-20250929-v1:0".into(),
+            "fix=claude-sonnet-4-5@20250929".into(),
+            long(100),
+        ] {
+            assert!(autopilot_value(Kind::Models, &good).is_ok(), "{good}");
+        }
+        for bad in [
+            "fix=--model".to_string(),
+            "fixes=sonnet".into(),
+            "fix=".into(),
+            "fix=a b".into(),
+            "fix=so;net".into(),
+            "fix=[1m]".into(),
+            "fix=opus[1m]x".into(),
+            long(101),
+        ] {
+            assert!(autopilot_value(Kind::Models, &bad).is_err(), "{bad}");
         }
     }
 

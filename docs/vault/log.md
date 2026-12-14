@@ -296,5 +296,5 @@ drawn as a header and "No sessions" only, and its running ticket sat in "Other t
 ## [2026-12-14 19:40] feature | Each kind of run can have its own model (#39)
 
 `architecture/autopilot-settings.md`: `runModelByKind` (`RUN_MODEL_BY_KIND`), `kind=model` pairs as `runEffortByKind`'s,
-checked in `settings_shell`, by `MODEL_PAIR` before it reaches `--model`, and in the window's Runs page. No defaults:
-unset, every run is on `runModel`, as before.
+checked in `settings_shell`, by `MODEL_PAIR` before it reaches `--model`, and in the window's Runs page. A new kind, `ci`
+(a red CI's fix round), for effort and model. Default `ci=sonnet mention=sonnet`; tickets and reviews stay on `runModel`.
