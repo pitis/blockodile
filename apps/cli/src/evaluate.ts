@@ -17,7 +17,7 @@ import { lstatSync, readdirSync, realpathSync, statSync, type Dirent } from 'nod
 import { basename, dirname, isAbsolute, join, matchesGlob, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Normalised, Outcome } from './agents/types.js';
-import { parseCommand, runsProgram } from './shell.js';
+import { escapeGlob, parseCommand, runsProgram } from './shell.js';
 
 /** `uncertain`: an ask the hook raised because it can't be sure, not one a rule asked for. */
 /** `prompt`: what an ask says, when it is asked (a block or an unattended run gets the usual text). */
@@ -452,6 +452,103 @@ function expandKnown(word: string, home: string, cwd: string): string {
     .replace(/^~(?=\w[\w.-]*(?:\/|$))/, `${dirname(home)}/`)
     .replace(/\$(?:HOME\b|\{HOME\})/g, home)
     .replace(/\$(?:PWD\b|\{PWD\})/g, cwd);
+}
+
+// Programs that expand no glob in what they're given (a filter, a regex, a body), run nothing from
+// it, and open no file it names but as written. For each: `free`, its words outside an option are
+// such a text; `takes`, the options whose value is one, when the option is not itself another's
+// value (`curl -o -d <url>`); `self`, an option holding one (`--data=…`); `flags`, options of
+// theirs that take no value; `glob`, short options of theirs that take a glob (`rg -g`); `unless`,
+// options that make every word data it may print (jq's `--arg`, as into `xargs sh -c`). Any other
+// long option, and the word after it, are no such text (grep reads `--incl` as `--include`). Not
+// awk or sed, which hand words to sh (`system`, sed's `e`), nor find, whose `-regex` picks files.
+type Body = {
+  free: boolean;
+  takes?: RegExp;
+  self?: RegExp;
+  flags?: RegExp;
+  glob?: RegExp;
+  unless?: RegExp;
+};
+const GREP: Body = { free: true, takes: /^(?:-e|--regexp)$/, self: /^--regexp=/ };
+const BODIES: Record<string, Body> = {
+  jq: { free: true, unless: /^--(?:arg|args|jsonargs|slurpfile|rawfile)/ },
+  grep: GREP,
+  egrep: GREP,
+  fgrep: GREP,
+  rg: { ...GREP, glob: /^-[^-]*g/ },
+  curl: {
+    free: false,
+    takes: /^(?:-d|--data(?:-raw|-binary|-ascii|-urlencode)?|--json)$/,
+    self: /^--(?:data(?:-raw|-binary|-ascii|-urlencode)?|json)=/,
+    flags:
+      /^(?:-[sSLfkvqiIN#]+|--(?:silent|show-error|fail|fail-with-body|location|compressed|insecure|verbose|include|no-progress-meter))$/,
+  },
+  gh: { free: false, takes: /^(?:-q|--jq)$/, self: /^--jq=/ },
+};
+
+// The programs a command may hold beside `BODIES`' for any word of it to be a body: none can change
+// what a name runs. That takes a function, an alias, `eval`, a sourced or startup file (`BASH_ENV`,
+// `ZDOTDIR`), PATH (`read PATH`, `printf -v PATH`), zsh's tables or `autoload`: a builtin, an
+// assignment or a shell, so any other program, an assignment, a program named by a path or known
+// only at run time, or a `()` anywhere (`name() {…}` leaves no word of its own) and nothing is.
+const PLAIN = new Set(['cat', 'head', 'tail', 'sort', 'uniq', 'wc', 'cut', 'tr', 'echo']);
+// gh's own commands: an alias or an extension may run a shell, but neither can take these names.
+const GH =
+  /^(?:api|pr|issue|run|repo|release|search|workflow|label|project|gist|cache|org|status)$/;
+// The only options a curl may have beside its `BODIES` ones for the command to have bodies: any
+// other may read stdin or a file into its options (`jq … | curl -K -`, `--variable x@-` with
+// `--expand-upload-file`), where curl expands braces.
+const CURL_PLAIN = /^(?:-[HXo]|--(?:header|request|output))$/;
+
+/** An option word: `-x`, `--x`, `--x=y` (a lone `-` is stdin). */
+const isOption = (w: string) => w.length > 1 && w.startsWith('-');
+/** `--x=y`: an option holding its value, so the next word is not it. */
+const holdsValue = (w: string) => /^--[^=]+=/.test(w);
+
+/**
+ * The quoted words no reader takes as a pattern: each one's only place in the command is a text a
+ * program in `BODIES` reads as no glob (`jq '<filter>'`, `curl -d '<body>'`, `grep '<regex>'`). A
+ * word anywhere else too stays a pattern, and a command with anything but `BODIES` and `PLAIN`
+ * programs has none (`xargs jq …`, `bash -c "jq …"`, `PATH=. jq …`). Over-matching is the safe side.
+ */
+function bodyWords(segments: string[][], command: string): Set<string> {
+  const bodies = new Set<string>();
+  const patterns = new Set<string>();
+  const c = BODIES.curl!;
+  const curlPlain = (w: string) =>
+    !isOption(w) || [c.takes!, c.self!, c.flags!, CURL_PLAIN].some((r) => r.test(w));
+  // A PLAIN program with no option at all: `sort --compress-program=sh` runs what it sorts.
+  const plain = (seg: string[]) =>
+    seg.length > 0 &&
+    (seg[0]! in BODIES ||
+      (PLAIN.has(seg[0]!) && !seg.slice(1).some((w) => isOption(unmarked(w))))) &&
+    (seg[0] !== 'curl' || seg.every((w) => curlPlain(unmarked(w))));
+  if (/\(\s*\)/.test(command) || !segments.every(plain)) return bodies;
+  for (const seg of segments) {
+    let program: Body | undefined = BODIES[seg[0]!];
+    if (seg[0] === 'gh' && !GH.test(seg[1] ?? '')) program = undefined;
+    if (program?.unless && seg.some((w) => program!.unless!.test(unmarked(w)))) program = undefined;
+    const p = program;
+    const noValue = (w: string) => !isOption(w) || holdsValue(w) || p?.flags?.test(w) === true;
+    // Whether the word at `i`, after `before`, is a body of `p`'s.
+    const after = (p: Body, before: string, i: number) => {
+      if (p.takes?.test(before) && (i === 2 || noValue(unmarked(seg[i - 2]!)))) return true;
+      if (!isOption(before) || holdsValue(before)) return p.free;
+      if (before.startsWith('--')) return false;
+      return p.free && !p.glob?.test(before);
+    };
+    seg.forEach((raw, i) => {
+      const w = unmarked(raw);
+      const before = i > 1 ? unmarked(seg[i - 1]!) : '';
+      const body =
+        i > 0 &&
+        p !== undefined &&
+        (p.self?.test(w) === true || (!isOption(w) && after(p, before, i)));
+      (body ? bodies : patterns).add(raw);
+    });
+  }
+  return new Set([...bodies].filter((w) => !patterns.has(w)));
 }
 
 /** The command's first two words, as written. */
@@ -1091,13 +1188,33 @@ export function decide(
       // Words a program gets as written: quoted, or with nothing for the shell to expand. (A masked
       // command is recorded as written too, and a word's pattern form is in `words` only.)
       const written = new Set(parsed.segments.flat().filter((w) => !expanded.has(w)));
+      // A filter, a regex or a body no reader expands is judged as the path it may also be, and
+      // so is its pattern form (its glob characters escaped: the shell's reading of a quoted word).
+      // A word the parser also lists outside its segments (a redirect's target, `> .en[v]`) is
+      // read there as a path or a pattern: each of its own uses lists it once, and its escaped
+      // pattern form once.
+      const flat = parsed.segments.flat();
+      const count = (list: string[], w: string) => list.filter((x) => x === w).length;
+      const alone = (w: string) => {
+        const n = count(flat, w);
+        const e = escapeGlob(w);
+        return (
+          count(parsed.words, w) === n && (e === w || count(parsed.words, e) === n + count(flat, e))
+        );
+      };
+      const bodies = new Set(
+        [...bodyWords(parsed.segments, a.command)].filter((w) => written.has(w) && alone(w)),
+      );
+      for (const w of [...bodies]) bodies.add(escapeGlob(w));
       const bases = cdBases(parsed.segments, homes, cwd);
       if (bases === null) askGlob('cd');
       for (const base of bases ?? [cwd])
         for (const w of parsed.words)
           for (const home of homes) {
             const { full, suffixes } = wordPaths(w, home, base);
-            for (const p of full) word(p, base, written.has(w));
+            for (const p of full)
+              if (bodies.has(w)) file(p, base);
+              else word(p, base, written.has(w));
             if (suffixes === null) askGlob(w);
             // A quoted value is read as written (a long JSON body is one check), through real paths.
             else

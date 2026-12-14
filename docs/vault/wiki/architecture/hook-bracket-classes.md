@@ -88,10 +88,10 @@ reading is judged like any glob (#18, #23). Each line below was checked in zsh 5
   and `.ssh[/]id_rsa` name `.ssh/id_rsa` there; the 56 above). The hook reads a word as a shell
   expands it. A command that walks a folder above a protected one is the shortcut at `judge` in
   `evaluate.ts`.
-- **A quoted regex that is a class holding a `/`, then `*`** (`grep -o '[^/]*' f`, `'[a-z/]*'`,
-  `'[^/]*/'`) is `?*` in the wide reading, which names every file of the folder: a block where
-  the folder holds a protected dotfile, as `grep -o '[^,]*' f` already was. `find . -name '[^/]*'`
-  needs that reading. Unchanged: `'[^/]*$'`, `'[^/]+'`, `'s|[^/]*/||'`, `-F'[/]'`.
+- **A quoted pattern that is a class holding a `/`, then `*`** (`find . -name '[^/]*'`,
+  `git ls-files '[a-z/]*'`) is `?*` in the wide reading, which names every file of the folder: a
+  block where the folder holds a protected dotfile. Since #25 a grep, rg or jq program is no
+  pattern (`cli.md`, `BODIES`): `grep -o '[^/]*' f` allows.
 - **More than 64 brace alternatives beside a class that is widened**
   (`ls {a,b,c,d}{a,b,c,d}{a,b,c,d}{1,2}[!0-9].txt`) asks: each alternative is a reading. So does
   a quoted word like that with a brace or a comma between its brackets.

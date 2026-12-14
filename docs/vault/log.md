@@ -237,3 +237,24 @@ tracker's line. [[wiki/architecture/extension|extension]].
   can't be kept says why. "Native host has exited." reads as the helper sending no answer.
 - With no tracker answering, each tracker's line shows, not only the first. A message the
   helper couldn't read is "Blockodile's helper failed", no longer "older than this extension".
+
+## [2026-12-14 14:05] update | A quoted filter, regex or body its program reads as no glob is not a pattern (#25)
+
+`architecture/cli.md`: `BODIES`; the jq, gh --jq, curl -d and sed shapes that asked now allow,
+and so do grep and rg regexes with a class like `[^/]*` that blocked in a folder holding a
+protected dotfile ([[wiki/architecture/hook-bracket-classes|bracket classes]]).
+
+## [2026-12-14 15:40] fix | What the review of #30 found: awk, find -regex and more stay patterns
+
+`architecture/cli.md`: awk and `find -regex` are no bodies (awk runs sh, `-regex` picks files);
+jq with `--arg`, a redirect's target, `./jq`, a function or `PATH=` keep every word a pattern; a
+clustered `curl -od` is no `-d`. Each was a block on main the first version allowed.
+
+## [2026-12-14 16:30] fix | Bodies count only in a command of plain, known programs (second review of #30)
+
+`architecture/cli.md`: after a second hunt found more ways to make `jq` run something else (a
+startup file, an exported function, zsh's tables, `read PATH`, a gh alias), a command with any
+program outside `BODIES` and `PLAIN` has no bodies; sed is out (its `e` flag runs sh); curl's `-d`
+counts only when it isn't another option's value; an unnamed long option keeps its value a pattern. A third hunt found `jq -rn '"upload-file=…"' | curl -K -`: curl takes
+its config from stdin and expands braces there, so a curl with any option outside a short list, or a `PLAIN` program
+with any option (`sort --compress-program`), means no bodies.

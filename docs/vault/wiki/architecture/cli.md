@@ -171,6 +171,24 @@ to `apply` exits 1.
 - **Exit 1 is an allow in every agent**, and so is a hook that times out or is not found.
   Hence exit 2 for every failure, the watchdog, and the wrapper's mapping. Only the `Limit`
   class (a cap) becomes a `files:glob` ask; any other throw in a check is a bug and exits 2.
+- **A quoted word its program reads as no glob is not a pattern** (#25, `BODIES` and `bodyWords`
+  in `evaluate.ts`): in a command made only of `BODIES` programs (`jq`, `grep`, `egrep`, `fgrep`,
+  `rg`, `curl`, `gh` with one of its own commands) and `PLAIN` ones (`cat`, `head`, `sort`, …),
+  each by its bare name, a quoted word whose only place is a text the program takes as a filter, a
+  regex or a body (jq's and grep's words outside an option, `-e`; `curl -d` not itself another
+  option's value, `--data*`, `--json`; `gh --jq`) is judged only as the path it may also be
+  (`jq . '.env'` still blocks), not read as a glob. A long option the list doesn't name, and the
+  word after it, stay patterns (grep reads `--incl` as `--include`), as do rg's `-g`, a redirect's
+  target and every word of a jq with `--arg`/`--rawfile`. Anything else in the command (a shell, a
+  builtin, an assignment, `env`, `xargs`, `./jq`, a `()`, a curl with an option but its body ones, `-H`, `-X`, `-o` and a few flags (`-K -` or `--variable x@-` read a body printed into it as curl's own options), a `PLAIN` program with any option (`sort --compress-program=sh`)) and no word is a body: each of those can
+  change what `jq` runs (`BASH_ENV`, `BASH_FUNC_jq%%`, `ZDOTDIR`, `functions[jq]`, `autoload`,
+  `read PATH`, a gh alias), and the two reviews of #30 found every one. Not bodies at all: `awk`
+  and GNU `sed` (they hand text to sh: `system`, the `e` flag) and `find -regex` (it picks files).
+  No size limit applies: a 108 KB `curl -d` body is
+  allowed in about 6 ms. Before, a jq filter with four `[.x]` groups hit `MAX_FORKS`, and a JSON
+  body of about 3 KB (or ten objects) asked with the neutral `files:glob` text (which cap: **unverified**).
+  Still asking: more than 64 brace alternatives beside a negated class in an unquoted word
+  (`ls {a,b,c,d}{a,b,c,d}{a,b,c,d}{1,2}[!0-9].txt`), the shell's own expansion.
 - **`files:glob` is the hook's own ask, not a rule**: it can't tell which files a word names. One
   of them says so in plain words (`GLOB_ASK` in `evaluate.ts`): a quoted word with more bracket
   readings than the hook takes (below), when no other check of the command asks as
