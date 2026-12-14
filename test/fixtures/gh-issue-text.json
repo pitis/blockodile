@@ -1,0 +1,5 @@
+{"data": {"repository": {"issue": {"title": "Dark mode", "url": "https://github.com/acme/web/issues/4", "body": "Follow the OS setting.",
+  "author": {"login": "dev1"}, "userContentEdits": {"totalCount": 0, "nodes": []},
+  "comments": {"pageInfo": {"hasNextPage": false, "endCursor": null}, "nodes": [
+    {"body": "And a toggle", "author": {"login": "dev2"}, "userContentEdits": {"totalCount": 0, "nodes": []}}
+]}}}}}

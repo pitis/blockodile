@@ -1128,9 +1128,12 @@ start() {
 confirm_approval() {
   # By its path: bash takes OSTYPE from the environment, and PATH is a run's to set.
   [ "$(/usr/bin/uname 2>/dev/null)" = Darwin ] || { echo "no screen here for a dialog: approving on the command alone"; return 0; }
-  local text out
-  text="Approve $1: $(get "$1" .title)?"$'\n\n'"$(get "$1" .note)"
-  out="$("$AUTOPILOT_DIALOG" -e 'on run argv' -e 'display dialog (item 1 of argv) with title "Blockodile" buttons {"Cancel", "Approve"} default button "Cancel" cancel button "Cancel" giving up after 120' -e 'end run' "$text" 2>&1)" \
+  dialog_approves "Approve $1: $(get "$1" .title)?"$'\n\n'"$(get "$1" .note)"
+}
+# The approval's dialog showing $1: Cancel is the default, and it gives up after 120 s. Approve only on a click.
+dialog_approves() {
+  local out
+  out="$("$AUTOPILOT_DIALOG" -e 'on run argv' -e 'display dialog (item 1 of argv) with title "Blockodile" buttons {"Cancel", "Approve"} default button "Cancel" cancel button "Cancel" giving up after 120' -e 'end run' "$1" 2>&1)" \
     && [[ "$out" == *"button returned:Approve"* && "$out" != *"gave up:true"* ]] || { echo "not approved${out:+: $out}"; return 1; }
 }
 
@@ -1238,6 +1241,19 @@ trust_guards() {
   command -v chflags >/dev/null && chflags uchg "$GUARD_MANIFEST"
   log "guards trusted ($(wc -l < "$GUARD_MANIFEST" | tr -d ' ') files)"
 }
+# `blockodile apply` in a terminal, once it changed a guard file: the changed files in the approval's dialog, trusted
+# with the sum it showed only on its Approve. A run reaching this only shows you a dialog. Nothing changed or nothing
+# trusted yet (`blockodile agent install` trusts them): no dialog. No screen: the next run waits for the window's Approve.
+ask_trust_guards() {
+  [ -f "$GUARD_MANIFEST" ] || { echo "nothing to approve yet: blockodile agent install trusts the files first"; return 0; }
+  local sums changes; sums="$(guard_sums)" || return 1; changes="$(guard_changes "$sums")"
+  [ -n "$changes" ] || { echo "nothing changed since you last approved"; return 0; }
+  [ "$(/usr/bin/uname 2>/dev/null)" = Darwin ] || { echo "no screen here for a dialog: approve them in the window"; return 1; }
+  # Every changed guard file, not only the install's: a click trusts all of them.
+  dialog_approves "Blockodile's files changed since you last approved them. Trust all of these?"$'\n\n'"$changes" \
+    || { echo "not trusted: the next run waits for your Approve in the window"; return 1; }
+  trust_guards "$(sum_of "$sums")" && echo "guard files trusted"
+}
 # $1: guard_sums' output, when the caller has it.
 guard_changes() {
   [ -f "$GUARD_MANIFEST" ] || { echo "guards.sha256 (missing: run trust-guards)"; return 0; }
@@ -1321,7 +1337,7 @@ work() {
       # Your own PR comments aren't screened (a run's earlier review is posted as you: a ".env" in it held
       # every re-review). Providers head them "--- your comment:", a line nobody else's text can produce.
       local screened="$text"
-      [[ "$kind" =~ ^(review|mention|findings)$ ]] && screened="$(awk '/^--- your comment:$/ {mine=1; next} /^--- / {mine=0} !mine' <<<"$text")"
+      [[ "$kind" =~ ^(ticket|review|mention|findings)$ ]] && screened="$(awk '/^--- your comment:$/ {mine=1; next} /^--- / {mine=0} !mine' <<<"$text")"
       verdict="$(screen_text "$(case "$kind" in ticket) echo "a ticket" ;; mention) echo "GitHub comments" ;; fix) echo "a pull request's reviews" ;; *) echo "a pull request" ;; esac)" "$screened")"
       if [ "${verdict%% *}" != OK ]; then
         put "$id" --arg n "Needs approval: ${verdict#FLAG }" --arg t "$(now)" '.status="flagged" | .note=$n | .finished=$t | del(.pid)'
@@ -1950,7 +1966,7 @@ main() {
         put "$id" --arg t "$(now)" '.status="skipped" | .note="Mentions switched off" | .finished=$t'
       done
       echo "mentions off: @mentions of you are left alone" ;;
-    trust-guards) trust_guards "${2:-}" && echo "guard files trusted" ;;
+    trust-guards) if [ "${2:-}" = --ask ]; then ask_trust_guards; else trust_guards "${2:-}" && echo "guard files trusted"; fi ;;
     install) install ;;
     uninstall) launchctl unload "$PLIST" 2>/dev/null; rm -f "$PLIST"; echo "uninstalled" ;;
     *) sed -n '3,5p' "$SELF" | sed 's/^# //'; exit 1 ;;

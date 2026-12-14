@@ -38,9 +38,9 @@ case "${1:-}" in
         | {key: .identifier, title, url, type: ([.labels.nodes[].name] | join(", "))}' ;;
   show)
     safe_key "$2"
-    gql 'query($id: String!) { issue(id: $id) { identifier title url description comments { nodes { body user { name } } } } }' "$(issue_vars "$2")" \
-      | jq -c '.issue | {key: .identifier, title, url, type: "",
-          text: ("# " + .title + "\n\n" + (.description // "") + ([.comments.nodes[] | "\n--- comment by " + (.user.name // "?") + ":\n" + .body] | join("")))}' ;;
+    gql 'query($id: String!) { issue(id: $id) { identifier title url description comments { nodes { body editedAt user { name isMe } } } } }' "$(issue_vars "$2")" \
+      | jq -c "$PR_TEXT_JQ"'.issue | {key: .identifier, title, url, type: "",
+          text: ("# " + (.title | line) + "\n\n" + (.description // "" | esc) + ([.comments.nodes[] | comment(.user.name // "?"; .body; .user.isMe == true and .editedAt == null)] | join("")))}' ;;
   done)  # true when completed or cancelled (#201): its state alone.
     safe_key "$2"
     gql 'query($id: String!) { issue(id: $id) { state { type } } }' "$(issue_vars "$2")" \
