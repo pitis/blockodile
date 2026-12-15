@@ -473,3 +473,7 @@ Added the Claude PR Review Toolkit and Codex native review choices to [[wiki/arc
 ## [2026-12-15 18:33] fix | Session Wiki tab
 
 Opening [[wiki/architecture/desktop-wiki|Wiki]] keeps the existing session tabs and grid layout.
+
+## [2026-12-15 20:25] config | Codex reviews Blockodile PRs
+
+Blockodile uses Codex `/review` alone. The Claude toolkit remains available in [[wiki/architecture/project-processes|Processes]] for projects that select Claude or Both.
