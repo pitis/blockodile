@@ -1484,7 +1484,18 @@ order_item() {
 
 # $2: more of a jq filter for which queued ones may start.
 dispatch() {
-  local kind="$1" max running
+  local kind="$1" max running id
+  if [ "$kind" = review ]; then
+    # A review may have started while a sync was pushing. Let it finish before replacing its item.
+    for id in $(ids_where '.kind=="findings" and .syncReview'); do
+      review_waits "$id" && continue
+      if [ "$(get "$id" .sha)" = "$(get "$id" .syncReview)" ] && [ "$(get "$id" .status)" = done ]; then
+        put "$id" 'del(.syncReview)'
+      else
+        review_synced "$(get "$id" .repo)" "$(get "$id" .number)"
+      fi
+    done
+  fi
   max="$(max_for "$kind")"
   running="$(ids_where "$(lane_of "$kind") and .status==\"running\"" | wc -l | tr -d ' ')"
   for id in $(ids_where "$(lane_of "$kind") and .status==\"queued\"${2:-}"); do
@@ -2917,10 +2928,16 @@ auto_review() {
 # A sync (#71) pushed a new head: the project's configured review runs on it. One of Autopilot's own PRs gets its
 # review by itself; any other PR of yours a Review now, as you asked for the sync.
 review_synced() {
-  local repo="$1" n="$2"
+  local repo="$1" n="$2" id sha
+  id="findings-$(id_for "$repo")-$n"
+  if review_waits "$id"; then
+    sha="$(provider code pr-head "$repo" "$n" 2>>"$STATE/autopilot.log" | jq -er '.sha // empty')" || sha=unknown
+    [ "$sha" = "$(get "$id" .sha)" ] || put "$id" --arg sha "$sha" '.syncReview=$sha'
+    return
+  fi
   auto_review "$repo" "$n" true
-  review_waits "findings-$(id_for "$repo")-$n" || queue_findings "$repo" "$n" 2>>"$STATE/autopilot.log" \
-    || log "findings-$(id_for "$repo")-$n: its review after the sync couldn't be queued"
+  review_waits "$id" || queue_findings "$repo" "$n" 2>>"$STATE/autopilot.log" \
+    || log "$id: its review after the sync couldn't be queued"
 }
 
 # A Review now of <repo> <n> (#156), as you asked: it starts with Autopilot off too.
@@ -2953,9 +2970,11 @@ sync_pr() {
   status="$(get "$id" .status)"
   [[ "$status" =~ ^(running|queued|paused|blocked|flagged)$ ]] && { echo "$repo#$n is busy: its round $id is $status" >&2; return 1; }
   alive "$id" && { echo "$repo#$n is busy: $id is in a session you took over" >&2; return 1; }
+  review_waits "findings-$(id_for "$repo")-$n" && { echo "$repo#$n is busy: wait for its review before syncing" >&2; return 1; }
   pr="$(provider code pr-head "$repo" "$n" 2>>"$STATE/autopilot.log")" && jq -e 'type == "object"' <<<"$pr" >/dev/null 2>&1 \
     || { echo "$repo#$n couldn't be read, so whose branch it is isn't known: not synced" >&2; return 1; }
   [ "$(jq -r .state <<<"$pr")" = OPEN ] || { echo "$repo#$n is $(jq -r '.state | ascii_downcase' <<<"$pr"): nothing to sync" >&2; return 1; }
+  jq -e '.draft == false' <<<"$pr" >/dev/null || { echo "$repo#$n is a draft or its draft status is unknown: not synced" >&2; return 1; }
   jq -e '.fork == false' <<<"$pr" >/dev/null || { echo "$repo#$n's branch is in a fork: not synced, merge its base in by hand" >&2; return 1; }
   jq -e '.mine == true' <<<"$pr" >/dev/null || { echo "$repo#$n isn't yours: not synced, ask its author to merge its base in" >&2; return 1; }
   base="$(jq -r .base <<<"$pr")"
@@ -2963,8 +2982,10 @@ sync_pr() {
     && behind="$(jq -er '.behind | numbers | floor' <<<"$cmp")" || { echo "$repo#$n couldn't be compared with $base: not synced" >&2; return 1; }
   [ "$behind" -gt 0 ] || { echo "$repo#$n is up to date with $base at $(jq -r '.baseTip[:8]' <<<"$cmp"): nothing to sync"; return 0; }
   wt="$(branch_worktree "$WORKSPACE/${repo##*/}" "$(jq -r .branch <<<"$pr")")"
-  [ -z "$wt" ] || [ -z "$(git -C "$wt" status --porcelain 2>/dev/null)" ] \
-    || { echo "$repo#$n's worktree $wt has uncommitted changes: not synced, finish or put them away first" >&2; return 1; }
+  if [ -n "$wt" ]; then
+    status="$(git -C "$wt" status --porcelain 2>/dev/null)" || { echo "$repo#$n couldn't read worktree status at $wt: not synced" >&2; return 1; }
+    [ -z "$status" ] || { echo "$repo#$n's worktree $wt has uncommitted changes: not synced, finish or put them away first" >&2; return 1; }
+  fi
   fix_write "$id" "$(jq -c --arg id "$id" --arg t "$(now)" --arg u "$(get "$id" .upTo)" --argjson c "$cmp" --arg r "$repo" --argjson n "$n" \
     '{id: $id, kind: "fix", repo: $r, number: $n, url, title, branch, sha, base, baseTip: $c.baseTip, behind: $c.behind,
       followup: "sync", askedBy: "", outsiders: "", upTo: $u, status: "queued", queued: $t, manual: true}' <<<"$pr")" || return 1

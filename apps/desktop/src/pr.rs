@@ -281,10 +281,39 @@ pub fn preflight(fresh: &Fresh, head: Option<&str>, behind: u64) -> Preflight {
     }
 }
 
+fn merge_result(state: Result<String, String>, name: &str) -> (bool, String) {
+    match state {
+        Ok(state) => (state == "MERGED", merged_says(&state, name)),
+        Err(why) => (
+            false,
+            format!("Merge sent for {name}; its state couldn't be read: {why}"),
+        ),
+    }
+}
+
+fn compare_base(base: &str, dir: &std::path::Path) -> Result<String, String> {
+    crate::board::run_first(
+        "git",
+        &["check-ref-format", &format!("refs/heads/{base}")],
+        dir,
+    )?;
+    // Match the provider's jq @uri, including slashes inside stacked branch names.
+    use std::fmt::Write;
+    let mut encoded = String::new();
+    for byte in base.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            encoded.push(byte as char);
+        } else {
+            write!(encoded, "%{byte:02X}").unwrap();
+        }
+    }
+    Ok(encoded)
+}
+
 /// A merge as both the Changes tab and the board run it, off the UI thread: the pull request and
 /// its base branch's tip read again (`preflight`), then `gh pr merge --match-head-commit` of the
 /// head just checked, or a sync (`sync`, the engine's `sync <owner/repo>#<n>`) when it is behind.
-/// Ok(true, what it says) once gh merged it; Ok(false, …) when the merge waits for a sync.
+/// Ok(true, what it says) only once GitHub confirms the merge.
 pub fn merge_fresh(
     url: &str,
     head: Option<&str>,
@@ -299,7 +328,8 @@ pub fn merge_fresh(
     let fresh: Fresh = serde_json::from_str(&json).map_err(|e| format!("gh pr view: {e}"))?;
     let compare = format!(
         "repos/{repo}/compare/{}...{}",
-        fresh.base_ref_name, fresh.pr.head_ref_oid
+        compare_base(&fresh.base_ref_name, dir)?,
+        fresh.pr.head_ref_oid
     );
     let behind = run("gh", &["api", &compare, "-q", ".behind_by"], dir)?;
     let behind = behind
@@ -331,13 +361,7 @@ pub fn merge_fresh(
             run("gh", &args, dir)?;
             // gh is done: whatever the read after it says, it isn't a failed merge.
             let view = ["pr", "view", url, "--json", "state", "-q", ".state"];
-            Ok((
-                true,
-                match run("gh", &view, dir) {
-                    Ok(state) => merged_says(&state, &name),
-                    Err(why) => format!("Merge sent for {name}; its state couldn't be read: {why}"),
-                },
-            ))
+            Ok(merge_result(run("gh", &view, dir), &name))
         }
     }
 }
@@ -686,6 +710,29 @@ diff --git a/img.png b/img.png\nBinary files a/img.png and b/img.png differ\n";
             merged_says("OPEN", "a/b#3").contains("queued"),
             "gh exits 0 after queueing too"
         );
+    }
+
+    #[test]
+    fn only_a_confirmed_merge_closes_the_task() {
+        let result = |state: Result<&str, &str>| {
+            merge_result(state.map(String::from).map_err(String::from), "a/b#3")
+        };
+        assert_eq!(result(Ok("MERGED")), (true, "Merged a/b#3".into()));
+        for state in ["OPEN", "CLOSED", ""] {
+            assert_eq!(result(Ok(state)), (false, merged_says(state, "a/b#3")));
+        }
+        let (done, message) = result(Err("offline"));
+        assert!(!done);
+        assert!(message.contains("Merge sent") && message.contains("offline"));
+    }
+
+    #[test]
+    fn compare_uses_one_encoded_branch_segment() {
+        assert_eq!(
+            compare_base("feat/release+hotfix#2%é", std::path::Path::new(".")).unwrap(),
+            "feat%2Frelease%2Bhotfix%232%25%C3%A9"
+        );
+        assert!(compare_base("bad..ref", std::path::Path::new(".")).is_err());
     }
 
     #[test]
