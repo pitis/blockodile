@@ -1,0 +1,41 @@
+import { z } from 'zod';
+
+export const config = z.strictObject({
+  review: z
+    .strictObject({
+      enabled: z.boolean().optional(),
+      skills: z
+        .array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9:._-]{0,99}$/))
+        .max(20)
+        .optional(),
+      maxFixRounds: z.number().int().min(0).max(10).optional(),
+      minimumPriority: z.enum(['P0', 'P1', 'P2']).optional(),
+    })
+    .optional(),
+  wiki: z
+    .strictObject({ enabled: z.boolean().optional(), updateOnPullRequest: z.boolean().optional() })
+    .optional(),
+  pullRequest: z
+    .strictObject({
+      screenshots: z.enum(['ui-changes', 'never']).optional(),
+      requireHumanMerge: z.literal(true).optional(),
+    })
+    .optional(),
+});
+
+export const processes = {
+  development:
+    'Start from the current default branch in an isolated worktree. Reproduce the issue first and keep unrelated edits out of the change.',
+  'pull-request':
+    'Describe the change, why it is needed and what you verified. Link the ticket. Include before and after screenshots for visible changes.',
+  review:
+    'Trace callers and check for regressions and missing tests. Give the file, line, failure case and priority for each finding. Verify each finding before reporting it.',
+  testing:
+    'Run the relevant format, lint, type and test checks. Include a regression test for fixes. Report checks that could not run.',
+  release:
+    'A human approves merging and publishing. Record the version, deployment steps, verification and rollback procedure.',
+  documentation:
+    'Keep the project wiki, its index and log current in the same pull request. Link claims to their source files.',
+};
+
+export const processPaths = Object.keys(processes).map((key) => 'processes/' + key + '.md');

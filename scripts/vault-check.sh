@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Claude Code's Stop hook (.claude/settings.json): once per branch, blocks stopping when the
-# branch changed code but not docs/vault/. Exit 0 lets Claude stop; exit 2 + stderr blocks it.
+# branch changed code but not .blockodile/wiki/. Exit 0 lets Claude stop; exit 2 + stderr blocks it.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
@@ -19,8 +19,8 @@ changed=$({
 code=$(grep -E '^(apps|packages)/' <<<"$changed" |
   grep -vE '\.(spec|int-spec|test)\.ts$|/generated/' || true)
 [[ -n $code ]] || exit 0
-grep -q '^docs/vault/' <<<"$changed" && exit 0
+grep -q '^[.]blockodile/wiki/' <<<"$changed" && exit 0
 
 touch "$marker"
-echo "This branch changes code but not docs/vault/. Update the vault on this branch (feature page or dated note, index.md link, log.md line) or state in one line why no update is needed." >&2
+echo "This branch changes code but not .blockodile/wiki/. Update the vault on this branch (feature page or dated note, index.md link, log.md line) or state in one line why no update is needed." >&2
 exit 2

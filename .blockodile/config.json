@@ -1,0 +1,16 @@
+{
+  "review": {
+    "enabled": true,
+    "skills": ["ponytail-review"],
+    "maxFixRounds": 2,
+    "minimumPriority": "P2"
+  },
+  "wiki": {
+    "enabled": true,
+    "updateOnPullRequest": true
+  },
+  "pullRequest": {
+    "screenshots": "ui-changes",
+    "requireHumanMerge": true
+  }
+}

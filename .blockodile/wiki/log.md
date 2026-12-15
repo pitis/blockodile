@@ -457,3 +457,7 @@ A connected Claude pane no longer repeats its name and LIVE while waiting for mo
 ## [2026-12-15 15:30] fix | Wiki on the project page and in default sessions
 
 Open [[wiki/architecture/desktop-wiki|Wiki]] without changing layouts or starting a session. Hidden Board commands stay inactive.
+
+## [2026-12-15 16:43] feature | Project processes
+
+Moved the vault to .blockodile/wiki and added [[wiki/architecture/project-processes|Project processes]], review configuration and readiness checks.

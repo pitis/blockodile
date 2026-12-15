@@ -30,7 +30,7 @@ It shows the page tree, search, the selected page, its headings and the wiki's f
   for the chat block. Its Terminal tab brings the session back. In split layouts Wiki is in
   the chat header only (`ticket_board::wiki_at`). Switching projects resets the wiki search.
 - Its folder: `<project folder>/<wiki folder>`, the wiki folder by `wiki::dir_of` from the
-  snapshot's `wikiDirByRepo` (the engine's `WIKI_DIR_BY_REPO`), else `docs/wiki`. Until the
+  snapshot's `wikiDirByRepo` (the engine's `WIKI_DIR_BY_REPO`), else `.blockodile/wiki`. Until the
   snapshot and the folder's repository are read it says "Reading…" (the folder may be another),
   never Write it; when the engine's snapshot never loaded, it says the snapshot's error instead
   (`wiki::waiting`).
@@ -40,7 +40,7 @@ It shows the page tree, search, the selected page, its headings and the wiki's f
   asked is dropped (`wiki::keep`): a slow read of the last project would cover the shown one's. At most 1000 pages and 8 MiB in all; dot
   folders skipped; links, unreadable files and what's past the caps are counted ("2 pages left
   out"). A wiki folder that leads out of the checkout (a link) or can't be read is an error on the
-  tab ("Couldn't read docs/wiki: …"); only a missing folder is "No wiki yet.".
+  tab ("Couldn't read .blockodile/wiki: …"); only a missing folder is "No wiki yet.".
 - The tree, titles and dates are worked out once per read (`wiki::Wiki`), the page's blocks and
   headings when the page changes, the search's hits when the query changes; never on a draw.
 

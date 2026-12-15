@@ -344,7 +344,7 @@ pub fn server_exited(status: ExitStatus, log: &str) -> Option<String> {
 /// Runs `c` with `input` on its stdin: its output, and whether it took all of `input` (one that ends
 /// without reading it, refused before it gets there, still says why: the broken pipe isn't the error).
 /// Past `limit`, if given, it's stopped (`wait_within`). `wrong` says why it couldn't run.
-fn with_input(
+pub(crate) fn with_input(
     c: &mut Command,
     input: &str,
     limit: Option<Duration>,

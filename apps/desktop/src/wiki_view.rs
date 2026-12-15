@@ -66,7 +66,7 @@ impl WikiTab {
 enum Where {
     NoProject,
     /// The engine's snapshot or the folder's repository isn't read yet: its wiki folder may be
-    /// another than `docs/wiki`.
+    /// another than `.blockodile/wiki`.
     Unknown,
     Known(Place, Option<String>),
 }

@@ -93,7 +93,7 @@ to 0.
 ## What the review goes by (`review_brief`)
 
 - `reviewRules` and `reviewRulesByRepo`, as before.
-- **`.blockodile/review.md` from the PR's base branch**, fetched by the engine
+- **`.blockodile/instructions.md` and `.blockodile/processes/review.md` (fallback `.blockodile/review.md`) from the PR's base branch**, fetched by the engine
   (`provider code rules-file`, first 8,000 bytes, a longer one logged) before the run starts,
   never from the checkout: a PR can't change the rules it is reviewed by. The provider prints the
   file only when the read worked: the real `gh api` prints an error's body on stdout, which would
@@ -156,7 +156,7 @@ Settings → Reviews.
 ## The window
 
 - **Changes tab** (`pr_view.rs` `review_strip`, `findings.rs` `state` and `outcome`): the bar's
-  state, a strip with the project's review rules (and that `.blockodile/review.md` on the base
+  state, a strip with the project's review rules (and the project review guide on the base
   branch is read too) and skills and **Edit** (its project's Settings page), this PR's focus with
   **Set focus** (the title bar's field, `Naming::Focus`), and each of Claude's findings with its
   priority and what became of it. Review again was there. The bar reads the review item's status

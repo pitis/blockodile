@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { join, posix } from 'node:path';
 import { z } from 'zod';
+import { config, processPaths } from './project.js';
 
 /**
  * How ready a repository is for an agent (#36), read from its files: no model and no network, so the
@@ -693,7 +694,7 @@ const perApp =
   };
 
 const README = /^readme(\.(md|rst|txt|adoc))?$/i;
-const AGENT_FILE = /^(\.claude\/)?(CLAUDE|AGENTS)\.md$/;
+const AGENT_FILE = /^(?:\.blockodile\/instructions\.md|(\.claude\/)?(CLAUDE|AGENTS)\.md)$/;
 /** An app that is end-to-end or integration tests as a whole, by its folder's own name (e2e, web-e2e). */
 const E2E_FOLDER =
   /(^|\/)(([^/]+[-_])?e2e|integration|integration[-_]tests?|acceptance|cypress|playwright)$/;
@@ -757,7 +758,7 @@ const agentRuns: Check = (repo) => {
     : {
         result: 'failed',
         reason,
-        fix: 'Read why a run stopped (blockodile tail <id>) and put what it lacked in CLAUDE.md',
+        fix: 'Read why a run stopped (blockodile tail <id>) and put what it lacked in .blockodile/instructions.md',
         count: [0, 1],
       };
 };
@@ -809,8 +810,11 @@ const CRITERIA: (Pick<Criterion, 'id' | 'name' | 'level' | 'pillar'> & { check: 
     pillar: 'Documentation',
     check: has(
       (repo) => repo.files.find((f) => AGENT_FILE.test(f) && repo.read(f).trim() !== ''),
-      orLink(AGENT_FILE, 'No CLAUDE.md or AGENTS.md at the root'),
-      "Add a CLAUDE.md or AGENTS.md: how to build, test and check, and the project's rules",
+      orLink(
+        AGENT_FILE,
+        'No project instructions in .blockodile/instructions.md, CLAUDE.md or AGENTS.md',
+      ),
+      'Describe how to build and test in .blockodile/instructions.md',
     ),
   },
   {
@@ -1045,6 +1049,33 @@ const CRITERIA: (Pick<Criterion, 'id' | 'name' | 'level' | 'pillar'> & { check: 
       'No analytics library in a manifest',
       "Measure how the product is used (an analytics library), so a change's effect shows",
     ),
+  },
+  {
+    id: 'project-processes',
+    name: 'Project processes',
+    level: 4,
+    pillar: 'Documentation',
+    check: (repo) => {
+      const missing = processPaths.filter((path) => !repo.read('.blockodile/' + path).trim());
+      const settings = repo.read('.blockodile/config.json');
+      try {
+        if (!config.safeParse(JSON.parse(settings)).success) missing.push('config.json');
+      } catch {
+        missing.push('config.json');
+      }
+      return missing.length
+        ? {
+            result: 'failed',
+            reason: 'Missing or incomplete in .blockodile: ' + missing.join(', '),
+            fix: 'Open Processes and set up or complete the listed files.',
+            count: [0, 1],
+          }
+        : {
+            result: 'passed',
+            reason: 'Six processes and valid .blockodile/config.json',
+            count: [1, 1],
+          };
+    },
   },
   {
     id: 'agent-runs',

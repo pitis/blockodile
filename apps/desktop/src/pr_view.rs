@@ -476,7 +476,7 @@ impl Desktop {
                             .flex_none()
                             .text_size(px(11.))
                             .text_color(c(DIM))
-                            .child("+ .blockodile/review.md on the base branch, if it has one"),
+                            .child("+ project processes from the base branch"),
                     )
                     .child(says("Skills", skills, none("None")))
                     .child(edit),

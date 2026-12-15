@@ -11,6 +11,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { processPaths } from './project.js';
 import {
   git,
   LEVELS,
@@ -73,6 +74,13 @@ const ITEMS: [id: string, item: Files][] = [
   ['coverage', { 'codecov.yml': '' }],
   ['error-tracking', { 'package.json': '{"dependencies":{"@sentry/node":"^9"}}' }],
   ['feature-flags', { 'package.json': '{"dependencies":{"@openfeature/server-sdk":"^1"}}' }],
+  [
+    'project-processes',
+    {
+      '.blockodile/config.json': '{}',
+      ...Object.fromEntries(processPaths.map((p) => ['.blockodile/' + p, 'Check it'])),
+    },
+  ],
   ['analytics', { 'package.json': '{"dependencies":{"posthog-node":"^5"}}' }],
 ];
 
@@ -273,7 +281,7 @@ it("a library that retries requests, or a debugging tool, isn't flaky-test detec
 describe('the level', () => {
   it('everyone starts at 1', () => {
     const s = scoreRepository(repo(JS));
-    expect([s.level, s.name, s.passed, s.total]).toEqual([1, 'Functional', 0, 26]);
+    expect([s.level, s.name, s.passed, s.total]).toEqual([1, 'Functional', 0, 27]);
     expect(s.levels.map((l) => l.name)).toEqual([...LEVELS]);
   });
 
@@ -292,7 +300,7 @@ describe('the level', () => {
 
   it('the progress is the share of all criteria passing, and each pillar has its own', () => {
     const s = scoreRepository(repo(levelOne(6)));
-    expect([s.passed, s.total]).toEqual([6, 26]);
+    expect([s.passed, s.total]).toEqual([6, 27]);
     expect(s.pillars.find((p) => p.pillar === 'Style and validation')).toEqual({
       pillar: 'Style and validation',
       passed: 2,
@@ -356,7 +364,7 @@ describe("the agent's own runs", () => {
       'n/a',
       'No run recorded for acme/shop (1 recorded, for other projects)',
     ]);
-    expect(scoreRepository(repo(JS), { ledger: file }).total).toBe(26);
+    expect(scoreRepository(repo(JS), { ledger: file }).total).toBe(27);
   });
 
   it('passes when 80% of its last 10 there ended done', () => {
@@ -516,7 +524,7 @@ describe('the levels above 2', () => {
       [6, 6],
       [6, 6],
       [8, 8],
-      [6, 6],
+      [7, 7],
     ]);
     expect([s.level, s.name]).toEqual([4, 'Optimized']);
     expect(s.next).toEqual({
@@ -531,7 +539,7 @@ describe('the levels above 2', () => {
   it('every item and 8 of its last 10 runs done is Level 5, with nothing next', () => {
     const s = shop(FULL, [...times(8, 'done'), ...times(2, 'blocked')]);
     expect([s.level, s.name, s.next]).toEqual([5, 'Autonomous', null]);
-    expect([s.passed, s.total]).toEqual([27, 27]);
+    expect([s.passed, s.total]).toEqual([28, 28]);
   });
 
   it('7 of 10 is under 80%: the criterion fails and the repository stays at Level 4', () => {
@@ -549,7 +557,7 @@ describe('the levels above 2', () => {
     const files = Object.assign({}, JS, ...ITEMS.slice(0, 20).map(([, item]) => item));
     const s = shop(files, times(10, 'done'));
     expect(s.level).toBe(4);
-    expect(s.next).toMatchObject({ level: 5, need: 5 });
+    expect(s.next).toMatchObject({ level: 5, need: 6 });
     expect(s.next).not.toHaveProperty('why');
   });
 
@@ -879,4 +887,10 @@ describe('round 2 of the review', () => {
       process.env.PATH = path;
     }
   });
+});
+
+it('reports missing project processes and recognises the dedicated instructions', () => {
+  const files = { ...JS, '.blockodile/instructions.md': 'Build with pnpm.' };
+  expect(one(files, 'agent-instructions').result).toBe('passed');
+  expect(one(files, 'project-processes').reason).toContain('review.md');
 });

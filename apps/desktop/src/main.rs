@@ -28,6 +28,7 @@ mod modules;
 mod palette;
 mod pr;
 mod pr_view;
+mod processes;
 mod project_page;
 mod project_settings;
 mod projects;
@@ -824,6 +825,7 @@ struct Desktop {
     /// The Automations page: the engine's list, and the view shown (`automations.rs`).
     automations: automations::State,
     readiness: readiness::State,
+    processes: processes::State,
     start: project_page::Start,
     /// The chat block's Claude session and its transcript as read so far, each session's draft (by
     /// pane), and its scroll (kept at the newest line as lines come).
@@ -1137,6 +1139,7 @@ impl Desktop {
             usage: Default::default(),
             automations: Default::default(),
             readiness: Default::default(),
+            processes: Default::default(),
             start: Default::default(),
             board_stale: false,
             board_read_at: None,

@@ -40,6 +40,9 @@ case "$1 $2" in
   "api user") echo '{"login": "me"}' | out ;;
   "api search/issues"*) out < "${FAKE_GH_SEARCH:-$F/gh-mention-search.json}" ;;
   # The project's rules file on a branch: FAKE_GH_RULES its text; without it there is none, which is a 404.
+  "api repos/"*/contents/.blockodile/processes/review.md*) [ -n "${FAKE_GH_PROCESS:-}" ] && echo "$FAKE_GH_PROCESS" || http_error 404 "Not Found" ;;
+  "api repos/"*/contents/.blockodile/config.json*) [ -n "${FAKE_GH_CONFIG:-}" ] && echo "$FAKE_GH_CONFIG" || http_error 404 "Not Found" ;;
+  "api repos/"*/contents/.blockodile/instructions.md*) http_error 404 "Not Found" ;;
   "api repos/"*/contents/*) [ -n "${FAKE_GH_RULES:-}" ] && echo "$FAKE_GH_RULES" || http_error 404 "Not Found" ;;
   "api -X") echo "{\"id\": ${4##*/}}" | out ;;  # a comment edited in place (summary): its own id
   "api repos/"*/reviews*) echo "${FAKE_GH_REVIEWS_REST:-[]}" | out ;;
