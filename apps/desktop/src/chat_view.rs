@@ -61,7 +61,7 @@ impl Desktop {
         let thread = model::thread_of(self.items(), id).unwrap_or_default();
         let now = model::now();
         let several = thread.len() > 1;
-        (thread.iter())
+        (model::chat_order(&thread).iter())
             .filter_map(|i| {
                 Some((
                     i.session.clone()?,
@@ -103,9 +103,11 @@ impl Desktop {
     }
 
     /// The chat's lines: each run of the conversation under its header, in order, the live one's
-    /// from its reader.
-    fn thread_lines(&self, live: &(String, chat::Reader)) -> Vec<chat::Line> {
-        if !self.chat_heads.iter().any(|(s, _)| *s == live.0) {
+    /// from its reader when its transcript is there.
+    fn thread_lines(&self, live: Option<&(String, chat::Reader)>) -> Vec<chat::Line> {
+        if let Some(live) = live
+            && !self.chat_heads.iter().any(|(s, _)| *s == live.0)
+        {
             return live.1.lines.clone();
         }
         let mut out = Vec::new();
@@ -113,10 +115,9 @@ impl Desktop {
             if !head.is_empty() {
                 out.push(chat::line(Who::Step, head));
             }
-            let reader = if *session == live.0 {
-                Some(&live.1)
-            } else {
-                self.chat_rounds.get(session)
+            let reader = match live {
+                Some((at, r)) if at == session => Some(r),
+                _ => self.chat_rounds.get(session),
             };
             out.extend(reader.map_or(&[][..], |r| &r.lines[..]).iter().cloned());
         }
@@ -186,12 +187,23 @@ impl Desktop {
             self.chat = None;
             return;
         };
+        let had = self.chat.is_some();
         if self.chat.as_ref().is_none_or(|(at, _)| *at != id) {
             self.chat = chat::transcript(&chat::config_dir(), &id)
                 .map(|p| (id.clone(), chat::Reader::new(p)));
         }
         let (rounds, retitled) = self.read_rounds(&id);
         let Some((_, r)) = self.chat.as_mut() else {
+            // The live run's transcript isn't there (yet): the conversation's earlier runs still show.
+            if rounds || retitled || had {
+                let lines = self.thread_lines(None);
+                self.chat_shown =
+                    chat::with_rules(&lines, &crate::rules::log(&crate::rules::dir()));
+                if rounds {
+                    self.chat_scroll.scroll_to_bottom();
+                }
+                cx.notify();
+            }
             return;
         };
         let was = r.status.clone();
@@ -202,7 +214,7 @@ impl Desktop {
             (r.lines.iter()).any(|l| l.who == Who::Tool && l.id.is_some() && l.refused.is_none());
         let moved = r.status != was;
         if new || waiting || retitled {
-            let lines = (self.chat.as_ref()).map_or_else(Vec::new, |live| self.thread_lines(live));
+            let lines = self.thread_lines(self.chat.as_ref());
             let shown = chat::with_rules(&lines, &crate::rules::log(&crate::rules::dir()));
             if shown != self.chat_shown {
                 self.chat_shown = shown;
@@ -691,8 +703,8 @@ impl Desktop {
             (Some(p), _) if !known && p.agent_session.is_none() => says(
                 "Herdr doesn't know this Claude's session: run herdr integration install claude, then start Claude again",
             ),
-            (_, None) => says("No messages yet"),
-            (_, Some((_, r))) => div()
+            (_, None) if self.chat_shown.is_empty() => says("No messages yet"),
+            (_, live) => div()
                 .id("chat-lines")
                 .flex_1()
                 .min_h_0()
@@ -703,7 +715,7 @@ impl Desktop {
                 .flex()
                 .flex_col()
                 .gap(px(6.))
-                .when(r.cut, |d| {
+                .when(live.as_ref().is_some_and(|(_, r)| r.cut), |d| {
                     d.child(
                         div()
                             .text_color(c(DIM))

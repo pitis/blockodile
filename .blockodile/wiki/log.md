@@ -480,3 +480,11 @@ A ticket's run and the reviews and fix rounds on its pull request are one sideba
 (`#56 Show disk use · PR #67`), grouped by the PR's repository and number; its status is the active
 run's, and a ticket isn't "ready for you" while a round is pending (#68).
 [[wiki/architecture/desktop-sidebar|The sidebar]]. https://github.com/pitis/blockodile/pull/69
+
+## [2026-12-15 20:00] fix | One chat per pull request: review fixes
+
+A mention's `prs` no longer claim a ticket's rounds; GitLab subgroups keep their whole path in a
+PR's identity; the terminal block and Alt+↑/↓ follow the conversation's active run; a ticket says
+"under review" while a round is pending; the chat orders runs by their latest start and shows
+earlier runs while the live transcript is missing (#68).
+[[wiki/architecture/desktop-sidebar|The sidebar]]. https://github.com/pitis/blockodile/pull/69

@@ -787,23 +787,24 @@ pub fn sidebar(items: &[Item], all: bool) -> Vec<Vec<&Item>> {
     tickets.into_iter().chain(reviews).collect()
 }
 
-/// A pull request's identity: its repository in lower case (as `item_project` compares) and its
-/// number, from its link (`pr_repo`'s hosts).
+/// A pull request's identity: its repository's whole path in lower case (a GitLab subgroup's
+/// `g/s/r`, not `pr_repo`'s last two names) and its number, from its link (`pr_repo`'s hosts).
 pub fn pr_id(url: &str) -> Option<(String, u64)> {
-    let repo = pr_repo(url)?;
-    let after = url
-        .split_once(repo)?
-        .1
-        .trim_start_matches(|c: char| !c.is_ascii_digit());
+    let path = url.split_once("://")?.1.split_once('/')?.1;
+    let (repo, after) = ["/pull/", "/pulls/", "/-/merge_requests/", "/pull-requests/"]
+        .iter()
+        .find_map(|word| path.split_once(word))?;
     let digits = after.split(|c: char| !c.is_ascii_digit()).next()?;
     Some((repo.to_ascii_lowercase(), digits.parse().ok()?))
 }
 
-/// The pull request a review or fix round is on (not a mention: it answers someone, on a PR or an
-/// issue, and keeps its own chat).
+/// The pull request a review or fix round is on, from its link as a ticket's `prs` are, else its
+/// `repo` and `number` (not a mention: it answers someone, on a PR or an issue, and keeps its own
+/// chat).
 fn round_pr(i: &Item) -> Option<(String, u64)> {
     matches!(i.kind.as_str(), "review" | "fix" | "findings").then_some(())?;
-    Some((i.repo.as_deref()?.to_ascii_lowercase(), i.number?))
+    (i.url.as_deref().and_then(pr_id))
+        .or_else(|| Some((i.repo.as_deref()?.to_ascii_lowercase(), i.number?)))
 }
 
 /// One conversation per pull request: a ticket's run with the reviews and fix rounds on each pull
@@ -815,7 +816,13 @@ pub fn threads(items: &[Item]) -> Vec<Vec<&Item>> {
     let mut threads: Vec<Vec<&Item>> = Vec::new();
     let mut by_pr: HashMap<(String, u64), usize> = HashMap::new();
     for i in items.iter().filter(|i| round_pr(i).is_none()) {
-        for pr in i.prs().iter().filter_map(|u| pr_id(u)) {
+        // A mention lists the PR it answers on, not one it opened: the ticket's rounds aren't its.
+        let opened = if i.kind == "mention" {
+            &[][..]
+        } else {
+            i.prs()
+        };
+        for pr in opened.iter().filter_map(|u| pr_id(u)) {
             by_pr.entry(pr).or_insert(threads.len());
         }
         threads.push(vec![i]);
@@ -841,6 +848,14 @@ pub fn thread_of<'a>(items: &'a [Item], id: &str) -> Option<Vec<&'a Item>> {
     threads(items)
         .into_iter()
         .find(|t| t.iter().any(|i| i.id == id))
+}
+
+/// A conversation's runs in the order its chat shows them: by when each last started, so a run
+/// resumed in its ticket's session (sending findings) reads last, where the chat scrolls.
+pub fn chat_order<'a>(thread: &[&'a Item]) -> Vec<&'a Item> {
+    let mut runs = thread.to_vec();
+    runs.sort_by_key(|i| i.started.clone().or_else(|| i.queued.clone()));
+    runs
 }
 
 /// The item a conversation is about now: what its status, chip, chat and actions are: a run going,
@@ -1032,6 +1047,9 @@ pub fn row_says(i: &Item, now: i64) -> String {
         "queued" => engine_wait(i).unwrap_or_else(|| "Queued".into()),
         "done" => match (i.pr_ended.as_deref(), i.prs().first()) {
             (Some(ended), _) => format!("PR {ended}"),
+            (None, Some(pr)) if !i.is_review() && i.rounds_pending => {
+                format!("{} is under review", pr_label(pr))
+            }
             (None, Some(pr)) if !i.is_review() => format!("{} is ready for you", pr_label(pr)),
             (None, _) if i.kind == "review" => "Reviewed".into(),
             (None, _) if i.kind == "fix" => "Fixes pushed".into(),
@@ -4051,8 +4069,46 @@ mod tests {
         );
         assert_eq!(
             pr_id("https://gitlab.com/g/s/r/-/merge_requests/5"),
-            Some(("s/r".into(), 5))
+            Some(("g/s/r".into(), 5))
         );
+    }
+
+    #[test]
+    fn gitlab_subgroups_and_mentions_dont_take_another_tickets_rounds() {
+        // MR !5 in two GitLab projects with the same last two names; rounds carry the whole path
+        // (`references.full`), one with its link and one without.
+        let a = r#"{"id":"A","kind":"ticket","title":"A","status":"done","session":"a","started":"2026-12-14T09:00:00Z","prs":["https://gitlab.com/g/s/r/-/merge_requests/5"]}"#;
+        let b = r#"{"id":"B","kind":"ticket","title":"B","status":"done","session":"b","started":"2026-12-14T09:00:00Z","prs":["https://gitlab.com/other/s/r/-/merge_requests/5"]}"#;
+        let ra = r#"{"id":"findings-a","kind":"findings","repo":"g/s/r","number":5,"status":"running","session":"ra","started":"2026-12-14T10:00:00Z"}"#;
+        let rb = r#"{"id":"fix-b","kind":"fix","repo":"other/s/r","number":5,"url":"https://gitlab.com/other/s/r/-/merge_requests/5","status":"done","session":"rb","started":"2026-12-14T10:00:00Z"}"#;
+        // A mention on #56's PR after it opened comes first in the engine's list, with that PR in `prs`.
+        let mention = r#"{"id":"mention-2","kind":"mention","repo":"pitis/blockodile","number":67,"status":"done","session":"m","prs":["https://github.com/pitis/blockodile/pull/67"]}"#;
+        let fix = round("fix-pitis-blockodile-67", "fix", "running", "10:30:00");
+        let items = step(&format!("{mention},{T56},{fix},{a},{b},{ra},{rb}"));
+        let by = |id: &str| thread_of(&items, id).unwrap();
+        assert_eq!(heads(vec![by("findings-a"), by("fix-b")]), ["A", "B"]);
+        assert_eq!(by("mention-2").len(), 1, "a mention keeps its own chat");
+        assert_eq!(by("fix-pitis-blockodile-67")[0].id, "pitis-blockodile-56");
+        let t56 = by("pitis-blockodile-56")[0];
+        assert!(!ready_for_you(t56), "its fix round runs");
+        assert_eq!(row_says(t56, 0), "PR #67 is under review");
+        assert_eq!(row_needs(t56), None);
+        assert!(!ready_for_you(by("A")[0]), "A's own review runs");
+        assert!(ready_for_you(by("B")[0]), "B isn't held by A's");
+    }
+
+    #[test]
+    fn a_ticket_resumed_after_its_rounds_reads_last_in_the_chat() {
+        let resumed = T56.replace("09:00:00", "13:00:00");
+        let fix = round("fix-pitis-blockodile-67", "fix", "done", "10:30:00");
+        let items = step(&format!("{resumed},{fix}"));
+        let t = thread_of(&items, "pitis-blockodile-56").unwrap();
+        assert_eq!(
+            t[0].kind, "ticket",
+            "the conversation is still the ticket's"
+        );
+        let order: Vec<_> = chat_order(&t).iter().map(|i| i.kind.as_str()).collect();
+        assert_eq!(order, ["fix", "ticket"]);
     }
 
     #[test]

@@ -221,6 +221,6 @@ when it stopped the call, amber when it asked or warned (`Who::Rule`, `chat.rs`)
 ## A ticket's conversation (#68)
 
 A ticket's chat holds its run and the reviews and fix rounds on its pull request, each under a
-header in the order they started, read from each run's transcript
+header by when each last started (`model::chat_order`), read from each run's transcript
 ([[wiki/architecture/desktop-sidebar|the sidebar]], "One conversation per pull request"). A reply
 goes to the conversation's active run (`model::thread_active`).

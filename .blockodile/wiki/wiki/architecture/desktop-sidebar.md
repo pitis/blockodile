@@ -70,23 +70,29 @@ The window's left column: each project with its Board, its tickets' chats and it
   from the first run to the merge (`model::thread_name`; `· 2 PRs` for a ticket with two). A pull
   request no ticket here opened (a Review now, a review of someone's) is a conversation of its own,
   `PR #67 Title` (`Review #61 Title` for someone's). A mention keeps its own row, even on the
-  ticket's PR. The runs stay separate items in the engine: only the window puts them together.
-- **Its identity is the repository and number** (`model::pr_id`, from the ticket's `prs` links;
-  `repo` and `number` on a round), compared without letter case: blockodile #67 and perch #67 are
-  two conversations, and so are two tickets.
+  ticket's PR, and its `prs` (the PR it answers on) never claim that PR's rounds: the engine lists
+  items newest first, so a later mention comes before the ticket. The runs stay separate items in the engine: only the window puts them together.
+- **Its identity is the repository's whole path and number** (`model::pr_id`, from the ticket's
+  `prs` links; a round's own `url`, else its `repo` and `number`), compared without letter case:
+  blockodile #67 and perch #67 are two conversations, and so are two tickets, and so are GitLab's
+  `g/s/r!5` and `other/s/r!5` (not `pr_repo`'s last two names).
 - **The selection is the conversation's first item** (its ticket): a round picked on the Queue or a
   Board, or restored after a restart, selects its ticket's row (`thread_sel`, in `select` and after
   each read). **What it is about now is its active run** (`model::thread_active`): a run going,
   else a round stopped for you (failed, blocked, behind, flagged), else one waiting to start, else
   its ticket. The row's words, mark and chip, the chat's message box, the run page, ⌘K's and the
-  right-click menu's rows and Remove from list all go to that run (`selected_item`).
+  right-click menu's rows, Remove from list, the terminal block and its Herdr tab (Autopilot names
+  each run's tab by its own id: `session_pane`) and Alt+↑/↓ on a queued round all go to that run
+  (`selected_item`).
 - **No "ready for you" while a round is pending** (`Item::rounds_pending`, set by
   `model::mark_rounds` when the snapshot is read): a ticket whose review or fix round is going,
-  waiting or stopped has no Review chip, no lime mark and isn't counted in the Queue's reviews; the
-  round itself shows (or, stopped, is counted).
-- **The chat shows each run under a header, in the order they started** (`round_title`: `Ticket
-  run · …`, `Review · …`, `Fix round · Fixes pushed`), each from its own transcript
-  (`read_rounds`, `thread_lines`); the live run's is the one followed.
+  waiting or stopped has no Review chip, no lime mark and isn't counted in the Queue's reviews, and
+  says `PR #67 is under review` (`row_says`); the round itself shows (or, stopped, is counted).
+- **The chat shows each run under a header, by when each last started** (`model::chat_order`;
+  `round_title`: `Ticket run · …`, `Review · …`, `Fix round · Fixes pushed`), each from its own
+  transcript (`read_rounds`, `thread_lines`); the live run's is the one followed. A ticket's run
+  resumed in its own session (sending findings) reads last, where the chat scrolls, and the earlier
+  runs still show while the live run's transcript isn't written yet.
 - Trap: **a round run twice keeps only its last session.** The engine writes one item per pull
   request's review (`findings-<repo>-<n>`) and fix round (`fix-<repo>-<n>`), anew for each round,
   so the chat shows each kind's latest run; an earlier round's transcript stays on disk, unlisted.
