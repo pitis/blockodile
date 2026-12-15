@@ -3682,6 +3682,205 @@ fails_ok "and its waiting run" test -e "$I"
 fails_ok "one that isn't there is refused" "$A" automation remove daily-digest
 fails_ok "and a name that is a path" "$A" automation remove ../automations
 eq "the others stay" "ci-failure-triage nightly" "$(ls "$AU" | paste -sd' ' -)"
+echo "# disk use by project and ticket, and a cleanup checked again first (#56)"
+cfg 'CODE_HOST=github' "WORKSPACE=$T/dws" "HERDR_SESSION=autopilot-test-$$"
+D() { AUTOPILOT_STATE="$T/dstate" "$A" "$@"; }
+mkdir -p "$T/dstate/items" "$T/dstate/logs" "$T/dws/.worktrees" "$T/store" "$T/acme"; D trust-guards >/dev/null
+git init -q --bare -b main "$T/acme/app.git"; git clone -q "$T/acme/app.git" "$T/dws/app" 2>/dev/null
+( cd "$T/dws/app" && printf 'node_modules\ndist\n' > .gitignore && git add . && git -c user.name=t -c user.email=t@t commit -qm init && git push -q origin main )
+git -C "$T/dws/app" config status.showUntrackedFiles no  # a clone's config can't hide untracked files from the checks
+head -c 1048576 /dev/urandom > "$T/store/shared"  # pnpm's store: a file hard-linked into worktrees
+W="$T/dws/.worktrees"
+wt() {  # wt <name> <branch>: a pushed worktree of app with the shared file and a build output of its own
+  git -C "$T/dws/app" worktree add -q "$W/$1" -b "$2" origin/main 2>/dev/null
+  git -C "$W/$1" push -q -u origin "$2" 2>/dev/null
+  mkdir -p "$W/$1/node_modules" "$W/$1/dist"; ln "$T/store/shared" "$W/$1/node_modules/shared"
+  head -c 524288 /dev/urandom > "$W/$1/dist/out"; }
+ditem() { jq -n --arg id "$1" --arg s "$2" '{id: $id, kind: "ticket", key: $id, repo: "acme/app", status: $s}' > "$T/dstate/items/$1.json"; }
+wt T-1-app autopilot/t-1; ditem T-1 done
+wt T-2-app autopilot/t-2; ditem T-2 done; echo wip > "$W/T-2-app/notes.txt"
+wt T-3-app autopilot/t-3; ditem T-3 failed; git -C "$W/T-3-app" -c user.name=t -c user.email=t@t commit -q --allow-empty -m local
+wt T-4-app autopilot/t-4; ditem T-4 running
+wt T-5-app autopilot/t-5; ditem T-5 blocked
+wt X-9-app feature/x
+wt T-6-app autopilot/t-6; ditem T-6 done  # its PR's fix round works in it, on its branch
+jq -n '{id: "fix-acme-app-7", kind: "fix", repo: "acme/app", number: 7, branch: "autopilot/t-6", status: "running"}' > "$T/dstate/items/fix-acme-app-7.json"
+wt wiki-acme-app autopilot/wiki-acme-app-pages
+echo '{"id":"wiki-acme-app","kind":"wiki","repo":"acme/app","status":"running"}' > "$T/dstate/items/wiki-acme-app.json"
+wt T-7-app autopilot/t-7; ditem T-7 failed  # it pushed everything, and Continue can still resume it
+jq '. + {session: "s7", prs: ["https://github.com/acme/app/pull/9"]}' "$T/dstate/items/T-7.json" > "$T/i" && mv "$T/i" "$T/dstate/items/T-7.json"
+# Another project's clone, with no origin: T-1-web isn't T-1's (that is acme/app's), and its branch isn't Autopilot's.
+git init -q -b main "$T/dws/web"; ( cd "$T/dws/web" && echo dist > .gitignore && git add . && git -c user.name=t -c user.email=t@t commit -qm init )
+git -C "$T/dws/web" worktree add -q "$W/T-1-web" -b feature/y 2>/dev/null; mkdir "$W/T-1-web/dist"; head -c 524288 /dev/urandom > "$W/T-1-web/dist/out"
+mkdir -p "$W/X-9-app/node_modules/locked/in"; : > "$W/X-9-app/node_modules/locked/in/f"; chmod 000 "$W/X-9-app/node_modules/locked"
+echo '{}' > "$T/dstate/logs/T-1-20261201-101010.jsonl"; echo '{}' > "$T/dstate/logs/T-4-20261201-101010.jsonl"
+j="$(D disk --json)"
+w() { jq -r --arg p "$1" ".[] | select(.path == \$p) | $2" <<<"$j"; }
+eq "each worktree under its project and ticket" "acme/app|T-1|worktree" "$(w "$W/T-1-app" '"\(.project)|\(.ticket)|\(.kind)"')"
+eq "the clone is the project's, shared by its worktrees, never offered" "clone|acme/app|0|shared by its worktrees" \
+  "$(w "$T/dws/app" '"\(.kind)|\(.project)|\(.reclaimable)|\(.why)"')"
+eq "a file linked into several worktrees counts once in all" "true" \
+  "$(jq '[.[] | select(.kind == "worktree") | .kb] | add < 1024 + length * 700' <<<"$j")"
+eq "what git ignores (dependencies, build outputs) is shown per worktree" "true" "$(w "$W/T-1-app" '.build >= 1536')"
+eq "and nothing ignored is 0, not the whole clone" "0" "$(w "$T/dws/app" .build)"
+eq "reclaimable is what removing it alone frees: not the shared file" "true" "$(w "$W/T-1-app" '.reclaimable >= 512 and .reclaimable < 1024')"
+eq "a clean, pushed worktree of an ended ticket may go" "null" "$(w "$W/T-1-app" .why)"
+eq "one with changes stays, saying so" "1 uncommitted change" "$(w "$W/T-2-app" .why)"
+eq "one with a commit not pushed" "1 commit not on a remote" "$(w "$W/T-3-app" .why)"
+eq "one whose run is on" "its run is running" "$(w "$W/T-4-app" .why)"
+eq "one waiting for you" "it waits for you (blocked)" "$(w "$W/T-5-app" .why)"
+has "one that isn't Blockodile's" "not Blockodile's" "$(w "$W/X-9-app" .why)"
+eq "a size du couldn't read all of is at least, not exact" "false" "$(w "$W/X-9-app" .exact)"
+eq "and so is what it ignores" "false" "$(w "$W/X-9-app" .buildExact)"
+eq "a wiki's worktree is its item's, kept while it runs" "wiki-acme-app|its run is running" "$(w "$W/wiki-acme-app" '"\(.ticket)|\(.why)"')"
+eq "a ticket's worktree is kept while a fix round on its branch runs" "fix-acme-app-7 uses it: its run is running" "$(w "$W/T-6-app" .why)"
+eq "an ended run Continue can resume, its PR open, keeps it" "Continue can resume it: its PR is open" "$(w "$W/T-7-app" .why)"
+eq "not once its PR is merged" "null" "$(FAKE_GH_STATE=MERGED D disk --json | jq -r --arg p "$W/T-7-app" '.[] | select(.path == $p) | .why')"
+has "a ticket's item of another project doesn't make it Blockodile's" "not Blockodile's" "$(w "$W/T-1-web" .why)"
+eq "a worktree of a clone with no origin is measured itself, not its clone" "null|true" "$(w "$W/T-1-web" '"\(.project)|\(.build >= 512)"')"
+eq "a ticket's run logs, by their exact files" "$T/dstate/logs/T-1-20261201-101010.jsonl|null" \
+  "$(w "$T/dstate/logs/T-1-*.jsonl" '"\(.files | join(" "))|\(.why)"')"
+eq "a running ticket's logs stay" "its run is running" "$(w "$T/dstate/logs/T-4-*.jsonl" .why)"
+t="$(D disk)"
+has "the table: a row per entry, with its path" "$W/T-1-app" "$t"
+has "why each stays" "    kept: 1 commit not on a remote" "$t"
+has "a size not read in full says so" "≥" "$t"
+has "and so does its project's total" "≥" "$(grep '^acme/app ' <<<"$t")"
+has "and the total of all" "All: ≥" "$t"
+has "a run log's pattern is quoted, for any shell" "'$T/dstate/logs/T-1-*.jsonl'" "$t"
+fails_ok "an option it doesn't know is refused" D disk --csv
+# Checked again right before: a change made after the preview keeps it.
+echo late > "$W/T-1-app/late.txt"
+out="$(D disk clean "$W/T-1-app" "$W/T-2-app" "/etc" 2>&1)"; rc=$?
+eq "a clean that kept something fails" 1 "$rc"
+has "a change after the preview keeps it" "kept $W/T-1-app: 1 uncommitted change" "$out"
+has "a path disk doesn't offer is refused" "kept /etc: not a worktree or run log disk shows" "$out"
+eq "and both stay on disk" "true true" "$([ -d "$W/T-1-app" ] && echo true) $([ -d /etc ] && echo true)"
+eq "what was kept is shown by disk, with why" "1 uncommitted change" \
+  "$(D disk --json | jq -r --arg p "$W/T-2-app" '.[] | select(.path == $p) | .failed.why')"
+rm "$W/T-1-app/late.txt"
+# No run starts while disk clean checks and removes a worktree.
+sleep 60 & sp=$!; mkdir "$T/dstate/disk.lock"; echo "$sp" > "$T/dstate/disk.lock/pid"
+has "a start waits for disk clean" "not started: disk clean is removing a worktree" "$(AUTOPILOT_IN_HERDR=1 D run T-1 2>&1)"
+kill "$sp"; wait "$sp" 2>/dev/null; rm -rf "$T/dstate/disk.lock"
+# The logs' pattern unquoted, as a shell expands it: their files.
+out="$(D disk clean "$W/T-1-app" "$T"/dstate/logs/T-1-*.jsonl 2>&1)"; rc=$?
+eq "a clean, pushed worktree and an ended ticket's logs go" "0|false|false" \
+  "$rc|$([ -e "$W/T-1-app" ] && echo true || echo false)|$([ -e "$T/dstate/logs/T-1-20261201-101010.jsonl" ] && echo true || echo false)"
+has "saying what each freed" "removed $W/T-1-app (" "$out"
+has "and the volumes' free space before and after" "free space: " "$out"
+eq "no longer listed as failed" "null" "$(jq -r --arg p "$W/T-1-app" '.[$p]' "$T/dstate/disk-kept.json")"
+eq "its branch, local and pushed, stays" "autopilot/t-1 autopilot/t-1" \
+  "$(git -C "$T/dws/app" branch --list autopilot/t-1 | tr -d ' *') $(git -C "$T/acme/app.git" branch --list autopilot/t-1 | tr -d ' *')"
+eq "the others stay" "T-1-web T-2-app T-3-app T-4-app T-5-app T-6-app T-7-app X-9-app wiki-acme-app" "$(ls "$W" | paste -sd' ' -)"
+eq "a run can't clean up" "a run can't clean up" "$(BLOCKODILE_RUN=T-4 D disk clean "$W/T-3-app" 2>&1)"
+# A similar personal folder is never proof of ownership. A branch in another repo cannot hold this one.
+wt T-1-experiment personal/test
+wt T-8-app feature/shared; ditem T-8 done
+echo '{"id":"fix-other","kind":"fix","repo":"acme/other","branch":"feature/shared","status":"running"}' > "$T/dstate/items/fix-other.json"
+for flag in assume-unchanged skip-worktree; do
+  wt "$flag" "autopilot/$flag"
+  git -C "$W/$flag" update-index "--$flag" .gitignore
+  echo local >> "$W/$flag/.gitignore"
+done
+l1="$T/dstate/logs/T-8-20261201-101010.jsonl"
+l2="$T/dstate/logs/T-8-20261202-101010.jsonl"
+head -c 65536 /dev/urandom > "$T/store/external"
+ln "$T/store/external" "$l1"
+echo '{"id":"fix-unknown","kind":"fix","branch":"feature/y","status":"running"}' > "$T/dstate/items/fix-unknown.json"
+# Simulate E2BIG for ignored files without creating thousands of them.
+mkdir "$T/du-bin"
+printf '%s\n' '#!/bin/sh' '[ "$1" != -skc ] || exit 1' 'exec /usr/bin/du "$@"' > "$T/du-bin/du"
+chmod +x "$T/du-bin/du"
+j="$(PATH="$T/du-bin:$PATH" D disk --json)"
+eq "no numeric ignored total is unknown" "null" "$(w "$W/T-8-app" .build)"
+has "a personal suffix stays" "not Blockodile's" "$(w "$W/T-1-experiment" .why)"
+eq "another repository's fix cannot hold the same branch" "null" "$(w "$W/T-8-app" .why)"
+has "an unknown repository keeps a possible branch hold" "fix-unknown uses it" "$(w "$W/T-1-web" .why)"
+eq "a shared log has allocated blocks" true "$(w "$T/dstate/logs/T-8-*.jsonl" '.kb > 0')"
+eq "a shared log frees no blocks" 0 "$(w "$T/dstate/logs/T-8-*.jsonl" .reclaimable)"
+out="$(D disk clean "$W/assume-unchanged" "$W/skip-worktree" "$W/T-1-experiment" 2>&1)"
+for flag in assume-unchanged skip-worktree; do
+  has "refuses $flag" "kept $W/$flag: index has" "$out"
+  has "$flag local changes survive" local "$(cat "$W/$flag/.gitignore")"
+done
+has "personal worktree survives cleanup" "kept $W/T-1-experiment: not Blockodile's" "$out"
+chmod 000 "$T/dstate/items"
+out="$(D disk clean "$W/T-4-app" 2>&1)"
+chmod 755 "$T/dstate/items"
+has "an inaccessible item list protects a prefixed branch" "kept $W/T-4-app: couldn't read Autopilot's items" "$out"
+echo second > "$l2"
+out="$(D disk clean "$l1" 2>&1)"
+has "cleanup excludes shared log blocks" "removed $l1 (0K of its own)" "$out"
+eq "only the selected log goes" second "$(cat "$l2")"
+eq "the other hard link stays" true "$([ ! -e "$l1" ] && [ -s "$T/store/external" ] && echo true)"
+echo first > "$l1"
+D disk clean "$T/dstate/logs/T-8-*.jsonl" >/dev/null
+eq "the quoted inventory pattern selects both logs" true "$([ ! -e "$l1" ] && [ ! -e "$l2" ] && echo true)"
+chmod 755 "$W/X-9-app/node_modules/locked"
+
+# Cleanup guards and log accounting (#67).
+git -C "$T/dws/app" tag autopilot/t-6 HEAD
+printf '%s\n' '.env.local' 'notes/' >> "$T/dws/app/.git/info/exclude"
+wt T-9-app autopilot/t-9; ditem T-9 done
+wt T-10-app autopilot/t-10; ditem T-10 done
+echo local > "$W/T-9-app/.env.local"
+mkdir "$W/T-10-app/notes"; echo personal > "$W/T-10-app/notes/draft"
+out="$(D disk clean "$W/T-6-app" "$W/T-9-app" "$W/T-10-app" 2>&1)"
+has "a same-named tag cannot hide a running fix" "kept $W/T-6-app: fix-acme-app-7 uses it" "$out"
+has "an ignored environment file protects its worktree" "kept $W/T-9-app: ignored files" "$out"
+has "an ignored notes directory protects its worktree" "kept $W/T-10-app: ignored files" "$out"
+eq "local settings survive" local "$(cat "$W/T-9-app/.env.local")"
+eq "personal notes survive" personal "$(cat "$W/T-10-app/notes/draft")"
+
+l1="$T/dstate/logs/T-11-20261201-101010.jsonl"
+l2="$T/dstate/logs/T-11-20261202-101010.jsonl"
+pattern="$T/dstate/logs/T-11-*.jsonl"
+ditem T-11 running
+echo first > "$l1"; ln "$l1" "$l2"
+chmod 000 "$T/dstate/items"
+out="$(D disk clean "$l1" 2>&1)"
+chmod 755 "$T/dstate/items"
+has "inaccessible items protect exact logs" "kept $l1: couldn't read Autopilot's items" "$out"
+eq "the active log survives" first "$(cat "$l1")"
+fails_ok "a running item's exact log stays" D disk clean "$l1"
+# Simulate GNU du's omitted second hard link on BSD too, then a failed measurement.
+mkdir "$T/link-bin"
+cat > "$T/link-bin/du" <<'DU'
+#!/usr/bin/env bash
+[ "$1" = -sk ] || exec /usr/bin/du "$@"
+args=()
+for arg in "$@"; do
+  case "$arg" in
+    "$FIRST_LOG") printf '64\t%s\n' "$arg" ;;
+    "$SECOND_LOG") ;;
+    *) args+=("$arg") ;;
+  esac
+done
+/usr/bin/du "${args[@]}" || exit 1
+exit "$DU_STATUS"
+DU
+chmod +x "$T/link-bin/du"
+link_scan() { PATH="$T/link-bin:$PATH" FIRST_LOG="$l1" SECOND_LOG="$l2" DU_STATUS="$1" D disk --json; }
+j="$(link_scan 0)"
+eq "a concrete refusal appears on its group" "its run is running" "$(w "$pattern" .failed.why)"
+eq "a skipped hard link adds zero" 64 "$(w "$pattern" .kb)"
+eq "all sizes remain available for totals" true "$(jq 'all(.[]; .kb != null)' <<<"$j")"
+j="$(link_scan 1)"
+eq "an omitted operand on du failure stays unknown" null "$(w "$pattern" .kb)"
+ditem T-11 done
+D disk clean "$l1" >/dev/null
+j="$(D disk --json)"
+eq "the remaining log has no stale failure" null "$(w "$pattern" .failed)"
+eq "exact removal clears the stored refusal" null "$(jq --arg p "$l1" '.[$p]' "$T/dstate/disk-kept.json")"
+ditem T-11 running
+fails_ok "a second concrete refusal is recorded" D disk clean "$l2"
+ditem T-11 done
+D disk clean "$pattern" >/dev/null
+eq "group removal clears concrete failures" null "$(jq --arg p "$l2" '.[$p]' "$T/dstate/disk-kept.json")"
+orphan="$T/dstate/logs/T-12-20261202-101010.jsonl"
+echo orphan > "$orphan"
+has "a genuinely missing item allows log removal" "removed $orphan" "$(D disk clean "$orphan" 2>&1)"
 unset TZ LC_ALL
 echo
 [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

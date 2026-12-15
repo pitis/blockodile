@@ -234,11 +234,19 @@ In the window: the sidebar's Automations button (beside Usage), with the list, N
 
 `blockodile apply` installs this engine beside the `blockodile` CLI (in `lib/agent/` of
 `~/Library/Application Support/Blockodile/`), and `blockodile` then runs it: `blockodile start <ticket>`, `approve`, `reply`, `continue`, `retry`,
-`skip`, `cancel`, `pause`, `resume`, `tail`, `usage [week|month|all] [--json|--csv]` (runs, PRs and cost per project), and `automation list | add | edit | run | pause | resume | remove | log` (prompts of yours on a schedule: Automations, above). `blockodile readiness [<folder>] [--json] [--last]` is the CLI's own: how ready a repository is for an agent, read from its files (a level of five, each failing criterion with its fix, its last 200 runs kept; `--last` prints the kept report; the window shows it on a project's Readiness tab). Level 5 also reads this Mac's record of the agent's runs there. Installed, it keeps your config in `~/.config/blockodile/config.env`
+`skip`, `cancel`, `pause`, `resume`, `tail`, `usage [week|month|all] [--json|--csv]` (runs, PRs and cost per project), `disk [--json]` and `disk clean <path>…` (worktrees, build outputs, caches and logs by project and ticket, and removing what is safe, each checked again first), and `automation list | add | edit | run | pause | resume | remove | log` (prompts of yours on a schedule: Automations, above). `blockodile readiness [<folder>] [--json] [--last]` is the CLI's own: how ready a repository is for an agent, read from its files (a level of five, each failing criterion with its fix, its last 200 runs kept; `--last` prints the kept report; the window shows it on a project's Readiness tab). Level 5 also reads this Mac's record of the agent's runs there. Installed, it keeps your config in `~/.config/blockodile/config.env`
 and its state in `~/.local/state/blockodile/`. To move an Autopilot you run from this folder in:
 `blockodile agent install --from <this folder>` copies its `config.env`, `.state/` and `automations/` (never over files already
 there), trusts the guards and installs the tick in place of this folder's (the same launchd job). The window drives
 the installed engine when there is one. Run from this folder, as below, it keeps everything beside itself.
+
+### Disk cleanup
+
+Run `disk --json` to see each entry's paths and why it stays. Pass an exact run log filename to `disk clean` to remove only that file. Pass the quoted pattern shown by `disk` to select all listed runs for that item. The inventory shows the latest cleanup failure for the group or any listed file. Successful cleanup clears failures for the selected paths. Shared blocks count once in disk totals and are excluded from reclaimable space.
+
+Worktree cleanup checks item folders and branches within the clone's repository. An unknown repository keeps possible holds in effect. An unreadable item list protects both worktrees and run logs. Tracked files marked `skip-worktree` or `assume-unchanged` prevent worktree removal.
+
+Cleanup treats ignored contents of the top-level `node_modules/`, `dist/`, `build/` and `target/` directories as disposable. Other ignored files and directories, including `.env.local` and personal notes, keep the worktree in place.
 
 ### Steering by comments
 

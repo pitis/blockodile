@@ -24,6 +24,7 @@ const COMMANDS: Record<string, string> = {
   resume: 'Turn the agent back on',
   tail: "Follow an item's run",
   usage: 'Runs, PRs and cost per project: [week|month|all] [--json|--csv]',
+  disk: 'Disk use by project and ticket, and what may go: [--json] | clean <path>…',
   findings: "Review a GitHub PR with the project's reviewers (owner/repo#number)",
   wiki: "Write a project's wiki into its repository (owner/repo)",
   automation:
