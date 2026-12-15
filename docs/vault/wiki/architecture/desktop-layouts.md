@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [desktop, gpui, herdr, grid, layouts]
 created: 2026-11-02
-updated: 2026-12-07
+updated: 2026-12-15
 sources:
   [
     apps/desktop/src/layouts.rs,
@@ -26,12 +26,14 @@ The layout templates, the grid each sidebar session keeps, and how they're saved
   offered), `Save layout as template` (the docs' titlebar name field appears in the window's own
   titlebar while the palette hides; keys go through the palette's: ↵ saves, Esc cancels, a name it
   can't have keeps the field with its reason in the footer) and `Delete layout: <name>` (yours only;
-  a pinned one unpins; asked first). Built-ins: the docs' Terminal only, Terminal + monitor (the
+  a pinned one unpins; asked first). Built-ins: Terminal only (`DEFAULT` since 2026-12-15, every
+  session's start while nothing is pinned: the session's own terminal, so Claude's real screen once
+  it runs there, and nothing under it; the owner: "remove the shell bar completely"), the docs' Terminal + monitor (the
   docs' btop module, `monitor_module`: "Needs btop installed", w4 h6), Terminal + two commands (two
   plain shells), Empty (no block: applied, it closes the grid's shells, asked first), and the
-  window's own: Terminal + shell (`DEFAULT`, Pane's, every session's start while nothing is
-  pinned: the session's own terminal, so Claude's real screen once it runs there, over a plain
-  shell folded to a bar; the owner, 2026-11-09: "like in pane bro, the current chat is very slow"),
+  window's own: Terminal + shell (`TERMINAL_SHELL`, Pane's, the default from 2026-11-09 until
+  2026-12-15: the terminal over a plain shell, which folded to a bar; now a layout to pick, its
+  shell a block like any other),
   Chat + terminal (`CHAT_TERMINAL`, ThinkRail's, the default until 2026-11-09), Chat + shell
   (`CHAT_SHELL`, a Claude session's start from 2026-11-02 until 2026-11-09). Terminal +
   Autopilot (the default until 2026-11-02: terminal + Needs you + Queue) went with those two blocks:
@@ -88,17 +90,15 @@ The layout templates, the grid each sidebar session keeps, and how they're saved
   Finder goes to the Trash and its shells' folder follows it there (seen on the owner's
   ux-review-toolkit, 2026-11-09: its panes' cwd became `~/.Trash/ux-review-toolkit`, and the first
   build started Claude there). **The fold** (`fold_room`, `folded_in`, per
-  session and the bar's kind for as long as the window runs, `folds`: opening the shell never folds
-  a terminal laid out under a chat later): a plain shell (or one opening) right under
-  the terminal, or the chat in its place, is a bar on the bottom edge until a click opens it, its
-  room the block above's (a module's shell never folds); else the terminal under the one block above it folds by hand (its
-  header's chevron), and a prompt only it can answer brings it back. A grid chord that leaves the
+  session for as long as the window runs, `folds`; tested): the terminal under the one block above
+  it folds by hand (its header's chevron) to a bar on the bottom edge, its room the block above's,
+  and a prompt only it can answer brings it back. **A shell never folds** (since 2026-12-15; until
+  then a plain shell under the terminal or the chat was a bar until clicked). A grid chord that leaves the
   keys on the fold's bar (focus, or fullscreen or zoom left with it focused) opens it, as a click on
   it does (a terminal opened only for a prompt and clicked into stays open); selecting a session,
   or its grid shown again, never leaves the keys on a folded bar: the block above takes them
   (`keys_off_fold`; they'd go to a block not drawn). A folded block's terminal
-  isn't drawn (it would tell Herdr that size); a shell's stream waits for its first measure, so a
-  shell folded from the start opens at its real size.
+  isn't drawn (it would tell Herdr that size).
   Once, reading a `layouts.json` from before it (no `version`) with nothing pinned, a grid still
   exactly the old default was never laid out by hand: it goes, and the session starts over from
   the default (Terminal + shell since 2026-11-09; `from_json`; not counted as left out). Once more, from a file before `version: 3`
@@ -106,15 +106,21 @@ The layout templates, the grid each sidebar session keeps, and how they're saved
   in one still exactly Chat + shell (its plain shell open) the terminal takes the chat's place, the
   shell kept (closing it would leave its Herdr tab behind). Files are written with the current
   `version`, so a layout applied on purpose later stays (left at the old version, every take would
-  check it again and undo it). **`version: 4`:** Needs you and the Queue are
+  check it again and undo it). **`version: 5`** (2026-12-15): with nothing pinned, a
+  grid still exactly Terminal + shell in an older file was the default nobody chose: `from_json`
+  names its session (`Layouts::bars`, tested, never saved), and at the first Herdr read the window
+  takes the shell off the grid and closes its tab (`close_shell_bars`), only while Herdr lists
+  that tab as a block's shell (`Snapshot::foreign`: ids are handed out again). A command running
+  in that shell ends with it. A module's shell, a grid laid out by hand and one made after the
+  file was written at version 5 are kept. **`version: 4`:** Needs you and the Queue are
   [[wiki/architecture/desktop-queue|a page]], no block. A file that still names them is read without
   them (`without_gone`, tested): in every grid and template their neighbours grow into their places,
   a grid that doesn't tile is left out as before, and one that held nothing else goes, so its
   session starts over from the start template rather than empty. Anything else wrong with such a
   file is the error said. A pin on the removed built-in is dropped. The old default, read so, is the terminal alone:
   that is what the first rule above now looks for. Reset
-  layout gives any session Terminal + shell, not the pin (its plain shell kept for the slot, or a
-  new one opened; a chat goes; the other shells split back in) and the keys to the terminal. A template saved by you before Empty was a built-in and named
+  layout gives any session Terminal only, not the pin (a chat goes; its shells split back in) and
+  the keys to the terminal. A template saved by you before Empty was a built-in and named
   "Empty" is left out on read (a built-in's name), the file moved aside as below; if it was
   pinned, new sessions then start from the built-in Empty (none existed in the owner's state dir). A name
   (`name_ok`) is trimmed, 1–40 characters, hides nothing (`modules::hides`: control, bidi,
@@ -137,15 +143,13 @@ The layout templates, the grid each sidebar session keeps, and how they're saved
 - **A grid per session** (`layouts.rs`, tested; after blockodile.dev's "a layout per terminal"):
   every sidebar row has its own grid. Selecting one puts the shown grid away and brings the selected
   one's back; only the shown grid's shells stream, the others' keep running in Herdr. A session
-  shown for the first time starts from the pinned template (above; none: Terminal + shell), its shell slots filled with
+  shown for the first time starts from the pinned template (above; none: Terminal only), its shell slots filled with
   shells of its own in its workspace (a ticket has none: its slots close). Reset layout (⌘K) is
   still the default layout. A session gone from a read that worked (its pane closed, its item gone
   from `autopilot.sh json`) takes its grid with it. Its shells aren't closed: one may run a
   program, and closing a workspace's last tab closes the workspace. They aren't hidden then: they show in
-  the sidebar. Under Terminal + shell every session shown gets a plain shell (one idle shell each),
-  so one that exits on its own (`exit` typed in it) leaves its shell as a row; opening the shell
-  only when first unfolded was weighed and left for later (a slot never asked
-  for, moved by a layout applied before, would stay "Opening a shell…").
+  the sidebar. Under Terminal + shell (the default until 2026-12-15) every session shown got a plain shell, one
+  idle shell each; Terminal only opens none.
 - **Ids handed out again** (Herdr 0.9.5, tried): ids survive a clean restart and aren't reused
   while a server runs, but a workspace closed before a restart, a tab lost to a crash and a session
   made anew have theirs handed out again. So after each good read a saved shell whose tab Herdr

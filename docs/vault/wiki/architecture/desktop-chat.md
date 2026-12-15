@@ -21,7 +21,7 @@ sources:
 
 # The chat block
 
-The selected session's agent as a chat, beside its terminal. It isn't on the default grid and has no tab: the session's own terminal is, with Claude Code started there at its first show (Terminal + shell, Pane's: the owner found the chat slow, "the issue is the chat itself"); ⌘K Add Chat adds it ([[wiki/architecture/desktop-layouts|The window's layouts]]). It's inspired by ThinkRail's
+The selected session's agent as a chat, beside its terminal. It isn't on the default grid and has no tab: the session's own terminal is, with Claude Code started there at its first show (Terminal only; the owner found the chat slow, "the issue is the chat itself"); ⌘K Add Chat adds it ([[wiki/architecture/desktop-layouts|The window's layouts]]). It's inspired by ThinkRail's
 chat panel; blockodile.dev's docs have no chat. The owner's choice (2026-11-02) is **one agent,
 two views**: the chat is the terminal agent's own conversation, and its line types into that same
 agent. It uses the agent's CLI, logged in on this laptop, never an API key or pi.

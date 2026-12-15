@@ -67,10 +67,9 @@ grid each session keeps. The rest of the window: [[wiki/architecture/desktop|Des
   already gone counts as closed; one Herdr won't close is said and stays in the sidebar). A shell
   that exits leaves the grid within a poll or two (one whose block isn't drawn, when it's next drawn:
   until then it has no stream to drop); a dropped stream shows "Disconnected" in its
-  block and connects again while the pane is there. Default (Pane's, the owner, 2026-11-09): the
-  session's terminal on top (4 rows of 6), a plain shell under it (2 rows) folded to a bar, the
-  terminal focused; ThinkRail's chat over the terminal, the default until then, is Layout: Chat +
-  terminal.
+  block and connects again while the pane is there. Default (the owner, 2026-12-15): the session's terminal alone; Pane's terminal over
+  a plain shell, the default from 2026-11-09 until then, is Layout: Terminal + shell, and
+  ThinkRail's chat over the terminal, the one before, Layout: Chat + terminal.
 - **Modules** (command and web: found, added, shown, the SDK):
   [[wiki/architecture/desktop-modules|The window's modules]].
 - **settings.json, as blockodile.dev documents it** (/docs/keyboard/shortcuts; `settings.rs`):
