@@ -63,6 +63,8 @@ which is a new merge commit.
 
 ## Limits and traps
 
+- **QA runs the head's code on this Mac.** It refuses a fork's pull request (`isCrossRepository`). Each check gets an empty environment except `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LC_ALL`, `TERM` and the variables above. It isn't sandboxed: a check can still write anywhere you can, including the results file. Treat Run QA like running the branch's tests yourself.
+
 - **No project in the window, no gate.** Without a clone, the config can't be read. The strip
   says so, and Merge goes by GitHub alone. Reading the config with gh would close that gap.
 - **One QA run at a time** in the window. It runs on the background executor, and the window

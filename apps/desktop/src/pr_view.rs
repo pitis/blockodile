@@ -870,7 +870,7 @@ impl Desktop {
     }
 
     /// What GitHub said of `url` when it was read: what a write goes by (`pr::read_of`).
-    fn changes_pr(&self, url: &str) -> Option<&Pr> {
+    pub(crate) fn changes_pr(&self, url: &str) -> Option<&Pr> {
         self.changes_read(url).map(|r| &r.pr)
     }
 

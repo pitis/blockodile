@@ -6,7 +6,7 @@ use serde::Deserialize;
 
 /// What `gh pr view --json` is asked for: one GraphQL query, whatever the pull request's size.
 pub const FIELDS: &str = "title,url,number,state,isDraft,additions,deletions,changedFiles,mergeable,\
-                          mergeStateStatus,reviewDecision,statusCheckRollup,headRefOid";
+                          mergeStateStatus,reviewDecision,statusCheckRollup,headRefOid,isCrossRepository";
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -29,6 +29,8 @@ pub struct Pr {
     pub status_check_rollup: Vec<Check>,
     /// The commit read: Merge passes it to `--match-head-commit`, so a later push isn't merged unseen.
     pub head_ref_oid: String,
+    /// From a fork: QA, which runs its code here, refuses it.
+    pub is_cross_repository: bool,
 }
 
 /// A check run (`status`, `conclusion`) or a commit status (`state`), as GitHub rolls them up.
@@ -608,7 +610,7 @@ diff --git \"a/\\303\\251.png\" \"b/\\303\\251.png\"\nBinary files differ\n";
     fn gh_pr_views_json_reads_as_a_pull_request() {
         let json = r#"{"additions":138,"changedFiles":6,"deletions":14,"isDraft":false,
             "mergeStateStatus":"CLEAN","mergeable":"MERGEABLE","number":30,"reviewDecision":"",
-            "state":"OPEN","title":"Cards resize","url":"https://github.com/pitis/perch/pull/30","headRefOid":"abc123",
+            "state":"OPEN","title":"Cards resize","url":"https://github.com/pitis/perch/pull/30","headRefOid":"abc123","isCrossRepository":false,
             "statusCheckRollup":[{"__typename":"CheckRun","name":"test","workflowName":"CI","startedAt":"2026-11-11T10:00:00Z","status":"COMPLETED","conclusion":"SUCCESS"},
                                  {"__typename":"StatusContext","context":"ci","state":"PENDING"}]}"#;
         let p: Pr = serde_json::from_str(json).unwrap();

@@ -319,9 +319,15 @@ fn check(s: &Spec, src: &Path, scratch: &Path, out: &Path, path: &str) -> Outcom
         return o;
     };
     let started = Instant::now();
+    // A check runs the head's own code: only these of the window's environment reach it.
+    let kept = ["HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "TERM"]
+        .into_iter()
+        .filter_map(|k| std::env::var_os(k).map(|v| (k, v)));
     let child = Command::new("sh")
         .args(["-c", &s.run])
         .current_dir(src)
+        .env_clear()
+        .envs(kept)
         .env("PATH", path)
         // Isolated: Blockodile's state and system paths, and temp files, in the scratch folder.
         .env("BLOCKODILE_HOME", &home)
@@ -480,6 +486,12 @@ impl Desktop {
 
     /// Run QA: `run` off the UI thread, on the head shown; one at a time.
     fn run_qa(&mut self, url: String, head: String, cx: &mut Context<Self>) {
+        // QA runs the head's code on this Mac: never a fork's, whose author may be anyone.
+        if (self.changes_pr(&url)).is_none_or(|p| p.is_cross_repository) {
+            let why =
+                "QA runs a pull request's code on this Mac: not on a fork's, nor before it is read";
+            return self.show(why.into(), true, cx);
+        }
         if self.changes.qa_running.is_some() {
             return self.show("QA is already running: one run at a time".into(), true, cx);
         }
