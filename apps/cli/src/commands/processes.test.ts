@@ -31,9 +31,15 @@ it('does not follow a linked project folder', () => {
   symlinkSync(tmpdir(), join(dir, '.blockodile'));
   expect(() => inspect(dir, 'init')).toThrow('link');
 });
+it('accepts one reviewer, both or the existing Claude default', () => {
+  for (const provider of ['codex', 'claude', 'both', undefined])
+    expect(config.safeParse({ review: { provider } }).success).toBe(true);
+  expect(JSON.parse(inspect(dir, 'init')[1].text!).review.provider).toBe('claude');
+});
 it('rejects invalid overrides', () => {
   for (const settings of [
     { review: { maxFixRounds: 11 } },
+    { review: { provider: 'other' } },
     { review: { skills: ['bad name'] } },
     { pullRequest: { requireHumanMerge: false } },
     { wiki: { enabled: 0 } },

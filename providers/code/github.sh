@@ -22,6 +22,8 @@ case "${1:-}" in
           sha="$(gh pr view "$(jq -r .number <<<"$pr")" --repo "$(jq -r .repo <<<"$pr")" --json headRefOid -q .headRefOid)" || continue
           jq -c --arg sha "$sha" '. + {sha: $sha}' <<<"$pr"
         done ;;
+  review-diff) safe_repo "$2" "$3"; gh pr diff "$3" --repo "$2" --color never ;;
+  submit-review) safe_repo "$2" "$3"; gh api "repos/$2/pulls/$3/reviews" --method POST --input - ;;
   pr-state) safe_repo "$2" "$3"; gh pr view "$3" --repo "$2" --json state -q .state ;;
   # What a review by itself (#16) starts from: the PR's head commit, its branch and base, and whether it is a draft or over.
   pr-head) safe_repo "$2" "$3"

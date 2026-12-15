@@ -14,6 +14,10 @@ missing guides and configuration under `.blockodile/`. Import is an explicit fir
 projects with existing root guidance. Review and commit the files to share them.
 [[wiki/architecture/readiness|Readiness]] checks the configuration and six process guides.
 
+The PR reviewer buttons stage a change to `review.provider` in config.json without a model call.
+Claude is the default. This repository selects both. After merge, Review now or
+`blockodile findings pitis/blockodile#<number>` uses the shared choice.
+
 GitHub reviews read configuration, instructions and review guidance from the target revision.
 Changing them in a pull request affects subsequent reviews after merge. The old review.md
 is a fallback. Local approval and cost controls remain in effect. See [[wiki/architecture/auto-review|Auto review]].

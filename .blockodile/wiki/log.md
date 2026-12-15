@@ -461,3 +461,7 @@ Open [[wiki/architecture/desktop-wiki|Wiki]] without changing layouts or startin
 ## [2026-12-15 16:43] feature | Project processes
 
 Moved the vault to .blockodile/wiki and added [[wiki/architecture/project-processes|Project processes]], review configuration and readiness checks.
+
+## [2026-12-15 17:12] feature | Project review providers
+
+Added the Claude, Codex and Both selector to [[wiki/architecture/project-processes|Processes]]. Blockodile selects both for its own [[wiki/architecture/auto-review|PR reviews]].

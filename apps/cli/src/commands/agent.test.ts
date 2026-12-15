@@ -118,6 +118,7 @@ it.each([
   ['resume', 'resume'],
   ['tail', 'tail'],
   ['usage', 'usage'],
+  ['findings', 'findings'],
   ['wiki', 'wiki'],
   ['automation', 'automation'],
 ])('blockodile %s reaches the engine as %s', async (cli, eng) => {

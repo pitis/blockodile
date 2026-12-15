@@ -23,7 +23,7 @@ owner's go, once Install works with Homebrew's Node
 **This repo is `pitis/blockodile`, the product's home.**
 Blockodile builds itself: a ticket here can be ▶ Started in the window like any other, in a clone
 under Autopilot's workspace. Autopilot, the shell engine that works your
-tickets and reviews in headless Claude Code runs, stays at the root (`autopilot.sh`,
+tickets with Claude Code and reviews with the project’s selected reviewers, stays at the root (`autopilot.sh`,
 `providers/`, `prompts/`, `hooks/`, `test/run.sh`; its own README is `README.md`).
 The pnpm monorepo (`apps/`, `packages/`) sits beside it. Prettier skips Autopilot's files, and
 editing them trips its guard hashes (Approve in the window, or `./autopilot.sh trust-guards`). Autopilot runs each item in
@@ -101,9 +101,10 @@ mechanics.
 5. Update the vault on this branch (.blockodile/wiki/CLAUDE.md).
 6. Push and open the PR: `gh pr create`. Title: the effect in a plain sentence. Body: what
    changed, why, how it was tested, any deploy step, the ticket. Move the card to In review.
-7. **Right after opening the PR, without being asked,** run `/pr-review-toolkit:review-pr` on
-   the PR's own diff (`git diff origin/main...HEAD`; a stacked PR's base is its parent branch).
-   There are no other reviewers, so this is the review. Fix every Critical and Important
+7. **Right after opening the PR, without being asked,** use Blockodile’s Review now action
+   or `blockodile findings pitis/blockodile#<number>`. Use the reviewers and process configured
+   on the target branch. Verify the resulting findings against the PR’s own diff
+   (`git diff origin/main...HEAD`, or the parent branch for a stacked PR). Fix every Critical and Important
    finding on the same branch without waiting, re-run the checks, push, and post one PR comment
    listing each finding and its fix; declining a finding is a stated ruling, not silence. A
    finding that needs a product decision stays unfixed and goes to the owner. Then report the

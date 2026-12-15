@@ -1,6 +1,7 @@
 {
   "review": {
     "enabled": true,
+    "provider": "both",
     "skills": ["ponytail-review"],
     "maxFixRounds": 2,
     "minimumPriority": "P2"

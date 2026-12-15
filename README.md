@@ -98,6 +98,28 @@ The window's Changes tab shows the review's state, each finding and what became 
 
 If main moved while a ticket's run worked: with Autopilot on, the run merges it and tests again before going on. Started with ▶ Start while Autopilot is off, it stops once its work is pushed and tells you (`behind`).
 
+## Choose the reviewers for a project
+
+Open **Processes → PR reviewer**. Choose **Claude**, **Codex** or **Both** to preview a change to
+`.blockodile/config.json`. Opening the draft is a separate click. Merge it into the target branch
+to apply the choice. The checkout label shows what is on disk. A PR cannot pick its own reviewers.
+
+```json
+{ "review": { "provider": "both" } }
+```
+
+GitHub projects without `review.provider` use Claude. This repository selects Both. Sign in to
+each selected CLI on the machine running Blockodile. Use **Review now** on a PR or
+`blockodile findings owner/repo#123`. Automatic reviews and GitHub review requests use the same choice.
+
+Codex runs through read-only `codex exec` with the PR diff and target-branch guidance. It checks
+candidates in a second pass. Both runs the reviewers independently within one time budget.
+Findings on the same line or with matching text in the same file are combined at the higher priority.
+Both reviewers must confirm a fix before it closes. An unavailable reviewer fails the review.
+The app shows one report. A requested GitHub review posts one verdict. Local Claude skills run
+only with Claude. Codex usage is billed separately and is absent from the Claude cost total.
+The provider selector applies to review, leaving ticket execution and fix rounds on Claude.
+
 ## Project processes
 
 Open a project’s **Processes** tab or run `blockodile processes show .` to see the shared files.
