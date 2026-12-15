@@ -1618,11 +1618,12 @@ impl Desktop {
                 .iter()
                 .any(|x| &x.pane_id == p)
                 .then(|| p.clone()),
-            Sel::Item(id) => {
-                let held = self.item(id).is_some_and(Item::shows_tab);
-                let pane =
-                    (self.herdr.autopilot_panes().into_iter()).find(|(label, _, _)| label == id);
-                pane.filter(|_| held).map(|(_, _, p)| p.to_string())
+            // A conversation's active run's tab: Autopilot names each run's tab by its own id.
+            Sel::Item(_) => {
+                let run = self.selected_item().filter(|i| i.shows_tab())?;
+                let pane = (self.herdr.autopilot_panes().into_iter())
+                    .find(|(label, _, _)| *label == run.id);
+                pane.map(|(_, _, p)| p.to_string())
             }
         }
     }
@@ -6810,7 +6811,7 @@ impl Desktop {
                 )
             }
             Some(Sel::Item(id)) => {
-                let item = self.item(id);
+                let item = self.selected_item();
                 let title =
                     item.map(|i| format!("{}  {}", i.label(), i.title.clone().unwrap_or_default()));
                 let badge = item.map(|i| {

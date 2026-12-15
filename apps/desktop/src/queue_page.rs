@@ -93,12 +93,16 @@ impl Desktop {
         if !m.alt || m.platform || m.control || m.shift || !self.dock.contains(&Panel::Queue) {
             return false;
         }
-        let Some(Sel::Item(id)) = self.selected.clone() else {
-            return false;
-        };
-        if !(self.items().iter()).any(|i| i.id == id && i.status == "queued") {
+        // The conversation's active run (a queued review or fix round), not its ticket's id.
+        if !matches!(self.selected, Some(Sel::Item(_))) {
             return false;
         }
+        let Some(id) = (self.selected_item())
+            .filter(|i| i.status == "queued")
+            .map(|i| i.id.clone())
+        else {
+            return false;
+        };
         self.reorder(id, by, cx);
         true
     }
