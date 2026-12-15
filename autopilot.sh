@@ -1978,8 +1978,11 @@ disk_users() {
 # Why item $1 holds what it uses (empty: it doesn't). An ended one with a session and an open PR: Continue and a reply
 # resume it, in its worktree.
 disk_item_why() {
-  local st; [ -f "$(item "$1")" ] || return 0
-  st="$(get "$1" .status)"
+  local st f
+  [ -r "$ITEMS" ] && [ -x "$ITEMS" ] || { echo "couldn't read Autopilot's items"; return; }
+  f="$(item "$1")"
+  [ -e "$f" ] || [ -L "$f" ] || return 0
+  [ -f "$f" ] && st="$(get "$1" .status)" || { echo "couldn't read its item"; return; }
   alive "$1" && { echo "a session you took over is open"; return; }
   case "$st" in
     running|queued|paused) echo "its run is $st" ;;
@@ -1989,6 +1992,13 @@ disk_item_why() {
         *) echo "Continue may resume it: its PR couldn't be looked up" ;; esac ;;
     *) echo "it waits for you ($st)" ;;
   esac
+}
+# --short can add heads/ when a tag has the same name.
+disk_branch() {
+  local ref
+  ref="$(disk_git -C "$1" symbolic-ref -q HEAD 2>/dev/null)" || { [ "$?" = 1 ]; return; }
+  [[ "$ref" == refs/heads/* ]] || return 1
+  echo "${ref#refs/heads/}"
 }
 # Why an entry must stay (empty: it may go), checked again right before `disk clean` removes it. $1 kind, $2 path,
 # $3 its ticket. A worktree: Blockodile's (under .worktrees, a worktree of a clone in WORKSPACE, the folder of an item
@@ -2003,7 +2013,7 @@ disk_why() {
     || { echo "git couldn't read it"; return; }
   clone="${common%/.git}"
   [ "$(cd "$clone/.." 2>/dev/null && pwd -P)" = "$(cd "$WORKSPACE" && pwd -P)" ] || { echo "not a worktree of a clone in $WORKSPACE"; return; }
-  br="$(disk_git -C "$p" symbolic-ref --short -q HEAD)"
+  br="$(disk_branch "$p")" || { echo "git couldn't read its branch"; return; }
   users="$(disk_users "${p##*/}" "$br" "${clone##*/}")" || { echo "couldn't read Autopilot's items"; return; }
   repo="$(disk_repo "$clone")"
   while IFS=$'\t' read -r u by <&3; do
@@ -2026,6 +2036,12 @@ disk_why() {
   n="$(disk_git -C "$p" status --porcelain --untracked-files=all 2>/dev/null)" || { echo "git couldn't read its changes"; return; }
   n="$(grep -c . <<<"$n")"
   [ "$n" = 0 ] || { echo "$n uncommitted change$([ "$n" = 1 ] || echo s)"; return; }
+  # Git removes ignored files too. Consume the full NUL-delimited listing so pipefail catches scan errors.
+  n="$(disk_git -C "$p" ls-files --others --ignored --exclude-standard --directory -z 2>&1 |
+    while IFS= read -r -d '' f || [ -n "$f" ]; do
+      case "$f" in node_modules/*|dist/*|build/*|target/*) ;; *) echo keep ;; esac
+    done)" || { echo "git couldn't read its ignored files"; return; }
+  [ -z "$n" ] || { echo "ignored files outside disposable output directories"; return; }
   n="$(disk_git -C "$p" rev-list --count HEAD --not --remotes 2>/dev/null)" || { echo "git couldn't read its commits"; return; }
   [ "$n" = 0 ] || echo "$n commit$([ "$n" = 1 ] || echo s) not on a remote"
 }
@@ -2045,7 +2061,7 @@ disk_scan() {
     id=""
     while IFS=$'\t' read -r u by; do
       [ "$by" = folder ] && [ -n "$u" ] && [ -n "$repo" ] && [ "${#u}" -gt "${#id}" ] && [ "$(project_of "$u" | tr '[:upper:]' '[:lower:]')" = "${repo,,}" ] && id="$u"
-    done < <(disk_users "$name" "$(disk_git -C "$d" symbolic-ref --short -q HEAD 2>/dev/null)" "${clone##*/}" 2>/dev/null)
+    done < <(disk_users "$name" "$(disk_branch "$d")" "${clone##*/}" 2>/dev/null)
     if [ -n "$id" ]; then repo="$(project_of "$id")"; else id="$name"; [ -z "$clone" ] || id="${name%-"${clone##*/}"}"; fi
     printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$k" worktree "$repo" "$id" "$d" "$clone" >> "$tmp/e"
     printf '%s\t%s\n' "$k" "$d" >> "$tmp/o"; k=$((k + 1))
@@ -2071,6 +2087,7 @@ disk_scan() {
   # xargs: each batch would count such a file again. Too many operands for one call measures none (unknown).
   mapfile -t ops < <(cut -f2- "$tmp/o")
   du -sk -- "${ops[@]}" > "$tmp/du" 2> "$tmp/err"
+  local du_rc=$?  # GNU du silently skips later hard links on success.
   # What git ignores (build outputs, dependencies, caches) in each clone and worktree, and what a worktree alone holds:
   # "<kb>", "<kb> partial" (some couldn't be read) or "unknown". Columns by cut: `read` would merge empty ones.
   while IFS=$'\t' read -r k kind d; do
@@ -2090,7 +2107,7 @@ disk_scan() {
     # find, or stat on a file gone meanwhile: a sum of what was read is no measure.
     if [ "${PIPESTATUS[0]}${PIPESTATUS[1]}" = 00 ]; then printf '%s\t%s\t%s\n' "$k" own "$(cat "$tmp/own")"; else printf '%s\t%s\tunknown\n' "$k" own; fi
   done < <(cut -f1,2,5 "$tmp/e") >> "$tmp/x"
-  jq -n --rawfile e "$tmp/e" --rawfile o "$tmp/o" --rawfile du "$tmp/du" --rawfile err "$tmp/err" --rawfile x "$tmp/x" \
+  jq -n --argjson du_rc "$du_rc" --rawfile e "$tmp/e" --rawfile o "$tmp/o" --rawfile du "$tmp/du" --rawfile err "$tmp/err" --rawfile x "$tmp/x" \
     --slurpfile kept <(cat "$DISK_KEPT" 2>/dev/null || echo '{}') '
     def lines: split("\n") | map(select(. != "") | split("\t"));
     def num: if . == null or . == "unknown" then null else split(" ")[0] | tonumber end;
@@ -2101,12 +2118,13 @@ disk_scan() {
     | [$e | lines[] | {i: .[0], kind: .[1], project: (if .[2] == "" then null else .[2] end), ticket: (if .[3] == "" then null else .[3] end),
          path: .[4], clone: (if (.[5] // "") == "" then null else .[5] end)}
        | ($ops[.i] // []) as $f
+       | (if .kind == "log" and $du_rc == 0 and $du != "" then 0 else null end) as $missing
        | . + {files: (if .kind == "log" then $f else null end),
-              kb: ([$f[] | $kb[.] // null] | if any(. == null) then null else add end),
+              kb: ([$f[] | $kb[.] // $missing] | if any(. == null) then null else add end),
               exact: ([$f[] | . as $p | $errs | any(contains($p))] | any | not),
               build: ($x[.i + "/build"] | num), buildExact: ($x[.i + "/build"] // "" | test("partial") | not),
               own: ($x[.i + "/own"] | num),
-              failed: ($kept[0][.path] // null)}
+              failed: ([$kept[0][.path], ($f[] | $kept[0][.])] | map(select(. != null)) | max_by(.at))}
        | del(.i)]'
   rc=$?
   rm -rf "$tmp"
@@ -2201,7 +2219,8 @@ disk_clean() {
     else
       if [ -n "$kb" ]; then freed=$((freed + kb)); else unmeasured=1; fi
       echo "removed $p ($(jq -rn --argjson k "${kb:-null}" "$DISK_JQ_HS"'$k | hs') of its own)"; log "disk clean removed $p"
-      [ ! -f "$DISK_KEPT" ] || put_file "$DISK_KEPT" --arg p "$p" 'del(.[$p])'
+      [ ! -f "$DISK_KEPT" ] || put_file "$DISK_KEPT" --arg p "$p" --argjson files "$(jq -c '.files // []' <<<"$e")" \
+        'del(.[$p]) | reduce $files[] as $f (.; del(.[$f]))'
     fi
   done
   after="$(disk_free "$WORKSPACE" "$STATE")"

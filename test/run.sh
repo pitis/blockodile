@@ -3818,6 +3818,69 @@ echo first > "$l1"
 D disk clean "$T/dstate/logs/T-8-*.jsonl" >/dev/null
 eq "the quoted inventory pattern selects both logs" true "$([ ! -e "$l1" ] && [ ! -e "$l2" ] && echo true)"
 chmod 755 "$W/X-9-app/node_modules/locked"
+
+# Cleanup guards and log accounting (#67).
+git -C "$T/dws/app" tag autopilot/t-6 HEAD
+printf '%s\n' '.env.local' 'notes/' >> "$T/dws/app/.git/info/exclude"
+wt T-9-app autopilot/t-9; ditem T-9 done
+wt T-10-app autopilot/t-10; ditem T-10 done
+echo local > "$W/T-9-app/.env.local"
+mkdir "$W/T-10-app/notes"; echo personal > "$W/T-10-app/notes/draft"
+out="$(D disk clean "$W/T-6-app" "$W/T-9-app" "$W/T-10-app" 2>&1)"
+has "a same-named tag cannot hide a running fix" "kept $W/T-6-app: fix-acme-app-7 uses it" "$out"
+has "an ignored environment file protects its worktree" "kept $W/T-9-app: ignored files" "$out"
+has "an ignored notes directory protects its worktree" "kept $W/T-10-app: ignored files" "$out"
+eq "local settings survive" local "$(cat "$W/T-9-app/.env.local")"
+eq "personal notes survive" personal "$(cat "$W/T-10-app/notes/draft")"
+
+l1="$T/dstate/logs/T-11-20261201-101010.jsonl"
+l2="$T/dstate/logs/T-11-20261202-101010.jsonl"
+pattern="$T/dstate/logs/T-11-*.jsonl"
+ditem T-11 running
+echo first > "$l1"; ln "$l1" "$l2"
+chmod 000 "$T/dstate/items"
+out="$(D disk clean "$l1" 2>&1)"
+chmod 755 "$T/dstate/items"
+has "inaccessible items protect exact logs" "kept $l1: couldn't read Autopilot's items" "$out"
+eq "the active log survives" first "$(cat "$l1")"
+fails_ok "a running item's exact log stays" D disk clean "$l1"
+# Simulate GNU du's omitted second hard link on BSD too, then a failed measurement.
+mkdir "$T/link-bin"
+cat > "$T/link-bin/du" <<'DU'
+#!/usr/bin/env bash
+[ "$1" = -sk ] || exec /usr/bin/du "$@"
+args=()
+for arg in "$@"; do
+  case "$arg" in
+    "$FIRST_LOG") printf '64\t%s\n' "$arg" ;;
+    "$SECOND_LOG") ;;
+    *) args+=("$arg") ;;
+  esac
+done
+/usr/bin/du "${args[@]}" || exit 1
+exit "$DU_STATUS"
+DU
+chmod +x "$T/link-bin/du"
+link_scan() { PATH="$T/link-bin:$PATH" FIRST_LOG="$l1" SECOND_LOG="$l2" DU_STATUS="$1" D disk --json; }
+j="$(link_scan 0)"
+eq "a concrete refusal appears on its group" "its run is running" "$(w "$pattern" .failed.why)"
+eq "a skipped hard link adds zero" 64 "$(w "$pattern" .kb)"
+eq "all sizes remain available for totals" true "$(jq 'all(.[]; .kb != null)' <<<"$j")"
+j="$(link_scan 1)"
+eq "an omitted operand on du failure stays unknown" null "$(w "$pattern" .kb)"
+ditem T-11 done
+D disk clean "$l1" >/dev/null
+j="$(D disk --json)"
+eq "the remaining log has no stale failure" null "$(w "$pattern" .failed)"
+eq "exact removal clears the stored refusal" null "$(jq --arg p "$l1" '.[$p]' "$T/dstate/disk-kept.json")"
+ditem T-11 running
+fails_ok "a second concrete refusal is recorded" D disk clean "$l2"
+ditem T-11 done
+D disk clean "$pattern" >/dev/null
+eq "group removal clears concrete failures" null "$(jq --arg p "$l2" '.[$p]' "$T/dstate/disk-kept.json")"
+orphan="$T/dstate/logs/T-12-20261202-101010.jsonl"
+echo orphan > "$orphan"
+has "a genuinely missing item allows log removal" "removed $orphan" "$(D disk clean "$orphan" 2>&1)"
 unset TZ LC_ALL
 echo
 [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

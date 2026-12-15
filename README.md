@@ -242,9 +242,11 @@ the installed engine when there is one. Run from this folder, as below, it keeps
 
 ### Disk cleanup
 
-Run `disk --json` to see each entry's paths and why it stays. Pass an exact run log filename to `disk clean` to remove only that file. Pass the quoted pattern shown by `disk` to select all listed runs for that item. Reclaimable space excludes hard-linked files.
+Run `disk --json` to see each entry's paths and why it stays. Pass an exact run log filename to `disk clean` to remove only that file. Pass the quoted pattern shown by `disk` to select all listed runs for that item. The inventory shows the latest cleanup failure for the group or any listed file. Successful cleanup clears failures for the selected paths. Shared blocks count once in disk totals and are excluded from reclaimable space.
 
-Worktree cleanup checks item folders and branches within the clone's repository. An unknown repository keeps possible holds in effect. An unreadable item list or any tracked file marked `skip-worktree` or `assume-unchanged` prevents removal.
+Worktree cleanup checks item folders and branches within the clone's repository. An unknown repository keeps possible holds in effect. An unreadable item list protects both worktrees and run logs. Tracked files marked `skip-worktree` or `assume-unchanged` prevent worktree removal.
+
+Cleanup treats ignored contents of the top-level `node_modules/`, `dist/`, `build/` and `target/` directories as disposable. Other ignored files and directories, including `.env.local` and personal notes, keep the worktree in place.
 
 ### Steering by comments
 
