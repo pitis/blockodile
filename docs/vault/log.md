@@ -361,3 +361,11 @@ the engine never fetches a run-writable clone; the ticket check reads the pushed
 keeps the first turn's DONE line, PRs and cost. The Wiki tab stays inside the checkout, says what it couldn't read, works
 the tree out once per read and names a PR only when a page made the last change. Every PR adds a log line (the owner's
 ruling, `docs/vault/CLAUDE.md`). [[wiki/architecture/project-wiki|A project's wiki]], [[wiki/architecture/desktop-wiki|The Wiki tab]].
+
+## [2026-12-15 12:42] fix | The wiki checks read the branch of the PR the run named
+
+The wiki run's check and the ticket run's check read the branch of the PR named in the DONE line, from the code host
+(`pr-head` in each code provider), so a stale `-pages` branch or an earlier run's worktree is never read in its place.
+The ticket check reads the branch as pushed (`origin/<branch>`), whatever its upstream. The Wiki tab drops a read that
+lands for another project and shows the engine's error when its snapshot never loaded. [[wiki/architecture/project-wiki|A project's wiki]],
+[[wiki/architecture/desktop-wiki|The Wiki tab]].

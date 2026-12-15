@@ -31,10 +31,12 @@ yet: it is checked by `cargo test` only.
 - Its folder: `<project folder>/<wiki folder>`, the wiki folder by `wiki::dir_of` from the
   snapshot's `wikiDirByRepo` (the engine's `WIKI_DIR_BY_REPO`), else `docs/wiki`. Until the
   snapshot and the folder's repository are read it says "Reading…" (the folder may be another),
-  never Write it.
+  never Write it; when the engine's snapshot never loaded, it says the snapshot's error instead
+  (`wiki::waiting`).
 - Read off the UI thread (`wiki::read`, each file as `specs::read` reads one: a plain file, its
   first 512 KiB, lossy UTF-8, a cut page saying so) each time the tab is picked, and again when the
-  project or its repository changes under it (`asked`). At most 1000 pages and 8 MiB in all; dot
+  project or its repository changes under it (`asked`). A read that lands for a place no longer
+  asked is dropped (`wiki::keep`): a slow read of the last project would cover the shown one's. At most 1000 pages and 8 MiB in all; dot
   folders skipped; links, unreadable files and what's past the caps are counted ("2 pages left
   out"). A wiki folder that leads out of the checkout (a link) or can't be read is an error on the
   tab ("Couldn't read docs/wiki: …"); only a missing folder is "No wiki yet.".

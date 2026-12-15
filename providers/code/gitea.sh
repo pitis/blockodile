@@ -19,6 +19,7 @@ case "${1:-}" in
   pr-state)
     safe_repo "$2" "$3"
     api GET "$base/api/v1/repos/$2/pulls/$3" | jq -r 'if .merged then "MERGED" elif .state == "closed" then "CLOSED" else "OPEN" end' ;;
+  pr-head) safe_repo "$2" "$3"; api GET "$base/api/v1/repos/$2/pulls/$3" | jq -r '.head.ref // empty' ;;
   pr-text)
     safe_repo "$2" "$3"
     me="$(api GET "$base/api/v1/user" 2>/dev/null | jq -r '.login // empty')"
@@ -30,5 +31,5 @@ case "${1:-}" in
   mentions|replied) ;;  # @mentions are read on GitHub only so far
   merged) ;;  # so are my merged ones
   clone-url) echo "$base/$2.git" ;;
-  *) die "usage: review-requests | pr-state <repo> <n> | pr-text <repo> <n> | clone-url <repo>" ;;
+  *) die "usage: review-requests | pr-state <repo> <n> | pr-head <repo> <n> | pr-text <repo> <n> | clone-url <repo>" ;;
 esac

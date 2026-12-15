@@ -14,6 +14,7 @@ case "${1:-}" in
           jq -c --arg sha "$sha" '. + {sha: $sha}' <<<"$pr"
         done ;;
   pr-state) safe_repo "$2" "$3"; gh pr view "$3" --repo "$2" --json state -q .state ;;
+  pr-head) safe_repo "$2" "$3"; gh pr view "$3" --repo "$2" --json headRefName -q .headRefName ;;  # its branch
   pr-text)  # A PR's, or an issue's (a mention's thread): its title, its text and its comments.
     safe_repo "$2" "$3"
     me="$(gh api user -q .login 2>/dev/null)"
@@ -122,5 +123,5 @@ case "${1:-}" in
   comment) safe_repo "$2" "$3"; gh_comment "$2" "$3" "$4" ;;  # on the PR's conversation; prints its time
   replies) safe_repo "$2" "$3"; since_ok "${4:-}"; gh_replies "$2" "$3" "$4" ;;  # my comments there after $4
   clone-url) echo "https://${GH_HOST:-github.com}/$2.git" ;;
-  *) die "usage: review-requests | pr-state <repo> <n> | pr-text <repo> <n> | mine | merged <since> | review-text <repo> <n> [<logins>] | mentions <since> | replied <repo> <n> <since> | comment <repo> <n> <text> | replies <repo> <n> <since> | clone-url <repo>" ;;
+  *) die "usage: review-requests | pr-state <repo> <n> | pr-head <repo> <n> | pr-text <repo> <n> | mine | merged <since> | review-text <repo> <n> [<logins>] | mentions <since> | replied <repo> <n> <since> | comment <repo> <n> <text> | replies <repo> <n> <since> | clone-url <repo>" ;;
 esac

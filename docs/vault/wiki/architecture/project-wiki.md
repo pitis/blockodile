@@ -74,9 +74,15 @@ in the folder but one elsewhere writes nothing and fails: "the repository keeps 
     origin/<default branch>`), then move the record;
   - an index with no record, or one that isn't such a commit: "Bring it current";
   - no clone or no `origin/HEAD`: "Its wiki couldn't be read here", logged.
-- **A wiki run is done only when it is**: a DONE with no PR, no branch `<prefix><id>-pages` in the
-  clone, no 40-hex `generatedCommit` in its index there, or one that isn't on both the default
-  branch and its own, ends failed with "it said DONE, but …".
+- **A wiki run is done only when it is**: it ends failed with "it said DONE, but …" when any of these holds:
+  - it named no PR;
+  - its PR's branch can't be read from the code host (`pr_head`: `provider code pr-head`);
+  - the branch isn't `<prefix><id>-…`, or isn't pushed from the clone (`origin/<branch>`);
+  - the branch's index has no 40-hex `generatedCommit`;
+  - the record isn't on both the default branch and that branch.
+
+  The PR's own branch is read, as a later run takes `-pages-2`, `-pages-3` when an earlier run's
+  branch is left.
 - It runs in **the tickets' lane** (`MAX_TICKETS` caps both). Effort and model: `wiki=` in
   `runEffortByKind` / `runModelByKind`. It moves no ticket and posts no note.
 
@@ -87,11 +93,17 @@ in the folder but one elsewhere writes nothing and fails: "the repository keeps 
   wiki's own rules decide its layout and format.
 - **The check** (`finalize` → `wiki_missed`): a ticket run that ends done is sent back **once**
   ("The wiki wasn't updated: … Commit and push it to the PR's branch, then end with the AUTOPILOT
-  line.") when one of its worktrees (`.worktrees/<id>-…` on a branch `<prefix><id>-…`, its clone
-  read from `git rev-parse --git-common-dir`) is in a repository whose `origin/HEAD` has the
-  wiki's `index.md`, and its pushed branch (`@{u}`) changed files but none under the wiki's folder;
-  changes never pushed count as missed. A worktree or repository git can't read is logged, not
-  sent back.
+  line.") when one of its worktrees meets all of these:
+  - it is in `.worktrees/<id>-…`, on the branch of a PR its DONE line names (each PR's branch read
+    from the code host; a retry leaves the earlier run's worktree beside its own);
+  - its clone, read from `git rev-parse --git-common-dir`, has an `origin/HEAD` with the wiki's
+    `index.md`;
+  - its branch as pushed (`origin/<branch>`, whatever its upstream) changed files but none under
+    the wiki's folder.
+
+  A branch never pushed counts as missed. A worktree, repository or PR branch it can't read is
+  logged and not sent back. A follow-up turn whose DONE line names no PR is checked against the
+  first turn's PRs.
 - The send-back keeps the first turn's DONE line, PRs and cost (`wikiDone`, `costSoFar`, a
   `wiki-sent-back` line in `usage.jsonl`). A second miss ends it done with "(the wiki wasn't
   updated: …)"; a follow-up turn that doesn't end done ends it done too, with "(the wiki wasn't

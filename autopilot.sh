@@ -869,6 +869,12 @@ run_pr_state() {
   provider code pr-state "$(jq -r .repo <<<"$t")" "$(jq -r .number <<<"$t")" 2>/dev/null
 }
 
+# The branch of the PR at $1, by its code host, or a failure: a branch name git would take, nothing else.
+pr_head() {
+  local t b; t="$(pr_thread "$1")" || return 1
+  b="$(provider code pr-head "$(jq -r .repo <<<"$t")" "$(jq -r .number <<<"$t")")" && git check-ref-format "refs/heads/$b" && echo "$b"
+}
+
 # Under talk comments, how a note ends: a reply on its thread resumes the item (take_replies).
 REPLY_HERE="Reply here and Autopilot carries on: your reply is its next message."
 # A held item's note on its thread ({key}: its ticket; {repo, number, url}: its PR), posted as you. Its time is the
@@ -1615,7 +1621,9 @@ finalize() {
   # cost are kept: a second miss, or a follow-up turn that doesn't end done, ends it done with that line and why.
   local first_done; first_done="$(get "$id" .wikiDone)"
   if [ "$status" = done ] && [ "$(get "$id" .kind)" = ticket ]; then
-    local missed; missed="$(wiki_missed "$id")"
+    # A follow-up turn's DONE line may not name the PR again: the first turn's.
+    local named="$prs"; [ "$named" != "[]" ] || named="$(jq -c '.prs // []' "$(item "$id")")"
+    local missed; missed="$(wiki_missed "$id" "$named")"
     if [ -n "$missed" ] && [ "$(get "$id" .wikiAsked)" != true ]; then
       put "$id" --arg c "${cost:-0}" --arg m "$WIKI_MSG" --arg n "$note" --argjson p "$prs" '.status="queued" | .manual=true | .wikiAsked=true | .resumeMsg=$m
         | .wikiDone=$n | .costSoFar=((.costSoFar // 0) + ($c|tonumber)) | .prs=(if ($p|length) > 0 then $p else .prs end) | del(.pid)'
@@ -1691,11 +1699,12 @@ finalize() {
 }
 
 WIKI_MSG="The wiki wasn't updated: update the pages your change touched and add the log entry, or say in the PR why this change needs none. Commit and push it to the PR's branch, then end with the AUTOPILOT line."
-# The repositories a ticket run's PR left the wiki out of (#37), by clone name: each of its worktrees (the ticket prompt's
-# .worktrees/<id>-<clone>, on a branch <prefix><id>-…) whose repository has a wiki on its default branch (its folder's
-# index.md), and whose pushed branch changed files there but none in the wiki's folder. Changes never pushed are missed.
+# The repositories a ticket run's PRs ($2) left the wiki out of (#37), by clone name: each of its worktrees (the ticket
+# prompt's .worktrees/<id>-<clone>) on the branch of a PR it named, whose repository has a wiki on its default branch
+# (its folder's index.md), and whose branch as pushed (origin/<branch>) changed files there but none in the wiki's
+# folder. A branch never pushed is missed.
 wiki_missed() {
-  local wt branch name dir base changed out=()
+  local wt branch name dir base changed heads="" out=()
   for wt in "$WORKSPACE/.worktrees/$1"-*/; do
     wt="${wt%/}"; [ -e "$wt/.git" ] || continue
     branch="$(git -C "$wt" symbolic-ref -q --short HEAD 2>&1)" || { log "$1: the wiki check couldn't read $wt's branch: not checked"; continue; }
@@ -1704,24 +1713,32 @@ wiki_missed() {
     name="${name%/.git}"; name="${name##*/}"; dir="$(wiki_dir "$name")"
     git -C "$wt" rev-parse -q --verify origin/HEAD >/dev/null 2>&1 || { log "$1: $wt has no origin/HEAD: the wiki check couldn't run"; continue; }
     git -C "$wt" cat-file -e "origin/HEAD:$dir/index.md" 2>/dev/null || continue
-    base="@{u}"; git -C "$wt" rev-parse -q --verify "@{u}" >/dev/null 2>&1 || base=HEAD
+    # A retry leaves the earlier run's worktree beside its own: only the one a PR is on (a PR a repository) is the run's.
+    [ -n "$heads" ] || heads=" $(jq -r '.[]' <<<"$2" | while read -r u; do
+      pr_head "$u" || log "$1: the wiki check couldn't read the branch of $u: not checked"; done | xargs) "
+    [[ "$heads" == *" $branch "* ]] || continue
+    base="refs/remotes/origin/$branch"; git -C "$wt" rev-parse -q --verify "$base" >/dev/null 2>&1 || base=HEAD
     changed="$(git -C "$wt" diff --name-only "origin/HEAD...$base" 2>&1)" || { log "$1: the wiki check couldn't diff $wt: $changed"; continue; }
     [ -n "$changed" ] || continue
     if [ "$base" = HEAD ] || ! awk -v d="$dir/" 'index($0, d) == 1 {w=1} END {exit !w}' <<<"$changed"; then out+=("$name"); fi
   done
   echo "${out[*]}"
 }
-# What a wiki run that said DONE hasn't done (#37), or nothing: its PR, and on its branch (<prefix><id>-pages, in the
-# clone) the index's record of the full commit it wrote from, on the default branch and under its own.
+# What a wiki run that said DONE hasn't done (#37), or nothing: its PR, and on that PR's branch as pushed from the clone
+# (a run takes -pages-2 when an earlier run's -pages is left) the index's record of the full commit it wrote from, on
+# the default branch and under its own.
 wiki_unfinished() {
-  local id="$1" repo clone dir branch commit
+  local id="$1" url repo clone dir branch ref commit
   [ "$2" != "[]" ] || { echo "it named no PR"; return; }
-  repo="$(get "$id" .repo)"; clone="$WORKSPACE/${repo##*/}"; dir="$(wiki_dir "$repo")"; branch="$BRANCH_PREFIX$id-pages"
-  git -C "$clone" rev-parse -q --verify "refs/heads/$branch" >/dev/null 2>&1 || { echo "its branch $branch isn't in $clone"; return; }
-  commit="$(git -C "$clone" show "$branch:$dir/index.md" 2>/dev/null \
+  url="$(jq -r '.[0]' <<<"$2")"; repo="$(get "$id" .repo)"; clone="$WORKSPACE/${repo##*/}"; dir="$(wiki_dir "$repo")"
+  branch="$(pr_head "$url")" || { echo "its PR's branch couldn't be read ($url)"; return; }
+  [[ "$branch" == "$BRANCH_PREFIX$id-"* ]] || { echo "its PR's branch $branch isn't this run's"; return; }
+  ref="refs/remotes/origin/$branch"
+  git -C "$clone" rev-parse -q --verify "$ref" >/dev/null 2>&1 || { echo "its PR's branch $branch isn't in $clone"; return; }
+  commit="$(git -C "$clone" show "$ref:$dir/index.md" 2>/dev/null \
     | awk 'NR == 1 && $0 != "---" {exit} NR > 1 && $0 == "---" {exit} /^generatedCommit:/ {gsub(/["\047]/, "", $2); print $2; exit}')"
   [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "$dir/index.md on $branch has no full generatedCommit"; return; }
-  git -C "$clone" merge-base --is-ancestor "$commit" origin/HEAD 2>/dev/null && git -C "$clone" merge-base --is-ancestor "$commit" "$branch" 2>/dev/null \
+  git -C "$clone" merge-base --is-ancestor "$commit" origin/HEAD 2>/dev/null && git -C "$clone" merge-base --is-ancestor "$commit" "$ref" 2>/dev/null \
     || echo "its record $commit isn't a commit of the default branch under $branch"
 }
 

@@ -529,6 +529,7 @@ echo "# code: github"
 cfg
 eq "review requests skip drafts, add the head sha" "acme/web|12|dev1|sha12" "$(p code github review-requests | jq -r '[.repo, .number, .author, .sha] | join("|")')"
 eq "pr-state" "OPEN" "$(p code github pr-state acme/web 12)"
+eq "pr-head: the PR's branch" "feat/x" "$(FAKE_GH_HEAD=feat/x p code github pr-head acme/web 12)"
 : > "$FAKE_LOG"
 eq "merged: my PRs merged since a day" "acme/web#21|ABC-1: Export contacts acme/web#22|[ABC-2] Fix the login acme/api#23|ABC-9: Bulk import, part one acme/api#24|Fix: a typo acme/other#25|ABC-5: Not in REPOS acme/web#26|acme/web#4: A GitHub issue's PR" \
   "$(p code github merged 2026-11-04 | jq -r '"\(.repo)#\(.number)|\(.title)"' | paste -sd' ' -)"
@@ -590,6 +591,7 @@ cfg 'GITLAB_TOKEN=t' 'GITLAB_URL=https://gitlab.example.com'
 eq "review requests skip drafts, repo from the reference" "group/sub/app|7|dev3|abc777" "$(p code gitlab review-requests | jq -r '[.repo, .number, .author, .sha] | join("|")')"
 has "asks for MRs where I'm reviewer" "reviewer_username=me" "$(calls)"
 eq "pr-state" "MERGED" "$(p code gitlab pr-state group/sub/app 7)"
+eq "pr-head" "faster-build" "$(p code gitlab pr-head group/sub/app 7)"
 text="$(p code gitlab pr-text group/sub/app 7)"
 has "pr-text has the description" "Uses a cache" "$text"
 hasnt "pr-text drops system notes" "added 1 commit" "$text"
@@ -600,6 +602,7 @@ echo "# code: gitea"
 cfg 'GITEA_URL=https://git.example.com' 'GITEA_TOKEN=t'
 eq "review requests skip WIP, add the head sha" "acme/api|5|dev4|gt5555" "$(p code gitea review-requests | jq -r '[.repo, .number, .author, .sha] | join("|")')"
 eq "pr-state" "MERGED" "$(p code gitea pr-state acme/api 5)"
+eq "pr-head" "api-docs" "$(p code gitea pr-head acme/api 5)"
 text="$(p code gitea pr-text acme/api 5)"
 eq "pr-text heads your own unedited comment as yours" 1 "$(grep -c '^--- your comment:$' <<<"$text")"
 eq "a comment of yours edited later is screened" 1 "$(grep -c '^--- comment by me:$' <<<"$text")"
@@ -609,6 +612,7 @@ echo "# code: bitbucket"
 cfg 'BITBUCKET_USER=u' 'BITBUCKET_TOKEN=t' 'REPOS=ws/svc'
 eq "review requests per repo, drafts skipped" "ws/svc|9|dev5|bb9999" "$(p code bitbucket review-requests | jq -r '[.repo, .number, .author, .sha] | join("|")')"
 eq "declined counts as closed" "CLOSED" "$(p code bitbucket pr-state ws/svc 9)"
+eq "pr-head" "cache-layer" "$(p code bitbucket pr-head ws/svc 9)"
 text="$(p code bitbucket pr-text ws/svc 9)"
 eq "pr-text knows your comments by uuid, and a display name can't fake the header" 1 "$(grep -c '^--- your comment:$' <<<"$text")"
 eq "a comment of yours without dates is screened" 1 "$(grep -c '^--- comment by me:$' <<<"$text")"
@@ -1684,12 +1688,14 @@ index() {
   gitq -C "$o" pull -q; mkdir -p "$o/$2"; printf '%s\n' "$3" > "$o/$2/index.md"; gitq -C "$o" add -A && gitq -C "$o" commit -m index && gitq -C "$o" push -q origin main
   [ -n "${UNFETCHED:-}" ] || gitq -C "$T/wikiws/$1" fetch -q
 }
-# pages <clone> <wiki id> <dir> <record>: what a wiki run leaves in the clone, its branch with the index's record.
+# pages <clone> <wiki id> <dir> <record> [<suffix>]: what a wiki run leaves, its branch autopilot/<id>-pages<suffix>
+# with the index's record, pushed; the fake host's PR is on it.
 pages() {
-  local w="$T/pages-$2"
-  gitq -C "$T/wikiws/$1" fetch -q; gitq -C "$T/wikiws/$1" worktree add "$w" -b "autopilot/$2-pages" origin/main
+  local b="autopilot/$2-pages${5:-}" w="$T/pages-$2${5:-}"
+  gitq -C "$T/wikiws/$1" fetch -q; gitq -C "$T/wikiws/$1" worktree add "$w" -b "$b" origin/main
   mkdir -p "$w/$3"; printf -- '---\ntitle: Index\ngeneratedCommit: %s\n---\n# Index\n' "$4" > "$w/$3/index.md"
-  gitq -C "$w" add -A && gitq -C "$w" commit -m pages
+  gitq -C "$w" add -A && gitq -C "$w" commit -m pages && gitq -C "$w" push -q origin HEAD
+  export FAKE_GH_HEAD="$b"
 }
 head_of() { git -C "$T/origins/$1.git" rev-parse main; }
 mkrepo web; mkrepo api docs/vault; mkrepo ls
@@ -1737,15 +1743,25 @@ hasnt "no placeholder left" "{{" "$prompt"
 wdone() { jq '.status = "done"' "$WI" > "$T/wi.json" && mv "$T/wi.json" "$WI"; "$A" wiki acme/web >/dev/null 2>&1; }
 wdone; FAKE_MARKER="AUTOPILOT: DONE wrote it" "$A" _work wiki-acme-web >/dev/null 2>&1
 eq "a wiki run that names no PR isn't done" "failed|FAILED it said DONE, but it named no PR" "$(jq -r '"\(.status)|\(.note)"' "$WI")"
-gitq -C "$T/wikiws/web" worktree remove --force "$T/pages-wiki-acme-web"; gitq -C "$T/wikiws/web" branch -D autopilot/wiki-acme-web-pages
-wdone; "$A" _work wiki-acme-web >/dev/null 2>&1
-eq "nor one whose branch isn't there" "failed|FAILED it said DONE, but its branch autopilot/wiki-acme-web-pages isn't in $T/wikiws/web" "$(jq -r '"\(.status)|\(.note)"' "$WI")"
+wdone; FAKE_GH_HEAD=autopilot/wiki-acme-web-pages-gone "$A" _work wiki-acme-web >/dev/null 2>&1
+eq "nor one whose PR's branch isn't there" "failed|FAILED it said DONE, but its PR's branch autopilot/wiki-acme-web-pages-gone isn't in $T/wikiws/web" "$(jq -r '"\(.status)|\(.note)"' "$WI")"
+wdone; FAKE_GH_HEAD= "$A" _work wiki-acme-web >/dev/null 2>&1
+eq "nor one whose PR's branch can't be read" "failed|FAILED it said DONE, but its PR's branch couldn't be read (https://git.example.com/acme/app/pulls/1)" "$(jq -r '"\(.status)|\(.note)"' "$WI")"
+wdone; FAKE_GH_HEAD=main "$A" _work wiki-acme-web >/dev/null 2>&1
+eq "nor one whose PR is on another branch" "failed|FAILED it said DONE, but its PR's branch main isn't this run's" "$(jq -r '"\(.status)|\(.note)"' "$WI")"
+n=0
 for rec in "" "$(head_of web | cut -c1-7)" 0123456789abcdef0123456789abcdef01234567; do
-  gitq -C "$T/wikiws/web" worktree remove --force "$T/pages-wiki-acme-web"; gitq -C "$T/wikiws/web" branch -D autopilot/wiki-acme-web-pages
-  pages web wiki-acme-web docs/wiki "$rec"; wdone; "$A" _work wiki-acme-web >/dev/null 2>&1
+  n=$((n + 1)); pages web wiki-acme-web docs/wiki "$rec" "-r$n"; wdone; "$A" _work wiki-acme-web >/dev/null 2>&1
   eq "nor one whose record is \"$rec\"" "failed" "$(jq -r .status "$WI")"
 done
 has "a record that isn't the default branch's says so" "its record 0123456789abcdef0123456789abcdef01234567 isn't a commit of the default branch" "$(jq -r .note "$WI")"
+# A later run takes -pages-2 when an earlier run's -pages is left: the check reads the branch of the PR it names.
+pages web wiki-acme-web docs/wiki 0123456789abcdef0123456789abcdef01234567 -2; wdone; "$A" _work wiki-acme-web >/dev/null 2>&1
+eq "a later run's bad record fails, beside an earlier run's branch with a good one" "failed" "$(jq -r .status "$WI")"
+w="$T/pages-wiki-acme-web"; printf -- '---\ngeneratedCommit: 0123456789abcdef0123456789abcdef01234567\n---\n# Index\n' > "$w/docs/wiki/index.md"
+gitq -C "$w" commit -am bad && gitq -C "$w" push -q origin HEAD
+pages web wiki-acme-web docs/wiki "$(head_of web)" -3; wdone; "$A" _work wiki-acme-web >/dev/null 2>&1
+eq "and a later run's good record passes, beside an earlier run's branch with a bad one" "done" "$(jq -r .status "$WI")"
 jq '.status = "done"' "$WI" > "$T/wi.json" && mv "$T/wi.json" "$WI"
 eq "a done wiki can be written again, to bring it current" "queued the wiki of acme/web|queued" "$("$A" wiki acme/web 2>/dev/null)|$(jq -r .status "$WI")"
 jq '.status = "done" | .prs = ["https://github.com/acme/web/pull/40"]' "$WI" > "$T/wi.json" && mv "$T/wi.json" "$WI"
@@ -1792,13 +1808,15 @@ has "and the log says so" "has no origin/HEAD: its wiki couldn't be read" "$(cat
 # The check (#37): a ticket's PR that changed files but not the wiki is sent back once.
 tk() { jq -n --arg id "$1" '{id: $id, kind: "ticket", key: "acme/x#1", title: "t", status: "queued", session: "s-\($id)", resumeMsg: "go on", queued: "2026-12-15T00:00:00Z"}' > "$F/$1.json"; }
 # wt <clone> <item id> <file>…: the ticket prompt's worktree, .worktrees/<id>-<clone> (WT_NAME another), on <prefix><id>-x,
-# with one commit changing the files, pushed (WT_LOCAL: not).
+# with one commit changing the files, pushed (WT_LOCAL: not; WT_NOUP: with no upstream, WT_MAIN: its upstream left at
+# origin/main, as worktree add sets it); the fake host's PR is on it.
 wt() {
   local w="$T/wikiws/.worktrees/${WT_NAME:-$2-$1}" f
-  gitq -C "$T/wikiws/$1" fetch -q; gitq -C "$T/wikiws/$1" worktree add "$w" -b "${WT_BRANCH:-autopilot/$2-x}" origin/main
+  gitq -C "$T/wikiws/$1" fetch -q; gitq -C "$T/wikiws/$1" worktree add ${WT_NOUP:+--no-track} "$w" -b "${WT_BRANCH:-autopilot/$2-x}" origin/main
   for f in "${@:3}"; do mkdir -p "$(dirname "$w/$f")"; echo y >> "$w/$f"; done
   gitq -C "$w" add -A && gitq -C "$w" commit -m change
-  [ -n "${WT_LOCAL:-}" ] || gitq -C "$w" push -q -u origin HEAD
+  if [ -n "${WT_NOUP:-}${WT_MAIN:-}" ]; then gitq -C "$w" push -q origin HEAD; elif [ -z "${WT_LOCAL:-}" ]; then gitq -C "$w" push -q -u origin HEAD; fi
+  export FAKE_GH_HEAD="${WT_BRANCH:-autopilot/$2-x}"
 }
 tk acme-api-5; wt api acme-api-5 src/a.ts
 has "the ticket prompt names a project's own wiki folder" "acme/api: \`docs/vault\`" "$("$A" prompt acme-api-5)"
@@ -1839,6 +1857,16 @@ tk acme-api-15; wt api acme-api-15 src/a.ts; echo "gitdir: $T/nowhere" > "$T/wik
 "$A" _work acme-api-15 >/dev/null 2>&1
 eq "a worktree git can't read isn't sent back" "done|null" "$(jq -r '"\(.status)|\(.wikiAsked)"' "$F/acme-api-15.json")"
 has "and the log says it wasn't checked" "acme-api-15: the wiki check couldn't read" "$(cat "$AUTOPILOT_STATE/autopilot.log")"
+tk acme-api-17; WT_NOUP=1 wt api acme-api-17 src/a.ts docs/vault/log.md; "$A" _work acme-api-17 >/dev/null 2>&1
+eq "a branch pushed with no upstream is read where it was pushed" "done|null" "$(jq -r '"\(.status)|\(.wikiAsked)"' "$F/acme-api-17.json")"
+tk acme-api-20; WT_MAIN=1 wt api acme-api-20 src/a.ts; "$A" _work acme-api-20 >/dev/null 2>&1
+eq "one whose upstream is still origin/main is read where it was pushed too: missed" "queued|true" "$(jq -r '"\(.status)|\(.wikiAsked)"' "$F/acme-api-20.json")"
+tk acme-api-18; WT_BRANCH=autopilot/acme-api-18-first wt api acme-api-18 src/a.ts
+WT_NAME=acme-api-18-api-2 wt api acme-api-18 src/a.ts docs/vault/log.md; "$A" _work acme-api-18 >/dev/null 2>&1
+eq "a retry's worktree is checked, not the one an earlier run left" "done|null" "$(jq -r '"\(.status)|\(.wikiAsked)"' "$F/acme-api-18.json")"
+tk acme-api-19; wt api acme-api-19 src/a.ts; FAKE_GH_HEAD= "$A" _work acme-api-19 >/dev/null 2>&1
+eq "a PR whose branch can't be read isn't sent back" "done|null" "$(jq -r '"\(.status)|\(.wikiAsked)"' "$F/acme-api-19.json")"
+has "and the log says it wasn't checked" "acme-api-19: the wiki check couldn't read the branch of https://git.example.com/acme/app/pulls/1: not checked" "$(cat "$AUTOPILOT_STATE/autopilot.log")"
 tk acme-ls-7; wt ls acme-ls-7 src/a.ts; "$A" _work acme-ls-7 >/dev/null 2>&1
 eq "nor in a repository with no wiki" "done|null" "$(jq -r '"\(.status)|\(.wikiAsked)"' "$F/acme-ls-7.json")"
 tk acme-web-8; wt web acme-web-8 src/a.ts docs/vault/x.md; "$A" _work acme-web-8 >/dev/null 2>&1

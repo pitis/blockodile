@@ -21,6 +21,7 @@ case "$1 $2" in
   "search issues") cat "${FAKE_GH_ISSUES_SEARCH:-$F/gh-issues.json}" ;;
   "pr view")
     case "$*" in
+      *headRefName*) [ -n "${FAKE_GH_HEAD:-}" ] || { echo "fake gh: no head" >&2; exit 1; }; echo "{\"headRefName\": \"$FAKE_GH_HEAD\"}" | out ;;
       *headRefOid*) echo '{"headRefOid": "sha12"}' | out ;;
       *state*) echo "{\"state\": \"${FAKE_GH_STATE:-OPEN}\"}" | out ;;
       *) echo "fake gh: unexpected $*" >&2; exit 1 ;;
