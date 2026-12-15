@@ -106,9 +106,9 @@ settings_shell() {
     def flag: if . == true or . == 1 then "1" elif . == false or . == 0 then "0" else error("not true or false") end;
     def path: if type != "string" then error("not a path") elif startswith("~/") then env.HOME + .[1:] elif startswith("/") then . else error("not an absolute path") end;
     def list: if type == "array" then map(tostring | @sh) | join(" ") else error("not a list") end;
-    def efforts: if type == "string" and all(splits(" +"); . == "" or test("\\A(ticket|bug|review|fix|ci|mention|findings)=(low|medium|high|xhigh|max)\\z"))
+    def efforts: if type == "string" and all(splits(" +"); . == "" or test("\\A(ticket|bug|review|fix|ci|mention|findings|wiki)=(low|medium|high|xhigh|max)\\z"))
       then . else error("not kind=effort pairs") end;
-    def models: if type == "string" and all(splits(" +"); . == "" or test("\\A(ticket|bug|review|fix|ci|mention|findings)=[A-Za-z0-9][A-Za-z0-9._:@/-]{0,99}(\\[1m\\])?\\z"))
+    def models: if type == "string" and all(splits(" +"); . == "" or test("\\A(ticket|bug|review|fix|ci|mention|findings|wiki)=[A-Za-z0-9][A-Za-z0-9._:@/-]{0,99}(\\[1m\\])?\\z"))
       then . else error("not kind=model pairs") end;
     def trackers: if type == "string" and all(splits(" +"); . == "" or test("\\A[A-Za-z0-9._-]+/[A-Za-z0-9._-]+=(github|off|(jira|linear):[A-Z][A-Z0-9_]{0,19})\\z"))
       then . else error("not owner/repo=tracker pairs") end;
@@ -580,12 +580,14 @@ enqueue_heads() {
     jq -r --arg w "$why" 'select(.why == $w) | "\(.repo)#\(.number)@\(.sha)"' <<<"$lines" > "$STATE/$why-handled" \
       && log "$why rounds: from now on (the heads already there start nothing)"
   done
-  busy="$(ids_where '(.kind=="ticket" or .kind=="wiki") and (.status=="running" or .status=="queued" or .status=="paused" or .status=="blocked")')"
+  # The branch prefix of each run not over: a ticket's <id>-<slug>, a wiki's <id>-pages (acme/web's mustn't hold acme/web-api's).
+  busy="$(jq -rs 'map(select((.kind=="ticket" or .kind=="wiki") and (.status=="running" or .status=="queued" or .status=="paused" or .status=="blocked")))
+    | .[] | .id + (if .kind == "wiki" then "-pages" else "-" end)' "$ITEMS"/*.json 2>/dev/null)"
   while read -r pr; do
     [ -n "$pr" ] || continue
     why="$(jq -r .why <<<"$pr")"; head="$(jq -r '"\(.repo)#\(.number)@\(.sha)"' <<<"$pr")"
     grep -qxF "$head" "$STATE/$why-handled" 2>/dev/null && continue
-    for t in $busy; do [[ "$(jq -r .branch <<<"$pr")" == "$BRANCH_PREFIX$t-"* ]] && continue 2; done
+    for t in $busy; do [[ "$(jq -r .branch <<<"$pr")" == "$BRANCH_PREFIX$t"* ]] && continue 2; done
     id="fix-$(id_for "$(jq -r .repo <<<"$pr")")-$(jq -r .number <<<"$pr")"
     status="$(get "$id" .status)"
     [ -f "$(item "$id")" ] && [ -z "$status" ] && { log "$why round: $id unreadable, left alone"; continue; }
@@ -1000,10 +1002,10 @@ run_limit() {
 }
 
 # One pair of RUN_EFFORT_BY_KIND. config.env's isn't checked as settings.json's is, and it reaches claude's command line.
-EFFORT_PAIR='^(ticket|bug|review|fix|ci|mention|findings)=(low|medium|high|xhigh|max)$'
+EFFORT_PAIR='^(ticket|bug|review|fix|ci|mention|findings|wiki)=(low|medium|high|xhigh|max)$'
 # One pair of RUN_MODEL_BY_KIND, as settings_shell's `models` checks it: a model's name can't be an option. Claude
 # Code's aliases and ids, a Bedrock (`:`) or Vertex (`@`) one, and the 1M-context `[1m]`.
-MODEL_PAIR='^(ticket|bug|review|fix|ci|mention|findings)=[A-Za-z0-9][A-Za-z0-9._:@/-]{0,99}(\[1m\])?$'
+MODEL_PAIR='^(ticket|bug|review|fix|ci|mention|findings|wiki)=[A-Za-z0-9][A-Za-z0-9._:@/-]{0,99}(\[1m\])?$'
 # The effort a run gets: its kind's in RUN_EFFORT_BY_KIND (a ticket typed or labelled Bug: bug's first), or RUN_EFFORT.
 run_effort() { local e; e="$(by_kind "$1" RUN_EFFORT_BY_KIND "$EFFORT_PAIR")"; echo "${e:-$RUN_EFFORT}"; }
 # The model a run gets: its kind's in RUN_MODEL_BY_KIND (bug's first, as effort), or RUN_MODEL.
@@ -2005,7 +2007,8 @@ main() {
     wiki) [[ "${2:-}" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || { echo "usage: wiki <owner/repo>" >&2; exit 1; }
       in_list "$2" "$REPOS" || { echo "$2 isn't in REPOS" >&2; exit 1; }
       id="wiki-$(id_for "$2")"
-      case "$(get "$id" .status)" in running|queued|paused) echo "$id is already $(get "$id" .status)" >&2; exit 1 ;; esac
+      case "$(get "$id" .status)" in running|queued|paused|blocked) echo "$id is already $(get "$id" .status)" >&2; exit 1 ;; esac
+      alive "$id" && { echo "$id is in a session you took over" >&2; exit 1; }
       tmp="$(mktemp "$ITEMS/$id.json.XXXXXX")" || exit 1
       jq -n --arg id "$id" --arg r "$2" --arg t "$(now)" \
         '{id: $id, kind: "wiki", repo: $r, title: "The wiki of \($r)", status: "queued", queued: $t, manual: true}' > "$tmp" \

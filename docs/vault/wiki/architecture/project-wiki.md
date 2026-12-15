@@ -42,9 +42,12 @@ outside `docs/wiki/`.
 - `autopilot.sh wiki <owner/repo>` (or `blockodile wiki <owner/repo>`, the installed engine's
   own) queues `wiki-<owner>-<repo>`, kind `wiki`, `manual: true`: it starts as you asked even
   with Autopilot off. A project in `REPOS` only (any, with `REPOS` empty); one at a time per
-  project (queued, running or paused refuses another).
+  project (queued, running, paused or blocked refuses another, and so does a session you took
+  over); a done or failed one is queued again, to bring the wiki current.
 - It runs in **the tickets' lane** (`lane_of ticket` and `lane_of wiki` are the same filter), so
   `MAX_TICKETS` caps both and `dispatch ticket` starts it.
+- Its effort and model: `wiki=` in `runEffortByKind` / `runModelByKind`, else `runEffort` /
+  `runModel` (a `ticket=` pair doesn't reach it).
 - Its text is Autopilot's own line ("Write or bring current the wiki of …"): nothing to screen,
   as a CI or conflict round's. It moves no ticket and posts no note.
 - The run makes a worktree `.worktrees/wiki-<owner>-<repo>` on `BRANCH_PREFIX` + its id +

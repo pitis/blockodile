@@ -1659,13 +1659,16 @@ eq "no block, two blocks, or a hidden character change nothing: your comments st
 rm -f "$FAKE_HERDR/up"
 
 echo "# a project's wiki"
-cfg 'PR_SCREENSHOTS=0' 'CODE_HOST=github' 'REPOS="acme/web acme/api"' "WORKSPACE=$T/ws" "HERDR_SESSION=autopilot-test-$$" 'REVIEWERS=ana'
+cfg 'PR_SCREENSHOTS=0' 'CODE_HOST=github' 'REPOS="acme/web acme/api"' "WORKSPACE=$T/ws" "HERDR_SESSION=autopilot-test-$$" 'REVIEWERS=ana' \
+  'RUN_EFFORT_BY_KIND="ticket=high wiki=low"' 'RUN_MODEL_BY_KIND="wiki=sonnet"'
 export AUTOPILOT_STATE="$T/wiki"; F="$AUTOPILOT_STATE/items"; mkdir -p "$F" && touch "$AUTOPILOT_STATE/PAUSED"
 "$A" trust-guards >/dev/null; touch "$FAKE_HERDR/up"
 WI="$F/wiki-acme-web.json"
 eq "wiki wants owner/repo" "usage: wiki <owner/repo>" "$("$A" wiki 'acme/web#7' 2>&1)"
 eq "and one of REPOS" "acme/other isn't in REPOS" "$("$A" wiki acme/other 2>&1)"
+: > "$FAKE_LOG"
 eq "it says it queued" "queued the wiki of acme/web" "$("$A" wiki acme/web 2>/dev/null)"
+has "and starts it, Autopilot off or not" "autopilot.sh _continue" "$(calls)"
 eq "a run that writes the wiki, yours to start even with Autopilot off" "wiki|queued|true|acme/web" \
   "$(jq -r '"\(.kind)|\(.status)|\(.manual)|\(.repo)"' "$WI")"
 eq "one at a time" "wiki-acme-web is already queued" "$("$A" wiki acme/web 2>&1)"
@@ -1677,6 +1680,7 @@ has "its text is Autopilot's own" "Write or bring current the wiki of acme/web i
 hasnt "and isn't screened" "--model haiku" "$(calls)"
 has "no run can start a wiki itself" 'Bash(*autopilot.sh wiki*)' "$(calls)"
 has "nor through the CLI" 'Bash(*blockodile wiki*)' "$(calls)"
+has "it runs at wiki's own effort and model" "--model sonnet --effort low" "$(calls)"
 prompt="$("$A" prompt wiki-acme-web)"
 has "its prompt names the project" "Write the wiki of acme/web" "$prompt"
 has "the wiki goes in the repository" "docs/wiki/architecture.md" "$prompt"
@@ -1685,6 +1689,11 @@ has "how to run and test it, and its decisions" "docs/wiki/run-and-test.md" "$pr
 has "and opens a PR" "Wiki: the project's wiki in docs/wiki" "$prompt"
 has "asking the reviewers" "Request reviewers: ana" "$prompt"
 hasnt "no placeholder left" "{{" "$prompt"
+eq "a done wiki can be written again, to bring it current" "queued the wiki of acme/web|queued" "$("$A" wiki acme/web 2>/dev/null)|$(jq -r .status "$WI")"
+perl -e 'sleep 30' & live=$!
+jq --argjson p "$live" '.status = "failed" | .pid = $p' "$WI" > "$T/wi.json" && mv "$T/wi.json" "$WI"
+eq "but not over a session you took over" "wiki-acme-web is in a session you took over" "$("$A" wiki acme/web 2>&1)"
+kill "$live" 2>/dev/null; wait "$live" 2>/dev/null
 rm -f "$FAKE_HERDR/up"
 
 echo "# mentions"
@@ -2007,6 +2016,10 @@ jq -n '{id: "wiki-acme-api", kind: "wiki", status: "paused"}' > "$F/wiki-acme-ap
 heads aaa5 bbb5 | jq '.data.search.nodes[0].headRefName = "autopilot/wiki-acme-api-pages"' > "$T/heads5w.json"
 FAKE_GH_MINE="$T/heads5w.json" "$A" refresh >/dev/null
 eq "nor a wiki's PR its run is still at" "done|" "$(jq -r .status "$F/fix-acme-api-91.json")|$(grep aaa5 "$AUTOPILOT_STATE/ci-handled")"
+heads aaa5 bbb5 | jq '.data.search.nodes[0].headRefName = "autopilot/wiki-acme-api-x-pages"' > "$T/heads5x.json"
+FAKE_GH_MINE="$T/heads5x.json" "$A" refresh >/dev/null
+eq "but another project's wiki, its name only starting the same, gets its round" "queued|aaa5" "$(jq -r '"\(.status)|\(.sha)"' "$F/fix-acme-api-91.json")"
+set_st fix-acme-api-91 done; sed -i.bak '/aaa5/d' "$AUTOPILOT_STATE/ci-handled"
 rm "$F/wiki-acme-api.json"
 jq -n '{id: "abc-9", kind: "ticket", status: "paused"}' > "$F/abc-9.json"
 heads aaa5 bbb5 > "$T/heads5.json"; FAKE_GH_MINE="$T/heads5.json" "$A" refresh >/dev/null
