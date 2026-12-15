@@ -107,14 +107,14 @@ to apply the choice. The checkout label shows what is on disk. A PR cannot pick 
 ```json
 {
   "review": {
-    "provider": "both",
+    "provider": "codex",
     "claude": { "command": "/pr-review-toolkit:review-pr" },
     "codex": { "command": "/review" }
   }
 }
 ```
 
-GitHub projects without `review.provider` use Claude. This repository selects Both. Sign in to
+GitHub projects without `review.provider` use Claude. This repository uses Codex alone. Sign in to
 each selected CLI on the machine running Blockodile. Use **Review now** on a PR or
 `blockodile findings owner/repo#123`. Automatic reviews and GitHub review requests use the same choice.
 
@@ -126,9 +126,9 @@ The two command names above are the only accepted values. A project cannot suppl
 With the toolkit selected, Claude must run its Skill tool successfully. This replaces the
 standard Claude skill list for that review. Codex uses read-only `codex exec review` for
 `/review`, then verifies the report against the supplied PR diff in a separate turn.
-Standard Codex uses read-only `codex exec`. Both reviewers share one time budget.
+Standard Codex uses read-only `codex exec`. In **Both** mode the reviewers share one time budget.
 Findings on the same line or with matching text in the same file are combined at the higher priority.
-Both reviewers must confirm a fix before it closes. An unavailable reviewer fails the review.
+In **Both** mode each reviewer must confirm a fix before it closes. An unavailable selected reviewer fails the review.
 The app shows one report. A requested GitHub review posts one verdict. Local Claude skills run
 only with Claude. Codex usage is billed separately and is absent from the Claude cost total.
 The provider selector applies to review, leaving ticket execution and fix rounds on Claude.

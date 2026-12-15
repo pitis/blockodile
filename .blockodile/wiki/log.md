@@ -481,3 +481,7 @@ Added `disk` and `disk clean` to the engine and the CLI: [[wiki/architecture/dis
 ## [2026-12-15 21:30] fix | Disk cleanup after review
 
 [[wiki/architecture/disk-use|Disk use]]: worktrees found by every item using them (folder or branch), ownership checked against the clone's repository, `disk.lock` shared with starts, untracked files never hidden, and unknown or partial sizes kept as such (#67).
+
+## [2026-12-15 20:25] config | Codex reviews Blockodile PRs
+
+Blockodile uses Codex `/review` alone. The Claude toolkit remains available in [[wiki/architecture/project-processes|Processes]] for projects that select Claude or Both.

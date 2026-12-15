@@ -17,7 +17,7 @@ projects with existing root guidance. Review and commit the files to share them.
 The PR reviewer buttons stage a change to `review.provider` in config.json without a model call.
 Processes checks for the installed Claude toolkit and Codex CLI on load. The provider
 and each tool can be changed together in one preview. Standard removes just that tool’s
-command. Claude is the default. This repository selects both native tools. After merge, Review now or
+command. Claude is the default. This repository runs only Codex `/review`. Choosing Both explicitly enables both tools. After merge, Review now or
 `blockodile findings pitis/blockodile#<number>` uses the shared choice.
 
 GitHub reviews read configuration, instructions and review guidance from the target revision.
