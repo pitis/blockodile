@@ -7,14 +7,17 @@ import {
   openSync,
   readFileSync,
   readSync,
+  realpathSync,
 } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 
 /**
- * How ready a repository is for an agent (#36), read from its files alone: no model and no network,
- * so the same repository always gets the same score. Five levels, everyone at 1; the next is reached
- * by passing 80% of the current one's criteria. What the files can't answer is not applicable.
+ * How ready a repository is for an agent (#36), read from its files: no model and no network, so the
+ * same files get the same levels 1 to 4 on any Mac. Level 5's one criterion is the agent's own runs,
+ * read from this Mac's record of them. Five levels, everyone at 1; the next is reached by passing 80%
+ * of the current one's criteria (and Level 5 by 80% of its own too). What can't be answered is not
+ * applicable.
  */
 export const LEVELS = [
   'Functional',
@@ -35,13 +38,16 @@ export const PILLARS = [
   'Task discovery',
   'Product and experimentation',
 ] as const;
-const Rate = z.object({ passed: z.number(), total: z.number() });
+// Whole numbers in their ranges: the window reads a kept report into unsigned integers.
+const Count = z.int().min(0);
+export const Level = z.int().min(1).max(5);
+export const Rate = z.object({ passed: Count, total: Count });
 type Rate = z.infer<typeof Rate>;
 
 const Criterion = z.object({
   id: z.string(),
   name: z.string(),
-  level: z.number(),
+  level: Level,
   pillar: z.enum(PILLARS),
   result: z.enum(['passed', 'failed', 'n/a']),
   /** Why, in one line: what was found, or what is missing. */
@@ -49,47 +55,87 @@ const Criterion = z.object({
   /** How to fix it, when it failed. */
   fix: z.string().optional(),
   /** How many of what it checks pass (a monorepo's apps, else 1), unless not applicable. */
-  count: z.tuple([z.number(), z.number()]).optional(),
+  count: z.tuple([Count, Count]).optional(),
 });
 export type Criterion = z.infer<typeof Criterion>;
 
 /** A schema, since a kept report is read back from a file (`commands/readiness.ts`). */
 export const Score = Rate.extend({
-  level: z.number(),
+  level: Level,
   name: z.string(),
   /** The folders checked one by one: each with a manifest, `.` the root. */
   apps: z.array(z.string()),
-  levels: z.array(Rate.extend({ level: z.number(), name: z.string() })),
+  levels: z.array(Rate.extend({ level: Level, name: z.string() })),
   pillars: z.array(Rate.extend({ pillar: z.enum(PILLARS) })),
   criteria: z.array(Criterion),
-  /** What reaches the next level: how many more of this level's criteria, and up to three of them. */
+  /**
+   * What reaches the next level: how many more of this level's criteria, and up to three of them.
+   * With `why`, this level's are passed and Level 5's own are what is missing.
+   */
   next: z
     .object({
-      level: z.number(),
+      level: Level,
       name: z.string(),
-      need: z.number(),
+      need: Count,
       criteria: z.array(z.string()),
+      why: z.string().optional(),
     })
     .nullable(),
 });
 export type Score = z.infer<typeof Score>;
 
+/** Why git didn't answer: its exit status, or the code of what stopped it (`ENOBUFS`: over 64 MiB). */
+class GitError extends Error {
+  constructor(
+    message: string,
+    readonly status: number | null,
+    readonly code?: string,
+  ) {
+    super(message);
+  }
+}
+
 /**
- * `git -C dir`, whatever repository a git hook's environment names; undefined when it fails, takes
- * over a minute or says more than 64 MiB. The repository may be someone else's: its own config
- * can't name a program for git to run while it lists files (`core.fsmonitor`).
+ * `git -C dir`, whatever repository a git hook's environment names. Anything but a clean exit
+ * throws what went wrong: no git, over a minute, more than 64 MiB said, or git's own last line.
+ * The repository may be someone else's: its own config can't name a program for git to run while
+ * it lists files (`core.fsmonitor`).
  */
-export function git(dir: string, args: string[]): string | undefined {
+export function git(dir: string, args: string[]): string {
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')),
   );
   const r = spawnSync('git', ['-C', dir, '-c', 'core.fsmonitor=false', ...args], {
     encoding: 'utf8',
-    env,
+    env: { ...env, LC_ALL: 'C' }, // its messages in English: one of them is matched below
     maxBuffer: 64 * 1024 * 1024,
     timeout: 60_000,
   });
-  return r.status === 0 ? r.stdout : undefined;
+  if (r.status === 0) return r.stdout;
+  const code = (r.error as NodeJS.ErrnoException | undefined)?.code;
+  const why =
+    code === 'ENOENT'
+      ? "git isn't on your PATH"
+      : code === 'ETIMEDOUT'
+        ? `git took over a minute in ${dir}`
+        : (r.stderr ?? '').trim().split('\n').pop() ||
+          r.error?.message ||
+          `git ${args[0]} ended ${r.status ?? r.signal}`;
+  throw new GitError(why, r.status, code);
+}
+
+/**
+ * The top of the repository `dir` is in, by its real path: a folder inside it, a link to it and
+ * its name in another letter case are all the same repository.
+ */
+export function repositoryTop(dir: string): string {
+  try {
+    return realpathSync.native(git(dir, ['rev-parse', '--show-toplevel']).replace(/\n$/, ''));
+  } catch (e) {
+    if (e instanceof GitError && /not a git repository/.test(e.message))
+      throw new Error(`${dir} isn't a git repository`, { cause: e });
+    throw e;
+  }
 }
 
 /** Where to look for one item of an app. Any hit passes. */
@@ -104,6 +150,8 @@ type Probe = {
   auto?: RegExp;
   /** Text in the app's source files. */
   src?: RegExp;
+  /** A requirements file at the top of the app's folder whose every requirement names its version. */
+  pinned?: string;
   /** The language brings it: why. */
   always?: string;
 };
@@ -130,8 +178,8 @@ const LANGUAGES: Record<string, Language> = {
     ],
     types: [COMPILED, ''],
     tests: [
-      { own: /(^|\/)tests\/[^/]+\.rs$/, src: /#\[(cfg\(test\)|test|tokio::test)\]/ },
-      'Add #[test] functions, run by cargo test',
+      { src: /#\[(cfg\(test\)|test|tokio::test)\]/ },
+      'Add #[test] functions beside the code, run by cargo test',
     ],
     lock: [{ file: /^Cargo\.lock$/ }, 'Commit Cargo.lock'],
     format: [
@@ -262,11 +310,11 @@ const LANGUAGES: Record<string, Language> = {
       'Add mypy or Pyright: [tool.mypy] in pyproject.toml',
     ],
     tests: [
-      { own: /(^|\/)(test_[^/]*|[^/]*_test)\.py$|(^|\/)tests?\/[^/]+\.py$/ },
+      { own: /(^|\/)(test_[^/]*|[^/]*_test|tests)\.py$|(^|\/)tests?\/[^/]+\.py$/ },
       'Add tests/test_*.py, run by pytest',
     ],
     lock: [
-      { file: /^(uv\.lock|poetry\.lock|Pipfile\.lock|pdm\.lock|requirements\.txt)$/ },
+      { file: /^(uv\.lock|poetry\.lock|Pipfile\.lock|pdm\.lock)$/, pinned: 'requirements.txt' },
       'Commit a lockfile (uv.lock, poetry.lock) or a pinned requirements.txt',
     ],
     format: [
@@ -355,13 +403,37 @@ const MAX_BYTES = 256 * READ_CAP;
 /** Never looked into, even where git doesn't ignore them: dependencies and build output. */
 const SKIPPED = /(^|\/)(node_modules|\.git|dist|build|target|\.next|\.venv|venv|__pycache__)\//;
 
-/** A plain file: not a link (it may point outside the repository, or at /dev/zero), a folder or a pipe. */
-function plain(path: string): boolean {
+/** Gone since it was listed (deleted, not committed yet), or a link put in its place: as if absent. */
+const GONE = ['ENOENT', 'ENOTDIR', 'ELOOP'];
+/** A file that is there and can't be read is not a missing item: the repository is refused. */
+function unlessGone(e: unknown, path: string): void {
+  const code = (e as NodeJS.ErrnoException).code;
+  if (!GONE.includes(code ?? '')) throw new Error(`can't read ${path}: ${code ?? String(e)}`);
+}
+
+/**
+ * A plain file, or a link (never read: it may point outside the repository, or at /dev/zero);
+ * undefined for a folder, a pipe and what is gone.
+ */
+function kind(dir: string, path: string): 'file' | 'link' | undefined {
   try {
-    return lstatSync(path).isFile();
-  } catch {
-    return false; // deleted, not committed yet
+    const stat = lstatSync(join(dir, path));
+    return stat.isFile() ? 'file' : stat.isSymbolicLink() ? 'link' : undefined;
+  } catch (e) {
+    unlessGone(e, path);
+    return undefined;
   }
+}
+
+/** Every requirement of a requirements file names one version (`==`) or its hash, and there is one. */
+function pinned(text: string): boolean {
+  const requirements = text
+    .replace(/\\\n/g, ' ')
+    .split('\n')
+    .map((line) => line.replace(/(^|\s)#.*$/, '').trim())
+    // shortcut: an option line (-r other.txt, -e a folder) is not looked into; follow -r when a project splits its pins.
+    .filter((line) => line && !line.startsWith('-'));
+  return requirements.length > 0 && requirements.every((line) => /==|--hash=/.test(line));
 }
 
 type App = { dir: string; language: Language; files: string[] };
@@ -379,28 +451,38 @@ const basename = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 const dirname = (path: string) => path.slice(0, Math.max(path.lastIndexOf('/'), 0));
 
 class Repo {
+  readonly dir: string;
   readonly files: string[];
+  /** The listed paths that are links: named in a reason, never read. */
+  readonly links: string[];
   readonly apps: App[];
   private texts = new Map<string, string>();
   private readonly listed: Set<string>;
   private used = 0;
 
   constructor(
-    readonly dir: string,
+    dir: string,
     readonly ledger?: string,
     maxFiles = MAX_FILES,
     private readonly maxBytes = MAX_BYTES,
   ) {
-    if (git(dir, ['rev-parse', '--is-inside-work-tree'])?.trim() !== 'true')
-      throw new Error(`${dir} isn't a git repository`);
+    this.dir = repositoryTop(dir);
+    const over = new Error(
+      `${this.dir} has over ${maxFiles} files, more than readiness lists: it is refused`,
+    );
     // What git tracks or would: never what it ignores, and never through a linked folder (git
     // lists the link, not what is behind it).
-    const listed = git(dir, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'])
-      ?.split('\0')
-      .filter((f) => f && !SKIPPED.test(f));
-    if (!listed || listed.length > maxFiles)
-      throw new Error(`${dir} has over ${maxFiles} files: name a folder inside it`);
-    this.files = [...new Set(listed)].filter((f) => plain(join(dir, f))).sort();
+    let said: string;
+    try {
+      said = git(this.dir, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']);
+    } catch (e) {
+      throw e instanceof GitError && e.code === 'ENOBUFS' ? over : e;
+    }
+    const listed = [...new Set(said.split('\0').filter((f) => f && !SKIPPED.test(f)))].sort();
+    if (listed.length > maxFiles) throw over;
+    const kinds = new Map(listed.map((f) => [f, kind(this.dir, f)]));
+    this.files = listed.filter((f) => kinds.get(f) === 'file');
+    this.links = listed.filter((f) => kinds.get(f) === 'link');
     this.listed = new Set(this.files);
     this.apps = this.findApps();
   }
@@ -413,7 +495,7 @@ class Repo {
       if (this.listed.has(path)) {
         if (this.used >= this.maxBytes)
           throw new Error(
-            `${this.dir} has more than ${this.maxBytes} bytes to read: name a folder inside it`,
+            `${this.dir} has more than ${this.maxBytes} bytes to read, more than readiness reads: it is refused`,
           );
         try {
           // Not through a link put there since it was listed, and never waiting on a pipe.
@@ -426,8 +508,8 @@ class Repo {
           } finally {
             closeSync(fd);
           }
-        } catch {
-          // gone since it was listed: as if it weren't there
+        } catch (e) {
+          unlessGone(e, path);
         }
       }
       this.texts.set(path, text);
@@ -446,6 +528,9 @@ class Repo {
       for (const f of this.files)
         if (
           language.manifest.test(basename(f)) &&
+          // Any project lists Python tools in a requirements.txt (its docs do): Python's only beside a .py file.
+          (basename(f) !== 'requirements.txt' ||
+            this.files.some((py) => py.endsWith('.py') && dirname(py) === dirname(f))) &&
           f.split('/').length <= APP_DEPTH &&
           !NOT_AN_APP.test(f) &&
           !dirs.has(dirname(f))
@@ -469,10 +554,11 @@ class Repo {
       }));
   }
 
-  /** Where `probe` finds its item for `app`, or undefined. */
-  find(app: App, probe: Probe): string | undefined {
+  /** Where `probe` finds its item for `app`, or undefined. A file matching `not` is another criterion's. */
+  find(app: App, probe: Probe, not?: RegExp): string | undefined {
     if (probe.always) return probe.always;
     const at = (path: string) => (app.dir ? `${app.dir}/${path}` : path);
+    const mine = (f: string) => !not?.test(at(f));
     const top = (files: string[], re: RegExp) => files.find((f) => !f.includes('/') && re.test(f));
     if (probe.file) {
       const own = top(app.files, probe.file);
@@ -480,9 +566,10 @@ class Repo {
       if (hit) return hit;
     }
     if (probe.own) {
-      const hit = app.files.find((f) => probe.own!.test(f));
+      const hit = app.files.find((f) => probe.own!.test(f) && mine(f));
       if (hit) return at(hit);
     }
+    if (probe.pinned && pinned(this.read(at(probe.pinned)))) return at(probe.pinned);
     if (probe.text) {
       const confs = app.language.conf.flatMap((c) => (app.dir ? [at(c), c] : [c]));
       const hit = confs.find((c) => probe.text!.test(this.read(c)));
@@ -495,37 +582,55 @@ class Repo {
       if (hit) return hit;
     }
     if (probe.src) {
-      const sources = app.files.filter((f) => app.language.source.test(f)).slice(0, SOURCES_READ);
-      const hit = sources.find((f) => probe.src!.test(this.read(at(f))));
+      const hit = sources(app)
+        .slice(0, SOURCES_READ)
+        .find((f) => mine(f) && probe.src!.test(this.read(at(f))));
       if (hit) return at(hit);
     }
     return undefined;
   }
 }
 
+const sources = (app: App) => app.files.filter((f) => app.language.source.test(f));
+
 type Outcome = Pick<Criterion, 'result' | 'reason' | 'fix' | 'count'>;
 type Check = (repo: Repo) => Outcome;
 
 /** Passes where `find` says where it is; else fails as `missing`, with `fix`. */
 const has =
-  (find: (repo: Repo) => string | undefined, missing: string, fix: string): Check =>
+  (
+    find: (repo: Repo) => string | undefined,
+    missing: string | ((repo: Repo) => string),
+    fix: string,
+  ): Check =>
   (repo) => {
     const at = find(repo);
-    return at
-      ? { result: 'passed', reason: at, count: [1, 1] }
-      : { result: 'failed', reason: missing, fix, count: [0, 1] };
+    if (at) return { result: 'passed', reason: at, count: [1, 1] };
+    const reason = typeof missing === 'string' ? missing : missing(repo);
+    return { result: 'failed', reason, fix, count: [0, 1] };
   };
+
+/** `missing`, unless a link has the name: it is never read, and "no such file" would be false. */
+const orLink = (re: RegExp, missing: string) => (repo: Repo) => {
+  const link = repo.links.find((f) => re.test(f));
+  return link ? `${link} is a link: not read` : missing;
+};
 
 const file = (re: RegExp) => (repo: Repo) => repo.files.find((f) => re.test(f));
 
 /** Checked in each app: passes when every one has it, and counts those that do. */
 const perApp =
-  (item: Item): Check =>
+  (item: Item, not?: RegExp): Check =>
   (repo) => {
     const { apps } = repo;
     if (apps.length === 0) return { result: 'n/a', reason: `No ${LANGUAGE_NAMES} project found` };
-    const found = apps.map((app) => repo.find(app, app.language[item][0]));
+    const found = apps.map((app) => repo.find(app, app.language[item][0], not));
     const missing = apps.filter((_, i) => !found[i]);
+    // Not found in an app whose sources weren't all read says how far it looked.
+    const cut = (app: App) =>
+      app.language[item][0].src && sources(app).length > SOURCES_READ
+        ? `its first ${SOURCES_READ} source files`
+        : '';
     const count: [number, number] = [apps.length - missing.length, apps.length];
     if (missing.length === 0)
       return {
@@ -537,14 +642,18 @@ const perApp =
       result: 'failed',
       reason:
         apps.length === 1
-          ? 'Not found'
-          : `Missing in ${missing.map((a) => a.dir || '.').join(', ')}`,
+          ? `Not found${cut(apps[0]!) && ` in ${cut(apps[0]!)}`}`
+          : `Missing in ${missing.map((a) => (a.dir || '.') + (cut(a) && ` (${cut(a)})`)).join(', ')}`,
       fix: [...new Set(missing.map((app) => app.language[item][1]))].join('; '),
       count,
     };
   };
 
 const README = /^readme(\.(md|rst|txt|adoc))?$/i;
+const AGENT_FILE = /^(\.claude\/)?(CLAUDE|AGENTS)\.md$/;
+/** What the Integration tests criterion passes on, and so what Unit tests doesn't. */
+const INTEGRATION =
+  /(^|\/)(e2e|integration|integration[-_]tests?|acceptance|cypress|playwright)\/.|[._](e2e|integration)[._-](test|spec)\.|_integration_test\.|(^|\/)(playwright|cypress)\.config\.|(^|\/)tests\/[^/]+\.rs$/;
 const NO_CI = 'No CI configuration';
 
 const RunLine = z.object({ project: z.string(), status: z.string() });
@@ -555,29 +664,41 @@ const agentRuns: Check = (repo) => {
   let lines: string[];
   try {
     lines = readFileSync(repo.ledger ?? '', 'utf8').split('\n');
-  } catch {
-    return na("No record of the agent's runs on this Mac");
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    return na(
+      code === 'ENOENT'
+        ? "No record of the agent's runs on this Mac"
+        : `Can't read ${repo.ledger}: ${code}`,
+    );
   }
-  const url = git(repo.dir, ['config', '--get', 'remote.origin.url'])?.trim() ?? '';
+  let url = '';
+  try {
+    url = git(repo.dir, ['config', '--get', 'remote.origin.url']).trim();
+  } catch (e) {
+    // Exit 1 is git's "no such key"; anything else is why the origin couldn't be asked for.
+    if (!(e instanceof GitError) || e.status !== 1) return na((e as Error).message);
+  }
   const project = /[:/]([^/:]+\/[^/]+?)(?:\.git)?\/?$/.exec(url)?.[1];
   if (!project) return na('No origin remote to find its runs by');
-  const runs = lines
-    .flatMap((line) => {
-      try {
-        const run = RunLine.safeParse(JSON.parse(line));
-        return run.success ? [run.data] : [];
-      } catch {
-        return []; // a line cut short
-      }
-    })
-    // A run you cancelled and one an API error cut off say nothing of the repository.
-    .filter(
-      (run) =>
-        run.project.toLowerCase() === project.toLowerCase() &&
-        !['cancelled', 'api-error'].includes(run.status),
-    )
-    .slice(-10);
-  if (runs.length === 0) return na(`The agent hasn't run in ${project} yet`);
+  const recorded = lines.flatMap((line) => {
+    try {
+      const run = RunLine.safeParse(JSON.parse(line));
+      return run.success ? [run.data] : [];
+    } catch {
+      return []; // a line cut short
+    }
+  });
+  const here = recorded.filter((run) => run.project.toLowerCase() === project.toLowerCase());
+  // A run you cancelled and one an API error cut off say nothing of the repository.
+  const runs = here.filter((run) => !['cancelled', 'api-error'].includes(run.status)).slice(-10);
+  // Not "the agent hasn't run here": the engine records a run of a ticket that names no repository
+  // under its key's prefix (ABC-12 under ABC), so a run here can be under another name.
+  if (here.length === 0)
+    return na(
+      `No run recorded for ${project} (${recorded.length ? `${recorded.length} recorded, for other projects` : 'none recorded yet'})`,
+    );
+  if (runs.length === 0) return na(`Every run recorded for ${project} was cancelled or cut off`);
   const done = runs.filter((run) => run.status === 'done').length;
   const reason = `${done} of its last ${runs.length} runs ended done`;
   return done * 5 >= runs.length * 4
@@ -599,7 +720,7 @@ const CRITERIA: (Pick<Criterion, 'id' | 'name' | 'level' | 'pillar'> & { check: 
     pillar: 'Documentation',
     check: has(
       (repo) => repo.files.find((f) => README.test(f) && repo.read(f).trim() !== ''),
-      'No README at the root',
+      orLink(README, 'No README at the root'),
       'Add a README.md: what the project is and how to run it',
     ),
   },
@@ -611,7 +732,13 @@ const CRITERIA: (Pick<Criterion, 'id' | 'name' | 'level' | 'pillar'> & { check: 
     pillar: 'Style and validation',
     check: perApp('types'),
   },
-  { id: 'unit-tests', name: 'Unit tests', level: 1, pillar: 'Testing', check: perApp('tests') },
+  {
+    id: 'unit-tests',
+    name: 'Unit tests',
+    level: 1,
+    pillar: 'Testing',
+    check: perApp('tests', INTEGRATION),
+  },
   { id: 'lockfile', name: 'Lockfile', level: 1, pillar: 'Build system', check: perApp('lock') },
   {
     id: 'gitignore',
@@ -630,11 +757,8 @@ const CRITERIA: (Pick<Criterion, 'id' | 'name' | 'level' | 'pillar'> & { check: 
     level: 2,
     pillar: 'Documentation',
     check: has(
-      (repo) =>
-        repo.files.find(
-          (f) => /^(\.claude\/)?(CLAUDE|AGENTS)\.md$/.test(f) && repo.read(f).trim() !== '',
-        ),
-      'No CLAUDE.md or AGENTS.md at the root',
+      (repo) => repo.files.find((f) => AGENT_FILE.test(f) && repo.read(f).trim() !== ''),
+      orLink(AGENT_FILE, 'No CLAUDE.md or AGENTS.md at the root'),
       "Add a CLAUDE.md or AGENTS.md: how to build, test and check, and the project's rules",
     ),
   },
@@ -645,7 +769,7 @@ const CRITERIA: (Pick<Criterion, 'id' | 'name' | 'level' | 'pillar'> & { check: 
     pillar: 'Documentation',
     check: has(
       (repo) => repo.says(README, /^[ \t]*(```|~~~|\$ |\.\. code)|::[ \t]*$/m),
-      'The README has no command in a code block',
+      orLink(README, 'The README has no command in a code block'),
       'Put the install, test and run commands in the README, in a code block',
     ),
   },
@@ -704,9 +828,7 @@ const CRITERIA: (Pick<Criterion, 'id' | 'name' | 'level' | 'pillar'> & { check: 
     level: 3,
     pillar: 'Testing',
     check: has(
-      file(
-        /(^|\/)(e2e|integration|integration[-_]tests?|acceptance|cypress|playwright)\/.|[._](e2e|integration)[._-](test|spec)\.|_integration_test\.|(^|\/)(playwright|cypress)\.config\.|(^|\/)tests\/[^/]+\.rs$/,
-      ),
+      file(INTEGRATION),
       'No integration or end-to-end tests',
       'Add tests that run the parts together, in an e2e or integration folder',
     ),
@@ -792,12 +914,11 @@ const CRITERIA: (Pick<Criterion, 'id' | 'name' | 'level' | 'pillar'> & { check: 
     name: 'CI caches its work',
     level: 4,
     pillar: 'Build system',
-    check: (repo) =>
-      has(
-        () => repo.says(CI, /cache|turbo|sccache|bazel/i),
-        file(CI)(repo) ? 'CI caches nothing between runs' : NO_CI,
-        "Cache dependencies and build output in CI (the setup action's cache option, or a build cache)",
-      )(repo),
+    check: has(
+      (repo) => repo.says(CI, /cache|turbo|sccache|bazel/i),
+      (repo) => (file(CI)(repo) ? 'CI caches nothing between runs' : NO_CI),
+      "Cache dependencies and build output in CI (the setup action's cache option, or a build cache)",
+    ),
   },
   {
     id: 'flaky-tests',
@@ -810,11 +931,11 @@ const CRITERIA: (Pick<Criterion, 'id' | 'name' | 'level' | 'pillar'> & { check: 
           (f) =>
             // Not package.json: a dependency named p-retry retries requests, not tests.
             ((TEST_CONFIG.test(f) && !f.endsWith('package.json')) || CI.test(f)) &&
-            /\bretr(y|ies)\b["']?\s*[:=(]|retryTimes|rerunfailures|--reruns|test-retry|rerunFailingTestsCount|rspec-retry|--rerun-fails|flaky/i.test(
+            /\bretr(y|ies)\b["']?\s*[:=(]|retryTimes|rerunfailures|--reruns|test-retry|rerunFailingTestsCount|rspec-retry|--rerun-fails/i.test(
               repo.read(f),
             ),
         ),
-      'No test is retried or reported as flaky',
+      'No test is retried when it fails',
       "Retry a failed test and report it as flaky (the test runner's retry option)",
     ),
   },
@@ -920,9 +1041,16 @@ export function scoreRepository(
     ...rate(criteria.filter((c) => c.level === i + 1)),
   }));
   // 80% of a level's criteria reach the next: one at a time, so a level is never skipped.
+  const reached = (l: Rate) => l.passed * 5 >= l.total * 4;
   let level = 1;
-  while (level < 5 && levels[level - 1]!.passed * 5 >= levels[level - 1]!.total * 4) level++;
+  while (level < 5 && reached(levels[level - 1]!)) level++;
+  // Level 5 is the agent working alone: it also takes 80% of Level 5's own criteria, and they
+  // have to apply (a ruling on #36: files alone never say an agent's runs end done).
+  const top = levels[4]!;
+  const held = level === 5 && !(top.total > 0 && reached(top));
+  if (held) level = 4;
   const now = levels[level - 1]!;
+  const own = criteria.filter((c) => c.level === 5 && c.result !== 'passed');
   return {
     level,
     name: now.name,
@@ -934,8 +1062,15 @@ export function scoreRepository(
       ...rate(criteria.filter((c) => c.pillar === pillar)),
     })),
     criteria,
-    next:
-      level < 5
+    next: held
+      ? {
+          level: 5,
+          name: LEVELS[4],
+          need: Math.max(1, Math.ceil((top.total * 4) / 5) - top.passed),
+          criteria: own.slice(0, 3).map((c) => c.id),
+          why: `${own[0]!.result === 'n/a' ? 'the agent has to have run here' : "the agent's runs here have to end done"}: ${own[0]!.reason}`,
+        }
+      : level < 5
         ? {
             level: level + 1,
             name: LEVELS[level]!,
