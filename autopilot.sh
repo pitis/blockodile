@@ -1582,7 +1582,7 @@ auto_pause() {
   local was; was="$(auto_get "$1" .state)|$(auto_get "$1" .pausedWhy)"
   [ "$was" != "paused|$2" ] || return 0
   auto_put "$1" --arg w "$2" '.state = "paused" | .pausedWhy = $w' || return 1
-  log "automation $1 paused: $2"
+  auto_resnap "$1"; log "automation $1 paused: $2"
   [ "${was%%|*}" = paused ] || notify "$(auto_get "$1" .name) is paused" "$2"
 }
 # Why automation $1 can't run as its record stands (the tick leaves it alone and the list shows it broken); nothing
@@ -1608,34 +1608,47 @@ auto_homeless() {
   auto_pause "$1" "its project $p isn't one of your projects anymore"; return 0
 }
 
-# What each automation is, a line each: its id and a hash of its instructions and its record, without what the engine
-# itself keeps there (when it last looked, its count, its state).
+# What each automation is, a line each: its id, then hashes of its definition (its instructions and its record without
+# what the engine itself keeps there: when it last looked, its count), of its state and why, and of its memory/ (the
+# names and contents a run reads first). The memory of $1, the automation whose run is going, is its run's to write: "-".
 auto_sums() {
-  local a
+  local a m
   for a in $(auto_ids); do
-    echo "$a $({ cat "$AUTOS/$a/instructions.md"; jq -cS 'del(.checked, .fails, .state, .pausedWhy)' "$(auto_file "$a")" || cat "$(auto_file "$a")"; } 2>/dev/null | sha256 | cut -d' ' -f1)"
+    m=-; [ "$a" = "${1:-}" ] || m="$(cd "$AUTOS/$a/memory" 2>/dev/null && find . -type f | LC_ALL=C sort | while read -r n; do echo "$n"; cat "$n"; done | sha256 | cut -d' ' -f1)"
+    echo "$a $({ cat "$AUTOS/$a/instructions.md"; jq -cS 'del(.checked, .fails, .state, .pausedWhy)' "$(auto_file "$a")" || cat "$(auto_file "$a")"; } 2>/dev/null | sha256 | cut -d' ' -f1) $(auto_state_sum "$a") ${m:--}"
   done
 }
-AUTO_CHANGED="its instructions changed while a run was going: read them, then Resume"
+auto_state_sum() { jq -c '[.state, .pausedWhy]' "$(auto_file "$1")" 2>/dev/null | sha256 | cut -d' ' -f1; }
+# The engine changed automation $1's state itself (a pause, your resume): noted, so a run's end doesn't take it for
+# the run's. shortcut: a run that gets past both checks on the commands can resume one through the engine, noted so too.
+auto_resnap() {
+  local f="$STATE/autosums" s; [ -f "$f" ] || return 0
+  s="$(auto_state_sum "$1")"; awk -v a="$1" -v s="$s" '$1 == a { $3 = s } { print }' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+}
+# The automation whose run is going, other than run $1's (one at a time: they share a lane of one).
+auto_going() { local i; i="$(ids_where ".status==\"running\" and .kind==\"automation\" and .id!=\"$1\"" | head -1)"; [ -z "$i" ] || auto_of "$i"; }
+AUTO_CHANGED="it changed while a run was going (its instructions, its record or its memory): read them, then Resume"
 # Run $1 starts: what the automations are now, unless a run already going said so (one note for all the runs going).
 # With none going, a note there is stale (a run whose end nobody saw: its automation removed under it), so it's new.
 auto_snap() {
-  [ -e "$STATE/autosums" ] && [ -n "$(ids_where ".status==\"running\" and .id!=\"$1\"")" ] || auto_sums > "$STATE/autosums"
+  [ -e "$STATE/autosums" ] && [ -n "$(ids_where ".status==\"running\" and .id!=\"$1\"")" ] || auto_sums "$(auto_of "$1")" > "$STATE/autosums"
 }
 # A run ($1) ended or was stopped: an automation that isn't what it was when the runs going started is paused until
 # you've read it, since the run hook reads a shell command only by its text. Your own change while a run is going
 # costs a Resume too: the engine can't tell whose it was.
 auto_changed() {
-  local a sum was f="$STATE/autosums"
+  local a def st mem was f="$STATE/autosums"
   [ -f "$f" ] || return 0
-  while read -r a sum; do
-    was="$(awk -v a="$a" '$1 == a { print $2 }' "$f")"
-    [ "$sum" != "$was" ] || continue
+  while read -r a def st mem; do
+    was="$(awk -v a="$a" '$1 == a { print $2, $3, $4 }' "$f")"
     # A new one added paused waits for you as it is.
-    [ -n "$was" ] || [ "$(auto_get "$a" .state)" != paused ] || continue
+    if [ -z "$was" ]; then [ "$(auto_get "$a" .state)" = paused ] && continue
+    # Memory is compared where both looks read it: not the memory of an automation whose run was going.
+    elif [ "$def $st" = "${was% *}" ]; then [ "$mem" = - ] || [ "${was##* }" = - ] || [ "$mem" = "${was##* }" ] && continue
+    fi
     log "automation $a changed while a run was going ($1 ended)"; auto_pause "$a" "$AUTO_CHANGED"
-  done < <(auto_sums)
-  if [ -n "$(ids_where ".status==\"running\" and .id!=\"$1\"")" ]; then auto_sums > "$f"; else rm -f "$f"; fi
+  done < <(auto_sums "$(auto_of "$1")")
+  if [ -n "$(ids_where ".status==\"running\" and .id!=\"$1\"")" ]; then auto_sums "$(auto_going "$1")" > "$f"; else rm -f "$f"; fi
 }
 epoch() { echo "${AUTOPILOT_NOW:-$(date +%s)}"; }  # AUTOPILOT_NOW: the tests' clock, in seconds
 when() { printf '%(%a %d %b %H:%M)T' "$1"; }
@@ -2002,13 +2015,13 @@ automation() {
     add) auto_add "$@" ;;
     edit) auto_edit "$@" ;;
     run) auto_run "${1:-}" ;;
-    pause) valid_auto "${1:-}"; auto_put "$1" '.state = "paused" | del(.pausedWhy)'
+    pause) valid_auto "${1:-}"; auto_put "$1" '.state = "paused" | del(.pausedWhy)'; auto_resnap "$1"
       [ "$(auto_get "$1" .state)" = paused ] || { echo "couldn't write $(auto_file "$1")" >&2; exit 1; }
       log "automation $1 paused"; echo "paused $1: its schedule starts nothing until you resume it" ;;
     # From now: what it missed while paused isn't made up, and its failures start over.
     resume) valid_auto "${1:-}"
       has_instructions "$1" || { echo "$1 has no instructions yet: write them in $AUTOS/$1/instructions.md" >&2; exit 1; }
-      auto_put "$1" --argjson t "$(epoch)" '.state = "active" | .fails = 0 | .checked = $t | del(.pausedWhy)'
+      auto_put "$1" --argjson t "$(epoch)" '.state = "active" | .fails = 0 | .checked = $t | del(.pausedWhy)'; auto_resnap "$1"
       [ "$(auto_get "$1" .state)" = active ] || { echo "couldn't write $(auto_file "$1")" >&2; exit 1; }
       log "automation $1 resumed"; echo "resumed $1" ;;
     remove) auto_remove "${1:-}" ;;
