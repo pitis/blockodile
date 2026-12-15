@@ -2815,6 +2815,28 @@ jq '.status = "failed" | del(.pid, .followup)' "$F/fix-acme-api-91.json" > "$T/f
 heads aaa8 bbb8 > "$T/heads8.json"; FAKE_GH_MINE="$T/heads8.json" "$A" refresh >/dev/null
 eq "nor a failed review round, whose Retry would be lost" "failed|" "$(jq -r '"\(.status)|\(.followup // "")"' "$F/fix-acme-api-91.json")"
 export AUTOPILOT_STATE="$T/fix"; F="$AUTOPILOT_STATE/items"
+# The desktop's periodic check reconciles external merges while paused.
+held="$F/acme-web-73.json"
+jq -n '{id:"acme-web-73", kind:"ticket", status:"behind", note:"BEHIND main moved",
+  questions:["Continue?"], noteAt:"old", prs:["https://github.com/acme/web/pull/75"]}' > "$held"
+FAKE_GH_STATE=CLOSED "$A" ended >/dev/null
+eq "closing without merging does not finish held work" behind "$(jq -r .status "$held")"
+FAKE_GH_STATE=MERGED "$A" ended >/dev/null
+eq "an external merge clears a stale main-moved prompt" "done|merged|PR merged||" \
+  "$(jq -r '[.status,.prEnded,.note,.questions,.noteAt]|join("|")' "$held")"
+jq '.status="blocked" | del(.prEnded) | .prs+=["https://github.com/acme/api/pull/76"]' "$held" > "$T/multi.json"
+cp "$T/multi.json" "$held"
+FAKE_GH_STATE=MERGED FAKE_GH_FAIL="pr view 76" "$A" ended >/dev/null 2>&1
+eq "the first merge cannot settle an unverified second PR" blocked "$(jq -r .status "$held")"
+FAKE_GH_STATE=MERGED "$A" ended >/dev/null
+eq "all merged PRs settle blocked work" "done|merged" "$(jq -r '[.status,.prEnded]|join("|")' "$held")"
+jq --argjson pid "$$" '.status="failed" | .pid=$pid' "$T/multi.json" > "$held"
+FAKE_GH_STATE=MERGED "$A" ended >/dev/null
+eq "a live session keeps its record" failed "$(jq -r .status "$held")"
+jq -n '{id:"acme-web-73", kind:"findings", status:"flagged", url:"https://github.com/acme/web/pull/75"}' > "$held"
+FAKE_GH_STATE=MERGED "$A" ended >/dev/null
+eq "an obsolete approval is retired without claiming a review ran" "skipped|merged" "$(jq -r '[.status,.prEnded]|join("|")' "$held")"
+rm "$held"
 # A finished ticket whose PR ended says so, and the window hides it.
 jq -n '{id: "acme-web-7", kind: "ticket", status: "done", prs: ["https://github.com/acme/web/pull/12"], queued: "2026-11-01T00:00:00Z"}' > "$F/acme-web-7.json"
 FAKE_GH_MINE="$T/mine7.json" "$A" refresh >/dev/null

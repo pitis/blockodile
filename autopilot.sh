@@ -864,17 +864,42 @@ take_replies() {
   done
 }
 
-# A finished item whose PR was merged or closed since gets `prEnded`: the window hides it. The window
-# runs this itself (`ended`), as Autopilot's check doesn't run while Autopilot is off.
+# The desktop calls ended even while Autopilot is off. A merge outside the app
+# also settles a held run. Don't consume a retry or a worker's live session.
 mark_ended() {
-  local id state failed=()
-  for id in $(ids_where '.status=="done" and .prEnded == null and (.prs | length) > 0'); do
-    state="$(run_pr_state "$id")" || { failed+=("$id"); log "$id: couldn't look up its PR"; }
-    # Still done and unmarked: a Retry pressed while the code host answered keeps its record.
-    case "$state" in
-      MERGED) put "$id" 'if .status == "done" and .prEnded == null then .prEnded = "merged" else . end' ;;
-      CLOSED) put "$id" 'if .status == "done" and .prEnded == null then .prEnded = "closed" else . end' ;;
-    esac
+  local id before links url th state result failed=()
+  local eligible='.pid == null and (.status | IN("done","behind","blocked","failed","paused","cancelled","skipped","flagged"))
+    and .prEnded == null and ((.prs | length) > 0 or
+      ((.kind | IN("review","fix","findings","mention")) and .url != null))'
+  for id in $(ids_where "$eligible"); do
+    before="$(jq -ce "select($eligible)" "$(item "$id")")" || continue
+    # A ticket can span repositories. Never infer the other PRs from the first.
+    # A review held before it started only has its input URL.
+    links="$(jq -er 'if (.prs | length) > 0 then .prs else [.url] end
+      | select(type=="array" and all(.[]; type=="string" and length>0 and (test("[\r\n]")|not)))
+      | unique[]' <<<"$before")" || continue
+    result=merged
+    while IFS= read -r url; do
+      th="$(pr_thread "$url")" || continue 2
+      if ! state="$(provider code pr-state "$(jq -r .repo <<<"$th")" "$(jq -r .number <<<"$th")" 2>/dev/null)"; then
+        failed+=("$id"); log "$id: couldn't look up its PR"; continue 2
+      fi
+      case "$state" in
+        MERGED) ;;
+        CLOSED) result=closed ;;
+        *) continue 2 ;;
+      esac
+    done <<<"$links"
+    [ "$result" = merged ] || [ "$(jq -r .status <<<"$before")" = done ] || continue
+    # Compare under the item lock. A retry or a different PR wins over a slow lookup.
+    put "$id" --argjson before "$before" --arg result "$result" --arg t "$(now)" '
+      if . != $before then .
+      elif .status == "done" then .prEnded=$result
+      elif $result == "merged" then
+        .status=(if .kind=="ticket" then "done" else "skipped" end)
+        | .prEnded="merged" | .note="PR merged" | .finished=(.finished // $t)
+        | del(.noteAt,.questions,.resumeMsg,.manual)
+      else . end' || failed+=("$id")
   done
   # The window's rows say a PR is "ready for you" on this: one that couldn't be looked up is said, not only logged.
   [ "${#failed[@]}" -eq 0 ] || { echo "couldn't look up the PR of ${failed[*]} (autopilot.log says why)" >&2; return 1; }

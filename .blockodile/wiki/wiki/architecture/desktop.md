@@ -211,8 +211,10 @@ green and mint, a deliberate difference the owner reversed. On screen **unverifi
   wording), retrying after 10 s, 30 s, then every minute. It keeps the child to reap it; the
   server's stderr goes to `$TMPDIR/blockodile-herdr-<session>.log`, and a failed server shows
   "herdr server exited: <its last line>". The server outlives the window like any Herdr session.
-- **Finished items whose PR is over leave the sidebar** (the owner's ask): `mark_ended` asks a
-  `done` item's first PR's state and records `prEnded` (`merged` or `closed`) once it ends. Autopilot's
+- **Finished items whose PR is over leave the sidebar** (the owner's ask): `mark_ended` checks
+  every linked PR. When all are merged, a held ticket becomes done and pending review or fix prompts
+  are skipped. A closed, unmerged PR never completes held work. A finished run records `prEnded`
+  once all its PRs end. Running sessions and retries are left alone. Autopilot's
   check (`prune_closed`) runs it, and the window runs it too (`autopilot.sh ended`, once a minute while
   you are in the window and no approval waits, `mark_ended_if_due`): **Autopilot's check doesn't run while Autopilot is off**,
   nor at all without `install`'s launchd timer, so on its own it may mark nothing.
