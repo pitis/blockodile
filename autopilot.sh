@@ -1223,8 +1223,8 @@ review_priority() {
 # typo must not push.
 review_rounds() {
   local requested; requested="$(get "$1" .project.review.maxFixRounds)"
-  # A machine with automatic fixes switched off never starts a fix.
-  if [[ "$requested" =~ ^([0-9]|10)$ && "$REVIEW_ROUNDS" =~ ^[0-9]{1,3}$ ]] && (( 10#$REVIEW_ROUNDS > 0 )); then echo "$requested"; return; fi
+  # Project policy can only lower the local ceiling, including turning fixes off.
+  if [[ "$requested" =~ ^([0-9]|10)$ && "$REVIEW_ROUNDS" =~ ^[0-9]{1,3}$ ]] && (( requested < 10#$REVIEW_ROUNDS )); then echo "$requested"; return; fi
   [[ "$REVIEW_ROUNDS" =~ ^[0-9]{1,3}$ ]] && echo "$((10#$REVIEW_ROUNDS))" \
     || { log_once review-rounds "REVIEW_ROUNDS isn't a number ($REVIEW_ROUNDS): no fix rounds"; echo 0; }
 }

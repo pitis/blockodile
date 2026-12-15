@@ -110,7 +110,7 @@ into instructions.md if absent. Review what you import before committing. Keep e
   pull requests, review, testing, release and documentation. Readiness checks for the guides and valid configuration.
 - `.blockodile/config.json` sets `review.enabled`, `review.minimumPriority` (P0 through P2),
   `review.maxFixRounds` (0–10), and `review.skills` (installed skill names). GitHub reviews use the target
-  branch’s rules. Local limits and approval gates still apply. `pullRequest.screenshots` accepts
+  branch’s rules. The lower of the local and project fix-round limits applies. Local approvals still apply. `pullRequest.screenshots` accepts
   `ui-changes` or `never`. Only `true` is allowed for `pullRequest.requireHumanMerge`.
 - `wiki.enabled` controls generation and `wiki.updateOnPullRequest` controls ticket updates.
   **Wiki** reads `.blockodile/wiki/` by default. Move an existing wiki there with Git or set
