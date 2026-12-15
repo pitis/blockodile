@@ -882,8 +882,10 @@ public_words() { jq -rn --arg w "$1" "$JQ_PLAIN"'$w | if plain and length <= 500
 TITLE_KEY_JQ='def title_key: "[A-Z][A-Z0-9_]*-[0-9]+|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+" as $k
   | [(.title // "") | match("^(?:\\[(" + $k + ")\\]|(" + $k + "):)\\s").captures[].string | values][0] // empty;'
 
-# A merged PR of mine moves its ticket to the tracker's merged status (JIRA_MERGED_STATUS, LINEAR_…, GITHUB_…; unset:
-# nothing moves), once none of my open PRs (mine.json, just read) is for it. Only PRs of the repositories in REPOS, as
+# A merged PR of mine moves its ticket to the tracker's merged status (JIRA_MERGED_STATUS, LINEAR_…, GITHUB_…), once
+# none of my open PRs (mine.json, just read) is for it. Unset: a GitHub card goes to Done, as it went to In Progress and
+# In Review unasked (the owner, 2026-12-15: merged tickets stayed "In Review"); a Jira or Linear ticket stays, since a
+# team's workflow after a merge is its own. Only PRs of the repositories in REPOS, as
 # mine.json, and only keys of the tracker's own shape. The provider moves it only from its start or review status, and
 # never an epic: a PR can carry an epic's key. A PR checked (moved or skipped) goes to merged-done; one whose tracker
 # failed is tried again at the next check. By the PR, not the ticket: a ticket sent back moves on again with its next.
@@ -891,7 +893,11 @@ TITLE_KEY_JQ='def title_key: "[A-Z][A-Z0-9_]*-[0-9]+|[A-Za-z0-9_.-]+/[A-Za-z0-9_
 # shortcut: an open PR of mine outside REPOS isn't in mine.json, so it doesn't hold its ticket back; read `mine` unfiltered then.
 # shortcut: a ticket waiting on a PR that is then closed unmerged is past the search by then and never moves; keep the
 # waiting keys if that is seen.
-merged_status() { local v="${1^^}_MERGED_STATUS"; v="${v//-/_}"; [[ "$v" =~ ^[A-Z0-9_]+$ ]] && echo "${!v:-}"; }
+merged_status() {
+  local v="${1^^}_MERGED_STATUS" unset=""; v="${v//-/_}"
+  [ "$1" != github ] || unset=Done
+  [[ "$v" =~ ^[A-Z0-9_]+$ ]] && echo "${!v:-$unset}"
+}
 sync_merged() {
   local name any="" status since week today merged open key url out
   for name in $(ticket_sources | cut -d' ' -f1); do [ -n "$(merged_status "$name")" ] && any=1; done

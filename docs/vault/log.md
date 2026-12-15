@@ -1,16 +1,6 @@
 # Log
 
-Append-only. `## [2026-12-15 02:10] fix | The Queue panel is drawn as its mock-up
-
-The panel #33 built (rows as bordered cards with every button, the at-once chips on top, Earlier
-cards with Take over, a second line that showed only "…") is redrawn as #31's mock-up: one rail
-with a gutter, quiet Earlier lines, Now cards, numbered Next rows with their moves on hover. A
-stopped run and a PR for your review moved from Now to Earlier, as the mock-up has them, and are
-never folded. Checked against the mock-up's own source: one header block (no ✕), a flagged card
-has Approve, Read it, Skip, a Next row's moves lie over its end, the dock is 400 wide with the
-Queue in it. [[wiki/architecture/desktop-queue|The Queue]].
-
-## [YYYY-MM-DD HH:MM] <op> | <title>`
+Append-only. `## [YYYY-MM-DD HH:MM] <op> | <title>`
 
 ## [2026-12-03 09:00] init | Blockodile, a local agentic IDE
 
@@ -328,3 +318,18 @@ two reads and GitHub's open and closed issue lists go at once: 5.6–7.2 s (16�
 stayed in the Queue and its repo in Autopilot's settings, so its tracker was still read. ⌘K now has "Remove project and
 delete its tickets: <name>" beside it: `autopilot.sh forget-repo` deletes the repo's tickets that aren't done, and the
 repo leaves `repos`, `trackerByRepo`, `runMinutesByRepo` and `reviewRulesByRepo` (approved at the top).
+
+## [2026-12-15 02:10] fix | The Queue panel is drawn as its mock-up
+
+The panel #33 built (rows as bordered cards with every button, the at-once chips on top, Earlier
+cards with Take over, a second line that showed only "…") is redrawn as #31's mock-up: one rail
+with a gutter, quiet Earlier lines, Now cards, numbered Next rows with their moves on hover. A
+stopped run and a PR for your review moved from Now to Earlier, as the mock-up has them, and are
+never folded. Checked against the mock-up's own source: one header block (no ✕), a flagged card
+has Approve, Read it, Skip, a Next row's moves lie over its end, the dock is 400 wide with the
+Queue in it. [[wiki/architecture/desktop-queue|The Queue]].
+
+## [2026-12-15 03:05] fix | A merged ticket's GitHub card moves to Done by default
+
+With no `githubMergedStatus` set nothing moved a card out of In Review once its PR merged; a refresh now
+moves it to Done. Jira and Linear stay opt-in. [[wiki/decisions/2026-11-11-merged-moves-ticket|A merged PR moves its ticket on]].

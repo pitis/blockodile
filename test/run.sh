@@ -1804,6 +1804,10 @@ rm -f "$AUTOPILOT_STATE/merged-done" "$AUTOPILOT_STATE/merged-since"
 merged_cfg 'TICKETS=github' 'GITHUB_PROJECT=acme/3' 'GITHUB_MERGED_STATUS=Merged'
 : > "$FAKE_LOG"; FAKE_PROJECT_ITEMS="$T/in-review.json" "$A" refresh >/dev/null 2>&1
 has "a GitHub issue's key, as this repo's runs title their PRs, moves its card" "--single-select-option-id o4" "$(calls)"
+rm -f "$AUTOPILOT_STATE/merged-done" "$AUTOPILOT_STATE/merged-since"
+merged_cfg 'TICKETS=github' 'GITHUB_PROJECT=acme/3'
+: > "$FAKE_LOG"; FAKE_PROJECT_ITEMS="$T/in-review.json" "$A" refresh >/dev/null 2>&1
+has "with no merged status set, a GitHub card moves to Done, as it went to In Progress and In Review" "--single-select-option-id o5" "$(calls)"
 merged_cfg 'JIRA_MERGED_STATUS="Merged to Main"'
 
 rm -f "$AUTOPILOT_STATE/merged-done" "$AUTOPILOT_STATE/merged-since"

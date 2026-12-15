@@ -214,7 +214,7 @@ const AUTOPILOT: [(&str, &str, Kind, Tab); 45] = [
     ),
     (
         "githubMergedStatus",
-        "GitHub: status once its PRs are merged (unset: it stays)",
+        "GitHub: status once its PRs are merged (unset: Done)",
         Kind::Word,
         Tab::Tracker,
     ),
