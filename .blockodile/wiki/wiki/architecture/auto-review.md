@@ -120,7 +120,7 @@ to 0.
   never from the checkout: a PR can't change the rules it is reviewed by. The provider prints the
   file only when the read worked: the real `gh api` prints an error's body on stdout, which would
   otherwise become the rules of every repository without the file. No file (404) is no rules; any
-  other failure fails the review. It is screened with the PR's text (`screen_text`): a hit holds
+  other failure fails the review. The pattern check always covers project guidance. When GitHub confirms the exact default branch and tip, the classifier sees only PR prose. Other bases and unavailable verification keep the combined check. A hit holds
   the review for Approve, and the approval is of the file too (`text_sha` hashes both), so a
   changed file is screened again. Its own closing marker is taken out, a CRLF file's too. The
   prompt gives it as added guidance on what to flag, which never overrides the engine's
