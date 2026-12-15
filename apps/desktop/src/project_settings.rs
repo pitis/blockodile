@@ -150,6 +150,60 @@ fn change(list: &str, by: ByProject, repo: &str, value: &str) -> Option<String> 
     (own(list, by, repo).unwrap_or_default() != value).then(|| with_own(list, by, repo, value))
 }
 
+/// settings.json's `autopilot` without `repo` (Remove project and delete its tickets): off `repos`, and
+/// its tracker, time limit and review rules gone, the other projects' as they are. Only the settings
+/// that change are written, from what is in force (`now`). None: nothing to change. The bool: `repo`
+/// stays in `repos`, as no `repos` is every repository's: the last one listed (or none listed) stays,
+/// its tickets `off`, and its review requests still come.
+pub(crate) fn forgotten(
+    file: &Value,
+    now: &InForce,
+    repo: &str,
+) -> Result<Option<(Value, bool)>, String> {
+    let Some(mut auto) = (match file {
+        Value::Null => Some(serde_json::Map::new()),
+        Value::Object(o) => Some(o.clone()),
+        _ => None,
+    }) else {
+        return Err("settings.json: autopilot isn't an object: fix it by hand first".into());
+    };
+    let words = |list: &str| list.split_whitespace().collect::<Vec<_>>().join(" ");
+    let name = name_in(&now.repos, repo).unwrap_or(repo);
+    let others: Vec<&str> = (now.repos.split_whitespace())
+        .filter(|r| !r.eq_ignore_ascii_case(repo))
+        .collect();
+    let stays = others.is_empty();
+    let its = |e: &&str| {
+        e.split_once('=')
+            .is_some_and(|(r, _)| r.eq_ignore_ascii_case(repo))
+    };
+    let mut trackers: Vec<String> = (now.trackers.split_whitespace())
+        .filter(|e| !its(e))
+        .map(String::from)
+        .collect();
+    if stays {
+        trackers.push(format!("{name}=off"));
+    }
+    let mut changes = vec![("trackerByRepo", words(&now.trackers), trackers.join(" "))];
+    if !stays {
+        changes.push(("repos", words(&now.repos), others.join(" ")));
+    }
+    // A time limit or rules of its own: written without them.
+    for (by, list) in [(MINUTES, &now.minutes), (RULES, &now.rules)] {
+        if own(list, by, name).is_some() {
+            changes.push((by.0, String::new(), with_own(list, by, name, "")));
+        }
+    }
+    let mut wrote = false;
+    for (key, was, new) in changes {
+        if was != new || matches!(key, "runMinutesByRepo" | "reviewRulesByRepo") {
+            auto.insert(key.into(), new.into());
+            wrote = true;
+        }
+    }
+    Ok(wrote.then_some((Value::Object(auto), stays)))
+}
+
 /// Whether Autopilot sourced config.env for its snapshot: not before the first approval, nor while
 /// config.env itself waits for one (the guard's only absolute path beside the settings' own line).
 /// Its values read as empty then, and a write from them would hide config.env's other projects.
@@ -236,6 +290,60 @@ fn typed(row: Row, text: &str) -> Result<String, String> {
 }
 
 impl Desktop {
+    /// Remove project and delete its tickets, once project `label` is removed: `repo` leaves
+    /// Autopilot's settings first (`forgotten`), which stops it until that's approved at the top,
+    /// so no scan brings the tickets back; then Autopilot deletes `repo`'s tickets that aren't done,
+    /// stopping one that runs (`autopilot.sh forget-repo`). Done ones stay, as Usage counts them;
+    /// worktrees stay on disk. One message says what was done, and what wasn't.
+    pub(crate) fn forget_project(&mut self, repo: String, label: String, cx: &mut Context<Self>) {
+        let cli = self.cli.clone();
+        cx.spawn(async move |this, cx| {
+            let r = repo.clone();
+            let done = (cx.background_executor())
+                .spawn(async move {
+                    let out_of =
+                        |why: String| format!("Removed {label}, but its tickets are kept: {why}");
+                    let s = cli.autopilot_snapshot().map_err(out_of)?;
+                    let file = read_autopilot().map_err(out_of)?;
+                    let auto = forgotten(&file, &in_force(&file, &s).map_err(out_of)?, &r)
+                        .map_err(out_of)?;
+                    let settings = match auto {
+                        None => String::new(),
+                        Some((auto, stays)) => {
+                            crate::settings::set(&crate::settings::path(), &["autopilot"], auto)
+                                .map_err(out_of)?;
+                            match stays {
+                                false => format!(
+                                    ", and {r} is out of Autopilot's settings: approve that at the top"
+                                ),
+                                // Out of repos, none would be listed: every repository's.
+                                true => format!(
+                                    ", and {r}'s tickets are off in Autopilot's settings (approve that \
+                                     at the top); its review requests still come, as repos lists no \
+                                     other project"
+                                ),
+                            }
+                        }
+                    };
+                    match cli.autopilot(&["forget-repo".to_string(), r.clone()]) {
+                        Ok(said) => Ok(format!("Removed {label}: {}{settings}", said.trim())),
+                        Err(why) => Err(format!(
+                            "Removed {label}{settings}, but couldn't delete its tickets: {why}"
+                        )),
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match done {
+                    Ok(said) => this.show(said, false, cx),
+                    Err(why) => this.show(why, true, cx),
+                }
+                this.refresh(cx);
+            });
+        })
+        .detach();
+    }
+
     /// The projects with a page in Settings: each one's workspace and name, in the sidebar's order.
     pub(crate) fn settings_projects(&self) -> Vec<(String, String)> {
         (self.herdr.projects(&[]).into_iter())
@@ -1187,6 +1295,61 @@ mod tests {
             .unwrap()
             .extend(more.as_object().unwrap().clone());
         serde_json::from_value(s).unwrap()
+    }
+
+    #[test]
+    fn a_removed_project_leaves_autopilots_settings_and_only_it() {
+        let s = snapshot(json!({
+            "tracker": "github", "repos": "a/B c/d e/f",
+            "runMinutesByRepo": "a/B=5 c/d=9", "reviewRulesByRepo": "a/B: brief | c/d: tests",
+            "trackerByRepo": "a/B=jira:AB c/d=github",
+        }));
+        // Its name in any case; what isn't in settings.json comes from what's in force.
+        let file = json!({"tickets": "github", "maxTickets": 2});
+        let now = in_force(&file, &s).unwrap();
+        let (auto, stays) = forgotten(&file, &now, "a/b").unwrap().unwrap();
+        assert!(!stays);
+        assert_eq!(
+            auto,
+            json!({
+                "tickets": "github", "maxTickets": 2, "repos": "c/d e/f",
+                "trackerByRepo": "c/d=github", "runMinutesByRepo": "c/d=9",
+                "reviewRulesByRepo": "c/d: tests",
+            })
+        );
+        // Only what had it changes: e/f has no tracker, time limit or rules of its own.
+        let (auto, _) = forgotten(&file, &now, "e/f").unwrap().unwrap();
+        assert_eq!(
+            auto,
+            json!({"tickets": "github", "maxTickets": 2, "repos": "a/B c/d"})
+        );
+        assert!(forgotten(&json!("odd"), &now, "a/b").is_err());
+    }
+
+    #[test]
+    fn the_last_project_listed_stays_listed_with_its_tickets_off() {
+        // No repos is every repository's: emptying it would take in every repo's tickets and reviews.
+        let file = json!({});
+        let s = snapshot(
+            json!({"tracker": "github", "runMinutesByRepo": "", "reviewRulesByRepo": "", "repos": "a/b", "trackerByRepo": "a/b=jira:AB"}),
+        );
+        let now = in_force(&file, &s).unwrap();
+        let (auto, stays) = forgotten(&file, &now, "a/b").unwrap().unwrap();
+        assert!(stays);
+        assert_eq!(auto, json!({"trackerByRepo": "a/b=off"}));
+        // None listed (every repository's): one never named there is turned off, once.
+        let s = snapshot(
+            json!({"tracker": "github", "runMinutesByRepo": "", "reviewRulesByRepo": "", "repos": "", "trackerByRepo": ""}),
+        );
+        let now = in_force(&file, &s).unwrap();
+        let (auto, stays) = forgotten(&file, &now, "x/y").unwrap().unwrap();
+        assert!(stays);
+        assert_eq!(auto, json!({"trackerByRepo": "x/y=off"}));
+        let s = snapshot(
+            json!({"tracker": "github", "runMinutesByRepo": "", "reviewRulesByRepo": "", "repos": "", "trackerByRepo": "x/y=off"}),
+        );
+        let now = in_force(&file, &s).unwrap();
+        assert_eq!(forgotten(&file, &now, "x/y").unwrap(), None);
     }
 
     #[test]

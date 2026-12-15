@@ -79,7 +79,11 @@ fn money(usd: f64) -> String {
 
 fn time(seconds: u64) -> String {
     let (h, m) = (seconds / 3600, seconds % 3600 / 60);
-    if h > 0 { format!("{h}h {m}m") } else { format!("{m}m") }
+    if h > 0 {
+        format!("{h}h {m}m")
+    } else {
+        format!("{m}m")
+    }
 }
 
 /// Each day's bar height, 0 to 1 of the busiest day's.
@@ -113,7 +117,9 @@ impl Desktop {
         let (cli, period) = (self.cli.clone(), self.usage.period);
         cx.spawn(async move |this, cx| {
             let out = (cx.background_executor())
-                .spawn(async move { cli.autopilot(&["usage".into(), period.arg().into(), "--json".into()]) })
+                .spawn(async move {
+                    cli.autopilot(&["usage".into(), period.arg().into(), "--json".into()])
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 // A read for a period no longer shown is dropped.
@@ -141,7 +147,8 @@ impl Desktop {
                 .spawn({
                     let path = path.clone();
                     async move {
-                        let csv = cli.autopilot(&["usage".into(), period.arg().into(), "--csv".into()])?;
+                        let csv =
+                            cli.autopilot(&["usage".into(), period.arg().into(), "--csv".into()])?;
                         std::fs::write(&path, csv).map_err(|e| e.to_string())
                     }
                 })
@@ -169,7 +176,9 @@ impl Desktop {
             header = header.child(
                 button(("usage-period", i), p.label(), p == now, true)
                     .flex_none()
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.usage_period(p, cx))),
+                    .on_click(
+                        cx.listener(move |this, _: &ClickEvent, _, cx| this.usage_period(p, cx)),
+                    ),
             );
         }
         let header = header
@@ -239,7 +248,12 @@ impl Desktop {
                         .items_center()
                         .gap(px(4.))
                         .w(px(48.))
-                        .child(div().text_size(px(11.)).text_color(c(DIM)).child(d.runs.to_string()))
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(c(DIM))
+                                .child(d.runs.to_string()),
+                        )
                         .child(
                             div().h(px(48.)).flex().flex_col().justify_end().child(
                                 div()
@@ -258,7 +272,14 @@ impl Desktop {
                 body.child(head)
                     .children(u.projects.iter().map(|s| row(s, FG)))
                     .child(row(&u.all, BRIGHT))
-                    .child(div().pt(px(16.)).pb(px(6.)).text_size(px(12.)).text_color(c(DIM)).child("Runs per day, last 7 days"))
+                    .child(
+                        div()
+                            .pt(px(16.))
+                            .pb(px(6.))
+                            .text_size(px(12.))
+                            .text_color(c(DIM))
+                            .child("Runs per day, last 7 days"),
+                    )
                     .child(div().flex().gap(px(4.)).children(days))
             }
         };
@@ -287,9 +308,16 @@ mod tests {
           "days":[{"day":"2026-12-13","runs":1},{"day":"2026-12-14","runs":2},{"day":"2026-12-12","runs":0}]}"#;
         let u = parse(out).unwrap();
         assert_eq!(u.projects[0].project, "acme/shop");
-        assert_eq!((money(u.all.cost), time(u.all.seconds)), ("$4.73".into(), "1h 10m".into()));
+        assert_eq!(
+            (money(u.all.cost), time(u.all.seconds)),
+            ("$4.73".into(), "1h 10m".into())
+        );
         assert_eq!(time(59 * 60), "59m");
         assert_eq!(bars(&u.days), vec![0.5, 1.0, 0.0]);
-        assert!(parse("not json").unwrap_err().starts_with("usage isn't readable"));
+        assert!(
+            parse("not json")
+                .unwrap_err()
+                .starts_with("usage isn't readable")
+        );
     }
 }

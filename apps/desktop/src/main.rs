@@ -44,9 +44,9 @@ mod spec_edit;
 mod specs;
 mod status_bar;
 mod terminal;
-mod usage;
 mod ticket_board;
 mod ticket_spec;
+mod usage;
 mod web;
 mod welcome;
 
@@ -214,6 +214,10 @@ enum Cmd {
     /// Remove project: <name> (closes its sessions and shells), a project Herdr has, by workspace
     /// id and label (`close_project`).
     CloseProject(String, String),
+    /// Remove project and delete its tickets: <name>: the Remove project it names (`CloseProject` or
+    /// `RemoveProject`), then its repository's unfinished tickets deleted and it out of Autopilot's
+    /// settings (`forget_project`).
+    ForgetProject(String, Box<Cmd>),
     /// Adds a block running this module.
     AddModule(modules::Module),
     /// Opens Settings.
@@ -326,6 +330,7 @@ impl Cmd {
                 | Cmd::DeleteLayout(_)
                 | Cmd::RemoveProject(_)
                 | Cmd::CloseProject(..)
+                | Cmd::ForgetProject(..)
                 | Cmd::CloseSession(_)
         )
     }
@@ -2116,6 +2121,15 @@ impl Desktop {
             let name = format!("Open on GitHub · {repo}");
             e.push(Entry::new(name, "Workspace", None, Cmd::OpenLink(url)));
         }
+        // A repository another project in the sidebar has too: its tickets are that one's as well, so
+        // they aren't offered for deleting.
+        let shared = |repo: &str| {
+            let same = |r: Option<&str>| r.is_some_and(|r| r.eq_ignore_ascii_case(repo));
+            let live = (self.project_repos().into_iter()).filter(|(_, r)| same(*r));
+            let kept = (self.projects.kept.iter())
+                .filter(|k| same(self.repo_of(&k.folder).map(|(r, _)| r.as_str())));
+            live.count() + kept.count() > 1
+        };
         // The selected session's project, and any Herdr has whose folder is in the Trash or deleted:
         // its sessions close with it, and its row says how many.
         let sessions = self.herdr.projects(&self.shell_tabs());
@@ -2131,12 +2145,18 @@ impl Desktop {
                 // The rest of its workspace closes too: the shells of its sessions' blocks.
                 let all = (self.herdr.panes.iter()).filter(|x| x.workspace_id == *w);
                 let shells = all.count().saturating_sub(n);
+                let close = Cmd::CloseProject(w.clone(), p.label.clone());
                 e.push(Entry::new(
                     model::remove_project_says(&p.label, n, shells),
                     "Workspace",
                     None,
-                    Cmd::CloseProject(w.clone(), p.label.clone()),
+                    close.clone(),
                 ));
+                if let Some(repo) = self.project_repo(w).filter(|r| !shared(r)) {
+                    let name = format!("Remove project and delete its tickets: {}", p.label);
+                    let forget = Cmd::ForgetProject(repo.into(), Box::new(close));
+                    e.push(Entry::new(name, "Workspace", None, forget));
+                }
             }
         }
         let kept = &self.projects.kept;
@@ -2147,6 +2167,13 @@ impl Desktop {
                 true => format!("Remove project: {} · {}", k.label, k.folder),
                 false => format!("Remove project: {}", k.label),
             };
+            if let Some((repo, _)) = self.repo_of(&k.folder).filter(|(r, _)| !shared(r)) {
+                let name =
+                    label.replacen("Remove project", "Remove project and delete its tickets", 1);
+                let forget =
+                    Cmd::ForgetProject(repo.clone(), Box::new(Cmd::RemoveProject(k.clone())));
+                e.push(Entry::new(name, "Workspace", None, forget));
+            }
             e.push(Entry::new(
                 label,
                 "Workspace",
@@ -3038,7 +3065,15 @@ impl Desktop {
     /// sessions (`herdr workspace close`), and the project is forgotten, not kept. Only while Herdr
     /// still has it under `label` (an id handed out again is another project). Since #151 any
     /// project, not only one whose folder is gone: its row says how many sessions close with it.
-    fn close_project(&mut self, w: String, label: String, cx: &mut Context<Self>) {
+    /// `forget`: Remove project and delete its tickets, the repository whose tickets go once it's
+    /// closed (`forget_project`), never when it isn't.
+    fn close_project(
+        &mut self,
+        w: String,
+        label: String,
+        forget: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         let named = (self.herdr.workspaces.iter()).any(|x| x.workspace_id == w && x.label == label);
         let saved = self.projects.folders.get(&w).cloned();
         if !named {
@@ -3065,7 +3100,10 @@ impl Desktop {
                         if this.selected.as_ref().is_some_and(mine) {
                             this.selected = None;
                         }
-                        this.show(format!("Removed {label}"), false, cx);
+                        match forget {
+                            Some(repo) => this.forget_project(repo, label, cx),
+                            None => this.show(format!("Removed {label}"), false, cx),
+                        }
                     }
                     Err(e) => this.show(format!("Couldn't close {label}: {e}"), true, cx),
                 }
@@ -3569,7 +3607,9 @@ impl Desktop {
                 return;
             };
             let label = project_label(&dir);
-            let _ = this.update(cx, |this, cx| this.open_project(cwd, label, Then::Tickets, cx));
+            let _ = this.update(cx, |this, cx| {
+                this.open_project(cwd, label, Then::Tickets, cx)
+            });
         })
         .detach();
     }
@@ -4631,7 +4671,16 @@ impl Desktop {
                 self.projects.remove(&p);
                 self.save_projects(cx);
             }
-            Some(Cmd::CloseProject(w, label)) => self.close_project(w, label, cx),
+            Some(Cmd::CloseProject(w, label)) => self.close_project(w, label, None, cx),
+            Some(Cmd::ForgetProject(repo, then)) => match *then {
+                Cmd::CloseProject(w, label) => self.close_project(w, label, Some(repo), cx),
+                Cmd::RemoveProject(p) => {
+                    self.projects.remove(&p);
+                    self.save_projects(cx);
+                    self.forget_project(repo, p.label, cx);
+                }
+                _ => {}
+            },
             Some(Cmd::AddModule(m)) => {
                 let added = if m.entry.is_some() {
                     self.add_web(m, cx)
@@ -6126,13 +6175,19 @@ impl Desktop {
         }
         list = list.child(
             div().flex().px(px(6.)).mt(px(6.)).child(
-                button("usage", "Usage", self.page == Some(project_page::Page::Usage), true)
-                    .tooltip(|_, cx| {
-                        cx.new(|_| dock::Tip("Runs, PRs and cost per project".into())).into()
-                    })
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.open_usage(window, cx)
-                    })),
+                button(
+                    "usage",
+                    "Usage",
+                    self.page == Some(project_page::Page::Usage),
+                    true,
+                )
+                .tooltip(|_, cx| {
+                    cx.new(|_| dock::Tip("Runs, PRs and cost per project".into()))
+                        .into()
+                })
+                .on_click(
+                    cx.listener(|this, _: &ClickEvent, window, cx| this.open_usage(window, cx)),
+                ),
             ),
         );
         let off = self.hidden_count();
@@ -6342,7 +6397,9 @@ impl Desktop {
             .child(div().flex_1().child("Board"))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 // A kept project has no Herdr workspace for a page: + 's, then its board.
-                let kept = (this.projects.kept.iter()).find(|k| kept_group(k) == w).cloned();
+                let kept = (this.projects.kept.iter())
+                    .find(|k| kept_group(k) == w)
+                    .cloned();
                 match kept {
                     Some(k) => this.open_project(k.folder, k.label, Then::Board, cx),
                     None => this.open_page(w.clone(), window, cx),
@@ -7210,14 +7267,24 @@ mod tests {
             label: label.into(),
             folder: "/u/blockodile".into(),
         };
-        let (main, review) = (kept_group(&project("blockodile")), kept_group(&project("review")));
-        assert_ne!(main, review, "two kept projects in one folder are two groups");
+        let (main, review) = (
+            kept_group(&project("blockodile")),
+            kept_group(&project("review")),
+        );
+        assert_ne!(
+            main, review,
+            "two kept projects in one folder are two groups"
+        );
         let kept = [
             (main.clone(), Some("pitis/blockodile")),
             (review, Some("pitis/blockodile")),
         ];
         let home = model::item_project(&run, &homes(vec![("w1", Some("acme/shop"))], &kept));
-        assert_eq!(home, Some(main.as_str()), "not Other tickets: the first of the two");
+        assert_eq!(
+            home,
+            Some(main.as_str()),
+            "not Other tickets: the first of the two"
+        );
         let row = Row {
             sel: Sel::Item(run.id.clone()),
             mark: Mark::Idle,
@@ -7235,7 +7302,14 @@ mod tests {
                 Line::Row(n, _) => format!("row {n}"),
             })
             .collect();
-        assert_eq!(drawn, [format!("{main} (1)"), format!("{main} board"), "row 1".into()]);
+        assert_eq!(
+            drawn,
+            [
+                format!("{main} (1)"),
+                format!("{main} board"),
+                "row 1".into()
+            ]
+        );
         // A live clone of the same repository takes its tickets first.
         let live = homes(vec![("w2", Some("pitis/blockodile"))], &kept);
         assert_eq!(model::item_project(&run, &live), Some("w2"));
@@ -7696,6 +7770,9 @@ mod tests {
         let hide = Cmd::HideItem("BLK-9".into());
         assert_eq!(find(&e, "Remove from list · BLK-9"), Some(hide.clone()));
         assert!(hide.risky() && Cmd::MoveTicket("BLK-9".into(), "Done".into()).risky());
+        // Deleting a project's tickets takes ↵ twice, as its Remove project does.
+        let close = Cmd::CloseProject("w1".into(), "shop".into());
+        assert!(Cmd::ForgetProject("a/shop".into(), Box::new(close)).risky());
         let at = e.iter().position(|x| x.cmd == hide).unwrap();
         assert!(at > 2, "not where ⌘K ↵↵ with nothing typed lands");
         for going in ["running", "queued"] {

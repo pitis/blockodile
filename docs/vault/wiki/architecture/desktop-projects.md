@@ -3,8 +3,8 @@ type: architecture
 project: blockodile
 tags: [desktop, herdr, sidebar]
 created: 2026-11-01
-updated: 2026-12-03
-sources: [apps/desktop/src/projects.rs, apps/desktop/src/main.rs, apps/desktop/src/cli.rs]
+updated: 2026-12-15
+sources: [apps/desktop/src/projects.rs, apps/desktop/src/main.rs, apps/desktop/src/cli.rs, apps/desktop/src/project_settings.rs, autopilot.sh]
 ---
 
 # The window's projects
@@ -62,6 +62,20 @@ A project is a Herdr workspace. Split out of [[wiki/architecture/desktop|Desktop
   kept rows too, and a read in flight is skipped, `projects_from`). Not found and drive not connected offer
   nothing: they may come back. A kept row whose folder is gone says so in place of "No sessions",
   with Remove project (it has no sessions to lose).
+- **Remove project and delete its tickets: <name>** (2026-12-15; the owner removed a project and still
+  saw its unfinished tickets in the Queue: "the data should also be deleted if the user said so"). Beside
+  each Remove project in ⌘K when the project's repository is known and no other project in the sidebar
+  has it (`Cmd::ForgetProject`, ↵ twice). Only once that Remove project worked: the repo leaves
+  settings.json's `autopilot` (`forgotten`: off `repos`, its `trackerByRepo`, `runMinutesByRepo` and
+  `reviewRulesByRepo` entries; only what changes is written), which stops Autopilot until Approve at the
+  top, so no scan brings its tickets back; then `autopilot.sh forget-repo <owner/repo>` (allowed while that
+  approval waits, as Cancel is) waits for a tracker check on its way, and deletes the repo's tickets and
+  reviews that aren't done (a run, or a taken-over session's tab, stopped first; matched by `.repo` or the
+  key's `owner/repo#`, any case; each under its lock; a list it can't read fails it). One message says
+  what was done and what wasn't. **Trap:** no `repos` is every repository's, so the last one listed (or one
+  when none are) stays in `repos` with `trackerByRepo` `=off`: its review requests still come, and the
+  message says so. Done ones stay (Usage counts them); worktrees stay on disk (#5 is the ticket-by-ticket
+  Remove that checks a worktree before deleting it).
 - **Traps:** Herdr hands a closed workspace's id out again after a restart, and a new session
   starts its ids over: a known id under another name whose session isn't inside the old folder is
   taken for a new project, and the old one is kept (a rename in its folder is the same project; a

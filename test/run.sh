@@ -681,6 +681,32 @@ eq "a ticket's PR that merged counts as merged; a line cut short is skipped" "2|
 eq "and a run from before the period isn't in it" "" \
   "$("$A" usage week --json | jq -r '.projects[] | select(.project == "MRG" and .runs == 2) | .project')"
 mv "$T/usage.keep" "$T/state/usage.jsonl"; rm -f "$T/state/items/MRG-1.json"
+echo "# forget-repo: a removed project's tickets"
+for x in 'GON-1|queued|Gone/Shop|' 'GON-2|failed||gone/shop#2' 'GON-3|done|gone/shop|' 'GON-4|paused|gone/shopping|' 'GON-5|running|gone/shop|'; do
+  IFS='|' read -r id st repo key <<<"$x"
+  jq -n --arg id "$id" --arg s "$st" --arg r "$repo" --arg k "${key:-$id}" '{id: $id, kind: "ticket", key: $k, status: $s, repo: (if $r == "" then null else $r end)}' > "$T/state/items/$id.json"
+done
+sleep 60 & jq --arg p "$!" '.pid = ($p | tonumber)' "$T/state/items/GON-5.json" > "$T/gon5" && mv "$T/gon5" "$T/state/items/GON-5.json"; gon5=$!
+echo "the ticket's text" > "$T/state/text/GON-1.txt" 2>/dev/null || { mkdir -p "$T/state/text"; echo "the ticket's text" > "$T/state/text/GON-1.txt"; }
+out="$("$A" forget-repo gone/shop)"
+eq "deletes its tickets that aren't done, by repo or by key, whatever the case" "GON-3 GON-4" \
+  "$(ls "$T/state/items" | grep '^GON-' | sed 's/\.json$//' | sort | paste -sd' ' -)"
+eq "saying how many" "forgot 3 of gone/shop's tickets" "$out"
+sleep 0.3; fails_ok "a running one is stopped first" kill -0 "$gon5"
+fails_ok "its text goes too" test -e "$T/state/text/GON-1.txt"
+has "and the log says so" "forgot GON-5 (gone/shop's project was removed)" "$(cat "$T/state/autopilot.log")"
+eq "none left says so" "forgot 0 of gone/shop's tickets" "$("$A" forget-repo gone/shop)"
+jq -n '{id: "GON-7", kind: "ticket", key: "GON-7", status: "queued", repo: "gone/shop"}' > "$T/state/items/GON-7.json"
+sleep 30 & mkdir "$T/state/tick.lock" && echo "$!" > "$T/state/tick.lock/pid"; ticking=$!
+"$A" forget-repo gone/shop >/dev/null & forgetting=$!
+sleep 1; eq "waits for a check of the trackers on its way, which would queue them again" "GON-7.json" "$(ls "$T/state/items" | grep '^GON-7')"
+kill "$ticking"; wait "$forgetting"
+fails_ok "then deletes them" test -e "$T/state/items/GON-7.json"
+fails_ok "and leaves no lock" test -e "$T/state/tick.lock"
+fails_ok "a name that isn't owner/repo is refused" "$A" forget-repo 'gone/shop" or true'
+echo '{"id": "cut sho' > "$T/state/items/GON-6.json"
+fails_ok "a ticket that can't be read fails it, not \"forgot 0\"" "$A" forget-repo gone/shop
+rm -f "$T/state/items"/GON-*.json
 has "and on ticket's model, not RUN_MODEL" "--model sonnet" "$(calls)"
 hasnt "and only that one" "--model opus" "$(calls)"
 hasnt "never on a runModelByKind pair that isn't <kind>=<model>: it reaches a command line" "--evil" "$(calls)"
@@ -965,6 +991,7 @@ has "a list that isn't one is refused, not read" "FAIL settings.json's autopilot
 fails_ok "and stops commands" S scan
 edit '.autopilot.extraAllowedTools = []'; S trust-guards >/dev/null
 hasnt "a stop button still works while the section isn't trusted" "Review them" "$(edit '.autopilot.maxTickets = 1'; S cancel ABC-404 2>&1)"
+eq "and so does deleting a removed project's tickets, which writes the section that then waits" "forgot 0 of gone/shop's tickets" "$(S forget-repo gone/shop 2>&1)"
 edit ".autopilot.maxTickets = 2 | .autopilot.branchPrefix = \"x\$(touch $T/pwned)\""; S trust-guards >/dev/null
 S json >/dev/null 2>&1; S doctor >/dev/null 2>&1
 [ ! -e "$T/pwned" ] && ok "a trusted value is a string, never run" || bad "a trusted value is a string, never run"
