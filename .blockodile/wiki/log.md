@@ -473,3 +473,10 @@ Added the Claude PR Review Toolkit and Codex native review choices to [[wiki/arc
 ## [2026-12-15 18:33] fix | Session Wiki tab
 
 Opening [[wiki/architecture/desktop-wiki|Wiki]] keeps the existing session tabs and grid layout.
+
+## [2026-12-15 12:00] feature | One chat per pull request
+
+A ticket's run and the reviews and fix rounds on its pull request are one sidebar row and one chat
+(`#56 Show disk use · PR #67`), grouped by the PR's repository and number; its status is the active
+run's, and a ticket isn't "ready for you" while a round is pending (#68).
+[[wiki/architecture/desktop-sidebar|The sidebar]].

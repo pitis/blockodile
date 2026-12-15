@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [desktop, sidebar, tickets, projects]
 created: 2026-11-11
-updated: 2026-12-03
+updated: 2026-12-15
 sources:
   [
     apps/desktop/src/main.rs,
@@ -61,6 +61,34 @@ The window's left column: each project with its Board, its tickets' chats and it
   after a restart, or when Show GitHub issues gives the folder GitHub's name.
 - A finished item whose PR is over stays out until "Show N finished" is pressed (`model::sidebar`).
   One that never ran (its ticket closed while it waited) doesn't come back with it.
+
+## One conversation per pull request (#68)
+
+- **A ticket's run, and the reviews and fix rounds on each pull request it opened, are one row and
+  one chat** (`model::threads`, tested with the #56/#67 sequence): `#56 Show disk use · PR #67`
+  from the first run to the merge (`model::thread_name`; `· 2 PRs` for a ticket with two). A pull
+  request no ticket here opened (a Review now, a review of someone's) is a conversation of its own,
+  `PR #67 Title` (`Review #61 Title` for someone's). A mention keeps its own row, even on the
+  ticket's PR. The runs stay separate items in the engine: only the window puts them together.
+- **Its identity is the repository and number** (`model::pr_id`, from the ticket's `prs` links;
+  `repo` and `number` on a round), compared without letter case: blockodile #67 and perch #67 are
+  two conversations, and so are two tickets.
+- **The selection is the conversation's first item** (its ticket): a round picked on the Queue or a
+  Board, or restored after a restart, selects its ticket's row (`thread_sel`, in `select` and after
+  each read). **What it is about now is its active run** (`model::thread_active`): a run going,
+  else a round stopped for you (failed, blocked, behind, flagged), else one waiting to start, else
+  its ticket. The row's words, mark and chip, the chat's message box, the run page, ⌘K's and the
+  right-click menu's rows and Remove from list all go to that run (`selected_item`).
+- **No "ready for you" while a round is pending** (`Item::rounds_pending`, set by
+  `model::mark_rounds` when the snapshot is read): a ticket whose review or fix round is going,
+  waiting or stopped has no Review chip, no lime mark and isn't counted in the Queue's reviews; the
+  round itself shows (or, stopped, is counted).
+- **The chat shows each run under a header, in the order they started** (`round_title`: `Ticket
+  run · …`, `Review · …`, `Fix round · Fixes pushed`), each from its own transcript
+  (`read_rounds`, `thread_lines`); the live run's is the one followed.
+- Trap: **a round run twice keeps only its last session.** The engine writes one item per pull
+  request's review (`findings-<repo>-<n>`) and fix round (`fix-<repo>-<n>`), anew for each round,
+  so the chat shows each kind's latest run; an earlier round's transcript stays on disk, unlisted.
 
 ## A ticket's row
 
@@ -126,6 +154,8 @@ a session's number moves when a ticket above it comes or goes.
   sessions' rows take the drop.
 
 ## Unverified
+
+The one-conversation row and chat (#68): unit tests only; the window wasn't captured for that PR.
 
 On screen, the Board row. All the rest: unit tests only (which project takes an item, the rows' order, each row's
 name, words, chip and mark, the walk past the tickets). The window was not opened for this card.

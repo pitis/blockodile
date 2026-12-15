@@ -47,7 +47,80 @@ impl Desktop {
             .and_then(|p| p.agent_session.as_ref())
             .filter(|s| s.agent == "claude" && s.kind == "id")
             .map(|s| s.value.clone());
-        named.or_else(|| self.selected_item()?.session.clone())
+        named
+            .or_else(|| self.selected_item()?.session.clone())
+            .or_else(|| self.thread_sessions().pop().map(|(s, _)| s))
+    }
+
+    /// The selected conversation's runs that have a session, in its order (`model::threads`), each
+    /// with its header (`model::round_title`): one run alone has none, as a ticket always had.
+    fn thread_sessions(&self) -> Vec<(String, Option<String>)> {
+        let Some(Sel::Item(id)) = &self.selected else {
+            return Vec::new();
+        };
+        let thread = model::thread_of(self.items(), id).unwrap_or_default();
+        let now = model::now();
+        let several = thread.len() > 1;
+        (thread.iter())
+            .filter_map(|i| {
+                Some((
+                    i.session.clone()?,
+                    several.then(|| model::round_title(i, now)),
+                ))
+            })
+            .collect()
+    }
+
+    /// The conversation's earlier runs' transcripts, read beside the live one (`chat`) and kept
+    /// while it is shown: whether any has news (a new run or new lines), and whether a header
+    /// changed (a running round's time), which redraws without scrolling.
+    fn read_rounds(&mut self, live: &str) -> (bool, bool) {
+        let rounds = self.thread_sessions();
+        let before = self.chat_rounds.len();
+        self.chat_rounds
+            .retain(|s, _| rounds.iter().any(|(r, _)| r == s) && s != live);
+        let mut new = self.chat_rounds.len() != before;
+        for (session, _) in rounds.iter().filter(|(s, _)| s != live) {
+            if !self.chat_rounds.contains_key(session)
+                && let Some(p) = chat::transcript(&chat::config_dir(), session)
+            {
+                self.chat_rounds
+                    .insert(session.clone(), chat::Reader::new(p));
+            }
+            if let Some(r) = self.chat_rounds.get_mut(session) {
+                new |= r.read().unwrap_or(false);
+            }
+        }
+        // A run that gets its session is news; a header that says how it went now only redraws.
+        let heads: Vec<_> = rounds
+            .into_iter()
+            .map(|(s, h)| (s, h.unwrap_or_default()))
+            .collect();
+        new |= !(heads.iter().map(|h| &h.0)).eq(self.chat_heads.iter().map(|h| &h.0));
+        let retitled = heads != self.chat_heads;
+        self.chat_heads = heads;
+        (new, retitled)
+    }
+
+    /// The chat's lines: each run of the conversation under its header, in order, the live one's
+    /// from its reader.
+    fn thread_lines(&self, live: &(String, chat::Reader)) -> Vec<chat::Line> {
+        if !self.chat_heads.iter().any(|(s, _)| *s == live.0) {
+            return live.1.lines.clone();
+        }
+        let mut out = Vec::new();
+        for (session, head) in &self.chat_heads {
+            if !head.is_empty() {
+                out.push(chat::line(Who::Step, head));
+            }
+            let reader = if *session == live.0 {
+                Some(&live.1)
+            } else {
+                self.chat_rounds.get(session)
+            };
+            out.extend(reader.map_or(&[][..], |r| &r.lines[..]).iter().cloned());
+        }
+        out
     }
 
     /// What the message box says when no agent is in front for the ticket shown: a run takes no
@@ -114,29 +187,33 @@ impl Desktop {
             return;
         };
         if self.chat.as_ref().is_none_or(|(at, _)| *at != id) {
-            self.chat =
-                chat::transcript(&chat::config_dir(), &id).map(|p| (id, chat::Reader::new(p)));
+            self.chat = chat::transcript(&chat::config_dir(), &id)
+                .map(|p| (id.clone(), chat::Reader::new(p)));
         }
-        if let Some((_, r)) = self.chat.as_mut() {
-            let was = r.status.clone();
-            // New lines scroll to the bottom; a chip-only change (`/model`'s answer) redraws only.
-            let new = r.read().unwrap_or(false);
-            // A call still waiting for its result may be an ask the hook has just logged.
-            let waiting = (r.lines.iter())
-                .any(|l| l.who == Who::Tool && l.id.is_some() && l.refused.is_none());
-            if new || waiting {
-                let shown = chat::with_rules(&r.lines, &crate::rules::log(&crate::rules::dir()));
-                if shown != self.chat_shown {
-                    self.chat_shown = shown;
-                    cx.notify();
-                }
-            }
-            if new {
-                self.chat_scroll.scroll_to_bottom();
-                cx.notify();
-            } else if r.status != was {
+        let (rounds, retitled) = self.read_rounds(&id);
+        let Some((_, r)) = self.chat.as_mut() else {
+            return;
+        };
+        let was = r.status.clone();
+        // New lines scroll to the bottom; a chip-only change (`/model`'s answer) redraws only.
+        let new = r.read().unwrap_or(false) || rounds;
+        // A call still waiting for its result may be an ask the hook has just logged.
+        let waiting =
+            (r.lines.iter()).any(|l| l.who == Who::Tool && l.id.is_some() && l.refused.is_none());
+        let moved = r.status != was;
+        if new || waiting || retitled {
+            let lines = (self.chat.as_ref()).map_or_else(Vec::new, |live| self.thread_lines(live));
+            let shown = chat::with_rules(&lines, &crate::rules::log(&crate::rules::dir()));
+            if shown != self.chat_shown {
+                self.chat_shown = shown;
                 cx.notify();
             }
+        }
+        if new {
+            self.chat_scroll.scroll_to_bottom();
+            cx.notify();
+        } else if moved {
+            cx.notify();
         }
     }
 
@@ -602,7 +679,9 @@ impl Desktop {
         }
         let says = |t: &str| empty(t).into_any_element();
         // A ticket's conversation doesn't wait for its tab or for Herdr (`chat_session`).
-        let known = self.selected_item().is_some_and(|i| i.session.is_some());
+        // A conversation's earlier runs too, while its next round waits to start (#68).
+        let known = self.selected_item().is_some_and(|i| i.session.is_some())
+            || !self.thread_sessions().is_empty();
         let body: AnyElement = match (pane, &self.chat) {
             (None, _) if !known => says("Pick a session: the chat is its agent"),
             (Some(p), _) if !known && p.agent.is_none() => says(&self.no_agent_yet()),
@@ -649,6 +728,15 @@ impl Desktop {
                             .text_size(px(12.))
                             .text_color(c(DIM))
                             .child(format!("✻ {}", l.text)),
+                        // A run of the conversation starts here (#68).
+                        Who::Step => div()
+                            .mt(px(6.))
+                            .pt(px(6.))
+                            .border_t_1()
+                            .border_color(c(LINE2))
+                            .text_size(px(11.))
+                            .text_color(c(DIM))
+                            .child(l.text.clone()),
                         // Under the call it is about: red when it stopped it, amber when it asked or warned.
                         Who::Rule => div()
                             .border_l_2()

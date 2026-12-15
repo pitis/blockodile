@@ -573,6 +573,8 @@ struct ItemRow {
     says: String,
     /// What it asks of you: the chip at the row's end.
     needs: Option<model::Needs>,
+    /// The item the chip acts on: its conversation's active run (`model::thread_active`).
+    active: String,
 }
 
 /// The sidebar's last group: the tickets, reviews and fix rounds of no project here.
@@ -833,6 +835,10 @@ struct Desktop {
     /// The chat's lines with what the rules said of its calls (#157, `chat::with_rules`), made again
     /// when its lines or the hook's log change.
     chat_shown: Vec<chat::Line>,
+    /// The selected conversation's other runs' transcripts by session (`read_rounds`), and each
+    /// run's session with its header, in the conversation's order (#68).
+    chat_rounds: HashMap<String, chat::Reader>,
+    chat_heads: Vec<(String, String)>,
     chat_drafts: HashMap<String, String>,
     chat_scroll: ScrollHandle,
     /// The right-hand dock's open panels (`dock.rs`), the TODO queues as last read, the task being
@@ -1154,6 +1160,8 @@ impl Desktop {
             wiki: wiki_view::WikiTab::default(),
             chat: None,
             chat_shown: Vec::new(),
+            chat_rounds: HashMap::new(),
+            chat_heads: Vec::new(),
             chat_drafts: HashMap::new(),
             chat_scroll: ScrollHandle::new(),
             dock: Vec::new(),
@@ -1332,6 +1340,8 @@ impl Desktop {
                     self.projects.hidden.remove(id);
                 }
                 (self.autopilot, self.autopilot_error) = (Some(s), None);
+                // A round picked before its ticket's PR was known (or before a restart) is its ticket's.
+                self.selected = self.selected.take().map(|sel| self.thread_sel(sel));
                 // "running now", the last run and the next are the engine's list's: read again.
                 if autos_moved && matches!(self.page, Some(project_page::Page::Automations)) {
                     self.read_automations(cx);
@@ -1473,10 +1483,26 @@ impl Desktop {
         self.items().iter().find(|i| i.id == id)
     }
 
+    /// The selected conversation's item it is about now (`model::thread_active`): its run going, a
+    /// round that stopped for you, else its ticket. Its chat, page, actions and replies go to it.
     fn selected_item(&self) -> Option<&Item> {
         match &self.selected {
-            Some(Sel::Item(id)) => self.item(id),
+            Some(Sel::Item(id)) => model::thread_of(self.items(), id)
+                .map(|t| model::thread_active(&t))
+                .or_else(|| self.item(id)),
             _ => None,
+        }
+    }
+
+    /// An item's selection as its conversation's (`model::threads`): a review or fix round on a
+    /// ticket's pull request selects the ticket's row, from the Queue or a Board as from the sidebar.
+    fn thread_sel(&self, sel: Sel) -> Sel {
+        match &sel {
+            Sel::Item(id) => match model::thread_of(self.items(), id) {
+                Some(t) => Sel::Item(t[0].id.clone()),
+                None => sel,
+            },
+            Sel::Pane(_) => sel,
         }
     }
 
@@ -1498,20 +1524,25 @@ impl Desktop {
             .map(|k| (kept_group(k), self.repo_of(&k.folder).map(|r| r.0.as_str())))
             .collect();
         let (repos, now) = (homes(self.project_repos(), &kept), model::now());
-        let items = model::sidebar(self.items(), self.show_over).into_iter();
-        let items = items.filter(|i| !model::hidden(i, &self.projects.hidden));
-        let items = items.map(|i| {
-            let home = model::item_project(i, &repos);
+        let threads = model::sidebar(self.items(), self.show_over).into_iter();
+        // Removed from the list as its active run was (⌘K's row is that run's): a new round is news.
+        let threads =
+            threads.filter(|t| !model::hidden(model::thread_active(t), &self.projects.hidden));
+        // One row per conversation: its ticket's name and place, what its active run says.
+        let items = threads.map(|t| {
+            let (head, i) = (t[0], model::thread_active(&t));
+            let home = model::item_project(head, &repos);
             let row = Row {
-                sel: Sel::Item(i.id.clone()),
+                sel: Sel::Item(head.id.clone()),
                 mark: model::row_mark(i),
                 icon: None,
-                key: i.label(),
-                title: i.title.clone().unwrap_or_default(),
+                key: head.label(),
+                title: head.title.clone().unwrap_or_default(),
                 item: Some(ItemRow {
-                    name: model::row_name(i, home.is_some()),
+                    name: model::thread_name(&t, home.is_some()),
                     says: model::row_says(i, now),
                     needs: model::row_needs(i),
+                    active: i.id.clone(),
                 }),
             };
             (home, row)
@@ -1626,6 +1657,7 @@ impl Desktop {
     }
 
     fn select(&mut self, sel: Sel, window: &mut Window, cx: &mut Context<Self>) {
+        let sel = self.thread_sel(sel);
         self.leave_page(cx);
         self.wiki.shown = false;
         self.wiki.finding = false;
@@ -6260,7 +6292,9 @@ impl Desktop {
         // Not those taken off the list: Show hidden's, once the finished ones show.
         let off = &self.projects.hidden;
         let over = (model::sidebar(self.items(), true).into_iter())
-            .filter(|i| i.is_over() && !model::hidden(i, off))
+            .filter(|t| {
+                t.iter().all(|i| i.is_over()) && !model::hidden(model::thread_active(t), off)
+            })
             .count();
         if over > 0 {
             let label = if self.show_over {
@@ -6565,7 +6599,7 @@ impl Desktop {
         // The pencil and a double-click rename a session (a ticket's name is its tracker's), not
         // while it's renamed: that would start over and lose what is typed.
         let nameable = matches!(row.sel, Sel::Pane(_)) && typing.is_none();
-        let needs = row.item.as_ref().and_then(|i| i.needs);
+        let needs = (row.item.as_ref()).and_then(|i| Some((i.needs?, i.active.clone())));
         let (name, detail) = match row.item {
             Some(i) => (i.name, i.says),
             None => (row.key, row.title),
@@ -6645,7 +6679,7 @@ impl Desktop {
                     })
                     .into_any_element(),
             })
-            .children(needs.map(|n| self.needs_chip(n, &id, cx)))
+            .children(needs.map(|(n, active)| self.needs_chip(n, &active, cx)))
             // Over the row's end on the row's own colour, so it takes no width from the name.
             .when(nameable, |d| {
                 let sel = sel.clone();
@@ -6683,11 +6717,13 @@ impl Desktop {
             .on_mouse_down(MouseButton::Right, {
                 let sel = sel.clone();
                 cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                    let on = match &sel {
-                        Sel::Pane(_) => menu::On::Session,
-                        Sel::Item(id) => menu::On::Item(id.clone()),
-                    };
                     this.select(sel.clone(), window, cx);
+                    // A conversation's menu is its active run's (`selected_item`), as ⌘K's rows are.
+                    let on = match (&sel, this.selected_item()) {
+                        (Sel::Pane(_), _) => menu::On::Session,
+                        (Sel::Item(_), Some(i)) => menu::On::Item(i.id.clone()),
+                        (Sel::Item(id), None) => menu::On::Item(id.clone()),
+                    };
                     this.open_menu(on, e.position, window, cx)
                 })
             })
