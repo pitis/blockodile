@@ -1,0 +1,372 @@
+{
+  "level": 1,
+  "name": "Functional",
+  "passed": 2,
+  "total": 26,
+  "apps": ["apps/api", "apps/web"],
+  "levels": [
+    {
+      "level": 1,
+      "name": "Functional",
+      "passed": 2,
+      "total": 6
+    },
+    {
+      "level": 2,
+      "name": "Documented",
+      "passed": 0,
+      "total": 6
+    },
+    {
+      "level": 3,
+      "name": "Standardized",
+      "passed": 0,
+      "total": 8
+    },
+    {
+      "level": 4,
+      "name": "Optimized",
+      "passed": 0,
+      "total": 6
+    },
+    {
+      "level": 5,
+      "name": "Autonomous",
+      "passed": 0,
+      "total": 0
+    }
+  ],
+  "pillars": [
+    {
+      "pillar": "Style and validation",
+      "passed": 0,
+      "total": 4
+    },
+    {
+      "pillar": "Build system",
+      "passed": 0,
+      "total": 3
+    },
+    {
+      "pillar": "Testing",
+      "passed": 0,
+      "total": 4
+    },
+    {
+      "pillar": "Documentation",
+      "passed": 1,
+      "total": 3
+    },
+    {
+      "pillar": "Development environment",
+      "passed": 1,
+      "total": 3
+    },
+    {
+      "pillar": "Debugging and observability",
+      "passed": 0,
+      "total": 2
+    },
+    {
+      "pillar": "Security",
+      "passed": 0,
+      "total": 2
+    },
+    {
+      "pillar": "Task discovery",
+      "passed": 0,
+      "total": 3
+    },
+    {
+      "pillar": "Product and experimentation",
+      "passed": 0,
+      "total": 2
+    }
+  ],
+  "criteria": [
+    {
+      "id": "readme",
+      "name": "README",
+      "level": 1,
+      "pillar": "Documentation",
+      "result": "passed",
+      "reason": "README.md",
+      "count": [1, 1]
+    },
+    {
+      "id": "lint",
+      "name": "Linter",
+      "level": 1,
+      "pillar": "Style and validation",
+      "result": "failed",
+      "reason": "Missing in apps/api, apps/web",
+      "fix": "Add ESLint: the package and an eslint.config.js",
+      "count": [0, 2]
+    },
+    {
+      "id": "types",
+      "name": "Type checker",
+      "level": 1,
+      "pillar": "Style and validation",
+      "result": "failed",
+      "reason": "Missing in apps/api",
+      "fix": "Add TypeScript: the package and a tsconfig.json",
+      "count": [1, 2]
+    },
+    {
+      "id": "unit-tests",
+      "name": "Unit tests",
+      "level": 1,
+      "pillar": "Testing",
+      "result": "failed",
+      "reason": "Missing in apps/api, apps/web",
+      "fix": "Add *.test.ts files and a test script that runs them",
+      "count": [0, 2]
+    },
+    {
+      "id": "lockfile",
+      "name": "Lockfile",
+      "level": 1,
+      "pillar": "Build system",
+      "result": "failed",
+      "reason": "Missing in apps/api, apps/web",
+      "fix": "Commit the lockfile (pnpm-lock.yaml, package-lock.json or yarn.lock)",
+      "count": [0, 2]
+    },
+    {
+      "id": "gitignore",
+      "name": ".gitignore",
+      "level": 1,
+      "pillar": "Development environment",
+      "result": "passed",
+      "reason": ".gitignore",
+      "count": [1, 1]
+    },
+    {
+      "id": "agent-instructions",
+      "name": "Agent instructions",
+      "level": 2,
+      "pillar": "Documentation",
+      "result": "failed",
+      "reason": "No CLAUDE.md or AGENTS.md at the root",
+      "fix": "Add a CLAUDE.md or AGENTS.md: how to build, test and check, and the project's rules",
+      "count": [0, 1]
+    },
+    {
+      "id": "readme-commands",
+      "name": "README shows its commands",
+      "level": 2,
+      "pillar": "Documentation",
+      "result": "failed",
+      "reason": "The README has no command in a code block",
+      "fix": "Put the install, test and run commands in the README, in a code block",
+      "count": [0, 1]
+    },
+    {
+      "id": "pre-commit",
+      "name": "Pre-commit hooks",
+      "level": 2,
+      "pillar": "Style and validation",
+      "result": "failed",
+      "reason": "No git hook in the repository",
+      "fix": "Add a pre-commit hook that runs the linter and the formatter (husky, pre-commit or lefthook)",
+      "count": [0, 1]
+    },
+    {
+      "id": "format",
+      "name": "Formatter",
+      "level": 2,
+      "pillar": "Style and validation",
+      "result": "failed",
+      "reason": "Missing in apps/api, apps/web",
+      "fix": "Add Prettier: the package and a prettier.config.mjs",
+      "count": [0, 2]
+    },
+    {
+      "id": "runtime-pinned",
+      "name": "Runtime version pinned",
+      "level": 2,
+      "pillar": "Development environment",
+      "result": "failed",
+      "reason": "Missing in apps/api, apps/web",
+      "fix": "Add .nvmrc, or engines in package.json",
+      "count": [0, 2]
+    },
+    {
+      "id": "issue-templates",
+      "name": "Issue templates",
+      "level": 2,
+      "pillar": "Task discovery",
+      "result": "failed",
+      "reason": "No issue template",
+      "fix": "Add .github/ISSUE_TEMPLATE/ with a form for a bug and one for a feature",
+      "count": [0, 1]
+    },
+    {
+      "id": "ci",
+      "name": "CI checks",
+      "level": 3,
+      "pillar": "Build system",
+      "result": "failed",
+      "reason": "No CI configuration",
+      "fix": "Add a CI workflow that runs the linter, the type checker and the tests on every pull request",
+      "count": [0, 1]
+    },
+    {
+      "id": "integration-tests",
+      "name": "Integration tests",
+      "level": 3,
+      "pillar": "Testing",
+      "result": "failed",
+      "reason": "No integration or end-to-end tests",
+      "fix": "Add tests that run the parts together, in an e2e or integration folder",
+      "count": [0, 1]
+    },
+    {
+      "id": "secret-scanning",
+      "name": "Secret scanning",
+      "level": 3,
+      "pillar": "Security",
+      "result": "failed",
+      "reason": "No secret scanner in a hook or in CI",
+      "fix": "Scan for secrets before each commit or in CI (gitleaks or detect-secrets in a pre-commit hook)",
+      "count": [0, 1]
+    },
+    {
+      "id": "dependency-updates",
+      "name": "Dependency updates",
+      "level": 3,
+      "pillar": "Security",
+      "result": "failed",
+      "reason": "Nothing opens pull requests for outdated dependencies",
+      "fix": "Add .github/dependabot.yml or renovate.json",
+      "count": [0, 1]
+    },
+    {
+      "id": "pr-template",
+      "name": "Pull request template",
+      "level": 3,
+      "pillar": "Task discovery",
+      "result": "failed",
+      "reason": "No pull request template",
+      "fix": "Add .github/pull_request_template.md: what changed, why, how it was tested",
+      "count": [0, 1]
+    },
+    {
+      "id": "codeowners",
+      "name": "Code owners",
+      "level": 3,
+      "pillar": "Task discovery",
+      "result": "failed",
+      "reason": "No CODEOWNERS file",
+      "fix": "Add .github/CODEOWNERS naming who reviews each part",
+      "count": [0, 1]
+    },
+    {
+      "id": "dev-environment",
+      "name": "Reproducible environment",
+      "level": 3,
+      "pillar": "Development environment",
+      "result": "failed",
+      "reason": "Nothing sets the project up from nothing",
+      "fix": "Add a dev container, a compose file or a Nix shell that sets the project up",
+      "count": [0, 1]
+    },
+    {
+      "id": "logging",
+      "name": "Logging",
+      "level": 3,
+      "pillar": "Debugging and observability",
+      "result": "failed",
+      "reason": "Missing in apps/api, apps/web",
+      "fix": "Log through a logging library (pino), not console.log",
+      "count": [0, 2]
+    },
+    {
+      "id": "ci-cache",
+      "name": "CI caches its work",
+      "level": 4,
+      "pillar": "Build system",
+      "result": "failed",
+      "reason": "No CI configuration",
+      "fix": "Cache dependencies and build output in CI (the setup action's cache option, or a build cache)",
+      "count": [0, 1]
+    },
+    {
+      "id": "flaky-tests",
+      "name": "Flaky-test detection",
+      "level": 4,
+      "pillar": "Testing",
+      "result": "failed",
+      "reason": "No test is retried when it fails",
+      "fix": "Retry a failed test and report it as flaky (the test runner's retry option)",
+      "count": [0, 1]
+    },
+    {
+      "id": "coverage",
+      "name": "Test coverage measured",
+      "level": 4,
+      "pillar": "Testing",
+      "result": "failed",
+      "reason": "Test coverage is not measured",
+      "fix": "Measure test coverage (the test runner's coverage option) and fail under a threshold",
+      "count": [0, 1]
+    },
+    {
+      "id": "error-tracking",
+      "name": "Error tracking",
+      "level": 4,
+      "pillar": "Debugging and observability",
+      "result": "failed",
+      "reason": "No error tracking or tracing library in a manifest",
+      "fix": "Report errors from the running app to an error tracker, or trace it with OpenTelemetry",
+      "count": [0, 1]
+    },
+    {
+      "id": "feature-flags",
+      "name": "Feature flags",
+      "level": 4,
+      "pillar": "Product and experimentation",
+      "result": "failed",
+      "reason": "No feature flag library in a manifest",
+      "fix": "Put risky changes behind feature flags (an OpenFeature provider)",
+      "count": [0, 1]
+    },
+    {
+      "id": "analytics",
+      "name": "Product analytics",
+      "level": 4,
+      "pillar": "Product and experimentation",
+      "result": "failed",
+      "reason": "No analytics library in a manifest",
+      "fix": "Measure how the product is used (an analytics library), so a change's effect shows",
+      "count": [0, 1]
+    },
+    {
+      "id": "agent-runs",
+      "name": "The agent's runs end done",
+      "level": 5,
+      "pillar": "Testing",
+      "result": "n/a",
+      "reason": "No record of the agent's runs on this Mac"
+    }
+  ],
+  "next": {
+    "level": 2,
+    "name": "Documented",
+    "need": 3,
+    "criteria": ["lint", "types", "unit-tests"]
+  },
+  "repo": "/repo",
+  "at": "2026-12-15T09:00:00.000Z",
+  "stale": false,
+  "history": [
+    {
+      "at": "2026-12-15T09:00:00.000Z",
+      "level": 1,
+      "passed": 2,
+      "total": 26
+    }
+  ],
+  "note": "blockodile: the kept readiness of /repo couldn't be read (not JSON): its history starts again"
+}

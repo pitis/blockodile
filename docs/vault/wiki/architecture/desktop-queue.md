@@ -48,8 +48,9 @@ panel: they are in Settings → Runs and ⌘K.
   next, reordered"). The engine takes one lock for the whole move and gives every queued item the
   queued time of its new place and its place as rank, so a move among items tied to the second is
   one place, and two moves at once can't each write from the order the other changed. Up next is
-  one list of both lanes; tickets and reviews still start in their own slots (`MAX_*`), so a ticket
-  moved above a review starts no sooner (a ruling of the review of #33).
+  one list of every lane; tickets and reviews still start in their own slots (`MAX_*`), and an
+  automation's run in a third lane of one ([[wiki/architecture/automations|Automations]]), so a
+  ticket moved above a review starts no sooner (a ruling of the review of #33).
 
 The rest of this page describes what the panel kept from the page: its top (start switch, at-once
 limits, ▶ Start copied ticket, Check GitHub), its rows' buttons and the sidebar and footer counts.

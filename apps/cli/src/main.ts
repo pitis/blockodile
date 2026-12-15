@@ -3,6 +3,7 @@ import { parseArgs } from 'node:util';
 import { AGENT_COMMANDS, agentCommand, agentSetup } from './commands/agent.js';
 import { applyCommand } from './commands/apply.js';
 import { hookCommand } from './commands/hook.js';
+import { readinessCommand } from './commands/readiness.js';
 import { statusCommand } from './commands/status.js';
 import { nativeHost } from './native-host.js';
 
@@ -22,6 +23,9 @@ const COMMANDS: Record<string, string> = {
   resume: 'Turn the agent back on',
   tail: "Follow an item's run",
   usage: 'Runs, PRs and cost per project: [week|month|all] [--json|--csv]',
+  automation:
+    'A prompt of yours on a schedule: list, add, edit, run, pause, resume, remove, log (starters, check)',
+  readiness: 'How ready a repository is for an agent: [<folder>] [--json] [--last]',
   agent: 'Set the agent up: install [--from <folder>], uninstall, doctor, trust',
 };
 
@@ -29,7 +33,7 @@ const HELP = `Usage: blockodile <command> [options]
 
 Commands:
 ${Object.entries(COMMANDS)
-  .map(([name, about]) => `  ${name.padEnd(8)}${about}`)
+  .map(([name, about]) => `  ${name.padEnd(12)}${about}`)
   .join('\n')}
 `;
 
@@ -60,6 +64,7 @@ export async function main(argv: string[]): Promise<number> {
   if (command === 'apply') return applyCommand(rest);
   if (command === 'status') return statusCommand(rest);
   if (command === 'agent') return agentSetup(rest);
+  if (command === 'readiness') return readinessCommand(rest);
   if (Object.hasOwn(AGENT_COMMANDS, command)) return agentCommand(command, rest);
   return hookCommand(rest);
 }

@@ -118,6 +118,7 @@ it.each([
   ['resume', 'resume'],
   ['tail', 'tail'],
   ['usage', 'usage'],
+  ['automation', 'automation'],
 ])('blockodile %s reaches the engine as %s', async (cli, eng) => {
   installEngine();
   expect(await main([cli, 'ABC-1'])).toBe(0);
@@ -148,6 +149,49 @@ it("moves the old state in even after an engine run made its empty folders, keep
   expect(agentSetup(['install', '--from', old], { write: () => {} })).toBe(0);
   expect(readFileSync(join(state, 'items/A.json'), 'utf8')).toBe('{"id":"A"}\n');
   expect(readFileSync(join(state, 'items/B.json'), 'utf8')).toBe('{"id":"B","mine":true}\n');
+});
+
+it("moves the old automations in beside your config, keeping one of yours that's there", () => {
+  installEngine();
+  const old = join(root, 'old');
+  mkdirSync(join(old, 'automations/digest/memory'), { recursive: true });
+  mkdirSync(join(old, 'automations/nightly'), { recursive: true });
+  writeFileSync(join(old, 'config.env'), 'TICKETS=github\n');
+  writeFileSync(join(old, 'automations/digest/instructions.md'), 'Summarise.\n');
+  writeFileSync(join(old, 'automations/digest/memory/notes.md'), 'seen #4\n');
+  writeFileSync(join(old, 'automations/nightly/instructions.md'), 'The old one.\n');
+  const yours = join(process.env.HOME!, '.config/blockodile/automations');
+  mkdirSync(join(yours, 'nightly'), { recursive: true });
+  writeFileSync(join(yours, 'nightly/instructions.md'), 'Mine.\n');
+  const out: string[] = [];
+  expect(agentSetup(['install', '--from', old], { write: (s) => void out.push(s) })).toBe(0);
+  expect(readFileSync(join(yours, 'digest/instructions.md'), 'utf8')).toBe('Summarise.\n');
+  expect(readFileSync(join(yours, 'digest/memory/notes.md'), 'utf8')).toBe('seen #4\n');
+  expect(readFileSync(join(yours, 'nightly/instructions.md'), 'utf8')).toBe('Mine.\n');
+  expect(out.join('')).toContain(`into ${yours} (what was there is kept)`);
+});
+
+it('hands automation add to the engine with its options as they are, and its environment', async () => {
+  installEngine();
+  // A run's BLOCKODILE_RUN must reach the engine: that is how it refuses a run's own automation commands.
+  writeFileSync(
+    join(engineDir(), 'autopilot.sh'),
+    '#!/bin/sh\nprintf "%s\\n" "run=$BLOCKODILE_RUN" "$@" > "$FAKE_ENGINE_LOG.argv"\n',
+  );
+  process.env.BLOCKODILE_RUN = 'ABC-1';
+  const add = ['add', 'Daily digest', '--project', 'acme/web', '--schedule', 'daily at 9am'];
+  try {
+    expect(await main(['automation', ...add, '--starter', 'digest'])).toBe(0);
+  } finally {
+    delete process.env.BLOCKODILE_RUN;
+  }
+  expect(readFileSync(`${log}.argv`, 'utf8').trim().split('\n')).toEqual([
+    'run=ABC-1',
+    'automation',
+    ...add,
+    '--starter',
+    'digest',
+  ]);
 });
 
 it('the copied config is readable only by you', () => {

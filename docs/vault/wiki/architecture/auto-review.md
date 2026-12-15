@@ -174,7 +174,7 @@ Settings → Reviews.
   couldn't be read: then the page says why, and ↵ takes names checked by their shape only.
 - The window rewrites the findings file, so `Finding` and `Findings` keep fields they don't know
   (`#[serde(flatten)] rest`): a write from an older-shaped struct would have dropped `rounds`.
-  The engine writes it under a lock (`write_json`, the writer `put` uses); the window's own
+  The engine writes it under a lock (`put_file`, the writer `put` uses); the window's own
   writes take none.
 
 ## Traps and limits
