@@ -12,6 +12,7 @@ sources:
     apps/desktop/src/board_view.rs,
     .blockodile/qa.json,
     .blockodile/processes/qa.md,
+    https://github.com/pitis/blockodile/pull/75,
   ]
 ---
 

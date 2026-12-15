@@ -13,6 +13,7 @@ sources:
     apps/desktop/src/files.rs,
     apps/desktop/src/main.rs,
     apps/desktop/src/qa.rs,
+    https://github.com/pitis/blockodile/pull/75,
   ]
 ---
 

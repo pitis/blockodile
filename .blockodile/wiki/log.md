@@ -485,5 +485,5 @@ run on the PR's head in a disposable checkout, with scratch state. Each result i
 unavailable or stale, tied to that head, with its log and evidence kept on this Mac. Merge waits
 for required checks and, on a ticket with several PRs, for a pick. Blockodile's own QA:
 `test/run.sh` and the window's `cargo test`, now with a GPUI test-harness scenario.
-[[wiki/architecture/qa|QA]] (#73).
+[[wiki/architecture/qa|QA]] (#73, https://github.com/pitis/blockodile/pull/75).
 
