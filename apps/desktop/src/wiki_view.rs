@@ -2,9 +2,10 @@
 //! (`wiki.rs`), in the chat block's place beside Board and Chat. Left the pages as its index orders
 //! them, and the search; right the page drawn, its breadcrumbs and On this page; below how fresh it
 //! is, Refresh and Open in editor. With no wiki yet, Write it. Both buttons start the engine's own
-//! `wiki <owner/repo>`, as `blockodile wiki` does.
+//! `wiki <owner/repo>`, as `blockodile wiki` does. What a draw needs is worked out when the wiki,
+//! the page or the search changes, never on a draw.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -13,41 +14,77 @@ use gpui::{
     StatefulInteractiveElement, Styled, StyledText, UnderlineStyle, Window, div, px,
 };
 
-use crate::wiki::{self, Block, Href, Mark, Page};
+use crate::wiki::{self, Block, Href, Mark, Wiki};
 use crate::{BLUE, BRIGHT, DIM, Desktop, FG, HOVER, LIME, LINE, RED, SEL, button, c, empty, model};
+
+/// Where the shown project's wiki is: (its folder, the wiki's folder in it).
+type Place = (PathBuf, String);
 
 #[derive(Default)]
 pub(crate) struct WikiTab {
     /// The tab is picked, in place of the chat.
     pub shown: bool,
-    /// The wiki's folder as last read, and its pages (none: it has no wiki yet).
-    read: Option<(PathBuf, Vec<Page>)>,
-    /// The page shown, by its path.
-    page: Option<String>,
-    /// What the search has typed, and whether it takes the keys.
+    /// The place last read, and its wiki, or why it couldn't be read.
+    read: Option<(Place, Result<Wiki, String>)>,
+    /// The page shown, and its blocks and headings.
+    page: Option<usize>,
+    blocks: Vec<(usize, Block)>,
+    heads: Vec<(usize, u8, String)>,
+    /// What the search has typed, whether it takes the keys, and what it found.
     query: String,
     pub finding: bool,
+    hits: Vec<(usize, usize, String)>,
     /// The page's blocks, scrolled to a heading or a search hit.
     scroll: ScrollHandle,
     /// Write it or Refresh is waiting for the engine's answer.
     starting: bool,
-    /// The folder last asked to be read: drawing asks once for another (the project, or its
+    /// The place last asked to be read: drawing asks once for another (the project, or its
     /// repository and so its folder, changed under the tab).
-    asked: std::cell::RefCell<Option<PathBuf>>,
+    asked: std::cell::RefCell<Option<Place>>,
+}
+
+impl WikiTab {
+    /// Show page `i` of the wiki read: its blocks and headings, worked out now.
+    fn open(&mut self, i: usize) {
+        let Some((_, Ok(w))) = &self.read else {
+            return;
+        };
+        self.blocks = wiki::blocks(&w.pages[i].text);
+        self.heads = wiki::headings(&self.blocks);
+        self.page = Some(i);
+    }
+
+    fn find(&mut self) {
+        self.hits = match &self.read {
+            Some((_, Ok(w))) => wiki::search(&w.pages, &self.query),
+            _ => vec![],
+        };
+    }
+}
+
+/// Where the shown project's wiki is, as far as is known yet.
+enum Where {
+    NoProject,
+    /// The engine's snapshot or the folder's repository isn't read yet: its wiki folder may be
+    /// another than `docs/wiki`.
+    Unknown,
+    Known(Place, Option<String>),
 }
 
 impl Desktop {
-    /// The shown project's wiki folder and its repository (none: its remote isn't read, or it has
-    /// none, and the engine can't be asked to write it).
-    fn wiki_place(&self) -> Option<(PathBuf, Option<String>)> {
-        let folder = self.tickets.folder.as_ref()?;
+    fn wiki_place(&self) -> Where {
+        let Some(folder) = self.tickets.folder.as_ref() else {
+            return Where::NoProject;
+        };
+        let Some(snap) = self.autopilot.as_ref().filter(|_| self.repo_known(folder)) else {
+            return Where::Unknown;
+        };
         let repo = self.repo_of(folder).map(|(r, _)| r.clone());
-        let by = self
-            .autopilot
-            .as_ref()
-            .and_then(|s| s.wiki_dir_by_repo.as_deref());
-        let dir = wiki::dir_of(by, repo.as_deref().unwrap_or(""));
-        Some((PathBuf::from(folder).join(dir), repo))
+        let dir = wiki::dir_of(
+            snap.wiki_dir_by_repo.as_deref(),
+            repo.as_deref().unwrap_or(""),
+        );
+        Where::Known((PathBuf::from(folder), dir), repo)
     }
 
     /// The Wiki tab's place in the header: only for a project's folder.
@@ -67,25 +104,32 @@ impl Desktop {
     }
 
     fn read_wiki(&self, cx: &mut Context<Self>) {
-        let Some((dir, _)) = self.wiki_place() else {
+        let Where::Known(place, _) = self.wiki_place() else {
             return;
         };
-        self.wiki.asked.replace(Some(dir.clone()));
+        self.wiki.asked.replace(Some(place.clone()));
         cx.spawn(async move |this, cx| {
-            let at = dir.clone();
-            let pages = (cx.background_executor())
-                .spawn(async move { wiki::read(&at) })
+            let (folder, dir) = place.clone();
+            let read = (cx.background_executor())
+                .spawn(async move { wiki::read(&folder, &dir).map(|r| Wiki::new(r, model::now())) })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                // The first page shown: the index, as the tree's root.
-                let keep =
-                    (this.wiki.page.as_ref()).filter(|p| pages.iter().any(|g| g.path == **p));
-                if keep.is_none() {
-                    this.wiki.page = wiki::tree(&pages)
-                        .first()
-                        .map(|&(i, _)| pages[i].path.clone());
+                let w = &mut this.wiki;
+                // The page shown stays when it's still there; else the index, the tree's root.
+                let was = (w.read.as_ref())
+                    .and_then(|(_, r)| r.as_ref().ok())
+                    .zip(w.page);
+                let was = was.map(|(old, i)| old.pages[i].path.clone());
+                let at = read.as_ref().ok().and_then(|n| {
+                    (was.and_then(|p| n.pages.iter().position(|g| g.path == p)))
+                        .or(n.tree.first().map(|&(i, _)| i))
+                });
+                w.read = Some((place, read));
+                w.page = None;
+                if let Some(i) = at {
+                    w.open(i);
                 }
-                this.wiki.read = Some((dir, pages));
+                w.find();
                 cx.notify();
             });
         })
@@ -117,88 +161,106 @@ impl Desktop {
     }
 
     fn open_wiki_page(&mut self, path: String, line: Option<usize>, cx: &mut Context<Self>) {
-        let Some((_, pages)) = &self.wiki.read else {
+        let Some((_, Ok(w))) = &self.wiki.read else {
             return;
         };
-        let Some(i) = wiki::find(pages, &path) else {
+        let Some(i) = wiki::find(&w.pages, &path) else {
             return self.show(format!("{path} isn't a page of the wiki"), true, cx);
         };
-        let at = line.map_or(0, |l| wiki::block_at(&wiki::blocks(&pages[i].text), l));
-        self.wiki.page = Some(pages[i].path.clone());
+        self.wiki.open(i);
+        let at = line.map_or(0, |l| wiki::block_at(&self.wiki.blocks, l));
         self.wiki.scroll.scroll_to_item(at);
         cx.notify();
     }
 
-    /// The search's keys while it's picked: typed text, ⌫, Esc clears, ↵ leaves it. `/` picks it.
+    /// The search's keys under the tab (`wiki::search_key`).
     pub(crate) fn wiki_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) -> bool {
-        if !(self.wiki.shown && !self.tickets.shown && self.page.is_none() && self.chat_focused()) {
-            return false;
-        }
+        let shown =
+            self.wiki.shown && !self.tickets.shown && self.page.is_none() && self.chat_focused();
         let m = &k.modifiers;
         let plain = !m.platform && !m.control && !m.alt;
-        if !self.wiki.finding {
-            if k.key == "/" && plain {
-                self.wiki.finding = true;
-                cx.notify();
-                return true;
-            }
+        let w = &mut self.wiki;
+        let before = w.query.clone();
+        if !wiki::search_key(
+            shown,
+            &mut w.query,
+            &mut w.finding,
+            &k.key,
+            k.key_char.as_deref(),
+            plain,
+        ) {
             return false;
         }
-        match k.key.as_str() {
-            "escape" => {
-                self.wiki.query.clear();
-                self.wiki.finding = false;
-            }
-            "enter" => self.wiki.finding = false,
-            "backspace" => _ = self.wiki.query.pop(),
-            _ if plain => {
-                if let Some(ch) = (k.key_char.as_ref()).filter(|c| !c.chars().any(char::is_control))
-                {
-                    self.wiki.query.push_str(ch);
-                }
-            }
-            _ => return false,
+        if w.query != before {
+            w.find();
         }
         cx.notify();
         true
     }
 
+    /// Open in editor: the page's file, if it's still a plain file (it was read a while ago).
+    fn open_wiki_file(&mut self, file: PathBuf, cx: &mut Context<Self>) {
+        match std::fs::symlink_metadata(&file) {
+            Ok(m) if m.is_file() => cx.open_with_system(&file),
+            _ => self.show(
+                format!("{} isn't a plain file now: not opened", file.display()),
+                true,
+                cx,
+            ),
+        }
+    }
+
     pub(crate) fn wiki_view(&self, cx: &mut Context<Self>) -> AnyElement {
         let says = |t: &str| empty(t).into_any_element();
-        let Some((dir, repo)) = self.wiki_place() else {
-            return says("Pick a project: the wiki is its own");
+        let ((folder, dir), repo) = match self.wiki_place() {
+            Where::NoProject => return says("Pick a project: the wiki is its own"),
+            Where::Unknown => return says("Reading…"),
+            Where::Known(place, repo) => (place, repo),
         };
-        let items = self.autopilot.as_ref().map_or(&[][..], |s| &s.items[..]);
+        let snap = self.autopilot.as_ref();
+        let items = snap.map_or(&[][..], |s| &s.items[..]);
         let going = repo.as_deref().is_some_and(|r| wiki::writing(items, r)) || self.wiki.starting;
-        let pages = match &self.wiki.read {
-            Some((at, pages)) if *at == dir => pages,
+        let open: Vec<&str> =
+            snap.map_or(vec![], |s| s.mine.iter().map(|p| p.url.as_str()).collect());
+        let written = repo
+            .as_deref()
+            .and_then(|r| wiki::written_in(items, &open, r));
+        let w = match &self.wiki.read {
+            Some((at, read)) if *at == (folder.clone(), dir.clone()) => match read {
+                Ok(w) => w,
+                Err(why) => {
+                    return div()
+                        .p(px(24.))
+                        .text_color(c(RED))
+                        .child(why.clone())
+                        .into_any_element();
+                }
+            },
             _ => {
-                if self.wiki.asked.borrow().as_ref() != Some(&dir) {
+                if self.wiki.asked.borrow().as_ref() != Some(&(folder.clone(), dir.clone())) {
                     self.read_wiki(cx);
                 }
                 return says("Reading the wiki…");
             }
         };
-        if pages.is_empty() {
-            return self.no_wiki(&dir, repo, going, items, cx);
+        if w.pages.is_empty() {
+            return self.no_wiki(&folder.join(&dir), w.left_out, repo, going, written, cx);
         }
-        let tree = wiki::tree(pages);
-        let shown = (self.wiki.page.as_ref())
-            .and_then(|p| pages.iter().position(|g| g.path == *p))
-            .unwrap_or(tree[0].0);
-        let page = &pages[shown];
-        let blocks = wiki::blocks(&page.text);
-        let left = self.wiki_left(pages, &tree, shown, cx);
-        let crumbs = wiki::crumbs(&tree, shown)
+        let Some(shown) = self.wiki.page else {
+            return says("Reading the wiki…");
+        };
+        let page = &w.pages[shown];
+        let left = self.wiki_left(w, shown, cx);
+        let crumbs = wiki::crumbs(&w.tree, shown)
             .into_iter()
             .enumerate()
             .flat_map(|(n, i)| {
-                let path = pages[i].path.clone();
+                let path = w.pages[i].path.clone();
                 let crumb = div()
                     .id(("wiki-crumb", n))
                     .cursor_pointer()
                     .text_color(c(if i == shown { BRIGHT } else { DIM }))
-                    .child(wiki::title(&pages[i]))
+                    .child(w.titles[i].clone())
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.open_wiki_page(path.clone(), None, cx)
                     }));
@@ -208,6 +270,11 @@ impl Desktop {
                     .chain([crumb.into_any_element()])
             })
             .collect::<Vec<_>>();
+        let cut = page.cut.then(|| {
+            div()
+                .text_color(c(DIM))
+                .child("— cut here: the page goes on; Open in editor for the rest —")
+        });
         let body = div()
             .id(("wiki-page", shown))
             .flex_1()
@@ -221,10 +288,10 @@ impl Desktop {
             .px(px(16.))
             .py(px(10.))
             .children(
-                (blocks.iter().enumerate())
+                (self.wiki.blocks.iter().enumerate())
                     .map(|(n, (_, b))| self.wiki_block(&page.path, n, b, cx)),
-            );
-        let heads = wiki::headings(&blocks);
+            )
+            .children(cut);
         let toc = div()
             .id("wiki-toc")
             .w(px(180.))
@@ -236,10 +303,11 @@ impl Desktop {
             .px(px(10.))
             .py(px(10.))
             .text_size(px(12.))
-            .when(!heads.is_empty(), |d| {
+            .when(!self.wiki.heads.is_empty(), |d| {
                 d.child(div().text_color(c(DIM)).child("On this page"))
             })
-            .children(heads.into_iter().map(|(at, level, h)| {
+            .children(self.wiki.heads.iter().map(|(at, level, h)| {
+                let at = *at;
                 div()
                     .id(("wiki-toc", at))
                     .pl(px(8. * f32::from(level.saturating_sub(2))))
@@ -247,7 +315,7 @@ impl Desktop {
                     .truncate()
                     .text_color(c(FG))
                     .hover(|d| d.text_color(c(BRIGHT)))
-                    .child(h)
+                    .child(h.clone())
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.wiki.scroll.scroll_to_item(at);
                         cx.notify()
@@ -270,27 +338,29 @@ impl Desktop {
                     .children(crumbs),
             )
             .child(div().flex().flex_1().min_h_0().child(body).child(toc));
-        let file = dir.join(&page.path);
+        let file = folder.join(&dir).join(&page.path);
         div()
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
             .child(div().flex().flex_1().min_h_0().child(left).child(right))
-            .child(self.wiki_footer(pages, file, repo, going, cx))
+            .child(self.wiki_footer(w, file, repo, going, written, cx))
             .into_any_element()
     }
 
-    /// No wiki in the folder: say so, and Write it, or that its run is going.
+    /// No wiki in the folder: say so, and Write it, or that its run is going, or that its last PR
+    /// is still open.
     fn no_wiki(
         &self,
-        dir: &std::path::Path,
+        at: &Path,
+        left_out: usize,
         repo: Option<String>,
         going: bool,
-        items: &[model::Item],
+        written: Option<(String, bool)>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let written = repo.as_deref().and_then(|r| wiki::written_in(items, r));
+        let still_open = written.as_ref().is_some_and(|(_, open)| *open);
         let mut d = div()
             .flex()
             .flex_col()
@@ -302,9 +372,12 @@ impl Desktop {
                 div()
                     .text_color(c(DIM))
                     .text_size(px(12.))
-                    .child(format!("Its folder: {}", dir.display())),
-            );
-        if let Some(url) = written {
+                    .child(format!("Its folder: {}", at.display())),
+            )
+            .when(left_out > 0, |d| {
+                d.child(div().text_color(c(RED)).child(wiki::left_words(left_out)))
+            });
+        if let Some((url, _)) = written {
             d = d.child(
                 div()
                     .id("wiki-pr")
@@ -317,12 +390,17 @@ impl Desktop {
                     .on_click(move |_, _, cx| cx.open_url(&url)),
             );
         }
-        d = match (going, repo) {
-            (true, _) => d.child(div().text_color(c(LIME)).child("Writing the wiki…")),
-            (false, Some(r)) => d.child(button("wiki-write", "Write it", true, true).on_click(
+        d = match (going, still_open, repo) {
+            (true, ..) => d.child(div().text_color(c(LIME)).child("Writing the wiki…")),
+            (_, true, _) => d.child(
+                div()
+                    .text_color(c(DIM))
+                    .child("Its PR is still open: merge or close it before writing it again"),
+            ),
+            (_, _, Some(r)) => d.child(button("wiki-write", "Write it", true, true).on_click(
                 cx.listener(move |this, _: &ClickEvent, _, cx| this.write_wiki(r.clone(), cx)),
             )),
-            (false, None) => d.child(
+            (_, _, None) => d.child(
                 div()
                     .text_color(c(DIM))
                     .child("Its folder has no repository to write it for"),
@@ -332,13 +410,7 @@ impl Desktop {
     }
 
     /// The left column: Pages, the search box, then the tree, or the search's hits.
-    fn wiki_left(
-        &self,
-        pages: &[Page],
-        tree: &[(usize, usize)],
-        shown: usize,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn wiki_left(&self, wk: &Wiki, shown: usize, cx: &mut Context<Self>) -> AnyElement {
         let w = &self.wiki;
         let says = match (w.query.is_empty(), w.finding) {
             (true, false) => div().text_color(c(DIM)).child("Search the wiki"),
@@ -381,14 +453,14 @@ impl Desktop {
                 .hover(|d| d.bg(c(HOVER)))
         };
         let list: Vec<AnyElement> = if w.query.trim().is_empty() {
-            (tree.iter())
+            (wk.tree.iter())
                 .map(|&(i, depth)| {
-                    let path = pages[i].path.clone();
+                    let path = wk.pages[i].path.clone();
                     row(("wiki-tree", i), i == shown)
                         .pl(px(8. + 12. * depth.saturating_sub(1) as f32))
                         .truncate()
                         .text_color(c(if i == shown { BRIGHT } else { FG }))
-                        .child(wiki::title(&pages[i]))
+                        .child(wk.titles[i].clone())
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.open_wiki_page(path.clone(), None, cx)
                         }))
@@ -396,22 +468,21 @@ impl Desktop {
                 })
                 .collect()
         } else {
-            let hits = wiki::search(pages, &w.query);
-            if hits.is_empty() {
+            if w.hits.is_empty() {
                 vec![empty("Nothing matches").into_any_element()]
             } else {
-                (hits.into_iter().enumerate())
-                    .map(|(n, (i, line, text))| {
-                        let path = pages[i].path.clone();
+                (w.hits.iter().enumerate())
+                    .map(|(n, &(i, line, ref text))| {
+                        let path = wk.pages[i].path.clone();
                         row(("wiki-hit", n), false)
                             .flex()
                             .flex_col()
                             .child(div().text_size(px(11.)).text_color(c(DIM)).child(format!(
                                 "{} · line {}",
-                                wiki::title(&pages[i]),
+                                wk.titles[i],
                                 line + 1
                             )))
-                            .child(div().truncate().text_color(c(FG)).child(text))
+                            .child(div().truncate().text_color(c(FG)).child(text.clone()))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 this.open_wiki_page(path.clone(), Some(line), cx)
                             }))
@@ -544,30 +615,37 @@ impl Desktop {
             .into_any_element()
     }
 
-    /// The footer: the dot (green within 7 days), which pull request last updated it and when, then
-    /// Refresh and Open in editor.
+    /// The footer: the dot (green within 7 days), which pull request last updated it and when, the
+    /// pages left out, then Refresh (or that its last PR is still open) and Open in editor.
     fn wiki_footer(
         &self,
-        pages: &[Page],
+        wk: &Wiki,
         file: PathBuf,
         repo: Option<String>,
         going: bool,
+        written: Option<(String, bool)>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let now = model::now();
-        let last = wiki::last(pages);
-        let green = last.is_some_and(|(at, _)| wiki::fresh(at, now));
-        let refresh = match (going, repo) {
-            (true, _) => div()
+        let green = wk.last.as_ref().is_some_and(|l| wiki::fresh(l, now));
+        let refresh = match (going, written, repo) {
+            (true, ..) => div()
                 .text_color(c(LIME))
                 .child("Writing the wiki…")
                 .into_any_element(),
-            (false, Some(r)) => button("wiki-refresh", "Refresh", false, true)
+            (_, Some((url, true)), _) => div()
+                .id("wiki-open-pr")
+                .cursor_pointer()
+                .text_color(c(BLUE))
+                .child("Its PR is still open")
+                .on_click(move |_, _, cx| cx.open_url(&url))
+                .into_any_element(),
+            (_, _, Some(r)) => button("wiki-refresh", "Refresh", false, true)
                 .on_click(
                     cx.listener(move |this, _: &ClickEvent, _, cx| this.write_wiki(r.clone(), cx)),
                 )
                 .into_any_element(),
-            (false, None) => div().into_any_element(),
+            (_, _, None) => div().into_any_element(),
         };
         div()
             .flex()
@@ -591,12 +669,20 @@ impl Desktop {
                     .min_w_0()
                     .truncate()
                     .text_color(c(DIM))
-                    .child(wiki::footer(last, now)),
+                    .child(wiki::footer(wk.last, now)),
             )
+            .when(wk.left_out > 0, |d| {
+                d.child(
+                    div()
+                        .text_color(c(RED))
+                        .child(wiki::left_words(wk.left_out)),
+                )
+            })
             .child(refresh)
             .child(
-                button("wiki-open", "Open in editor", false, true)
-                    .on_click(move |_, _, cx| cx.open_with_system(&file)),
+                button("wiki-open", "Open in editor", false, true).on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| this.open_wiki_file(file.clone(), cx),
+                )),
             )
             .into_any_element()
     }

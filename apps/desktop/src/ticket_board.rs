@@ -232,6 +232,11 @@ impl Desktop {
 
     /// A folder's repository, once read (`read_repo_once`): none while it's read or when git couldn't
     /// say.
+    /// Whether a folder's repository has been read, whatever git said.
+    pub(crate) fn repo_known(&self, folder: &str) -> bool {
+        self.tickets.repos.get(folder).is_some_and(Option::is_some)
+    }
+
     pub(crate) fn repo_of(&self, folder: &str) -> Option<&(String, bool)> {
         self.tickets.repos.get(folder)?.as_ref()?.as_ref().ok()
     }

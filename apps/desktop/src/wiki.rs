@@ -7,36 +7,53 @@ use std::path::Path;
 
 use crate::model;
 
-/// A page: its path under the wiki's folder ("modules/cli.md") and its text.
-#[derive(Clone, Debug, PartialEq)]
+/// A page: its path under the wiki's folder ("modules/cli.md"), its text, and whether that was cut
+/// (`specs::read`'s cap).
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Page {
     pub path: String,
     pub text: String,
+    pub cut: bool,
+}
+
+/// What a read of the folder found: its pages by path, and how many files it left out (a link, one
+/// it couldn't read, past the caps).
+#[derive(Debug, Default)]
+pub struct Read {
+    pub pages: Vec<Page>,
+    pub left_out: usize,
 }
 
 const MAX_PAGES: usize = 1000;
-const MAX_BYTES: u64 = 1 << 20;
+/// All pages' text together: past it the rest are left out (and counted).
+const MAX_TOTAL: usize = 8 << 20;
 /// Green while the newest generation or page update is this recent (the ticket: 7 days).
 pub const FRESH_SECS: i64 = 7 * 86400;
+const DAY: i64 = 86400;
+
+/// A `wikiDirByRepo` pair the engine takes (its `WIKI_DIR_PAIR`): `owner/repo=<folder>`, the folder
+/// inside the repository (no absolute path, no `..`, no dot segment, no trailing `/`).
+pub fn pair(p: &str) -> bool {
+    let word = |s: &str, dot: bool| {
+        !s.is_empty()
+            && (dot || !s.starts_with('.'))
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+    };
+    let Some((repo, dir)) = p.split_once('=') else {
+        return false;
+    };
+    (repo.split_once('/')).is_some_and(|(o, r)| word(o, true) && word(r, true))
+        && dir.split('/').all(|s| word(s, false))
+}
 
 /// The project's wiki folder, as the engine's `wiki_dir` takes it: the pair for `repo` in
-/// `wikiDirByRepo` ("owner/repo=docs/vault", space separated), else `docs/wiki`. A folder that
-/// would leave the checkout (absolute, `..`, a dot segment) isn't taken, as the engine's pattern.
+/// `wikiDirByRepo` ("owner/repo=docs/vault", space separated), else `docs/wiki`.
 pub fn dir_of(by_repo: Option<&str>, repo: &str) -> String {
-    let ok = |d: &str| {
-        !d.is_empty()
-            && d.split('/').all(|s| {
-                !s.is_empty()
-                    && !s.starts_with('.')
-                    && s.chars()
-                        .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
-            })
-    };
     let mut dir = "docs/wiki".to_string();
-    for pair in by_repo.unwrap_or("").split_whitespace() {
-        if let Some((r, d)) = pair.split_once('=')
+    for p in by_repo.unwrap_or("").split_whitespace().filter(|p| pair(p)) {
+        if let Some((r, d)) = p.split_once('=')
             && r == repo
-            && ok(d)
         {
             dir = d.to_string();
         }
@@ -44,43 +61,84 @@ pub fn dir_of(by_repo: Option<&str>, repo: &str) -> String {
     dir
 }
 
-/// The pages under `dir`, by path: `*.md`, in its folders too; symlinks and dot folders left out.
-// shortcut: at most 1000 pages of 1 MiB each; a wiki that big gets a lazy read.
-pub fn read(dir: &Path) -> Vec<Page> {
-    fn walk(root: &Path, at: &Path, out: &mut Vec<Page>) {
-        let Ok(list) = std::fs::read_dir(at) else {
+/// The pages under `dir` of the project's folder `checkout`: `*.md`, in its folders too, each read as
+/// `specs::read` reads a file; dot folders skipped, links left out. No folder: no pages. A folder
+/// that leads out of the checkout (a link), or one it can't read, is an error.
+// shortcut: at most 1000 pages and 8 MiB of text; a wiki that big gets a lazy read.
+pub fn read(checkout: &Path, dir: &str) -> Result<Read, String> {
+    let fail = |e: std::io::Error| format!("Couldn't read {dir}: {e}");
+    let real = match checkout.join(dir).canonicalize() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Read::default()),
+        r => r.map_err(fail)?,
+    };
+    if !real.starts_with(checkout.canonicalize().map_err(fail)?) {
+        return Err(format!("{dir} leads out of the project's folder: not read"));
+    }
+    std::fs::read_dir(&real).map_err(fail)?;
+    fn walk(root: &Path, rel: &str, out: &mut Read, bytes: &mut usize) {
+        let Ok(list) = std::fs::read_dir(root.join(rel)) else {
+            out.left_out += 1;
             return;
         };
         for e in list.flatten() {
-            let (path, name) = (e.path(), e.file_name().to_string_lossy().to_string());
-            let Ok(meta) = std::fs::symlink_metadata(&path) else {
-                continue;
-            };
-            if out.len() >= MAX_PAGES || name.starts_with('.') {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
                 continue;
             }
+            let path = if rel.is_empty() {
+                name.clone()
+            } else {
+                format!("{rel}/{name}")
+            };
+            let Ok(meta) = std::fs::symlink_metadata(root.join(&path)) else {
+                out.left_out += 1;
+                continue;
+            };
             if meta.is_dir() {
-                walk(root, &path, out);
-            } else if meta.is_file() && name.ends_with(".md") && meta.len() <= MAX_BYTES {
-                let (Ok(rel), Ok(text)) = (path.strip_prefix(root), std::fs::read_to_string(&path))
-                else {
+                walk(root, &path, out, bytes);
+            } else if name.ends_with(".md") {
+                let size = (meta.len() as usize).min(crate::specs::MAX_BYTES as usize);
+                if out.pages.len() >= MAX_PAGES || *bytes + size > MAX_TOTAL {
+                    out.left_out += 1;
                     continue;
-                };
-                let rel = rel
-                    .components()
-                    .map(|c| c.as_os_str().to_string_lossy())
-                    .collect::<Vec<_>>();
-                out.push(Page {
-                    path: rel.join("/"),
-                    text,
-                });
+                }
+                match crate::specs::read(root, &path) {
+                    Ok((text, cut)) => {
+                        *bytes += text.len();
+                        out.pages.push(Page { path, text, cut });
+                    }
+                    Err(_) => out.left_out += 1,
+                }
             }
         }
     }
-    let mut out = Vec::new();
-    walk(dir, dir, &mut out);
-    out.sort_by(|a, b| a.path.cmp(&b.path));
-    out
+    let mut out = Read::default();
+    walk(&real, "", &mut out, &mut 0);
+    out.pages.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(out)
+}
+
+/// A wiki read, with what the tab draws of it worked out once: its tree, its pages' titles, and
+/// when it last changed.
+#[derive(Debug, Default)]
+pub struct Wiki {
+    pub pages: Vec<Page>,
+    pub left_out: usize,
+    pub tree: Vec<(usize, usize)>,
+    pub titles: Vec<String>,
+    pub last: Option<Last>,
+}
+
+impl Wiki {
+    pub fn new(read: Read, now: i64) -> Wiki {
+        Wiki {
+            tree: tree(&read.pages),
+            titles: read.pages.iter().map(title).collect(),
+            last: last(&read.pages, now),
+            pages: read.pages,
+            left_out: read.left_out,
+        }
+    }
 }
 
 /// The frontmatter's lines and the line the body starts on.
@@ -157,7 +215,8 @@ pub struct Inline {
 }
 
 /// A link's target from the page at `from`: a page's path (relative to `from`'s folder, `/` from the
-/// wiki's root, `.md` added when it has none), a web address, or nothing (an anchor alone).
+/// wiki's root, `.md` added to a name with no extension), a web address, or nothing: an anchor
+/// alone, a path that climbs out of the wiki, a file that isn't markdown, another scheme.
 fn href(from: &str, h: &str) -> Option<Href> {
     let h = h.trim().trim_matches(['<', '>']);
     // Only the web's own schemes are opened: a page's `file://` or an app's scheme stays text.
@@ -184,16 +243,19 @@ fn href(from: &str, h: &str) -> Option<Href> {
     for s in h.trim_start_matches('/').split('/') {
         match s {
             "" | "." => {}
-            ".." => _ = parts.pop(),
+            ".." => _ = parts.pop()?,
             s => parts.push(s),
         }
     }
     let path = parts.join("/");
-    Some(Href::Page(if path.ends_with(".md") {
-        path
-    } else {
-        format!("{path}.md")
-    }))
+    let ext = (parts.last()?.rsplit_once('.'))
+        .map(|(_, e)| e)
+        .filter(|e| (1..=5).contains(&e.len()) && e.chars().all(|c| c.is_ascii_alphanumeric()));
+    match ext {
+        None => Some(Href::Page(format!("{path}.md"))),
+        Some("md") => Some(Href::Page(path)),
+        Some(_) => None,
+    }
 }
 
 /// A line's inline markdown: `code`, **bold**, [text](link) and an Obsidian vault's [[page|text]].
@@ -263,7 +325,7 @@ pub fn inline(from: &str, s: &str) -> Inline {
 /// `[[cli]]`).
 pub fn find(pages: &[Page], path: &str) -> Option<usize> {
     let path = path.trim_start_matches('/');
-    (pages.iter().position(|p| p.path == path)).or_else(|| {
+    find_exact(pages, path).or_else(|| {
         let tail = format!("/{path}");
         let mut hits = (pages.iter().enumerate()).filter(|(_, p)| p.path.ends_with(&tail));
         match (hits.next(), hits.next()) {
@@ -271,6 +333,10 @@ pub fn find(pages: &[Page], path: &str) -> Option<usize> {
             _ => None,
         }
     })
+}
+
+fn find_exact(pages: &[Page], path: &str) -> Option<usize> {
+    pages.iter().position(|p| p.path == path)
 }
 
 /// A block of a page, with the file's line it starts on.
@@ -377,50 +443,53 @@ pub fn block_at(blocks: &[(usize, Block)], line: usize) -> usize {
     blocks.iter().rposition(|(n, _)| *n <= line).unwrap_or(0)
 }
 
-/// The tree: the index first, then the pages its links name in their order, a list item's depth
-/// by its indent; the pages it doesn't link last, by path. As (page, depth).
+/// The tree: the index first, then the pages its blocks link in their order, a list item under the
+/// linked item above it with less indent (an unlinked label, a heading or a paragraph closes what is
+/// above); the pages it doesn't link last, by path. As (page, depth).
 pub fn tree(pages: &[Page]) -> Vec<(usize, usize)> {
+    let mut seen = vec![false; pages.len()];
     let mut out: Vec<(usize, usize)> = vec![];
     if let Some(ix) = find_exact(pages, "index.md") {
+        seen[ix] = true;
         out.push((ix, 0));
-        let (_, start) = front(&pages[ix].text);
-        let mut code = false;
-        for line in pages[ix].text.lines().skip(start) {
-            let t = line.trim_start();
-            if t.starts_with("```") || t.starts_with("~~~") {
-                code = !code;
-            }
-            let listed = t.starts_with(['-', '*', '+'])
-                || t.split_once(". ")
-                    .is_some_and(|(n, _)| n.chars().all(|c| c.is_ascii_digit()));
-            if code || !listed && !t.contains("](") && !t.contains("[[") {
-                continue;
-            }
-            let depth = 1 + if listed {
-                (line.len() - t.len()) / 2
-            } else {
-                0
+        let mut above: Vec<usize> = vec![]; // the indents of the linked items above
+        for (_, b) in blocks(&pages[ix].text) {
+            let (indent, text) = match &b {
+                Block::Item(d, _, t) => (Some(*d), t),
+                Block::Para(t) => (None, t),
+                _ => {
+                    above.clear();
+                    continue;
+                }
             };
-            for (_, m) in inline("index.md", t).marks {
+            match indent {
+                Some(d) => {
+                    while above.last().is_some_and(|&o| o >= d) {
+                        above.pop();
+                    }
+                }
+                None => above.clear(),
+            }
+            let depth = 1 + above.len();
+            let mut linked = false;
+            for (_, m) in inline("index.md", text).marks {
                 if let Mark::Link(Href::Page(p)) = m
                     && let Some(i) = find(pages, &p)
-                    && !out.iter().any(|&(o, _)| o == i)
+                    && !seen[i]
                 {
+                    seen[i] = true;
                     out.push((i, depth));
+                    linked = true;
                 }
+            }
+            if let (Some(d), true) = (indent, linked) {
+                above.push(d);
             }
         }
     }
-    let rest: Vec<usize> = (0..pages.len())
-        .filter(|i| !out.iter().any(|&(o, _)| o == *i))
-        .collect();
     let depth = usize::from(!out.is_empty());
-    out.extend(rest.into_iter().map(|i| (i, depth)));
+    out.extend((0..pages.len()).filter(|&i| !seen[i]).map(|i| (i, depth)));
     out
-}
-
-fn find_exact(pages: &[Page], path: &str) -> Option<usize> {
-    pages.iter().position(|p| p.path == path)
 }
 
 /// The breadcrumbs to a page: the tree's nodes above it, then it.
@@ -463,12 +532,56 @@ pub fn search(pages: &[Page], query: &str) -> Vec<(usize, usize, String)> {
     out
 }
 
-/// A frontmatter date or time in seconds: `2026-12-15` (its midnight, UTC) or `2026-12-15T04:10:00Z`.
-pub fn when(v: &str) -> Option<i64> {
+/// The search box's keys under the Wiki tab (`shown`): `/` opens it, and a typed character opens it
+/// with that character, so typing under the tab never reaches the chat's draft; while open, Esc
+/// clears and closes it, ↵ closes it, ⌫ deletes. Whether the key was taken.
+pub fn search_key(
+    shown: bool,
+    query: &mut String,
+    finding: &mut bool,
+    key: &str,
+    typed: Option<&str>,
+    plain: bool,
+) -> bool {
+    let typed = typed.filter(|t| plain && !t.is_empty() && !t.chars().any(char::is_control));
+    if !shown {
+        return false;
+    }
+    match (*finding, key) {
+        (false, "/") if plain => *finding = true,
+        (true, "escape") => {
+            query.clear();
+            *finding = false;
+        }
+        (true, "enter") => *finding = false,
+        (true, "backspace") => _ = query.pop(),
+        _ => match typed {
+            Some(t) => {
+                *finding = true;
+                query.push_str(t);
+            }
+            None => return false,
+        },
+    }
+    true
+}
+
+/// When the wiki last changed, and the pull request that did it when a page's date is the newest.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Last {
+    pub at: i64,
+    /// A page's `updated` with no time: its midnight, UTC.
+    pub day_only: bool,
+    pub pr: Option<u64>,
+}
+
+/// A frontmatter date or time in seconds, and whether it is a day only: `2026-12-15` (its midnight,
+/// UTC) or `2026-12-15T04:10:00Z`.
+pub fn when(v: &str) -> Option<(i64, bool)> {
     let v = v.trim().trim_matches(['"', '\'']);
     match v.len() {
-        10 => model::epoch(&format!("{v}T00:00:00Z")),
-        _ => model::epoch(v),
+        10 => Some((model::epoch(&format!("{v}T00:00:00Z"))?, true)),
+        _ => Some((model::epoch(v)?, false)),
     }
 }
 
@@ -482,52 +595,78 @@ pub fn pr_of(sources: &str) -> Option<u64> {
     after("/pull/").into_iter().chain(after("#")).max()
 }
 
-/// When the wiki was last changed: the latest of its record's `generatedAt` (the index's) and its
-/// pages' `updated`, and the pull request the latest-updated page names, if it names one.
-pub fn last(pages: &[Page]) -> Option<(i64, Option<u64>)> {
-    let record =
-        find_exact(pages, "index.md").and_then(|i| when(&field(&pages[i].text, "generatedAt")?));
-    let updated = (pages.iter())
+/// When the wiki last changed: its record's `generatedAt` (the index's), or the newest `updated` of
+/// its pages (the log's left out: a log line alone changes no page) when that day is as new or newer,
+/// with the newest pull request those pages name. A date more than a day ahead is left out.
+pub fn last(pages: &[Page], now: i64) -> Option<Last> {
+    let sane = |(at, day): (i64, bool)| (at <= now + DAY).then_some((at, day));
+    let record = find_exact(pages, "index.md")
+        .and_then(|i| when(&field(&pages[i].text, "generatedAt")?))
+        .and_then(sane)
+        .map(|(at, _)| at);
+    let dated: Vec<((i64, bool), Option<u64>)> = (pages.iter())
+        .filter(|p| p.path != "log.md")
         .filter_map(|p| {
-            Some((
-                when(&field(&p.text, "updated")?)?,
-                field(&p.text, "sources").and_then(|s| pr_of(&s)),
-            ))
+            let at = sane(when(&field(&p.text, "updated")?)?)?;
+            Some((at, field(&p.text, "sources").and_then(|s| pr_of(&s))))
         })
-        .max_by_key(|&(at, pr)| (at, pr.is_some()));
-    match (record, updated) {
-        (None, None) => None,
-        (r, u) => Some((
-            r.into_iter().chain(u.map(|u| u.0)).max()?,
-            u.and_then(|u| u.1),
-        )),
+        .collect();
+    let newest = dated.iter().map(|&(at, _)| at).max_by_key(|&(at, _)| at);
+    let page = newest.map(|(at, day_only)| Last {
+        at,
+        day_only,
+        pr: (dated.iter().filter(|(a, _)| a.0 == at))
+            .filter_map(|&(_, pr)| pr)
+            .max(),
+    });
+    match (record, page) {
+        (Some(r), Some(p)) if r < p.at + if p.day_only { DAY } else { 1 } => Some(p),
+        (Some(r), _) => Some(Last {
+            at: r,
+            day_only: false,
+            pr: None,
+        }),
+        (None, p) => p,
     }
 }
 
-/// Whether a wiki last changed at `at` is fresh: the dot's green.
-pub fn fresh(at: i64, now: i64) -> bool {
-    now - at <= FRESH_SECS
+/// Whether the wiki is fresh: the dot's green. A day-only date counts to that day's end.
+pub fn fresh(last: &Last, now: i64) -> bool {
+    now - (last.at + if last.day_only { DAY - 1 } else { 0 }) <= FRESH_SECS
 }
 
-/// How long ago, in words: "just now", "5 minutes ago", "2 hours ago", "3 days ago".
-pub fn ago(at: i64, now: i64) -> String {
+/// How long ago, in words: "just now", "5 minutes ago", "2 hours ago", "3 days ago"; a day-only
+/// date "today" or "N days ago".
+pub fn ago(at: i64, now: i64, day_only: bool) -> String {
     let s = (now - at).max(0);
     let (n, unit) = match s {
+        _ if day_only && s < DAY => return "today".into(),
+        _ if day_only => (s / DAY, "day"),
         0..60 => return "just now".into(),
         60..3600 => (s / 60, "minute"),
-        3600..86400 => (s / 3600, "hour"),
-        _ => (s / 86400, "day"),
+        3600..DAY => (s / 3600, "hour"),
+        _ => (s / DAY, "day"),
     };
     format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" })
 }
 
 /// The footer's words: which pull request last updated the wiki, and when.
-pub fn footer(last: Option<(i64, Option<u64>)>, now: i64) -> String {
+pub fn footer(last: Option<Last>, now: i64) -> String {
     match last {
         None => "No date in its pages".into(),
-        Some((at, Some(pr))) => format!("Updated by PR #{pr} · {}", ago(at, now)),
-        Some((at, None)) => format!("Updated {}", ago(at, now)),
+        Some(l) => {
+            let ago = ago(l.at, now, l.day_only);
+            match l.pr {
+                Some(pr) => format!("Updated by PR #{pr} · {ago}"),
+                None => format!("Updated {ago}"),
+            }
+        }
     }
+}
+
+/// How many files the read left out, in words.
+pub fn left_words(n: usize) -> String {
+    format!("{n} page{} left out", if n == 1 { "" } else { "s" })
 }
 
 /// Whether the engine is writing this project's wiki now: its `wiki` item queued, running or held.
@@ -539,13 +678,16 @@ pub fn writing(items: &[model::Item], repo: &str) -> bool {
     })
 }
 
-/// The pull request a finished `wiki` run of this project opened: its pages show in the checkout
-/// only once that is merged and pulled.
-pub fn written_in(items: &[model::Item], repo: &str) -> Option<String> {
+/// The pull request a finished `wiki` run of this project opened, and whether it is still open
+/// (among `open`, your open PRs): its pages show in the checkout only once it is merged and pulled,
+/// and the engine writes no other while it is open.
+pub fn written_in(items: &[model::Item], open: &[&str], repo: &str) -> Option<(String, bool)> {
     let i = items
         .iter()
         .find(|i| i.kind == "wiki" && i.repo.as_deref() == Some(repo))?;
-    (i.status == "done").then(|| i.prs.as_ref()?.first().cloned())?
+    let url = (i.status == "done").then(|| i.prs.as_ref()?.first().cloned())??;
+    let still = open.contains(&url.as_str());
+    Some((url, still))
 }
 
 #[cfg(test)]
@@ -556,6 +698,28 @@ mod tests {
         Page {
             path: path.into(),
             text: text.into(),
+            cut: false,
+        }
+    }
+
+    /// A scratch folder for one test, gone when it ends.
+    struct Scratch(std::path::PathBuf);
+    impl Scratch {
+        fn new(name: &str) -> Scratch {
+            let d = std::env::temp_dir().join(format!("wiki-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            Scratch(d)
+        }
+        fn put(&self, path: &str, text: &str) {
+            let f = self.0.join(path);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, text).unwrap();
+        }
+    }
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 
@@ -565,26 +729,96 @@ mod tests {
         assert_eq!(dir_of(Some("x/y=wiki a/b=docs/vault"), "a/b"), "docs/vault");
         assert_eq!(dir_of(Some("x/y=wiki"), "a/b"), "docs/wiki");
         // Out of the checkout, or not a pair: not taken.
-        for bad in ["a/b=../up", "a/b=/etc", "a/b=docs/.git", "a/b=", "a/b"] {
+        for bad in [
+            "a/b=../up",
+            "a/b=/etc",
+            "a/b=docs/.git",
+            "a/b=",
+            "a/b",
+            "a/b=docs/vault/",
+            "a=docs",
+        ] {
             assert_eq!(dir_of(Some(bad), "a/b"), "docs/wiki", "{bad}");
+            assert!(!pair(bad), "{bad}");
         }
+        assert!(pair("a.b/c-d=docs/vault"));
     }
 
     #[test]
     fn reads_the_md_files_under_its_folder_and_no_other() {
-        let d = std::env::temp_dir().join(format!("wiki-read-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(d.join("modules")).unwrap();
-        std::fs::create_dir_all(d.join(".obsidian")).unwrap();
-        std::fs::write(d.join("index.md"), "# Index").unwrap();
-        std::fs::write(d.join("modules/cli.md"), "# CLI").unwrap();
-        std::fs::write(d.join("notes.txt"), "no").unwrap();
-        std::fs::write(d.join(".obsidian/x.md"), "no").unwrap();
-        let read = read(&d);
-        let _ = std::fs::remove_dir_all(&d);
-        let paths: Vec<_> = read.iter().map(|p| p.path.as_str()).collect();
+        let s = Scratch::new("read");
+        s.put("docs/wiki/index.md", "# Index");
+        s.put("docs/wiki/modules/cli.md", "# CLI");
+        s.put("docs/wiki/notes.txt", "no");
+        s.put("docs/wiki/.obsidian/x.md", "no");
+        let read = read(&s.0, "docs/wiki").unwrap();
+        let paths: Vec<_> = read.pages.iter().map(|p| p.path.as_str()).collect();
         assert_eq!(paths, ["index.md", "modules/cli.md"]);
-        assert!(super::read(Path::new("/no/such/wiki")).is_empty());
+        assert_eq!(read.left_out, 0);
+        // No folder: no wiki yet, not an error.
+        let none = super::read(&s.0, "docs/none").unwrap();
+        assert!(none.pages.is_empty());
+    }
+
+    #[test]
+    fn links_are_left_out_and_never_followed_out_of_the_checkout() {
+        let s = Scratch::new("links");
+        let away = Scratch::new("links-away");
+        away.put("secret.md", "# Secret");
+        s.put("docs/wiki/index.md", "# Index");
+        std::os::unix::fs::symlink(&away.0, s.0.join("docs/wiki/away")).unwrap();
+        std::os::unix::fs::symlink(away.0.join("secret.md"), s.0.join("docs/wiki/s.md")).unwrap();
+        let read = read(&s.0, "docs/wiki").unwrap();
+        let paths: Vec<_> = read.pages.iter().map(|p| p.path.as_str()).collect();
+        assert_eq!(paths, ["index.md"], "the pages read stay the same");
+        assert_eq!(read.left_out, 1, "the linked page is counted");
+        // A wiki folder that is itself a link out of the checkout isn't read.
+        std::os::unix::fs::symlink(&away.0, s.0.join("docs/out")).unwrap();
+        assert_eq!(
+            super::read(&s.0, "docs/out").unwrap_err(),
+            "docs/out leads out of the project's folder: not read"
+        );
+    }
+
+    #[test]
+    fn a_folder_it_cant_read_is_an_error_not_no_wiki() {
+        let s = Scratch::new("unreadable");
+        s.put("docs/wiki", "a file, not a folder");
+        assert!(
+            read(&s.0, "docs/wiki")
+                .unwrap_err()
+                .starts_with("Couldn't read docs/wiki: ")
+        );
+    }
+
+    #[test]
+    fn a_page_not_clean_utf8_or_too_big_is_read_cut_not_dropped() {
+        let s = Scratch::new("big");
+        std::fs::create_dir_all(s.0.join("w")).unwrap();
+        std::fs::write(s.0.join("w/odd.md"), b"caf\xe9 au lait").unwrap();
+        s.put(
+            "w/big.md",
+            &"x".repeat(crate::specs::MAX_BYTES as usize + 10),
+        );
+        let read = read(&s.0, "w").unwrap();
+        assert_eq!(read.pages[1].text, "caf\u{fffd} au lait");
+        assert!(read.pages[0].cut && !read.pages[1].cut);
+        assert_eq!(
+            (left_words(1), left_words(2)),
+            ("1 page left out".into(), "2 pages left out".into())
+        );
+        assert_eq!(read.pages[0].text.len(), crate::specs::MAX_BYTES as usize);
+    }
+
+    #[test]
+    fn all_pages_together_stop_at_8_mib() {
+        let s = Scratch::new("total");
+        let page = "x".repeat(crate::specs::MAX_BYTES as usize);
+        for n in 0..17 {
+            s.put(&format!("w/p{n:02}.md"), &page);
+        }
+        let read = read(&s.0, "w").unwrap();
+        assert_eq!((read.pages.len(), read.left_out), (16, 1));
     }
 
     #[test]
@@ -649,6 +883,56 @@ mod tests {
     }
 
     #[test]
+    fn links_that_leave_the_wiki_or_arent_pages_are_text() {
+        for odd in [
+            "../../README.md",
+            "../../apps/cli/src/main.ts",
+            "a.png",
+            "/../x",
+        ] {
+            assert!(
+                inline("index.md", &format!("[r]({odd})")).marks.is_empty(),
+                "{odd}"
+            );
+        }
+        let page = |from: &str, h: &str| inline(from, &format!("[r]({h})")).marks[0].1.clone();
+        assert_eq!(
+            page("a/b.md", "../c"),
+            Mark::Link(Href::Page("c.md".into()))
+        );
+        assert_eq!(
+            page("a/b.md", "v1.2-notes"),
+            Mark::Link(Href::Page("a/v1.2-notes.md".into()))
+        );
+        // An index linking the repository's README leaves the wiki's own README.md unlinked, last.
+        let pages = vec![
+            pg("README.md", "# Wiki readme"),
+            pg("index.md", "- [r](../../README.md)\n"),
+        ];
+        assert_eq!(tree(&pages), [(1, 0), (0, 1)]);
+    }
+
+    #[test]
+    fn text_with_accents_keeps_each_mark_on_its_word() {
+        let i = inline("a.md", "Ça `crée` **été** [über](b.md) fin");
+        assert_eq!(i.text, "Ça crée été über fin");
+        let words: Vec<_> = i.marks.iter().map(|(r, _)| &i.text[r.clone()]).collect();
+        assert_eq!(words, ["crée", "été", "über"]);
+        assert_eq!(
+            blocks("# Überblick\n- élément\n"),
+            [
+                (0, Block::Heading(1, "Überblick".into())),
+                (1, Block::Item(0, "•".into(), "élément".into()))
+            ]
+        );
+        let pages = vec![pg("a.md", "Das ist über alles.\n")];
+        assert_eq!(
+            search(&pages, "ÜBER"),
+            [(0, 0, "Das ist über alles.".into())]
+        );
+    }
+
+    #[test]
     fn blocks_of_a_page() {
         let text = "---\ntitle: T\n---\n# T\n\nOne line\nand more.\n\n## Modules\n\n- a\n  - b\n    goes on\n1. first\n\n```sh\nmake check\n# not a heading\n```\n\n| A | B |\n|---|---|\n| x | y |\n\n---\n> quoted\n";
         let b = blocks(text);
@@ -697,14 +981,44 @@ mod tests {
     }
 
     #[test]
-    fn this_repos_own_vault_reads_as_a_tree() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/vault");
-        let pages = read(&dir);
+    fn a_page_under_an_unlinked_label_isnt_put_under_the_page_above() {
+        let pages = vec![
+            pg(
+                "index.md",
+                "- [Overview](overview.md)\n- Modules\n  - [CLI](modules/cli.md)\n",
+            ),
+            pg("modules/cli.md", "# CLI"),
+            pg("overview.md", "# Overview"),
+        ];
         let t = tree(&pages);
-        assert_eq!(pages[t[0].0].path, "index.md");
-        assert_eq!(t.len(), pages.len(), "each page once");
+        assert_eq!(t, [(0, 0), (2, 1), (1, 1)]);
+        assert_eq!(crumbs(&t, 1), [0, 1]);
+    }
+
+    #[test]
+    fn the_tree_reads_the_index_as_its_blocks_do() {
+        // A ~~~ fence holding backticks, a rule and a bold line are no list items.
+        let pages = vec![
+            pg(
+                "index.md",
+                "~~~\n```\n- [In code](code.md)\n~~~\n---\n**[Bold](bold.md)**\n- [A](a.md)\n",
+            ),
+            pg("a.md", "# A"),
+            pg("bold.md", "# Bold"),
+            pg("code.md", "# Code"),
+        ];
+        assert_eq!(tree(&pages), [(0, 0), (1, 1), (2, 1), (3, 1)]);
+    }
+
+    #[test]
+    fn this_repos_own_vault_reads_as_a_tree() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let w = Wiki::new(read(&root, "docs/vault").unwrap(), 0);
+        assert_eq!(w.pages[w.tree[0].0].path, "index.md");
+        assert_eq!(w.tree.len(), w.pages.len(), "each page once");
+        assert_eq!(w.left_out, 0);
         // Its wikilinks name pages: the index links its wiki page and the Wiki tab's own.
-        let linked = |p: &str| t.iter().any(|&(i, d)| pages[i].path == p && d == 1);
+        let linked = |p: &str| (w.tree.iter()).any(|&(i, d)| w.pages[i].path == p && d == 1);
         assert!(linked("wiki/architecture/project-wiki.md"));
         assert!(linked("wiki/architecture/desktop-wiki.md"));
     }
@@ -729,6 +1043,50 @@ mod tests {
     }
 
     #[test]
+    fn the_search_box_takes_the_keys_under_the_tab_only() {
+        let (mut q, mut on) = (String::new(), false);
+        let mut key = |shown, k: &str, typed: Option<&str>, plain| {
+            let took = search_key(shown, &mut q, &mut on, k, typed, plain);
+            (took, q.clone(), on)
+        };
+        assert_eq!(
+            key(false, "a", Some("a"), true),
+            (false, "".into(), false),
+            "tab hidden"
+        );
+        assert_eq!(
+            key(true, "/", Some("/"), true),
+            (true, "".into(), true),
+            "/ opens it"
+        );
+        assert_eq!(key(true, "h", Some("h"), true), (true, "h".into(), true));
+        assert_eq!(key(true, "i", Some("i"), true), (true, "hi".into(), true));
+        assert_eq!(key(true, "backspace", None, true), (true, "h".into(), true));
+        assert_eq!(
+            key(true, "enter", None, true),
+            (true, "h".into(), false),
+            "↵ leaves it"
+        );
+        // Typing under the tab opens it with what's typed: never into the chat's draft.
+        assert_eq!(key(true, "o", Some("o"), true), (true, "ho".into(), true));
+        assert_eq!(
+            key(true, "escape", None, true),
+            (true, "".into(), false),
+            "Esc clears"
+        );
+        assert_eq!(
+            key(true, "k", Some("k"), false),
+            (false, "".into(), false),
+            "a chord goes on"
+        );
+        assert_eq!(
+            key(true, "escape", None, true),
+            (false, "".into(), false),
+            "closed: Esc goes on"
+        );
+    }
+
+    #[test]
     fn freshness_and_footer_words() {
         let now = model::epoch("2026-12-15T12:00:00Z").unwrap();
         let pages = vec![
@@ -742,29 +1100,71 @@ mod tests {
             ),
             pg("b.md", "---\nupdated: 2026-12-10\nsources: [#50]\n---\n"),
         ];
-        let l = last(&pages);
-        assert_eq!(l, Some((now - 7200, Some(48))));
-        assert_eq!(footer(l, now), "Updated by PR #48 · 2 hours ago");
-        assert!(fresh(now - 7200, now));
-        assert!(fresh(now - FRESH_SECS, now));
-        assert!(!fresh(now - FRESH_SECS - 1, now));
+        // The record is newer than every page: no page's PR is named.
+        let l = last(&pages, now);
+        assert_eq!(
+            l,
+            Some(Last {
+                at: now - 7200,
+                day_only: false,
+                pr: None
+            })
+        );
+        assert_eq!(footer(l, now), "Updated 2 hours ago");
+        assert!(fresh(&l.unwrap(), now));
+        // A page of the record's day is newest: the newest PR of that day's pages, as a day.
+        let mut same = pages.clone();
+        same.push(pg(
+            "c.md",
+            "---\nupdated: 2026-12-15\nsources: [#51]\n---\n",
+        ));
+        same.push(pg(
+            "d.md",
+            "---\nupdated: 2026-12-15\nsources: [#53, #52]\n---\n",
+        ));
+        let l = last(&same, now);
+        assert_eq!(l.unwrap().pr, Some(53));
+        assert_eq!(footer(l, now), "Updated by PR #53 · today");
         // Pages' dates alone, no record, no pull request.
         let old = vec![pg(
             "a.md",
             "---\nupdated: 2026-12-01\nsources: [src/]\n---\n",
         )];
-        let l = last(&old);
+        let l = last(&old, now);
         assert_eq!(footer(l, now), "Updated 14 days ago");
-        assert!(!fresh(l.unwrap().0, now));
+        assert!(!fresh(&l.unwrap(), now));
         assert_eq!(
-            footer(last(&[pg("a.md", "# A")]), now),
+            footer(last(&[pg("a.md", "# A")], now), now),
             "No date in its pages"
         );
-        assert_eq!(ago(now - 30, now), "just now");
-        assert_eq!(ago(now - 60, now), "1 minute ago");
-        assert_eq!(ago(now - 86400, now), "1 day ago");
+        // A day counts to its end: 7 days ago is still fresh.
+        let week = Last {
+            at: now - 12 * 3600 - 7 * 86400,
+            day_only: true,
+            pr: None,
+        };
+        assert!(fresh(&week, now));
+        assert_eq!(ago(now - 30, now, false), "just now");
+        assert_eq!(ago(now - 60, now, false), "1 minute ago");
+        assert_eq!(ago(now - 86400, now, false), "1 day ago");
+        assert_eq!(ago(now - 3600, now, true), "today");
+        assert_eq!(ago(now - 2 * 86400, now, true), "2 days ago");
         assert_eq!(pr_of("[#47, x/pull/9]"), Some(47));
         assert_eq!(pr_of("[apps/cli]"), None);
+    }
+
+    #[test]
+    fn dates_ahead_and_the_log_dont_keep_it_fresh() {
+        let now = model::epoch("2026-12-15T12:00:00Z").unwrap();
+        let pages = vec![
+            pg("index.md", "---\ngeneratedAt: 2027-06-01T00:00:00Z\n---\n"),
+            pg("a.md", "---\nupdated: 2026-01-01\n---\n"),
+            pg("b.md", "---\nupdated: 2030-01-01\n---\n"),
+            pg("log.md", "---\nupdated: 2026-12-15\nsources: [#9]\n---\n"),
+        ];
+        let l = last(&pages, now).unwrap();
+        assert_eq!(l.at, model::epoch("2026-01-01T00:00:00Z").unwrap());
+        assert!(!fresh(&l, now));
     }
 
     #[test]
@@ -780,12 +1180,18 @@ mod tests {
         assert!(!writing(&[it("a/b", "done")], "a/b"));
         assert!(!writing(&[it("x/y", "running")], "a/b"));
         let mut done = it("a/b", "done");
-        assert_eq!(written_in(&[done.clone()], "a/b"), None);
-        done.prs = Some(vec!["https://github.com/a/b/pull/9".into()]);
+        assert_eq!(written_in(&[done.clone()], &[], "a/b"), None);
+        let url = "https://github.com/a/b/pull/9";
+        done.prs = Some(vec![url.into()]);
         assert_eq!(
-            written_in(&[done.clone()], "a/b").as_deref(),
-            Some("https://github.com/a/b/pull/9")
+            written_in(&[done.clone()], &[], "a/b"),
+            Some((url.into(), false))
         );
-        assert_eq!(written_in(&[done], "x/y"), None);
+        assert_eq!(
+            written_in(&[done.clone()], &[url], "a/b"),
+            Some((url.into(), true)),
+            "still open"
+        );
+        assert_eq!(written_in(&[done], &[], "x/y"), None);
     }
 }

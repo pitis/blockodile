@@ -101,6 +101,8 @@ enum Kind {
     Efforts,
     /// `owner/repo=tracker` pairs, space separated: a project's own (`model::tracker_pair`).
     Trackers,
+    /// `owner/repo=<folder>` pairs, space separated: a project's wiki folder (`wiki::pair`).
+    WikiDirs,
     /// `kind=model` pairs, space separated: one of `RUN_KINDS` and a model's name (`MODEL_WORD`).
     Models,
 }
@@ -118,6 +120,7 @@ impl Kind {
             Kind::List => "list",
             Kind::Efforts => "efforts",
             Kind::Trackers => "trackers",
+            Kind::WikiDirs => "wikidirs",
             Kind::Models => "models",
         }
     }
@@ -329,7 +332,7 @@ const AUTOPILOT: [(&str, &str, Kind, Tab); 46] = [
     (
         "wikiDirByRepo",
         "A project's wiki folder when it isn't docs/wiki (owner/repo=docs/vault, space separated)",
-        Kind::Word,
+        Kind::WikiDirs,
         Tab::Runs,
     ),
     (
@@ -541,6 +544,14 @@ fn autopilot_value(kind: Kind, typed: &str) -> Result<serde_json::Value, String>
         Kind::Trackers if t.split(' ').filter(|p| !p.is_empty()).all(crate::model::tracker_pair) => {
             Ok(t.into())
         }
+        Kind::WikiDirs if t.split(' ').filter(|p| !p.is_empty()).all(crate::wiki::pair) => {
+            Ok(t.into())
+        }
+        Kind::WikiDirs => Err(
+            "owner/repo=<folder> pairs, space separated: a folder inside the repository, as \
+             docs/vault (no / at either end, no .., no dot folder)"
+                .into(),
+        ),
         Kind::Trackers => Err(
             "owner/repo=tracker pairs, space separated: github, off, jira:KEY or linear:KEY (KEY in \
              capitals, as in ABC-12)"
@@ -3033,6 +3044,20 @@ mod tests {
             "a/b",
         ] {
             assert!(autopilot_value(Kind::Trackers, bad).is_err(), "{bad}");
+        }
+        assert_eq!(
+            autopilot_value(Kind::WikiDirs, " a/b=docs/vault  c.d/e=wiki "),
+            Ok(json!("a/b=docs/vault  c.d/e=wiki"))
+        );
+        for bad in [
+            "a/b=docs/vault/",
+            "a/b=../up",
+            "a/b=/etc",
+            "a/b=docs/.git",
+            "a=docs",
+            "a/b",
+        ] {
+            assert!(autopilot_value(Kind::WikiDirs, bad).is_err(), "{bad}");
         }
         assert_eq!(
             autopilot_value(Kind::Efforts, " fix=high  bug=medium "),
