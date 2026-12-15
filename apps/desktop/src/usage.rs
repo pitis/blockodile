@@ -73,11 +73,11 @@ pub fn parse(out: &str) -> Result<Usage, String> {
     serde_json::from_str(out).map_err(|e| format!("usage isn't readable: {e}"))
 }
 
-fn money(usd: f64) -> String {
+pub(crate) fn money(usd: f64) -> String {
     format!("${usd:.2}")
 }
 
-fn time(seconds: u64) -> String {
+pub(crate) fn time(seconds: u64) -> String {
     let (h, m) = (seconds / 3600, seconds % 3600 / 60);
     if h > 0 {
         format!("{h}h {m}m")

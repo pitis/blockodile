@@ -2430,5 +2430,174 @@ eq "one that can't answer says why" "linear.sh: set LINEAR_API_KEY in config.env
 fails_ok "a key is only a key" "$A" check 'jira:ABC;id' acme/ls
 fails_ok "a repository only a repository" "$A" check jira:ABC 'acme/ls --x'
 
+echo "# automations"
+# A prompt of yours on a schedule (#48). The engine's clock is AUTOPILOT_NOW (seconds); days and hours are the zone's.
+export AUTOPILOT_STATE="$T/auto" TZ=Europe/Bucharest LC_ALL=C; F="$AUTOPILOT_STATE/items"; AU="$T/automations"
+mkdir -p "$F"; touch "$FAKE_HERDR/up"; : > "$FAKE_HERDR/tabs"
+cfg 'REPOS="acme/web acme/api"' 'RUN_MODEL=opus' "WORKSPACE=$T/ws" "HERDR_SESSION=autopilot-test-$$" 'SHELL_WAIT=1'
+"$A" trust-guards >/dev/null
+secs() { date -j -f '%Y-%m-%d %H:%M:%S' "$1:00" +%s 2>/dev/null || date -d "$1" +%s; }
+at() { AUTOPILOT_NOW="$(secs "$1")" "${@:2}"; }  # at "2026-12-15 10:00" <command…>: a Tuesday
+chk() { at "${2:-2026-12-15 10:00}" "$A" automation check "$1" 2>&1 | paste -sd'|' -; }
+eq "plain words: a weekday and a time" "0 9 * * 1 (this Mac's local time)|next: Mon 21 Dec 09:00, Mon 28 Dec 09:00, Mon 04 Jan 09:00" "$(chk 'every Monday at 9am')"
+eq "daily, with no time, is 09:00" "0 9 * * * (this Mac's local time)|next: Wed 16 Dec 09:00, Thu 17 Dec 09:00, Fri 18 Dec 09:00" "$(chk daily)"
+eq "hourly" "0 * * * * (this Mac's local time)|next: Tue 15 Dec 11:00, Tue 15 Dec 12:00, Tue 15 Dec 13:00" "$(chk hourly)"
+has "a time with minutes, in any letter case" "30 17 * * * (" "$(chk 'Daily at 5:30PM')"
+has "the 24-hour clock, and weekdays" "15 8 * * 1-5 (" "$(chk 'weekdays  at 8:15')"
+has "which skip the weekend" "next: Wed 16 Dec 08:15, Thu 17 Dec 08:15, Fri 18 Dec 08:15" "$(chk 'every weekday at 8:15')"
+has "12am is midnight" "0 0 * * 0 (" "$(chk 'every sunday at 12am')"
+has "and 12pm noon" "0 12 * * *" "$(chk 'every day at 12pm')"
+has "cron: steps, ranges and lists" "next: Tue 15 Dec 10:15, Tue 15 Dec 10:30, Tue 15 Dec 10:45" "$(chk '*/15 9-17 * * 1-5')"
+has "the last one of the day, then the next day's first" "next: Tue 15 Dec 17:45, Wed 16 Dec 09:00" "$(chk '*/15 9-17 * * 1,2,3' '2026-12-15 17:31')"
+has "a day of the year" "next: Fri 01 Jan 00:00" "$(chk '0 0 1 1 *')"
+has "Sunday is 7 too" "next: Sun 20 Dec 00:00" "$(chk '0 0 * * 7')"
+has "a day of the month and a weekday: either one, as cron reads it" "next: Wed 13 Jan 09:00, Fri 15 Jan 09:00" "$(chk '0 9 13 * 5' '2027-01-12 10:00')"
+has "the night the clocks go forward has a midnight like any other" "next: Sun 28 Mar 00:00, Mon 29 Mar 00:00" "$(chk '0 0 * * *' '2027-03-27 12:00')"
+has "and a time the clocks skip waits for the next day" "next: Mon 29 Mar 03:30" "$(chk '30 3 * * *' '2027-03-27 12:00')"
+for s in 'every fortnight' '61 * * * *' '* * * *' '0 9 * * 8' 'daily at 25:00' 'daily at 13pm' '5-1 * * * *' '*/0 * * * *' '0 9 * * mon' '0 9 ,1 * *' 'hourly at 9am' ''; do
+  has "\"$s\" is refused, saying what is accepted" "isn't a schedule: a schedule is five cron fields" "$(chk "$s")"
+done
+fails_ok "and fails" "$A" automation check 'every fortnight'
+has "a day that never comes is refused too" "never comes" "$(chk '0 0 31 2 *')"
+
+printf 'Summarise what changed since yesterday.\n' > "$T/digest.md"
+out="$(at "2026-12-15 10:00" "$A" automation add "Daily digest" --project acme/web --schedule "daily at 9am" --instructions "$T/digest.md" --description "What changed" 2>&1)"
+eq "add shows the schedule back with its next run" "added daily-digest: 0 9 * * * (this Mac's local time), next Wed 16 Dec 09:00" "$(head -1 <<<"$out")"
+eq "it has a folder of its own: its record, its instructions, reports and memory" "automation.json instructions.md memory reports" "$(ls "$AU/daily-digest" | paste -sd' ' -)"
+eq "its record" "Daily digest|acme/web|daily at 9am|active|What changed" "$(jq -r '[.name, .project, .schedule, .state, .description] | join("|")' "$AU/daily-digest/automation.json")"
+has "a second one of that name is refused" "there is an automation \"daily-digest\" already" "$("$A" automation add "Daily digest" --project acme/web --schedule daily 2>&1)"
+has "so is a project that isn't yours" "isn't one of your projects" "$("$A" automation add Other --project evil/repo --schedule daily 2>&1)"
+has "a schedule it can't read" "isn't a schedule" "$("$A" automation add Other --project acme/web --schedule 'now and then' 2>&1)"
+has "a model that would be an option" "isn't a model's name" "$("$A" automation add Other --project acme/web --schedule daily --model --evil 2>&1)"
+fails_ok "and one with no project" "$A" automation add Other --schedule daily
+eq "none of them left a folder" "daily-digest" "$(ls "$AU" | paste -sd' ' -)"
+l() { at "${2:-2026-12-15 10:00}" "$A" automation list --json | jq -r --arg id "$1" '.[] | select(.id == $id) | [.name, .project, .schedule, .state, .why, .nextAt, (.last.status // "none")] | join("|")'; }
+eq "list: name, project, schedule, state, next run, last run" "Daily digest|acme/web|daily at 9am|active||Wed 16 Dec 09:00|none" "$(l daily-digest)"
+has "the table says whose clock" "times are this Mac's local time" "$("$A" automation list)"
+
+# The due check: a tick looks from the last time it looked to now.
+live_tab() { perl -e 'sleep 60' "$ROOT/autopilot.sh" _work automation-daily-digest --linger & live=$!; }
+tick_at() { at "$1" env AUTOPILOT_IN_HERDR=1 FAKE_HERDR_PID="$live" "$A" tick >/dev/null 2>&1; }
+I="$F/automation-daily-digest.json"
+live_tab
+tick_at "2026-12-15 18:00"
+fails_ok "before its time, nothing starts" test -e "$I"
+touch "$AUTOPILOT_STATE/PAUSED"; tick_at "2026-12-16 09:05"
+fails_ok "nor with the agent stopped, whatever the time" test -e "$I"
+rm "$AUTOPILOT_STATE/PAUSED"; tick_at "2026-12-18 12:00"
+eq "back after three missed times (the Mac asleep, the agent off), it runs, in its project, as any item does" "automation|running|acme/web|schedule|Daily digest|$live" \
+  "$(jq -r '[.kind, .status, .repo, .by, .title, .pid] | join("|")' "$I")"
+tick_at "2026-12-19 09:01"
+eq "a time that comes while its run is under way starts no second one" "1|$live" "$(grep -c 'automation-daily-digest queued' "$AUTOPILOT_STATE/autopilot.log")|$(jq -r .pid "$I")"
+kill "$live"; wait "$live" 2>/dev/null
+: > "$FAKE_LOG"; "$A" _work automation-daily-digest >/dev/null 2>&1
+eq "its run ends done" "done" "$(jq -r .status "$I")"
+prompt="$("$A" prompt automation-daily-digest)"
+has "its prompt is your instructions" "Summarise what changed since yesterday." "$prompt"
+has "in its project's clone" "cloned at \`$T/ws/web\`" "$prompt"
+has "with its folder, for its memory and its report" "kept between runs: \`$AU/daily-digest\`" "$prompt"
+hasnt "no placeholder is left" "{{" "$prompt"
+hasnt "your own instructions aren't screened" "--model haiku" "$(calls)"
+has "it runs on RUN_MODEL, having no model of its own" "--model opus" "$(calls)"
+has "under the run hook and the policy hook, as every run" "--settings $AUTOPILOT_STATE/run-settings.json" "$(calls)"
+has "and no run may change an automation through the engine" 'Bash(*blockodile automation *)' "$(calls)"
+eq "the run is in usage.jsonl, under its project" "automation-daily-digest|acme/web|automation|done|0.42" \
+  "$(jq -r '[.id, .project, .kind, .status, (.cost | tostring)] | join("|")' "$AUTOPILOT_STATE/usage.jsonl" | tail -1)"
+h="$("$A" automation log daily-digest --json)"
+eq "and in its history: how it ended, who started it, its cost and its report" "1|done|schedule|0.42|yes" \
+  "$(jq -r --arg d "$AU/daily-digest/reports/" '"\(length)|\(.[0].status)|\(.[0].by)|\(.[0].cost)|\(if (.[0].report | startswith($d)) then "yes" else .[0].report end)"' <<<"$h")"
+[ -s "$(jq -r '.[0].report' <<<"$h")" ] && ok "the report is the file its run wrote" || bad "the report is the file its run wrote"
+has "log says the same as a table" "done" "$("$A" automation log daily-digest)"
+tick_at "2026-12-19 09:02"
+eq "the three missed times were made up once: nothing more is due" "1|done" "$(jq length <<<"$("$A" automation log daily-digest --json)")|$(jq -r .status "$I")"
+eq "list has its last run" "active|done" "$(l daily-digest "2026-12-19 09:02" | cut -d'|' -f4,7)"
+
+# Run now is yours: it starts with the agent off, and one at a time.
+touch "$AUTOPILOT_STATE/PAUSED"; live_tab
+eq "Run now queues a run" "queued a run of daily-digest (automation-daily-digest)" "$("$A" automation run daily-digest 2>&1)"
+eq "yours, so it starts with the agent off" "queued|true|you" "$(jq -r '[.status, .manual, .by] | join("|")' "$I")"
+FAKE_HERDR_PID="$live" AUTOPILOT_IN_HERDR=1 "$A" _continue >/dev/null 2>&1
+eq "as a ticket you start does" "running" "$(jq -r .status "$I")"
+has "a second Run now waits for the first" "last run isn't over (running)" "$("$A" automation run daily-digest 2>&1)"
+kill "$live"; wait "$live" 2>/dev/null
+FAKE_NO_REPORT=1 "$A" _work automation-daily-digest >/dev/null 2>&1
+eq "a run that wrote no report has none in its history" "you|" "$("$A" automation log daily-digest --json | jq -r '"\(.[0].by)|\(.[0].report)"')"
+rm "$AUTOPILOT_STATE/PAUSED"
+
+# Failed: the latest run failed. Five in a row and it pauses itself.
+fail_run() { "$A" automation run daily-digest >/dev/null 2>&1; FAKE_MARKER='AUTOPILOT: FAILED the clone is missing' "$A" _work automation-daily-digest >/dev/null 2>&1; }
+st() { l daily-digest "${1:-2026-12-19 10:00}" | cut -d'|' -f4,5; }
+fail_run; fail_run
+eq "its latest run failed: Failed" "failed|" "$(st)"
+"$A" automation run daily-digest >/dev/null 2>&1; "$A" _work automation-daily-digest >/dev/null 2>&1
+eq "a run that ends well makes it Active again" "active|" "$(st)"
+fail_run; fail_run; fail_run; fail_run
+eq "four failed runs in a row, after a good one, leave it on" "failed|" "$(st)"
+: > "$FAKE_LOG"; fail_run
+eq "the fifth pauses it, saying why" "paused|Paused itself after 5 failed runs in a row" "$(st)"
+told "and tells you" "Daily digest paused itself"
+eq "paused, it has no next run" "" "$(l daily-digest | cut -d'|' -f6)"
+live_tab; tick_at "2026-12-21 09:05"
+eq "and its schedule starts nothing" "failed" "$(jq -r .status "$I")"
+eq "resume puts it back" "resumed daily-digest" "$(at "2026-12-21 10:00" "$A" automation resume daily-digest)"
+tick_at "2026-12-21 10:05"
+eq "from now: what it missed while paused isn't made up" "failed|Tue 22 Dec 09:00" "$(jq -r .status "$I")|$(l daily-digest "2026-12-21 10:05" | cut -d'|' -f6)"
+"$A" automation pause daily-digest >/dev/null; tick_at "2026-12-22 09:05"
+eq "one you paused starts nothing by its schedule" "paused|failed" "$(st | cut -d'|' -f1)|$(jq -r .status "$I")"
+has "but Run now still does" "queued a run" "$("$A" automation run daily-digest 2>&1)"
+"$A" _work automation-daily-digest >/dev/null 2>&1; "$A" automation resume daily-digest >/dev/null
+kill "$live"; wait "$live" 2>/dev/null
+
+# Editing, an empty one, the starters.
+: > "$FAKE_LOG"
+eq "edit changes its fields" "changed daily-digest" "$(at "2026-12-22 10:00" "$A" automation edit daily-digest --name Digest --schedule hourly --model sonnet 2>&1)"
+eq "the id stays, and a new schedule counts from now" "Digest|acme/web|hourly|active||Tue 22 Dec 11:00|done" "$(l daily-digest "2026-12-22 10:00")"
+has "a schedule it can't read changes nothing" "isn't a schedule" "$("$A" automation edit daily-digest --schedule sometimes --name Broken 2>&1)"
+eq "" "Digest" "$(jq -r .name "$AU/daily-digest/automation.json")"
+has "edit alone says where its instructions are" "its instructions: $AU/daily-digest/instructions.md" "$("$A" automation edit daily-digest)"
+"$A" automation run daily-digest >/dev/null 2>&1; "$A" _work automation-daily-digest >/dev/null 2>&1
+has "a run uses its own model" "--model sonnet" "$(calls)"
+hasnt "not RUN_MODEL" "--model opus" "$(calls)"
+has "an empty one is added paused, saying what it waits for" "added nightly, paused until it has instructions" "$("$A" automation add Nightly --project acme/api --schedule '0 2 * * *' 2>&1)"
+eq "and listed so" "paused|Paused until it has instructions" "$(l nightly | cut -d'|' -f4,5)"
+fails_ok "it can't be resumed" "$A" automation resume nightly
+fails_ok "nor run" "$A" automation run nightly
+echo "Check the nightly build." > "$AU/nightly/instructions.md"
+eq "with instructions written, it can" "resumed nightly" "$("$A" automation resume nightly)"
+eq "the starters: the five the ticket names" "ci-triage code-health coverage digest wiki" "$("$A" automation starters --json | jq -r '[.[].key] | sort | join(" ")')"
+eq "each a name, a schedule the engine reads, and a description" "5" \
+  "$("$A" automation starters --json | jq -r '.[] | select(.name != "" and .description != "") | .schedule' | while read -r s; do "$A" automation check "$s" >/dev/null 2>&1 && echo ok; done | wc -l | tr -d ' ')"
+has "a starter is added with its own name and schedule" "added ci-failure-triage: 0 8 * * 1-5" "$("$A" automation add --starter ci-triage --project acme/api 2>&1)"
+has "and its prompt as the instructions, without its header" "Look at the CI of this project's default branch" "$(head -1 "$AU/ci-failure-triage/instructions.md")"
+has "or with a name and a schedule of yours" "added api-digest: 0 * * * *" "$("$A" automation add "API digest" --starter digest --project acme/api --schedule hourly 2>&1)"
+fails_ok "a starter it doesn't have is refused" "$A" automation add --starter ../../etc/passwd --project acme/api
+
+# What a run may write: its reports and memory, never an automation itself.
+eq "a run writes its report" 0 "$(hook Write "$AU/nightly/reports/2026-12-15-0200.md")"
+eq "and its memory" 0 "$(hook Edit "$AU/nightly/memory/notes.md")"
+eq "never its instructions" 2 "$(hook Write "$AU/nightly/instructions.md")"
+eq "nor its schedule" 2 "$(hook Edit "$AU/nightly/automation.json")"
+eq "nor its history" 2 "$(hook Write "$AU/nightly/runs.jsonl")"
+eq "nor a new automation" 2 "$(hook Write "$AU/evil/automation.json")"
+eq "nor any of it by a path through its reports" 2 "$(hook Write "$AU/nightly/reports/../instructions.md")"
+eq "nor from a shell" 2 "$(hook Bash "echo x > $AU/nightly/instructions.md")"
+eq "reading its memory, from a shell too, is fine" "0 0" "$(hook Read "$AU/nightly/memory/notes.md") $(hook Bash "cat $AU/nightly/memory/notes.md")"
+eq "a run adding an automation through the engine is refused" 2 "$(hook Bash "blockodile automation add x --project a/b --schedule hourly")"
+eq "or starting one" 2 "$(hook Bash "$ROOT/autopilot.sh automation run nightly")"
+eq "listing them is fine" 0 "$(hook Bash "blockodile automation list")"
+mkdir -p "$T/repo-copy/hooks"; cp "$ROOT/hooks/protect-autopilot.sh" "$T/repo-copy/hooks/"
+eq "beside a copy run from its repo, whose own files a run can't touch, its report still goes" "0 2" \
+  "$(H="$T/repo-copy/hooks/protect-autopilot.sh" AUTOPILOT_CONFIG="$T/repo-copy/config.env" hook Write "$T/repo-copy/automations/x/reports/r.md") $(H="$T/repo-copy/hooks/protect-autopilot.sh" AUTOPILOT_CONFIG="$T/repo-copy/config.env" hook Write "$T/repo-copy/automations/x/instructions.md")"
+
+# Remove.
+"$A" automation run nightly >/dev/null 2>&1
+eq "remove deletes it" "removed nightly, with its reports and memory" "$("$A" automation remove nightly 2>&1)"
+fails_ok "its folder" test -e "$AU/nightly"
+fails_ok "and its waiting run" test -e "$F/automation-nightly.json"
+fails_ok "one that isn't there is refused" "$A" automation remove nightly
+fails_ok "and a name that is a path" "$A" automation remove ../automations
+eq "the others stay" "api-digest ci-failure-triage daily-digest" "$(ls "$AU" | paste -sd' ' -)"
+unset TZ LC_ALL
+
 echo
 [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

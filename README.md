@@ -87,6 +87,53 @@ A review, and a ticket run's review of its own diff, also follows your rules: `r
 
 If main moved while a ticket's run worked: with Autopilot on, the run merges it and tests again before going on. Started with ▶ Start while Autopilot is off, it stops once its work is pushed and tells you (`behind`).
 
+## Automations
+
+An automation is a prompt of yours that the agent runs on a schedule: a daily digest, a weekly look at code health.
+Each has a name, one of your projects (`REPOS`), a schedule and its instructions, and a folder of its own that stays
+between runs:
+
+```
+<config folder>/automations/<id>/     installed: ~/.config/blockodile/automations/; run from this folder: ./automations/
+  automation.json    name, project, schedule, model, state
+  instructions.md    what each run does: yours to edit, read at the start of every run
+  reports/           one file per run, written by the run
+  memory/            what a run leaves for the next one
+  runs.jsonl         its history: when, how it ended, how long, cost, the report
+```
+
+```
+./autopilot.sh automation starters                                   # the five to begin from
+./autopilot.sh automation add --starter digest --project acme/web    # its prompt and schedule, yours to edit
+./autopilot.sh automation add "Release notes" --project acme/web --schedule "every Friday at 4pm" --instructions notes.md
+./autopilot.sh automation check "weekdays at 8:30am"                 # a schedule shown back: its cron fields, its next three runs
+./autopilot.sh automation list                                       # name, project, schedule, next run, state, last run
+./autopilot.sh automation run release-notes                          # now, whatever the schedule says
+./autopilot.sh automation edit release-notes --schedule "0 16 * * 5" --model sonnet
+./autopilot.sh automation pause release-notes                        # resume, remove, log <id> the same way
+```
+
+- **Schedule.** Five cron fields (`0 9 * * 1`: numbers, `*`, lists, ranges, steps; a weekday is 0-7, both ends Sunday),
+  or one of `hourly`, `daily`, `weekdays`, `every <weekday>`, with `at 9am`, `at 5:30pm` or `at 17:00` after any but
+  `hourly`. With no time it runs at 09:00. Anything else is refused with that list. Times are this Mac's local time.
+- **When it runs.** The tick queues a run when a scheduled time has passed since it last looked, so a time missed
+  while the Mac slept or Autopilot was off is made up **once** when it's back, however many were missed. A scheduled
+  run waits while Autopilot is off; `automation run` (the window's Run now) starts even then, like ▶ Start. One
+  automation runs at a time, in a lane of its own beside tickets and reviews, and one automation never has two runs
+  at once: a time that comes while its last run is still going is skipped.
+- **A run** is an item like any other (`automation-<id>`: a Herdr tab, the policy hook, the denied tools, `runMinutes`,
+  a line in `usage`). It works in the project's clone under `WORKSPACE`, in a worktree if it changes files, gets your
+  instructions as its task, and is told where to write its report and where its memory is. Its last line is DONE,
+  BLOCKED or FAILED. Its model is the automation's own (`--model`), else `runModel`.
+- **States.** Active; Paused (by you, or by itself); Failed when its latest run failed. After 5 failed runs in a row
+  it pauses itself and notifies you; `resume` starts its count again. One added with no instructions is paused until
+  it has some.
+- **Remove** deletes its folder: its reports and its memory too.
+- **Starters** (`prompts/starter-*.md`): Daily status digest, Code health, Wiki refresh, CI failure triage, Test
+  coverage. Each is a name, a schedule and a prompt, copied into the new automation, where you edit them.
+
+In the window: the sidebar's Automations button (beside Usage), with the list, New automation and each one's page.
+
 ## Requirements
 
 - bash 4.4+ (macOS: `brew install bash`), `jq`, `herdr` (`brew install herdr`), `git`, `curl`
@@ -106,7 +153,7 @@ If main moved while a ticket's run worked: with Autopilot on, the run merges it 
 
 `blockodile apply` installs this engine beside the `blockodile` CLI (in `lib/agent/` of
 `~/Library/Application Support/Blockodile/`), and `blockodile` then runs it: `blockodile start <ticket>`, `approve`, `reply`, `continue`, `retry`,
-`skip`, `cancel`, `pause`, `resume`, `tail`, and `usage [week|month|all] [--json|--csv]` (runs, PRs and cost per project). Installed, it keeps your config in `~/.config/blockodile/config.env`
+`skip`, `cancel`, `pause`, `resume`, `tail`, `usage [week|month|all] [--json|--csv]` (runs, PRs and cost per project), and `automation list | add | edit | run | pause | resume | remove | log` (prompts of yours on a schedule: Automations, above). Installed, it keeps your config in `~/.config/blockodile/config.env`
 and its state in `~/.local/state/blockodile/`. To move an Autopilot you run from this folder in:
 `blockodile agent install --from <this folder>` copies its `config.env` and `.state/` (never over files already
 there), trusts the guards and installs the tick in place of this folder's (the same launchd job). The window drives
@@ -180,6 +227,7 @@ with `herdr session stop autopilot` while no run is in flight (it ends them), th
 | `mentions-on`, `mentions-off` | whether @mentions of you become items: **off until you switch it on** (the panel's Reviews switch too), and off means left alone: on starts from that moment, and off skips the mention items waiting to start. Someone else's comment, or a new issue's or PR's text, that tags you on a PR or issue in `REPOS` (only there) becomes `mention-<repo>-<n>`, in the reviews' lane: its run answers on the thread what it can (it can't commit, push, approve, merge, close or edit), posts nothing for a cc or a thanks, or ends BLOCKED, so it waits in Needs you. A thread anyone off the team wrote in, or a 4th round on one thread, waits for your OK. A waiting one closes by itself once you reply on the thread after it (not a run's post as you), or once its PR is merged or closed |
 | `retry <id>`, `skip <id>`, `cancel <id>` | start over / drop it / kill a running one |
 | `tail <id>` | follow a run's log |
+| `automation list \| starters \| check \| add \| edit \| run \| pause \| resume \| remove \| log` | prompts of yours on a schedule (Automations, above); `list`, `starters` and `log <id>` take `--json` (the window reads those) |
 | `focus <id>` | bring a run's tab to the front of the Herdr session |
 | `takeover <id>` | carry a run's session on yourself: `claude --resume` in `WORKSPACE`, in a tab named after the item (a running or queued one is paused first and stays paused; while you're in it nothing starts the item; an open take-over is brought forward) |
 | `prompt <id>` | print the prompt a run gets |
@@ -325,6 +373,14 @@ a design system rule), more tools to `EXTRA_ALLOWED_TOOLS`, more lanes to the en
   do. So only your own, unedited comments count, and none posted while an item on that thread ran.
   - **What's left:** a run of another item could still post on that thread as you, and resume one of your own items
     with words you didn't write. Nothing merges that way, and nothing flagged moves.
+- **Automations.** An automation's instructions are your own text, so they are not screened: they go to the run as
+  its task, as a ticket you wrote does. What keeps a run from giving the next ones new orders is the run hook: in the
+  automations folder a run may write only under an automation's `reports/` and `memory/`; `Edit` and `Write` anywhere
+  else there, a shell command that names the folder together with a writing command, and `automation add`, `edit`,
+  `run`, `pause`, `resume` and `remove` (through `autopilot.sh` or `blockodile`) are refused, and the last are denied
+  tools too. **Limits:** the definitions are not hashed as guards, so a run that gets past the text checks can change
+  one unseen, as it can an item's record; and what a run wrote in `memory/` is read by the next run as notes, not
+  orders, which is a sentence in its prompt, not a check.
 - **Workspace.** `WORKSPACE` must not contain autopilot's folder or `config.env`; runs refuse to start if it does,
   since every search in the workspace would reach the tokens.
 - **What the guards are not.** The hook checks shell commands by their text, which a determined run can get

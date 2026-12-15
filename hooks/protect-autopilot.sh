@@ -20,6 +20,9 @@ state_real="$(real_path "$state")"
 # The window's settings.json holds Autopilot's settings too (guarded by their hash): readable, not writable.
 settings="${BLOCKODILE_SETTINGS:-$HOME/.config/blockodile/settings.json}"
 settings_real="$(real_path "$settings")"
+# Automations live with the config, a folder each: its record and instructions are the owner's, like a ticket nobody
+# else can edit, so a run writes only what a run is for, its reports/ and memory/.
+autos_real="$(real_path "$(dirname "$config")/automations")"
 
 case "$tool" in
   Read|Edit|Write|MultiEdit|NotebookEdit)
@@ -29,6 +32,8 @@ case "$tool" in
     [ "$real" = "$config_real" ] && block "read autopilot's config (it holds tokens)"
     [ "$tool" = Read ] && exit 0
     [ "$real" = "$settings_real" ] && block "change the window's settings.json (it holds autopilot's settings)"
+    case "$real" in "$autos_real"/*/reports/* | "$autos_real"/*/memory/*) exit 0 ;;
+      "$autos_real"/*) block "change an automation (only its reports/ and memory/ are a run's to write)" ;; esac
     case "$real/" in "$guard_dir"/*) block "change autopilot's own files" ;; "$state_real"/*) block "change autopilot's state (its items, approvals and limits)" ;; esac ;;
   Grep|Glob|LS)
     # A search rooted in autopilot's folder, or in any folder that holds the config, would read the tokens.
@@ -43,12 +48,13 @@ case "$tool" in
     grep -qiE '\b(chflags|trust-guards)\b' <<<"$cmd" && block "change file flags or trust guard files"
     # Anywhere in the command, strict on purpose: text naming them is refused too (a run rewords it or uses a file).
     # Case-sensitive, as the commands are written, so prose about "a Blockodile run" is fine.
-    grep -qE "(autopilot\.sh|blockodile)[\"']?[[:space:]]+(approve|continue|retry|run|start|next|unpause|_work|_continue|reply|agent)\b" <<<"$cmd" \
-      && block "approve, start or continue an item: that's the owner's"
+    grep -qE "(autopilot\.sh|blockodile)[\"']?[[:space:]]+(approve|continue|retry|run|start|next|unpause|_work|_continue|reply|agent|automation[[:space:]]+(add|edit|run|pause|resume|remove))\b" <<<"$cmd" \
+      && block "approve, start or continue an item, or change an automation: that's the owner's"
     grep -qF -e "$(basename "$config")" -e "$config_real" <<<"$cmd" && block "touch autopilot's config (it holds tokens)"
     # Any mention of autopilot's folder or its state (the trusted manifest, the limits, the item records)
     # together with anything that can write, move or delete.
-    if grep -qiE "${guard_dir//./\\.}|${state//./\\.}|${state_real//./\\.}|autopilot/(autopilot\.sh|hooks|prompts|providers)|\.state/|guards\.sha256|limits\.env|blockodile/settings\.json" <<<"$cmd" \
+    # The automations' folder too: a run writes its report and memory with the Write tool, which is checked by path.
+    if grep -qiE "${guard_dir//./\\.}|${state//./\\.}|${state_real//./\\.}|${autos_real//./\\.}|autopilot/(autopilot\.sh|hooks|prompts|providers)|\.state/|guards\.sha256|limits\.env|blockodile/(settings\.json|automations)" <<<"$cmd" \
        && grep -qE '(^|[^0-9&>])>[^&]|>>|\btee\b|\bsed[[:space:]]+(-[a-zA-Z]*i|--in-place)|\bperl[[:space:]]+-[a-z]*i|\b(mv|cp|rm|rmdir|ln|chmod|chown|install|truncate|dd|rsync|touch|mkdir|unlink|patch)\b|\bgit[[:space:]].*\b(checkout|restore|apply|mv|rm|stash|clean)\b|\b(python3?|ruby|perl|node)[[:space:]]+-[ce]\b|\b(bash|sh|zsh)[[:space:]]+-c\b|\beval\b' <<<"$cmd"; then
       block "change autopilot's own files"
     fi ;;

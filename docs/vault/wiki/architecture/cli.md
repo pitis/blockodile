@@ -25,7 +25,7 @@ sources:
 # The `blockodile` CLI and agent hooks
 
 Commands: `status [--json]`, `apply [--off]`, `sudo apply --lock | --unlock`, `hook <agent> <event>`, and the agent's (`commands/agent.ts`): `start`, `approve`,
-`reply`, `continue`, `retry`, `skip`, `cancel`, `pause`, `resume`, `tail`, `usage`, each the installed engine's
+`reply`, `continue`, `retry`, `skip`, `cancel`, `pause`, `resume`, `tail`, `usage`, `automation` ([[wiki/architecture/automations|Automations]]), each the installed engine's
 own command (`start` is its `run`), run with argv and the terminal's stdio, and `agent install
 [--from <folder>] | uninstall | doctor | trust` (`install` copies the `config.env`
 and `.state/` of an Autopilot run from its folder into `~/.config/blockodile/config.env` and `~/.local/state/blockodile/`, never over

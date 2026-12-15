@@ -673,6 +673,7 @@ impl Item {
             "fix" => "fix round",
             "mention" => "mention",
             "findings" => "review for you",
+            "automation" => "automation",
             _ => "ticket",
         }
     }

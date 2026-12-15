@@ -2,6 +2,7 @@
 //! A sidebar of projects, each with its tickets and sessions, the selected one's terminal, what needs
 //! you, and Autopilot's queue.
 
+mod automations;
 mod bar_panel;
 mod board;
 mod board_view;
@@ -255,6 +256,8 @@ enum Cmd {
     Welcome,
     /// The Usage page (`usage.rs`).
     Usage,
+    /// The Automations page (`automations.rs`).
+    Automations,
     /// The Changes tab: the selected ticket's pull request, read in the window (`pr_view.rs`).
     Changes,
     /// Approves the pull request at this link, as the owner, of this head commit (the one on screen).
@@ -810,6 +813,8 @@ struct Desktop {
     page: Option<project_page::Page>,
     /// The Usage page's period and its last read (`usage.rs`).
     usage: usage::State,
+    /// The Automations page: the engine's list, and the view shown (`automations.rs`).
+    automations: automations::State,
     start: project_page::Start,
     /// The chat block's Claude session and its transcript as read so far, each session's draft (by
     /// pane), and its scroll (kept at the newest line as lines come).
@@ -1121,6 +1126,7 @@ impl Desktop {
             run_trees: None,
             page: None,
             usage: Default::default(),
+            automations: Default::default(),
             start: Default::default(),
             board_stale: false,
             board_read_at: None,
@@ -4197,6 +4203,12 @@ fn palette_entries(
     e.push(Entry::new("Welcome guide", "App", None, Cmd::Welcome));
     e.push(Entry::new("Usage", "Autopilot", None, Cmd::Usage));
     e.push(Entry::new(
+        "Automations",
+        "Autopilot",
+        None,
+        Cmd::Automations,
+    ));
+    e.push(Entry::new(
         "Start copied ticket",
         "Autopilot",
         None,
@@ -4740,6 +4752,7 @@ impl Desktop {
             Some(Cmd::QueuePage) => self.open_queue(window, cx),
             Some(Cmd::Welcome) => self.open_welcome(window, cx),
             Some(Cmd::Usage) => self.open_usage(window, cx),
+            Some(Cmd::Automations) => self.open_automations(window, cx),
             Some(Cmd::Changes) => self.show_changes(window, cx),
             Some(Cmd::PrApprove(url, head)) => self.pr_review(url, Some(head), None, cx),
             Some(Cmd::PrMerge(url, head)) => self.pr_merge(url, head, cx),
@@ -5659,6 +5672,7 @@ impl Render for Desktop {
                         Some(project_page::Page::Project(w)) => self.page_view(w, cx),
                         Some(project_page::Page::Welcome) => self.welcome_view(cx),
                         Some(project_page::Page::Usage) => self.usage_view(cx),
+                        Some(project_page::Page::Automations) => self.automations_view(cx),
                         None => self.blocks(cx).into_any_element(),
                     })
                     .children(self.dock_view(cx))
@@ -6171,21 +6185,43 @@ impl Desktop {
             );
         }
         list = list.child(
-            div().flex().px(px(6.)).mt(px(6.)).child(
-                button(
-                    "usage",
-                    "Usage",
-                    self.page == Some(project_page::Page::Usage),
-                    true,
+            div()
+                .flex()
+                .gap(px(6.))
+                .px(px(6.))
+                .mt(px(6.))
+                .child(
+                    button(
+                        "usage",
+                        "Usage",
+                        self.page == Some(project_page::Page::Usage),
+                        true,
+                    )
+                    .tooltip(|_, cx| {
+                        cx.new(|_| dock::Tip("Runs, PRs and cost per project".into()))
+                            .into()
+                    })
+                    .on_click(
+                        cx.listener(|this, _: &ClickEvent, window, cx| this.open_usage(window, cx)),
+                    ),
                 )
-                .tooltip(|_, cx| {
-                    cx.new(|_| dock::Tip("Runs, PRs and cost per project".into()))
+                .child(
+                    button(
+                        "automations",
+                        "Automations",
+                        self.page == Some(project_page::Page::Automations),
+                        true,
+                    )
+                    .tooltip(|_, cx| {
+                        cx.new(|_| {
+                            dock::Tip("Prompts of yours the agent runs on a schedule".into())
+                        })
                         .into()
-                })
-                .on_click(
-                    cx.listener(|this, _: &ClickEvent, window, cx| this.open_usage(window, cx)),
+                    })
+                    .on_click(cx.listener(
+                        |this, _: &ClickEvent, window, cx| this.open_automations(window, cx),
+                    )),
                 ),
-            ),
         );
         let off = self.hidden_count();
         if off > 0 {
@@ -7677,6 +7713,7 @@ mod tests {
         assert_eq!(find(&e, "Open queue"), Some(Cmd::QueuePage));
         assert_eq!(find(&e, "Welcome guide"), Some(Cmd::Welcome));
         assert_eq!(find(&e, "Usage"), Some(Cmd::Usage));
+        assert_eq!(find(&e, "Automations"), Some(Cmd::Automations));
         assert_eq!(find(&e, "Leave fullscreen"), Some(Cmd::Grid(GridKey::Full)));
         assert_eq!(
             find(&e, "Start Autopilot"),

@@ -98,6 +98,9 @@ fi
 # A turn that only ends when it's stopped: FAKE_HANG the first, FAKE_HANG_RESUME one that resumes.
 hang="${FAKE_HANG:-}"; [[ " $* " == *" --resume "* ]] && hang="${FAKE_HANG_RESUME:-}"
 if [ -n "$hang" ]; then sleep "$hang" >/dev/null 2>&1 & wait $!; exit 143; fi
+# An automation's run writes its report where its prompt says ("report to `<path>`"); FAKE_NO_REPORT: it writes none.
+report="$(grep -o 'report to `[^`]*`' <<<"$*" | head -1 | cut -d'`' -f2)"
+[ -z "$report" ] || [ -n "${FAKE_NO_REPORT:-}" ] || echo "# Report" > "$report"
 cat <<'EOF'
 {"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"git -C ws/app worktree add ws/.worktrees/x -b autopilot/x origin/main"}}]}}
 {"type":"assistant","message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"ws/.worktrees/x/src/a.ts"}}]}}

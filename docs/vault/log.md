@@ -339,3 +339,10 @@ moves it to Done. Jira and Linear stay opt-in. [[wiki/decisions/2026-11-11-merge
 The default layout is Terminal only, a shell never folds to a bar, and a session still on the old
 default (Terminal + shell) has that shell closed once, at the first Herdr read after the upgrade.
 The owner: "remove the shell bar completely". [[wiki/architecture/desktop-layouts|The window's layouts]].
+
+## [2026-12-15 04:30] feature | Automations: a prompt of yours on a schedule
+
+Ticket #48. The engine keeps each automation in a folder of its own beside its config, the tick queues a run
+when a scheduled time has passed (missed ones made up once), and a run is an item of kind `automation` in its
+own lane. `blockodile automation …` and the window's Automations page are the engine's commands.
+[[wiki/architecture/automations|Automations]].
