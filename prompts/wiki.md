@@ -5,14 +5,50 @@ This is a single non-interactive turn: the session ends the moment you give a fi
 
 ## The wiki
 
-The project's wiki lives in the repository, in `docs/wiki/`, as markdown committed with the code: a person or a run reads it to find their way around, and every ticket run's PR updates the pages its change touched. You write it, or bring it current when it is there already. These pages, each starting with a `# <title>` line:
+The project's wiki lives in the repository, in `{{WIKI_DIR}}/`, as markdown committed with the code. Blockodile writes it and every ticket run's PR keeps it current: nobody keeps it by hand. A person or a run reads it to find their way around.
 
-- `docs/wiki/overview.md`, **Overview**: what the project is and does, who uses it, the main parts, with a link to each other page.
-- `docs/wiki/architecture.md`, **Architecture**: how the parts fit and how a request or a run goes through them, then a **Modules** section: each top-level module or package, its path and what it does in a line. A module that needs more than a few lines gets its own page, `docs/wiki/modules/<name>.md`, linked from there.
-- `docs/wiki/run-and-test.md`, **Run and test**: how to install, run, build, test and check it, as the repository really does it (its scripts, Makefile, CI).
-- `docs/wiki/decisions.md`, **Decisions**: the decisions the code and its history show (stack, structure, conventions, what was chosen against), each with why, where that's known.
+**What this run does:**
 
-Write only what the code, its config, its docs and its git history show, and name the file each claim comes from. Mark anything you're unsure of **unverified**; never invent numbers or reasons. Keep each page short: a reader should finish it in a few minutes. Link to the repository's own docs (README, CLAUDE.md, ADRs) instead of copying them.
+<<<WIKI
+{{TEXT}}
+WIKI>>>
+
+**Its shape** (a wiki already in the folder keeps its own layout and rules, a `CLAUDE.md` or `README.md` in the folder: follow them, and add only what is missing):
+
+- `{{WIKI_DIR}}/index.md`, the root: links every page, grouped by kind. A page nothing links to won't be found, so every page is linked from here (or from a page linked from here).
+- `{{WIKI_DIR}}/log.md`, the log: one entry per change, newest last, `## [YYYY-MM-DD HH:MM] <op> | <title>` and a line or two on what changed, with the PR.
+- Pages by kind, each short (a reader finishes it in a few minutes):
+  - `overview.md`: what the project is and does, who uses it, its main parts.
+  - `architecture.md`: how the parts fit, how a request or a run goes through them, then a **Modules** section: each module's path and job in a line.
+  - `modules/<name>.md`: one page per module that needs more than a few lines.
+  - `apis.md`: the interfaces others call (HTTP routes, CLI commands, exported functions, events), where they are defined.
+  - `conventions.md`: how code is written here (layout, naming, errors, tests, commits), as the code and its config show it.
+  - `setup.md`: how to install, run, build, test and check it, as the repository really does it (its scripts, Makefile, CI).
+  - `decisions.md`, or `decisions/YYYY-MM-DD-<topic>.md` when there are many: what was decided, why, and what undoing it takes.
+- **Frontmatter on every page:**
+
+  ```
+  ---
+  title: <title>
+  created: <YYYY-MM-DD>
+  updated: <YYYY-MM-DD>
+  sources: [<the PR, and the files it is written from>]
+  status: current | superseded | unverified
+  ---
+  ```
+
+- **Traps** go on the page they belong to, under a `## Traps` heading: what breaks, what it looks like, what not to "fix".
+- A stale page you notice is corrected, or marked `status: superseded` with a link to what replaces it.
+
+**The record of this generation**, in `{{WIKI_DIR}}/index.md`'s frontmatter, besides its own keys:
+
+```
+generatedCommit: <the full sha of the default branch's commit the wiki was written from>
+generatedBranch: <that branch's name>
+generatedAt: <the time, UTC, as 2026-12-15T04:10:00Z>
+```
+
+Write only what the source, its configuration, its tests, its docs and its git history show, and name the file each claim comes from. Mark anything you're unsure of `status: unverified`; never invent numbers or reasons. Link to the repository's own docs (README, CLAUDE.md, ADRs) instead of copying them.
 
 ## Where things are
 
@@ -24,11 +60,11 @@ Write only what the code, its config, its docs and its git history show, and nam
 ## Workflow
 
 1. `git -C {{WORKSPACE}}/<name> fetch origin`, then a worktree from the latest default branch: `git -C {{WORKSPACE}}/<name> worktree add {{WORKSPACE}}/.worktrees/{{ID}} -b {{BRANCH_PREFIX}}{{ID}}-pages origin/<default branch>`. Work only there: never edit or switch branches in the main clone. If that branch or folder is there from an earlier run, add `-2` (then `-3`, and so on) to both.
-2. Read the code: its layout, entry points, the modules and how they call each other, the build and test setup, the docs and the git log. Then write the pages. Change nothing outside `docs/wiki/`.
+2. Read the code: its layout, entry points, the modules and how they call each other, the build and test setup, the docs and the git log; for an incremental run, what changed since the recorded commit. Then write the pages, the index, the log entry and the record. Change nothing outside `{{WIKI_DIR}}/`.
 3. Run the repository's formatter or docs checks on the pages if it has them. Fix what fails.
 4. Commit with a clear message (the repository's convention), push the branch. Never force-push, never skip hooks (`--no-verify`).
-5. Open a pull request against the default branch: title `Wiki: the project's wiki in docs/wiki`, a body that lists the pages and says what each is from.
-6. Read your pages once more against the code, as a strict reviewer would: a claim the code doesn't back, a path that doesn't exist, a step that wouldn't run. Fix what you find and push.
+5. Open a pull request against the default branch: title `Wiki: the project's wiki in {{WIKI_DIR}}`, a body that lists the pages written or changed and says what each is from.
+6. Read your pages once more against the code, as a strict reviewer would: a claim the code doesn't back, a path that doesn't exist, a step that wouldn't run, a page the index doesn't reach. Fix what you find and push.
 7. Request reviewers: {{REVIEWERS}}.
 
 Never merge, never deploy: people do that.

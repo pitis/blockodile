@@ -634,7 +634,8 @@ has "the prompt has the host guide" "glab mr create" "$prompt"
 hasnt "no placeholder is left" "{{" "$prompt"
 has "a change you can see gets before and after screenshots" "before and after screenshots" "$prompt"
 has "whatever the repository's instructions say" "even if the repository's instructions say otherwise" "$prompt"
-has "a ticket's PR updates the wiki pages its change touched" "If the repository has a wiki (\`docs/wiki/\`), update in the same PR the pages about what your change touched" "$prompt"
+has "a ticket's PR updates the wiki pages its change touched, the index and the log" "the pages about what your change touched (a module, an API, how it's run or tested, a convention, a decision it makes), the index's links" "$prompt"
+has "in each project's wiki folder" "its folder: \`docs/wiki\`;" "$prompt"
 has "a ticket's self-review has every project's rules" "no debug logs" "$prompt"
 has "then its project's, kept apart from what follows" "no debug logs; every fix has a test. Yourself" "$prompt"
 hasnt "and no other project's" "not this one" "$prompt"
@@ -1659,8 +1660,8 @@ eq "no block, two blocks, or a hidden character change nothing: your comments st
 rm -f "$FAKE_HERDR/up"
 
 echo "# a project's wiki"
-cfg 'PR_SCREENSHOTS=0' 'CODE_HOST=github' 'REPOS="acme/web acme/api"' "WORKSPACE=$T/ws" "HERDR_SESSION=autopilot-test-$$" 'REVIEWERS=ana' \
-  'RUN_EFFORT_BY_KIND="ticket=high wiki=low"' 'RUN_MODEL_BY_KIND="wiki=sonnet"'
+cfg 'PR_SCREENSHOTS=0' 'CODE_HOST=github' 'REPOS="acme/web acme/api acme/ls"' "WORKSPACE=$T/wikiws" "HERDR_SESSION=autopilot-test-$$" 'REVIEWERS=ana' \
+  'RUN_EFFORT_BY_KIND="ticket=high wiki=low"' 'RUN_MODEL_BY_KIND="wiki=sonnet"' 'WIKI_DIR_BY_REPO="acme/api=docs/vault"'
 export AUTOPILOT_STATE="$T/wiki"; F="$AUTOPILOT_STATE/items"; mkdir -p "$F" && touch "$AUTOPILOT_STATE/PAUSED"
 "$A" trust-guards >/dev/null; touch "$FAKE_HERDR/up"
 WI="$F/wiki-acme-web.json"
@@ -1676,16 +1677,20 @@ eq "in the tickets' lane" '(.kind=="ticket" or .kind=="wiki")' "$(bash -c ". <(s
 eq "and so are tickets" '(.kind=="ticket" or .kind=="wiki")' "$(bash -c ". <(sed -n '/^lane_of()/p' '$ROOT/autopilot.sh'); lane_of ticket")"
 : > "$FAKE_LOG"; "$A" _work wiki-acme-web >/dev/null 2>&1
 eq "the run ends done, with its PR" 'done|["https://git.example.com/acme/app/pulls/1"]' "$(jq -r '"\(.status)|\(.prs | tojson)"' "$WI")"
-has "its text is Autopilot's own" "Write or bring current the wiki of acme/web in docs/wiki." "$(cat "$AUTOPILOT_STATE/text/wiki-acme-web.txt")"
+has "its text is Autopilot's own: with no wiki yet, the first generation, in full" "First generation: there is no wiki in docs/wiki yet. Write it in full" "$(cat "$AUTOPILOT_STATE/text/wiki-acme-web.txt")"
 hasnt "and isn't screened" "--model haiku" "$(calls)"
 has "no run can start a wiki itself" 'Bash(*autopilot.sh wiki*)' "$(calls)"
 has "nor through the CLI" 'Bash(*blockodile wiki*)' "$(calls)"
 has "it runs at wiki's own effort and model" "--model sonnet --effort low" "$(calls)"
 prompt="$("$A" prompt wiki-acme-web)"
 has "its prompt names the project" "Write the wiki of acme/web" "$prompt"
-has "the wiki goes in the repository" "docs/wiki/architecture.md" "$prompt"
-has "with its modules" "**Modules**" "$prompt"
-has "how to run and test it, and its decisions" "docs/wiki/run-and-test.md" "$prompt"
+has "the wiki goes in the repository, an index as its root" "\`docs/wiki/index.md\`, the root: links every page" "$prompt"
+has "a log with one entry per change" "\`docs/wiki/log.md\`, the log: one entry per change" "$prompt"
+has "pages by kind: modules" "**Modules**" "$prompt"
+for page in overview architecture apis conventions setup decisions; do has "and $page" "\`$page.md\`" "$prompt"; done
+has "frontmatter on every page" "status: current | superseded | unverified" "$prompt"
+has "traps written down" "## Traps" "$prompt"
+has "the record of the generation, in the index" "generatedCommit: <the full sha" "$prompt"
 has "and opens a PR" "Wiki: the project's wiki in docs/wiki" "$prompt"
 has "asking the reviewers" "Request reviewers: ana" "$prompt"
 hasnt "no placeholder left" "{{" "$prompt"
@@ -1694,6 +1699,53 @@ perl -e 'sleep 30' & live=$!
 jq --argjson p "$live" '.status = "failed" | .pid = $p' "$WI" > "$T/wi.json" && mv "$T/wi.json" "$WI"
 eq "but not over a session you took over" "wiki-acme-web is in a session you took over" "$("$A" wiki acme/web 2>&1)"
 kill "$live" 2>/dev/null; wait "$live" 2>/dev/null
+eq "the window's snapshot has each project's wiki folder" "acme/api=docs/vault" "$("$A" json | jq -r .wikiDirByRepo)"
+# Repositories as git has them: an origin, the workspace's clone of it, a run's worktree. mkrepo <clone> [<wiki folder> [<record>]].
+gitq() { git -c user.email=t@example.com -c user.name=t "$@" >/dev/null 2>&1; }
+mkrepo() {
+  local src="$T/src-$1"
+  mkdir -p "$src/src" && gitq -C "$src" init -b main && echo x > "$src/src/a.ts"
+  if [ -n "${2:-}" ]; then mkdir -p "$src/$2"; printf -- '---\ntitle: Index\ngeneratedCommit: %s\n---\n# Index\n' "${3:-}" > "$src/$2/index.md"; fi
+  gitq -C "$src" add -A && gitq -C "$src" commit -m init && gitq clone --bare "$src" "$T/origins/$1.git" && gitq clone "$T/origins/$1.git" "$T/wikiws/$1"
+}
+# wt <clone> <item id> <file>…: the ticket prompt's worktree, .worktrees/<id>-<clone>, with one commit changing the files.
+wt() {
+  local w="$T/wikiws/.worktrees/$2-$1" f
+  gitq -C "$T/wikiws/$1" worktree add "$w" -b "autopilot/$2-x" origin/main
+  for f in "${@:3}"; do mkdir -p "$(dirname "$w/$f")"; echo y >> "$w/$f"; done
+  gitq -C "$w" add -A && gitq -C "$w" commit -m change
+}
+sha=0123456789abcdef0123456789abcdef01234567
+mkrepo web docs/wiki "$sha"; mkrepo api docs/vault; mkrepo ls
+jq '.status = "done"' "$WI" > "$T/wi.json" && mv "$T/wi.json" "$WI"; "$A" wiki acme/web >/dev/null 2>&1; "$A" _work wiki-acme-web >/dev/null 2>&1
+prompt="$("$A" prompt wiki-acme-web)"
+has "a later generation is incremental: from the recorded commit" "the wiki in docs/wiki was last generated at commit $sha" "$prompt"
+has "the changed pages only" "Update only the pages affected by what changed since then" "$prompt"
+has "and the record moves forward" "move the record forward" "$prompt"
+"$A" wiki acme/api >/dev/null 2>&1; "$A" _work wiki-acme-api >/dev/null 2>&1
+prompt="$("$A" prompt wiki-acme-api)"
+has "a project's own wiki folder is kept, not a second one beside it" "\`docs/vault/index.md\`, the root" "$prompt"
+hasnt "and docs/wiki isn't named" "docs/wiki" "$prompt"
+has "a wiki there with no record is brought current" "a wiki is in docs/vault already, with no record of a generation" "$prompt"
+# The check (#37): a ticket's PR that changed code but not the wiki is sent back once.
+tk() { jq -n --arg id "$1" '{id: $id, kind: "ticket", key: "acme/x#1", title: "t", status: "queued", session: "s-\($id)", resumeMsg: "go on", queued: "2026-12-15T00:00:00Z"}' > "$F/$1.json"; }
+tk acme-api-5; wt api acme-api-5 src/a.ts
+has "the ticket prompt names a project's own wiki folder" "acme/api: \`docs/vault\`" "$("$A" prompt acme-api-5)"
+: > "$FAKE_LOG"; "$A" _work acme-api-5 >/dev/null 2>&1
+eq "a PR that changed code and not the wiki is sent back, with one line" "queued|true|The wiki wasn't updated: update the pages your change touched and add the log entry, or say in the PR why this change needs none. Then end with the AUTOPILOT line." \
+  "$(jq -r '"\(.status)|\(.wikiAsked)|\(.resumeMsg)"' "$F/acme-api-5.json")"
+has "and the log says so" "acme-api-5: its PR didn't update the wiki (api): sent back once" "$(cat "$AUTOPILOT_STATE/autopilot.log")"
+"$A" _work acme-api-5 >/dev/null 2>&1
+has "the same session goes on with that line" "--resume s-acme-api-5" "$(calls)"
+eq "once only: a second miss ends as usual, said in its note" "done|1" \
+  "$(jq -r .status "$F/acme-api-5.json")|$(jq -r .note "$F/acme-api-5.json" | grep -c "the wiki wasn't updated: api")"
+tk acme-api-6; wt api acme-api-6 src/a.ts docs/vault/log.md; "$A" _work acme-api-6 >/dev/null 2>&1
+eq "not when the wiki's folder changed" "done|null|0" \
+  "$(jq -r '"\(.status)|\(.wikiAsked)"' "$F/acme-api-6.json")|$(jq -r .note "$F/acme-api-6.json" | grep -c wiki)"
+tk acme-ls-7; wt ls acme-ls-7 src/a.ts; "$A" _work acme-ls-7 >/dev/null 2>&1
+eq "nor in a repository with no wiki" "done|null" "$(jq -r '"\(.status)|\(.wikiAsked)"' "$F/acme-ls-7.json")"
+tk acme-web-8; wt web acme-web-8 src/a.ts docs/vault/x.md; "$A" _work acme-web-8 >/dev/null 2>&1
+eq "the check reads the project's folder: another folder's change isn't the wiki's" "queued|true" "$(jq -r '"\(.status)|\(.wikiAsked)"' "$F/acme-web-8.json")"
 rm -f "$FAKE_HERDR/up"
 
 echo "# mentions"
