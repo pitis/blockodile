@@ -123,20 +123,26 @@ button over a review that starts by itself when the tab opens (2026-11-12).
   prompt (`prompts/findings.md`) reads the PR's text and diff, screened as a review's (your own
   comments skipped), and **posts nothing**. It is denied `gh pr review`, `gh pr comment`, `gh pr
   merge`, `gh issue comment` and `gh auth token`, and runs may not queue one.
-- **Its findings** are a JSON array between `<<<FINDINGS` and `FINDINGS>>>` in its final message:
-  each a path, the line on the diff's new side, and what breaks. `save_findings` checks them (at
-  most 50, a path, a line ≥ 1, some text) into `.state/findings/<repo>-<n>.json`. Exactly one block, or nothing
-  changes (a run that skips it or writes two leaves the file as it was, and the item says so); a
-  whole line number; nothing hidden or reordering (bidi, zero-width, control characters), as for
-  what you type. Each keeps the head commit it was made on (`gh pr view headRefOid`). A review again keeps your own
-  comments and replaces Claude's. The window never writes over a findings file it can't read.
+- **Its findings** are one JSON object between `<<<FINDINGS` and `FINDINGS>>>` in its final message
+  (`changes`, `findings`, `closed`, `skipped`; an array before #16): each finding a path, the line
+  on the diff's new side, a priority and what breaks. `save_findings` checks them (at most 50, a
+  path on one line, a line ≥ 1, some text) into `.state/findings/<repo>-<n>.json`. Exactly one
+  block, or nothing changes (a run that skips it or writes two leaves the file as it was, and the
+  review fails saying so); a whole line number; nothing hidden or reordering (bidi, zero-width,
+  control characters), as for what you type. Each keeps the head commit it was made on (the
+  review item's `sha`, which `work` reads with `provider code pr-head` as the run starts). A review
+  again keeps your own comments and Claude's earlier findings: an open one is closed only when
+  the review confirms its fix, a dismissed one stays dismissed, and only Claude's findings from
+  before they had a number are replaced. The window never writes over a findings file it can't
+  read, and its bar says "Its findings file can't be read".
 - **On the diff** (`findings.rs`, tested): `new_lines` gives each row its line on the new side,
   from the hunk headers. A finding shows under the row of its line, or above the file when that
   line isn't in the diff any more or the finding was made on an earlier commit (its lines are
   that commit's) ("not in the diff any more"). A file's row in the list shows how
-  many are open. The bar says the review's state (`findings::state`): "N findings open" (or "left"
-  on a PR reviewed by itself), "Clean" after a review, "No review yet", or a review or fix round
-  under way.
+  many are open. The bar says the review's state (`findings::state`): a review or fix round under
+  way, one that failed or is held, "N findings open" (or "left" on a PR reviewed by itself, where
+  only Claude's count and your own open comments are said apart), "No finding open", "Clean"
+  after a review that found nothing, or "No review yet".
 - **A card's actions:**
   - **Send to Claude to fix** (on your ticket's own PR only): the reply card's command (`autopilot.sh
     reply <ticket>`, message on stdin) with one message naming each place (`fix_message`). **Send

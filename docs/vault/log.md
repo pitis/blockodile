@@ -354,3 +354,12 @@ A security review of the branch: the review and its fix round go only to a PR yo
 branch Autopilot made, not a fork's; the findings and the repository's rules file are screened
 (a hit holds the item for Approve); the rules file no longer overrides the engine; secret shapes
 are redacted from the summary and the kept findings. [[wiki/architecture/auto-review|The automatic review]].
+
+## [2026-12-15 07:30] fix | The automatic review says when it didn't happen, and reads GitHub's errors as errors
+
+PR #52's review: the real `gh api` prints an error's body on stdout, so a repository without a rules
+file got GitHub's 404 as its guidance and a failed edit posted a second summary (the fake now fails
+the same way). A review that ends without a result is said on the PR and in the window, and tried
+once more; "being fixed" is read from the fix item; a round that pushed nothing is said; a later
+review reads the branch's own commits only; a reworded finding near a dismissed one stays out.
+[[wiki/architecture/auto-review|The automatic review]].
