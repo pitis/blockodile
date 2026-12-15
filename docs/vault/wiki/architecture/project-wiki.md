@@ -9,67 +9,87 @@ sources:
     autopilot.sh,
     prompts/wiki.md,
     prompts/ticket.md,
+    config.example.env,
     apps/cli/src/commands/agent.ts,
     apps/cli/src/main.ts,
     test/run.sh,
+    "#49",
   ]
 ---
 
 # A project's wiki
 
-Each project gets a living wiki of its repository, written by a run and kept current by every
-ticket run's PR (pitis/blockodile#37). It lives **in the repository**, in `docs/wiki/`, as
-markdown committed with the code, so a PR's wiki change is part of that PR's diff
-([[wiki/decisions/2026-12-15-project-wiki-in-repo|the owner's decision]]).
+Each project gets an **autowiki** of its repository: Blockodile writes it, every ticket run's PR
+keeps it current, and nobody keeps it by hand (pitis/blockodile#37, PR #49). It lives **in the
+repository** as markdown committed with the code, so a PR's wiki change is part of that PR's diff
+([[wiki/decisions/2026-12-15-project-wiki-in-repo|the owner's decision]]). The window reads it in
+its Wiki tab ([[wiki/architecture/desktop-wiki|The Wiki tab]]).
 
-## The pages
+## Its folder
 
-`prompts/wiki.md` asks for these, each starting with a `# <title>` line (the Wiki tab's list):
+`docs/wiki` unless the project names another in `WIKI_DIR_BY_REPO` (config.env) or `wikiDirByRepo`
+(settings.json, kind `word`; the window's Settings → Runs), space-separated `owner/repo=<folder>`,
+as `RUN_MINUTES_BY_REPO`. **This repository's is `docs/vault`**: the owner sets
+`pitis/blockodile=docs/vault`, or a run writes a second wiki in `docs/wiki`. The engine's
+`wiki_dir` (by `owner/repo` or the clone's name), the `wiki` prompt, the ticket prompt, the check
+and the window's `wiki::dir_of` read the same setting. A pair that isn't `owner/repo=<folder>`
+(absolute, `..`, a dot segment) is logged and left out, wherever it was set.
 
-| File                              | Page         | What it holds                                                          |
-| --------------------------------- | ------------ | ---------------------------------------------------------------------- |
-| `docs/wiki/overview.md`           | Overview     | what the project is, its main parts, links to the other pages          |
-| `docs/wiki/architecture.md`       | Architecture | how the parts fit, then **Modules**: each module's path and job        |
-| `docs/wiki/modules/<name>.md`     | (a module)   | only for a module that needs more than a few lines                     |
-| `docs/wiki/run-and-test.md`       | Run and test | install, run, build, test and check, as the repo really does them      |
-| `docs/wiki/decisions.md`          | Decisions    | decisions the code and history show, with why where known              |
+## Its shape (`prompts/wiki.md`)
 
-Every claim names its source file; anything unsure is **unverified**. The run changes nothing
-outside `docs/wiki/`.
+- `index.md`, the root, links every page, grouped by kind; `log.md` gets one entry per change
+  (`## [YYYY-MM-DD HH:MM] <op> | <title>`, newest last).
+- Pages by kind: `overview.md`, `architecture.md` (with **Modules**), `modules/<name>.md` (only
+  for a module that needs one), `apis.md`, `conventions.md`, `setup.md`, `decisions.md` or
+  `decisions/…`.
+- Frontmatter on every page: `title`, `created`, `updated`, `sources` (files and the PR),
+  `status: current | superseded | unverified`. A stale page is corrected, or marked superseded
+  with a link to what replaced it. Traps go under `## Traps`.
+- **The record of each generation** is in the index's frontmatter: `generatedCommit`,
+  `generatedBranch`, `generatedAt` (ISO time, UTC).
+- A wiki already in the folder keeps its own layout and rules (this vault's `CLAUDE.md`); the run
+  adds only what is missing.
 
-## The first wiki: `wiki <owner/repo>`
+## `wiki <owner/repo>`: the first wiki, then incremental
 
-- `autopilot.sh wiki <owner/repo>` (or `blockodile wiki <owner/repo>`, the installed engine's
-  own) queues `wiki-<owner>-<repo>`, kind `wiki`, `manual: true`: it starts as you asked even
-  with Autopilot off. A project in `REPOS` only (any, with `REPOS` empty); one at a time per
-  project (queued, running, paused or blocked refuses another, and so does a session you took
-  over); a done or failed one is queued again, to bring the wiki current.
-- It runs in **the tickets' lane** (`lane_of ticket` and `lane_of wiki` are the same filter), so
-  `MAX_TICKETS` caps both and `dispatch ticket` starts it.
-- Its effort and model: `wiki=` in `runEffortByKind` / `runModelByKind`, else `runEffort` /
-  `runModel` (a `ticket=` pair doesn't reach it).
-- Its text is Autopilot's own line ("Write or bring current the wiki of …"): nothing to screen,
-  as a CI or conflict round's. It moves no ticket and posts no note.
-- The run makes a worktree `.worktrees/wiki-<owner>-<repo>` on `BRANCH_PREFIX` + its id +
-  `-pages` (so `enqueue_heads` starts no CI or conflict round on it while the run is not over), writes
-  the pages, opens a PR titled `Wiki: the project's wiki in docs/wiki`, reviews its pages once
-  against the code and asks `REVIEWERS`. A wiki that is there already is brought current.
-- A run may not start one (a paid run is the owner's to start): `Bash(*autopilot.sh wiki*)` and
-  `Bash(*blockodile wiki*)` are in `DENIED_TOOLS`, and `hooks/protect-autopilot.sh` refuses
-  `wiki` after either name as it refuses `run` and `start`. **Trap:** so a run's command or PR
-  body that names the command that way is refused too; say "the wiki command" instead.
+- `autopilot.sh wiki <owner/repo>` (or `blockodile wiki`, the window's Write it and Refresh)
+  queues `wiki-<owner>-<repo>`, kind `wiki`, `manual: true`. A project in `REPOS` only; one at a
+  time per project (queued, running, paused, blocked or a session you took over refuses another);
+  a done or failed one is queued again.
+- The run's text (`wiki_since`) reads the index on `origin/HEAD` (else the clone's file):
+  - no index: "First generation", the whole wiki;
+  - an index with `generatedCommit`: "Incremental", naming that commit: update only the pages
+    affected by what changed since (`git diff <commit>..origin/HEAD`), then move the record;
+  - an index with no record: bring it current and write the record.
+- It runs in **the tickets' lane** (`MAX_TICKETS` caps both). Effort and model: `wiki=` in
+  `runEffortByKind` / `runModelByKind`. It moves no ticket and posts no note.
+- Worktree `.worktrees/wiki-<owner>-<repo>`, branch `BRANCH_PREFIX` + id + `-pages` (no CI or
+  conflict round while its run is going); it changes nothing outside the folder and opens
+  `Wiki: the project's wiki in <folder>`.
+- A run may not start one: `Bash(*autopilot.sh wiki*)` and `Bash(*blockodile wiki*)` are in
+  `DENIED_TOOLS`, and `hooks/protect-autopilot.sh` refuses `wiki` after either name.
 
-## Kept current by every ticket run
+## Kept current by every ticket run, and checked
 
-`prompts/ticket.md` step 3: if the repository has `docs/wiki/`, the run updates in the same PR
-the pages about what its change touched (a module, how it's run or tested, a decision it makes),
-and only what changed. A repository without a wiki is untouched. Fix rounds, CI and conflict
-rounds don't touch the wiki (**not asked**; add it to `prompts/fix.md` if pages drift).
+- `prompts/ticket.md` step 3: in a repository with a wiki (its folder has `index.md`), the PR
+  updates the pages its change touched, the index's links and one log entry; a change that
+  doesn't alter how the system works adds its log line only.
+- **The check** (`finalize` → `wiki_missed`): a ticket run that ends done with a PR, whose
+  worktree `.worktrees/<id>-<clone>` changed files against `origin/HEAD` but none under the wiki's
+  folder, in a repository whose `origin/HEAD` has `<folder>/index.md`, is sent back **once**
+  (`wikiAsked`, resumed with `--resume`): "The wiki wasn't updated: update the pages your change
+  touched and add the log entry, or say in the PR why this change needs none." A second miss ends
+  it done, with "(the wiki wasn't updated: …)" in its note. A fresh start clears `wikiAsked`.
+- Fix rounds, CI and conflict rounds aren't checked (**not asked**).
 
-## Not yet
+## Traps
 
-- **The window's Wiki tab** (beside Board and Chat; "No wiki yet." · **Write it** for a project
-  without one) waits for the owner's yes on the mock-up in #37. The window shows a `wiki` item as
-  a ticket-lane item already (`Item::noun` is "ticket" for any other kind).
-- Done-when's "a first wiki generated for a test repo" needs a real run, not the offline tests:
-  **unverified** until one runs.
+- A run's command or PR body that names the wiki command after `autopilot.sh` or `blockodile`
+  is refused by the protect hook; say "the wiki command".
+- The check reads the run's local worktrees: a PR opened from elsewhere isn't checked. A PR whose
+  answer is "this change needs none" is sent back once all the same: the run says so in the PR.
+
+## Unverified
+
+No real `wiki` run has been made (a paid run is the owner's to start): the prompts are tested
+offline only, in `test/run.sh`.

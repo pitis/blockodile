@@ -345,3 +345,11 @@ The owner: "remove the shell bar completely". [[wiki/architecture/desktop-layout
 `autopilot.sh wiki <owner/repo>` (and `blockodile wiki`) queues a run, in the tickets' lane, that writes the
 repository's wiki into `docs/wiki/` and opens its PR; every ticket run's PR updates the pages its change touched.
 The window's Wiki tab waits for the owner's yes on the mock-up (#37). [[wiki/architecture/project-wiki|A project's wiki]].
+
+## [2026-12-15 06:30] feat | The wiki is an autowiki, and the window has its Wiki tab
+
+The wiki's shape (index, log, pages by kind, frontmatter, traps), the record of each generation in the
+index, incremental runs from the recorded commit, a ticket run sent back once when its PR left the wiki
+alone, and a per-project folder (`wikiDirByRepo`; this repository's is `docs/vault`). The window's Wiki tab
+reads it from the checkout. [[wiki/architecture/project-wiki|A project's wiki]],
+[[wiki/architecture/desktop-wiki|The Wiki tab]].
