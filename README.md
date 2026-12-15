@@ -106,7 +106,7 @@ If main moved while a ticket's run worked: with Autopilot on, the run merges it 
 
 `blockodile apply` installs this engine beside the `blockodile` CLI (in `lib/agent/` of
 `~/Library/Application Support/Blockodile/`), and `blockodile` then runs it: `blockodile start <ticket>`, `approve`, `reply`, `continue`, `retry`,
-`skip`, `cancel`, `pause`, `resume`, `tail`, and `usage [week|month|all] [--json|--csv]` (runs, PRs and cost per project). Installed, it keeps your config in `~/.config/blockodile/config.env`
+`skip`, `cancel`, `pause`, `resume`, `tail`, and `usage [week|month|all] [--json|--csv]` (runs, PRs and cost per project). `blockodile readiness [<folder>] [--json]` is the CLI's own: how ready a repository is for an agent, read from its files (a level of five, each failing criterion with its fix, every run kept; the window shows it on a project's Readiness tab). Installed, it keeps your config in `~/.config/blockodile/config.env`
 and its state in `~/.local/state/blockodile/`. To move an Autopilot you run from this folder in:
 `blockodile agent install --from <this folder>` copies its `config.env` and `.state/` (never over files already
 there), trusts the guards and installs the tick in place of this folder's (the same launchd job). The window drives

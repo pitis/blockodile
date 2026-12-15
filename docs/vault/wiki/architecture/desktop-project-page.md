@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [desktop, projects, board, sessions]
 created: 2026-11-11
-updated: 2026-12-03
+updated: 2026-12-15
 sources:
   [
     apps/desktop/src/project_page.rs,
@@ -36,6 +36,9 @@ create new tickets".
   Refresh, one line ("New tickets and changes in perch. Write what to add or change."), the
   project's board ([[wiki/architecture/desktop-ticket-board|the ticket board]], the same view as the
   tab's), the box, and Claude's last answer under it.
+- A second tab, **Readiness**, beside Board ([[wiki/architecture/readiness|Readiness]], #36): the
+  project's level, criteria and fixes in place of the board and the box, Escape back to the Board.
+  The page always opens on the Board.
 - Its Board row is lit in the sidebar (its name instead, while the project is folded) and no other
   row is. The selection is kept: leaving the
   page (a row picked, Escape, ⌘1…9, anything that opens a session) shows it as it was, the Board

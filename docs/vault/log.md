@@ -339,3 +339,10 @@ moves it to Done. Jira and Linear stay opt-in. [[wiki/decisions/2026-11-11-merge
 The default layout is Terminal only, a shell never folds to a bar, and a session still on the old
 default (Terminal + shell) has that shell closed once, at the first Herdr read after the upgrade.
 The owner: "remove the shell bar completely". [[wiki/architecture/desktop-layouts|The window's layouts]].
+
+## [2026-12-15 04:20] feature | A readiness score per project
+
+`blockodile readiness [<folder>]` scores a repository from its files: a level of five (80% of a
+level's criteria reach the next), nine pillars, 27 criteria each with a reason and a fix, every run
+kept so the level has a history. A project's page shows it on a Readiness tab beside its Board.
+Handing the failing list to the agent is not built. [[wiki/architecture/readiness|Readiness]].
