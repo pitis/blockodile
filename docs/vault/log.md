@@ -354,3 +354,11 @@ a run, the hook lets it write only its own `reports/` and `memory/` (every compa
 which closes #53), and an automation that changed while a run was going is paused until you've read it. A
 blocked run holds its schedule; a broken record is listed and said once; `put_file` gives up instead of
 hanging the tick; a starter is added paused. [[wiki/architecture/automations|Automations]].
+
+## [2026-12-15 12:30] fix | Automations: the after-the-run check covers state and memory
+
+A security review of PR #51: the check that pauses an automation changed during a run now also
+compares its state and another automation's `memory/`, with the engine's own pauses and resumes
+noted as they happen; the run hook lets only `automation list|log|starters|check` through and
+refuses a command that unsets or sets `BLOCKODILE_RUN`. Text checks narrow, the check after the
+run is the backstop. [[wiki/architecture/automations|Automations]].

@@ -383,20 +383,26 @@ a design system rule), more tools to `EXTRA_ALLOWED_TOOLS`, more lanes to the en
 - **Automations.** An automation's instructions are your own text, so they are not screened: they go to the run as
   its task, as a ticket you wrote does. What keeps a run from giving later runs new orders, by what holds it:
   - **The engine itself:** `automation add`, `edit`, `run`, `pause`, `resume` and `remove` are refused inside a run
-    (it carries `BLOCKODILE_RUN`), however the command was spelled; they are denied tools as well. And when a run
-    ends, any automation whose instructions or record are not what they were when the runs then going started is
-    **paused** with "its instructions changed while a run was going: read them, then Resume", and you're notified.
+    (it carries `BLOCKODILE_RUN`), however the command was spelled; they are denied tools as well.
+  - **The engine, after the run (the backstop):** when a run ends, any automation whose instructions, record, state
+    or `memory/` are not what they were when the runs then going started is **paused** with "it changed while a run
+    was going (its instructions, its record or its memory): read them, then Resume", and you're notified. The
+    engine's own pauses and resumes are noted as it makes them, so they don't count.
   - **By path (the run hook):** `Edit` and `Write` in the automations folder reach only the `reports/` and `memory/`
     of the run's own automation. Another automation's folder, and all of it for a ticket's or a review's run, is
     refused, by the real path in small letters (a link, `..` or other capitals don't get around it).
-  - **By the command's text only:** a shell command is refused when it names the automations folder together with a
-    writing command, or is run from inside it. A command that hides the path gets past this check.
-  - **What that costs you:** your own edit of an automation (its `instructions.md`, or `automation edit`) while any
-    run is going pauses it too: the engine can't tell whose change it was. Resume it.
-  - **What's left:** a shell command that hides the path can still write another automation's `memory/` or reports,
-    or flip its `state`, none of which the comparison covers; a run that clears `BLOCKODILE_RUN` and hides the
-    command's words gets past both checks on the commands; and what a run wrote in `memory/` is read by the next run
-    as notes, not orders, which is a sentence in its prompt, not a check.
+  - **By the command's text only (the run hook):** of `automation`, a run may only `list`, `log`, `starters` and
+    `check`; a command that unsets or sets `BLOCKODILE_RUN` is refused; and so is a shell command that names the
+    automations folder together with a writing command, or is run from inside it. This narrows what a run can do but
+    can't fully stop a determined one: Bash can always reach a file, or the engine, another way. That is why the
+    check after the run is there.
+  - **What that costs you:** your own edit of an automation (its `instructions.md`, its `memory/`, or `automation
+    edit`) while any run is going pauses it too: the engine can't tell whose change it was. Resume it.
+  - **What's left:** while an automation's own run is going its `memory/` is that run's to write, so another run
+    writing there at that time isn't seen; reports and `runs.jsonl` aren't compared; a run that gets past both checks
+    on the commands can resume an automation through the engine itself, which notes it as its own; and what a run
+    wrote in its own `memory/` is read by the next run as notes, not orders, which is a sentence in its prompt, not a
+    check.
 - **Workspace.** `WORKSPACE` must not contain autopilot's folder or `config.env`; runs refuse to start if it does,
   since every search in the workspace would reach the tokens.
 - **What the guards are not.** The hook checks shell commands by their text, which a determined run can get
