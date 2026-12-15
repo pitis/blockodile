@@ -3,10 +3,11 @@ type: architecture
 project: blockodile
 tags: [desktop, gpui, herdr, autopilot, traps]
 created: 2026-10-30
-updated: 2026-12-09
+updated: 2026-12-16
 sources:
   [
     apps/desktop/src/main.rs,
+    apps/desktop/src/instance.rs,
     apps/desktop/src/model.rs,
     apps/desktop/src/herdr.rs,
     apps/desktop/src/terminal.rs,
@@ -31,6 +32,15 @@ sources:
 ---
 
 # The desktop window (`apps/desktop`)
+
+**One instance per macOS user (#78).** Before GPUI starts, preview and installed builds
+compete for an exclusive lock on `~/Library/Application Support/Blockodile Desktop/instance.lock`.
+This private directory survives install replacements and is independent of `AUTOPILOT_HOME`
+and `AUTOPILOT_STATE`. Keep the file in place so every launch locks the same inode.
+A second `--hidden` launch exits quietly. A normal one appends one byte and exits.
+The primary checks for growth every 250 ms and restores its existing window just like a
+Dock reopen. Sampling the length before locking ignores old requests on restart while
+preserving requests made during startup. The OS releases the lock on exit.
 
 A native Rust + GPUI window (first version): a sidebar of projects, each with its tickets and
 sessions, and a grid of blocks: the
