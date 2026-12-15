@@ -2758,6 +2758,8 @@ mod tests {
             2,
             "settings_shell's and MODEL_PAIR's"
         );
+        // MODEL_NAME, an automation's own model, is the third copy of the word: none may drift.
+        assert_eq!(src.matches(MODEL_WORD).count(), 3);
         assert_eq!(
             autopilot_value(Kind::Models, " fix=sonnet  mention=claude-haiku-5-5 "),
             Ok(serde_json::json!("fix=sonnet  mention=claude-haiku-5-5"))

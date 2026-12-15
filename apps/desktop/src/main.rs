@@ -1311,12 +1311,17 @@ impl Desktop {
             Ok(s) => {
                 self.approving = model::approving(self.approving.take(), &s.guards);
                 self.board_stale |= model::tickets_moved(self.items(), &s.items);
+                let autos_moved = model::runs_moved("automation", self.items(), &s.items);
                 // A ticket taken off the list that has news is on it again, for good (`model::back`).
                 let back = model::back(&s.items, &self.projects.hidden);
                 for id in &back {
                     self.projects.hidden.remove(id);
                 }
                 (self.autopilot, self.autopilot_error) = (Some(s), None);
+                // "running now", the last run and the next are the engine's list's: read again.
+                if autos_moved && matches!(self.page, Some(project_page::Page::Automations)) {
+                    self.read_automations(cx);
+                }
                 self.approve_own(cx);
                 // Saved now, not at Herdr's next read: a restart meanwhile would hide it again.
                 if !back.is_empty() {
@@ -5457,6 +5462,66 @@ fn block(header: impl IntoElement, body: impl IntoElement) -> Div {
                 .child(header),
         )
         .child(body)
+}
+
+/// A page in place of the selection (Usage, Automations): one block, its header row over its body.
+fn page(header: Div, body: Stateful<Div>) -> AnyElement {
+    div()
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .p(px(3.))
+        .child(block(header, body).flex_1())
+        .into_any_element()
+}
+
+/// A page's header row: its title, then a `div().flex_1()` and its buttons.
+fn page_header() -> Div {
+    div().flex().flex_1().min_w_0().items_center().gap(px(8.))
+}
+
+/// A page's body, scrolling.
+fn page_body(id: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .px(px(16.))
+        .pb(px(12.))
+}
+
+/// A page's Done: back to the selection.
+fn done_button(cx: &mut Context<Desktop>) -> Stateful<Div> {
+    button("page-done", "Done", true, true)
+        .flex_none()
+        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.leave_page(cx)))
+}
+
+/// A line that stands for a page's rows: nothing yet, or why there are none.
+fn page_line(text: impl Into<SharedString>, color: u32) -> Div {
+    div().py(px(12.)).text_color(c(color)).child(text.into())
+}
+
+/// A page's small print: a section's title, the note at its end.
+fn page_note(text: impl Into<SharedString>) -> Div {
+    div()
+        .pt(px(16.))
+        .text_size(px(12.))
+        .text_color(c(DIM))
+        .child(text.into())
+}
+
+/// What a page read, or the line to show while the read runs or when it failed.
+fn unread<T>(read: &Option<Result<T, String>>) -> Result<&T, AnyElement> {
+    match read {
+        None => Err(page_line("Reading…", DIM).into_any_element()),
+        Some(Err(e)) => Err(page_line(e.clone(), RED).into_any_element()),
+        Some(Ok(t)) => Ok(t),
+    }
 }
 
 /// A terminal block's header icon (ThinkRail's "Terminal 1" tab).

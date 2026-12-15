@@ -3,13 +3,16 @@
 //! bars. The numbers are the engine's (`autopilot.sh usage --json`), as `blockodile usage` prints them.
 
 use gpui::{
-    AnyElement, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, ClickEvent, Context, ParentElement, StatefulInteractiveElement, Styled, Window,
+    div, px,
 };
 use serde::Deserialize;
 
 use crate::project_page::Page;
-use crate::{BRIGHT, DIM, Desktop, FG, LIME, LINE, RED, block, button, c};
+use crate::{
+    BRIGHT, DIM, Desktop, FG, LIME, LINE, button, c, done_button, page, page_body, page_header,
+    page_line, page_note, unread,
+};
 
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub enum Period {
@@ -163,12 +166,7 @@ impl Desktop {
 
     pub(crate) fn usage_view(&self, cx: &mut Context<Self>) -> AnyElement {
         let now = self.usage.period;
-        let mut header = div()
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .items_center()
-            .gap(px(8.))
+        let mut header = page_header()
             .child("Usage")
             .child(div().text_color(c(DIM)).child("at API prices"))
             .child(div().flex_1());
@@ -187,11 +185,7 @@ impl Desktop {
                     .flex_none()
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.export_usage(cx))),
             )
-            .child(
-                button("usage-done", "Done", true, true)
-                    .flex_none()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.leave_page(cx))),
-            );
+            .child(done_button(cx));
         let cell = |s: String, w: f32| div().w(px(w)).flex_none().text_right().child(s);
         let row = |s: &Sums, color: u32| {
             div()
@@ -221,25 +215,14 @@ impl Desktop {
             .child(cell("Merged".into(), 70.))
             .child(cell("Run time".into(), 90.))
             .child(cell("Cost".into(), 90.));
-        let body = div()
-            .id("usage")
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .px(px(16.))
-            .pb(px(12.));
-        let body = match &self.usage.read {
-            None => body.child(div().py(px(12.)).text_color(c(DIM)).child("Reading…")),
-            Some(Err(e)) => body.child(div().py(px(12.)).text_color(c(RED)).child(e.clone())),
-            Some(Ok(u)) if u.all.runs == 0 => body.child(
-                div()
-                    .py(px(12.))
-                    .text_color(c(DIM))
-                    .child("No runs in this period yet. Each run that ends counts here."),
-            ),
-            Some(Ok(u)) => {
+        let body = page_body("usage");
+        let body = match unread(&self.usage.read) {
+            Err(line) => body.child(line),
+            Ok(u) if u.all.runs == 0 => body.child(page_line(
+                "No runs in this period yet. Each run that ends counts here.",
+                DIM,
+            )),
+            Ok(u) => {
                 let heights = bars(&u.days);
                 let days = u.days.iter().zip(heights).map(|(d, h)| {
                     div()
@@ -272,28 +255,14 @@ impl Desktop {
                 body.child(head)
                     .children(u.projects.iter().map(|s| row(s, FG)))
                     .child(row(&u.all, BRIGHT))
-                    .child(
-                        div()
-                            .pt(px(16.))
-                            .pb(px(6.))
-                            .text_size(px(12.))
-                            .text_color(c(DIM))
-                            .child("Runs per day, last 7 days"),
-                    )
+                    .child(page_note("Runs per day, last 7 days").pb(px(6.)))
                     .child(div().flex().gap(px(4.)).children(days))
             }
         };
-        let body = body.child(div().pt(px(16.)).text_size(px(12.)).text_color(c(DIM)).child(
+        let body = body.child(page_note(
             "Cost at API prices: on a subscription nothing is billed per token. blockodile usage prints the same.",
         ));
-        div()
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .p(px(3.))
-            .child(block(header, body).flex_1())
-            .into_any_element()
+        page(header, body)
     }
 }
 

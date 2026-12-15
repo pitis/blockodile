@@ -7,15 +7,17 @@ use std::path::{Path, PathBuf};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, InteractiveElement, IntoElement, Keystroke,
-    ParentElement, Stateful, StatefulInteractiveElement, Styled, Window, div, px, rgba,
+    AnyElement, ClickEvent, Context, Div, InteractiveElement, Keystroke, ParentElement, Stateful,
+    StatefulInteractiveElement, Styled, Window, div, px, rgba,
 };
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 
 use crate::project_page::{Page, Typed, type_key};
 use crate::usage::{money, time};
 use crate::{
-    AMBER, BRIGHT, DIM, Desktop, FG, FOCUS, LIME, LINE, LINE2, RED, SIDE, block, button, c,
+    AMBER, BRIGHT, DIM, Desktop, FG, FOCUS, LIME, LINE, LINE2, RED, SIDE, button, c, done_button,
+    page, page_body, page_header, page_line, page_note, unread,
 };
 
 /// An automation's last run, as the list has it.
@@ -41,9 +43,10 @@ pub struct Automation {
     pub cron: String,
     #[serde(default)]
     pub model: String,
-    /// "active", "paused" or "failed" (its latest run failed).
+    /// "active", "paused", "blocked" (its last run waits for your answer), "failed" (its latest run
+    /// failed) or "broken" (a record the engine can't run).
     pub state: String,
-    /// Why it's paused, when it paused itself or waits for instructions.
+    /// Why it's paused, blocked or broken.
     #[serde(default)]
     pub why: String,
     #[serde(default)]
@@ -84,79 +87,43 @@ pub struct Starter {
     pub description: String,
 }
 
-#[derive(Clone, Copy, PartialEq, Debug, Default)]
-pub enum Field {
-    #[default]
-    Name,
-    Project,
-    Schedule,
-    Model,
-}
-
-impl Field {
-    const ALL: [Field; 4] = [Field::Name, Field::Project, Field::Schedule, Field::Model];
-
-    fn label(self) -> &'static str {
-        match self {
-            Field::Name => "Name",
-            Field::Project => "Project",
-            Field::Schedule => "Schedule",
-            Field::Model => "Model",
-        }
-    }
-
-    fn hint(self) -> &'static str {
-        match self {
-            Field::Name => "What it is, in a few words",
-            Field::Project => "owner/repo: its run works in that project's clone",
-            Field::Schedule => {
-                "daily · weekdays at 9am · every Monday at 5:30pm · hourly · 0 9 * * 1"
-            }
-            Field::Model => "Optional: sonnet, opus… Empty: the agent's own",
-        }
-    }
-}
+/// New automation's fields, in Tab's order: each one's label, and its hint while it's empty.
+const FIELDS: [(&str, &str); 4] = [
+    ("Name", "What it is, in a few words"),
+    (
+        "Project",
+        "owner/repo: its run works in that project's clone",
+    ),
+    (
+        "Schedule",
+        "daily · weekdays at 9am · every Monday at 5:30pm · hourly · 0 9 * * 1",
+    ),
+    ("Model", "Optional: sonnet, opus… Empty: the agent's own"),
+];
+const NAME: usize = 0;
+const PROJECT: usize = 1;
+const SCHEDULE: usize = 2;
 
 /// New automation's form: a starter or none, and the fields `automation add` takes.
 #[derive(Default, Debug, PartialEq)]
 pub struct Form {
     pub starter: Option<String>,
-    pub name: String,
-    pub project: String,
-    pub schedule: String,
-    pub model: String,
+    /// What's typed in each of `FIELDS`.
+    pub text: [String; 4],
     /// The field the keys go to.
-    pub at: Field,
+    pub at: usize,
     /// Under the fields: the schedule shown back with its next runs, or why it or the form was refused.
     pub said: Option<Result<String, String>>,
     pub saving: bool,
 }
 
 impl Form {
-    fn text(&self, f: Field) -> &str {
-        match f {
-            Field::Name => &self.name,
-            Field::Project => &self.project,
-            Field::Schedule => &self.schedule,
-            Field::Model => &self.model,
-        }
-    }
-
-    fn field(&mut self, f: Field) -> &mut String {
-        match f {
-            Field::Name => &mut self.name,
-            Field::Project => &mut self.project,
-            Field::Schedule => &mut self.schedule,
-            Field::Model => &mut self.model,
-        }
-    }
-
     /// A starter picked: its name and schedule, yours to change before saving; none: an empty one,
     /// what's typed kept.
     fn pick(&mut self, starter: Option<&Starter>) {
         self.starter = starter.map(|s| s.key.clone());
         if let Some(s) = starter {
-            (self.name, self.schedule) = (s.name.clone(), s.schedule.clone());
+            (self.text[NAME], self.text[SCHEDULE]) = (s.name.clone(), s.schedule.clone());
         }
         self.said = None;
     }
@@ -164,12 +131,7 @@ impl Form {
     /// `automation add`'s arguments, or what's still missing. Each word is its own argument, the name
     /// behind `--name`: none of it is read as an option.
     pub fn add_args(&self) -> Result<Vec<String>, String> {
-        let (name, project, schedule, model) = (
-            self.name.trim(),
-            self.project.trim(),
-            self.schedule.trim(),
-            self.model.trim(),
-        );
+        let [name, project, schedule, model] = self.text.each_ref().map(|t| t.trim());
         if name.is_empty() {
             return Err("Give it a name".into());
         }
@@ -216,23 +178,27 @@ pub struct State {
     pub deleting: Option<String>,
 }
 
-pub fn parse(out: &str) -> Result<Vec<Automation>, String> {
-    serde_json::from_str(out).map_err(|e| format!("automations aren't readable: {e}"))
+/// What the engine printed as JSON, or that `what` isn't readable.
+fn parse<T: DeserializeOwned>(what: &str, out: &str) -> Result<T, String> {
+    serde_json::from_str(out).map_err(|e| format!("{what} readable: {e}"))
 }
 
-fn parse_runs(out: &str) -> Result<Vec<Run>, String> {
-    serde_json::from_str(out).map_err(|e| format!("its runs aren't readable: {e}"))
-}
-
-fn parse_starters(out: &str) -> Result<Vec<Starter>, String> {
-    serde_json::from_str(out).map_err(|e| format!("the starters aren't readable: {e}"))
+/// A failed read's words. An engine from before automations answers `automation` with its usage,
+/// whose last line the window would show as it is: a line of commands between bars.
+fn read_error(e: String) -> String {
+    match e.starts_with('|') || e.starts_with("Usage: ") {
+        true => "The installed agent is older than this window: run blockodile apply".into(),
+        false => e,
+    }
 }
 
 /// Its state's word and colour.
 fn state_of(a: &Automation) -> (&'static str, u32) {
     match a.state.as_str() {
         "paused" => ("Paused", AMBER),
+        "blocked" => ("Blocked", AMBER),
         "failed" => ("Failed", RED),
+        "broken" => ("Broken", RED),
         _ => ("Active", LIME),
     }
 }
@@ -304,7 +270,7 @@ impl Desktop {
 
     /// The list and the starters, and for one automation's page its runs and instructions, read off
     /// the UI thread.
-    fn read_automations(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn read_automations(&mut self, cx: &mut Context<Self>) {
         let cli = self.cli.clone();
         let one = match &self.automations.view {
             View::One(o) => Some(o.id.clone()),
@@ -315,14 +281,15 @@ impl Desktop {
                 .spawn(async move {
                     let list = cli
                         .autopilot(&args(&["automation", "list", "--json"]))
-                        .and_then(|o| parse(&o));
+                        .map_err(read_error)
+                        .and_then(|o| parse::<Vec<Automation>>("automations aren't", &o));
                     let starters = cli
                         .autopilot(&args(&["automation", "starters", "--json"]))
-                        .and_then(|o| parse_starters(&o));
+                        .and_then(|o| parse("the starters aren't", &o));
                     let detail = one.map(|id| {
                         let runs = cli
                             .autopilot(&args(&["automation", "log", &id, "--json"]))
-                            .and_then(|o| parse_runs(&o));
+                            .and_then(|o| parse("its runs aren't", &o));
                         let folder = (list.as_ref().ok())
                             .and_then(|l| l.iter().find(|a| a.id == id))
                             .map(|a| a.folder.clone());
@@ -333,11 +300,13 @@ impl Desktop {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 let (list, starters, detail) = got;
-                this.automations.read = Some(list);
                 match starters {
                     Ok(s) => this.automations.starters = s,
-                    Err(e) => this.show(format!("Automations: {e}"), true, cx),
+                    // With the list unread too, the page says why: once is enough.
+                    Err(e) if list.is_ok() => this.show(format!("Automations: {e}"), true, cx),
+                    Err(_) => {}
                 }
+                this.automations.read = Some(list);
                 // A read for a page no longer shown is dropped.
                 if let (View::One(o), Some((id, runs, text))) = (&mut this.automations.view, detail)
                     && o.id == id
@@ -386,6 +355,12 @@ impl Desktop {
         cx.notify();
     }
 
+    fn back_to_list(&mut self, cx: &mut Context<Self>) {
+        (self.automations.view, self.automations.deleting) = (View::List, None);
+        self.read_automations(cx);
+        cx.notify();
+    }
+
     fn open_automation(&mut self, id: String, cx: &mut Context<Self>) {
         self.automations.deleting = None;
         self.automations.view = View::One(One {
@@ -406,10 +381,9 @@ impl Desktop {
             _ => String::new(),
         };
         self.automations.deleting = None;
-        self.automations.view = View::New(Form {
-            project,
-            ..Default::default()
-        });
+        let mut form = Form::default();
+        form.text[PROJECT] = project;
+        self.automations.view = View::New(form);
         cx.notify();
     }
 
@@ -423,7 +397,7 @@ impl Desktop {
     /// The schedule shown back: its cron fields and next runs, or why the engine can't read it.
     fn check_schedule(&mut self, cx: &mut Context<Self>) {
         let Some(form) = self.form() else { return };
-        let typed = form.schedule.trim().to_string();
+        let typed = form.text[SCHEDULE].trim().to_string();
         if typed.is_empty() {
             return;
         }
@@ -438,7 +412,7 @@ impl Desktop {
             let _ = this.update(cx, |this, cx| {
                 // Typed on since: this answer is for another schedule.
                 if let Some(f) = this.form()
-                    && f.schedule.trim() == typed
+                    && f.text[SCHEDULE].trim() == typed
                 {
                     f.said = Some(said.map(|o| o.trim_end().replace('\n', " · ")));
                     cx.notify();
@@ -448,8 +422,8 @@ impl Desktop {
         .detach();
     }
 
-    /// Create: `automation add` with the form's fields; then its page, where an empty one says what it
-    /// waits for.
+    /// Create: `automation add` with the form's fields; then its page. One from a starter, or an empty
+    /// one, is added paused: its page has its instructions, Edit instructions and Resume.
     fn create_automation(&mut self, cx: &mut Context<Self>) {
         let Some(form) = self.form() else { return };
         if form.saving {
@@ -472,16 +446,11 @@ impl Desktop {
                 match said {
                     Ok(out) => {
                         let line = out.lines().next().unwrap_or_default().to_string();
-                        this.automations.view = match added_id(&line) {
-                            Some(id) => View::One(One {
-                                id,
-                                runs: None,
-                                instructions: None,
-                            }),
-                            None => View::List,
-                        };
+                        match added_id(&line) {
+                            Some(id) => this.open_automation(id, cx),
+                            None => this.back_to_list(cx),
+                        }
                         this.show(line, false, cx);
-                        this.read_automations(cx);
                     }
                     Err(e) => {
                         if let Some(f) = this.form() {
@@ -514,36 +483,32 @@ impl Desktop {
             }
             self.automations.deleting = None;
             match self.automations.view {
-                View::One(_) => {
-                    self.automations.view = View::List;
-                    self.read_automations(cx);
-                }
+                View::One(_) => self.back_to_list(cx),
                 _ => self.leave_page(cx),
             }
             cx.notify();
             return true;
         };
         let at = form.at;
-        match type_key(form.field(at), k) {
+        match type_key(&mut form.text[at], k) {
             Typed::Send => self.create_automation(cx),
             Typed::Leave if k.key == "tab" => {
-                let i = Field::ALL.iter().position(|f| *f == at).unwrap_or(0);
-                let n = Field::ALL.len();
-                form.at = Field::ALL[if k.modifiers.shift { i + n - 1 } else { i + 1 } % n];
-                if at == Field::Schedule {
+                let n = FIELDS.len();
+                form.at = (at + if k.modifiers.shift { n - 1 } else { 1 }) % n;
+                if at == SCHEDULE {
                     self.check_schedule(cx);
                 }
             }
-            Typed::Leave => self.automations.view = View::List,
+            Typed::Leave => self.back_to_list(cx),
             Typed::Paste => {
                 let text = cx.read_from_clipboard().and_then(|c| c.text());
                 let line = text.as_deref().and_then(|t| t.lines().next());
-                form.field(at).push_str(line.unwrap_or_default());
+                form.text[at].push_str(line.unwrap_or_default());
             }
             Typed::Edited => {
                 // One line each: ⇧↵ is no new line here.
-                form.field(at).retain(|ch| ch != '\n');
-                if at == Field::Schedule {
+                form.text[at].retain(|ch| ch != '\n');
+                if at == SCHEDULE {
                     form.said = None;
                 }
             }
@@ -568,26 +533,7 @@ impl Desktop {
             View::New(form) => self.automation_form(form, cx),
             View::One(one) => self.automation_page(one, cx),
         };
-        div()
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .p(px(3.))
-            .child(block(header, body).flex_1())
-            .into_any_element()
-    }
-
-    fn automations_body(&self) -> Stateful<Div> {
-        div()
-            .id("automations")
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .px(px(16.))
-            .pb(px(12.))
+        page(header, body)
     }
 
     /// Run now, Pause or Resume, and Delete, for a row and for one automation's page.
@@ -595,17 +541,21 @@ impl Desktop {
         let (id, paused) = (a.id.clone(), a.state == "paused");
         let asked = self.automations.deleting.as_deref() == Some(a.id.as_str());
         let turn = if paused { "resume" } else { "pause" };
+        // The engine starts no run of one that runs, waits for your answer or can't be read.
+        let runs = !a.running && !matches!(a.state.as_str(), "blocked" | "broken");
         div()
             .flex()
             .flex_none()
             .gap(px(6.))
             .child(
-                button(("auto-run", at), "Run now", false, !a.running).on_click(cx.listener({
-                    let id = id.clone();
-                    move |this, _: &ClickEvent, _, cx| this.automation_do("run", id.clone(), cx)
-                })),
+                button(("auto-run", at), "Run now", false, runs).when(runs, |b| {
+                    b.on_click(cx.listener({
+                        let id = id.clone();
+                        move |this, _: &ClickEvent, _, cx| this.automation_do("run", id.clone(), cx)
+                    }))
+                }),
             )
-            .child(
+            .children((a.state != "broken").then(|| {
                 button(
                     ("auto-turn", at),
                     if paused { "Resume" } else { "Pause" },
@@ -615,8 +565,8 @@ impl Desktop {
                 .on_click(cx.listener({
                     let id = id.clone();
                     move |this, _: &ClickEvent, _, cx| this.automation_do(turn, id.clone(), cx)
-                })),
-            )
+                }))
+            }))
             .child(
                 button(
                     ("auto-delete", at),
@@ -632,12 +582,7 @@ impl Desktop {
     }
 
     fn automations_list(&self, cx: &mut Context<Self>) -> (Div, Stateful<Div>) {
-        let header = div()
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .items_center()
-            .gap(px(8.))
+        let header = page_header()
             .child("Automations")
             .child(
                 div()
@@ -650,21 +595,15 @@ impl Desktop {
                     .flex_none()
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.new_automation(cx))),
             )
-            .child(
-                button("auto-done", "Done", true, true)
-                    .flex_none()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.leave_page(cx))),
-            );
-        let body = self.automations_body();
-        let body = match &self.automations.read {
-            None => body.child(div().py(px(12.)).text_color(c(DIM)).child("Reading…")),
-            Some(Err(e)) => body.child(div().py(px(12.)).text_color(c(RED)).child(e.clone())),
-            Some(Ok(list)) if list.is_empty() => body.child(
-                div().py(px(12.)).text_color(c(DIM)).child(
-                    "No automations yet. New automation starts one from a starter (a daily digest, a CI triage…) or from nothing.",
-                ),
-            ),
-            Some(Ok(list)) => body.children(list.iter().enumerate().map(|(i, a)| {
+            .child(done_button(cx));
+        let body = page_body("automations");
+        let body = match unread(&self.automations.read) {
+            Err(line) => body.child(line),
+            Ok(list) if list.is_empty() => body.child(page_line(
+                "No automations yet. New automation starts one from a starter (a daily digest, a CI triage…) or from nothing.",
+                DIM,
+            )),
+            Ok(list) => body.children(list.iter().enumerate().map(|(i, a)| {
                 let (state, color) = state_of(a);
                 let id = a.id.clone();
                 div()
@@ -712,7 +651,7 @@ impl Desktop {
                                             div()
                                                 .truncate()
                                                 .text_size(px(12.))
-                                                .text_color(c(AMBER))
+                                                .text_color(c(color))
                                                 .child(why),
                                         )
                                     }),
@@ -728,19 +667,14 @@ impl Desktop {
                     .child(self.automation_buttons(a, i, cx))
             })),
         };
-        let body = body.child(div().pt(px(16.)).text_size(px(12.)).text_color(c(DIM)).child(
+        let body = body.child(page_note(
             "A run that was due while the Mac slept or the agent was off runs once when it's back. After 5 failed runs in a row an automation pauses itself. blockodile automation does the same from a terminal.",
         ));
         (header, body)
     }
 
     fn automation_form(&self, form: &Form, cx: &mut Context<Self>) -> (Div, Stateful<Div>) {
-        let header = div()
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .items_center()
-            .gap(px(8.))
+        let header = page_header()
             .child("New automation")
             .child(div().flex_1())
             .child(
@@ -756,10 +690,7 @@ impl Desktop {
             .child(
                 button("auto-cancel", "Cancel", false, true)
                     .flex_none()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.automations.view = View::List;
-                        cx.notify()
-                    })),
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.back_to_list(cx))),
             );
         let label = |s: &'static str| {
             div()
@@ -796,10 +727,9 @@ impl Desktop {
             .find(|s| form.starter.as_deref() == Some(s.key.as_str()))
             .map_or(
                 "No prompt yet: it's added paused, and Edit instructions on its page opens its instructions.md.".to_string(),
-                |s| format!("{}. Its prompt becomes the instructions, yours to edit on its page.", s.description),
+                |s| format!("{}. It's added paused: read or edit its prompt on its page, then Resume.", s.description),
             );
-        let mut body = self
-            .automations_body()
+        let mut body = page_body("automations")
             .child(
                 div()
                     .flex()
@@ -817,18 +747,18 @@ impl Desktop {
                     .text_color(c(DIM))
                     .child(about),
             );
-        for (i, f) in Field::ALL.into_iter().enumerate() {
-            let (text, typing) = (form.text(f), form.at == f);
+        for (f, (name, hint)) in FIELDS.into_iter().enumerate() {
+            let (text, typing) = (&form.text[f], form.at == f);
             let caret = if typing { "▏" } else { "" };
             body = body.child(
                 div()
                     .flex()
                     .items_center()
                     .py(px(4.))
-                    .child(label(f.label()))
+                    .child(label(name))
                     .child(
                         div()
-                            .id(("auto-field", i))
+                            .id(("auto-field", f))
                             .flex_1()
                             .min_w_0()
                             .px(px(10.))
@@ -839,14 +769,14 @@ impl Desktop {
                             .rounded(px(6.))
                             .truncate()
                             .map(|d| match text.is_empty() {
-                                true => d.text_color(c(DIM)).child(format!("{caret}{}", f.hint())),
+                                true => d.text_color(c(DIM)).child(format!("{caret}{hint}")),
                                 false => d.text_color(c(BRIGHT)).child(format!("{text}{caret}")),
                             })
                             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                 (this.queue_typing, this.review_typing) = (None, None);
                                 let left =
                                     this.form().map(|form| std::mem::replace(&mut form.at, f));
-                                if left == Some(Field::Schedule) && f != Field::Schedule {
+                                if left == Some(SCHEDULE) && f != SCHEDULE {
                                     this.check_schedule(cx);
                                 }
                                 this.focus.focus(window);
@@ -854,20 +784,26 @@ impl Desktop {
                             })),
                     ),
             );
-            if f == Field::Project {
+            if f == PROJECT {
                 let repos = self.autopilot.as_ref().map_or("", |s| s.repos.as_str());
                 let mut yours = div().flex().flex_wrap().gap(px(6.)).pl(px(90.)).pb(px(4.));
                 for (n, repo) in repos.split_whitespace().enumerate() {
                     let pick = repo.to_string();
                     yours = yours.child(
-                        button(("auto-repo", n), repo, form.project.trim() == repo, true).on_click(
-                            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        button(
+                            ("auto-repo", n),
+                            repo,
+                            form.text[PROJECT].trim() == repo,
+                            true,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _, cx| {
                                 if let Some(form) = this.form() {
-                                    form.project = pick.clone();
+                                    form.text[PROJECT] = pick.clone();
                                 }
                                 cx.notify()
-                            }),
-                        ),
+                            },
+                        )),
                     );
                 }
                 body = body.child(yours);
@@ -886,34 +822,21 @@ impl Desktop {
                     .child(text)
             }))
             .child(
-                div()
-                    .pl(px(90.))
-                    .pt(px(12.))
-                    .text_size(px(12.))
-                    .text_color(c(DIM))
-                    .child(
-                        "Times are this Mac's local time. A schedule with no time runs at 09:00.",
-                    ),
+                page_note(
+                    "Times are this Mac's local time. A schedule with no time runs at 09:00.",
+                )
+                .pl(px(90.)),
             );
         (header, body)
     }
 
     fn automation_page(&self, one: &One, cx: &mut Context<Self>) -> (Div, Stateful<Div>) {
         let a = self.automation(&one.id);
-        let mut header = div()
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .items_center()
-            .gap(px(8.))
+        let mut header = page_header()
             .child(
                 button("auto-back", "‹ Automations", false, true)
                     .flex_none()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        (this.automations.view, this.automations.deleting) = (View::List, None);
-                        this.read_automations(cx);
-                        cx.notify()
-                    })),
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.back_to_list(cx))),
             )
             .child(
                 div()
@@ -940,31 +863,20 @@ impl Desktop {
         } else {
             header = header.child(div().flex_1());
         }
-        let header = header.child(
-            button("auto-done", "Done", true, true)
-                .flex_none()
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.leave_page(cx))),
-        );
-        let body = self.automations_body();
+        let header = header.child(done_button(cx));
+        let body = page_body("automations");
         let Some(a) = a else {
-            let says = match &self.automations.read {
-                None => ("Reading…".to_string(), DIM),
-                Some(Err(e)) => (e.clone(), RED),
-                Some(Ok(_)) => (format!("No automation \"{}\" anymore", one.id), DIM),
-            };
+            let gone = format!("No automation \"{}\" anymore", one.id);
             return (
                 header,
-                body.child(div().py(px(12.)).text_color(c(says.1)).child(says.0)),
+                match unread(&self.automations.read) {
+                    Err(line) => body.child(line),
+                    Ok(_) => body.child(page_line(gone, DIM)),
+                },
             );
         };
-        let title = |s: &'static str| {
-            div()
-                .pt(px(16.))
-                .pb(px(6.))
-                .text_size(px(12.))
-                .text_color(c(DIM))
-                .child(s)
-        };
+        let title = |s: &'static str| page_note(s).pb(px(6.));
+        let color = state_of(a).1;
         let when = match a.cron.as_str() {
             "" => format!("{} (the engine can't read it)", a.schedule),
             cron if cron == a.schedule => format!("{cron}, this Mac's local time"),
@@ -993,7 +905,7 @@ impl Desktop {
                 (_, at) => format!("Next run {at}"),
             }))
             .children((!a.why.is_empty()).then(|| {
-                div().pt(px(4.)).text_color(c(AMBER)).child(a.why.clone())
+                div().pt(px(4.)).text_color(c(color)).child(a.why.clone())
             }))
             .child(title("Instructions"))
             .child(
@@ -1019,15 +931,14 @@ impl Desktop {
                     }),
             )
             .child(title("Runs"));
-        body = match &one.runs {
-            None => body.child(div().text_color(c(DIM)).child("Reading…")),
-            Some(Err(e)) => body.child(div().text_color(c(RED)).child(e.clone())),
-            Some(Ok(runs)) if runs.is_empty() => body.child(
+        body = match unread(&one.runs) {
+            Err(line) => body.child(line),
+            Ok(runs) if runs.is_empty() => body.child(
                 div()
                     .text_color(c(DIM))
                     .child("No runs yet. Run now starts one, whatever its schedule says."),
             ),
-            Some(Ok(runs)) => body.children(runs.iter().enumerate().map(|(i, r)| {
+            Ok(runs) => body.children(runs.iter().enumerate().map(|(i, r)| {
                 let color = match r.status.as_str() {
                     "done" => FG,
                     "failed" => RED,
@@ -1065,7 +976,7 @@ impl Desktop {
                     }))
             })),
         };
-        let body = body.child(div().pt(px(16.)).text_size(px(12.)).text_color(c(DIM)).child(format!(
+        let body = body.child(page_note(format!(
             "Its folder: {}. Reports are in reports/, what a run leaves for the next in memory/. Name, schedule and model: blockodile automation edit {}.",
             a.folder, a.id
         )));
@@ -1079,14 +990,23 @@ mod tests {
 
     const LIST: &str = r#"[{"id":"daily-digest","name":"Daily digest","description":"What changed","project":"acme/web","schedule":"daily at 9am","cron":"0 9 * * *","model":"","state":"active","why":"","nextAt":"Wed 16 Dec 09:00","running":false,"last":{"status":"done","at":"Tue 15 Dec 09:00"},"folder":"/c/automations/daily-digest"},
       {"id":"nightly","name":"Nightly","description":"","project":"acme/api","schedule":"0 2 * * *","cron":"0 2 * * *","model":"sonnet","state":"paused","why":"Paused itself after 5 failed runs in a row","nextAt":"","running":false,"last":null,"folder":"/c/automations/nightly"},
-      {"id":"ci","name":"CI","project":"acme/api","schedule":"hourly","state":"failed","running":true,"last":{"status":"failed","at":"Tue 15 Dec 10:00"},"folder":"/c/automations/ci"}]"#;
+      {"id":"ci","name":"CI","project":"acme/api","schedule":"hourly","state":"failed","running":true,"last":{"status":"failed","at":"Tue 15 Dec 10:00"},"folder":"/c/automations/ci"},
+      {"id":"asks","name":"Asks","project":"acme/api","schedule":"hourly","state":"blocked","why":"Its last run waits for your answer","folder":"/c/automations/asks"},
+      {"id":"garbled","name":"garbled","description":"","project":"","schedule":"","cron":"","model":"","state":"broken","why":"its record can't be read: /c/automations/garbled/automation.json","nextAt":"","running":false,"last":null,"folder":"/c/automations/garbled"}]"#;
 
     #[test]
     fn the_engines_list_reads_with_each_ones_state_next_and_last_run() {
-        let list = parse(LIST).unwrap();
+        let list: Vec<Automation> = parse("automations aren't", LIST).unwrap();
+        // A run that waits for you is amber, as a paused one; a record the engine can't run is red.
         assert_eq!(
             list.iter().map(state_of).collect::<Vec<_>>(),
-            vec![("Active", LIME), ("Paused", AMBER), ("Failed", RED)]
+            vec![
+                ("Active", LIME),
+                ("Paused", AMBER),
+                ("Failed", RED),
+                ("Blocked", AMBER),
+                ("Broken", RED)
+            ]
         );
         assert_eq!(
             about(&list[0]),
@@ -1103,15 +1023,26 @@ mod tests {
         );
         assert_eq!(list[1].why, "Paused itself after 5 failed runs in a row");
         assert!(
-            parse("not json")
+            parse::<Vec<Automation>>("automations aren't", "not json")
                 .unwrap_err()
                 .starts_with("automations aren't readable")
         );
     }
 
     #[test]
+    fn an_engine_from_before_automations_is_said_to_be_older_not_shown_as_its_usage() {
+        // What `cli.autopilot` makes of an unknown command: the last line of the engine's usage.
+        let older = "The installed agent is older than this window: run blockodile apply";
+        assert_eq!(read_error("|order <id> up|down [<places>]".into()), older);
+        assert_eq!(read_error("Usage: autopilot.sh tick|scan".into()), older);
+        let other = "no config: /c/config.env";
+        assert_eq!(read_error(other.into()), other);
+    }
+
+    #[test]
     fn its_runs_and_the_starters_read() {
-        let runs = parse_runs(
+        let runs: Vec<Run> = parse(
+            "its runs aren't",
             r#"[{"started":"2026-12-15T07:00:00Z","finished":"2026-12-15T07:02:10Z","status":"done","cost":0.42,"note":"DONE — digest written","by":"schedule","report":"/c/automations/daily-digest/reports/2026-12-15-0900.md","at":"Tue 15 Dec 09:00","seconds":130},
               {"status":"failed","at":"Mon 14 Dec 09:00","by":"you"}]"#,
         )
@@ -1121,7 +1052,8 @@ mod tests {
             ("2m".into(), "$0.42".into())
         );
         assert_eq!((runs[1].by.as_str(), runs[1].report.as_str()), ("you", ""));
-        let starters = parse_starters(
+        let starters: Vec<Starter> = parse(
+            "the starters aren't",
             r#"[{"key":"digest","name":"Daily status digest","schedule":"weekdays at 9am","description":"What changed"}]"#,
         )
         .unwrap();
@@ -1132,11 +1064,11 @@ mod tests {
     fn the_form_gives_add_its_arguments_or_says_what_is_missing() {
         let mut form = Form::default();
         assert_eq!(form.add_args().unwrap_err(), "Give it a name");
-        form.name = " --evil ".into();
+        form.text[NAME] = " --evil ".into();
         assert_eq!(form.add_args().unwrap_err(), "Which project: owner/repo");
-        form.project = "acme/web".into();
+        form.text[PROJECT] = "acme/web".into();
         assert!(form.add_args().unwrap_err().starts_with("When:"));
-        form.schedule = "every Monday at 9am".into();
+        form.text[SCHEDULE] = "every Monday at 9am".into();
         // The name rides behind --name, so one that looks like an option is still a name.
         assert_eq!(
             form.add_args().unwrap(),
@@ -1159,8 +1091,8 @@ mod tests {
             description: String::new(),
         };
         form.pick(Some(&starter));
-        form.schedule = "daily".into();
-        form.model = "sonnet".into();
+        form.text[SCHEDULE] = "daily".into();
+        form.text[3] = "sonnet".into();
         let add = form.add_args().unwrap();
         assert_eq!(add[3], "Daily status digest");
         assert_eq!(
@@ -1177,7 +1109,7 @@ mod tests {
         // Empty again: what's typed stays, the starter goes.
         form.pick(None);
         assert_eq!(
-            (form.starter.as_deref(), form.name.as_str()),
+            (form.starter.as_deref(), form.text[NAME].as_str()),
             (None, "Daily status digest")
         );
     }
