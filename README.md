@@ -70,7 +70,8 @@ every few minutes (launchd / cron)
 ```
 
 Once a ticket's PRs of mine are merged (none still open), Autopilot moves it on to the tracker's merged status
-(`JIRA_MERGED_STATUS`, `LINEAR_MERGED_STATUS`, `GITHUB_MERGED_STATUS` for a Projects card; unset, it stays): only from
+(`JIRA_MERGED_STATUS`, `LINEAR_MERGED_STATUS`, `GITHUB_MERGED_STATUS` for a Projects card; unset, a Projects card goes
+to Done and a Jira or Linear ticket stays): only from
 its start or review status, never a Jira epic. A PR's ticket is its title's key, `KEY: …` as runs write it or `[KEY] …`.
 Each ticket is checked once; the first check looks back 7 days, then from the day of the last one.
 

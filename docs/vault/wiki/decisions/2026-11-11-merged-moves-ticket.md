@@ -3,7 +3,7 @@ type: decision
 project: blockodile
 tags: [autopilot, tickets, providers]
 created: 2026-11-11
-updated: 2026-12-03
+updated: 2026-12-15
 sources: [autopilot.sh, providers/tickets/jira.sh, providers/tickets/linear.sh, providers/tickets/github.sh, providers/code/github.sh, test/run.sh]
 ---
 
@@ -24,8 +24,19 @@ PRs in `mine.json` still carries, and calls the tickets provider's `merged <key>
   tried again at the next check while its PR is in the search, about two days, and told once in a notification
   (`.state/merged-failed`).
 
-- The status is the tracker's `*_MERGED_STATUS` (`jiraMergedStatus`… in settings.json); unset, nothing is read
-  or moved. No default: each tracker's workflow names its own status, and Done is a person's call.
+- The status is the tracker's `*_MERGED_STATUS` (`jiraMergedStatus`… in settings.json). Unset, a Jira or
+  Linear ticket is neither read nor moved: each team's workflow names its own status after a merge.
+- **A GitHub Projects card goes to Done when `GITHUB_MERGED_STATUS` is unset** (2026-12-15, `merged_status`,
+  tested). Until then it had no default either, and the owner's own board kept five merged tickets in
+  "In Review" (their issues closed, the board's "Item closed" automation off): "shouldnt a refresh, while
+  seeing they are merged, move them to DONE?". The card already goes to In Progress and In Review unasked,
+  and a merged PR closes its issue. A board with no Done column: the move fails, is told once and tried for
+  about two days, as any status the board lacks; name its column in `githubMergedStatus`. With no board
+  (`GITHUB_PROJECT` empty) there is no default: no card, so no merged PR is read. No off switch, as the start
+  and review moves have none.
+- **A board's cards are read once a check** (`PROJECT_ITEMS_CACHE`, a folder `sync_merged` makes and removes;
+  `project_items`, tested: 2 `item-list` calls in a refresh that moves one card, 3 before). The first check goes
+  through a week of merged PRs, and each one read the whole board, twice when its card moved.
 - The provider moves it only from its start or review status, so a ticket a person moved on or back is left;
   Jira also never an epic (`issuetype` Epic or `hierarchyLevel` > 0). GitHub: a Projects card only, an issue on
   no board has no status.

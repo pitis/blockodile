@@ -20,8 +20,14 @@ fi
 split_key() { safe_key "$1"; repo="${1%#*}"; num="${1##*#}"; [[ "$num" =~ ^[0-9]+$ ]] || die "bad key $1"; }
 
 # shortcut: 500 cards a board. A board with more loses the rest, and a repo only past that reads as on no board; raise --limit then.
+# PROJECT_ITEMS_CACHE (sync_merged's): a folder that keeps each board's cards for one check. A card moved in that check
+# still reads as it was: a second PR of its ticket moves it to the same status again.
 project_items() {
-  gh project item-list "${1#*/}" --owner "${1%/*}" --format json --limit 500
+  local f="${PROJECT_ITEMS_CACHE:+$PROJECT_ITEMS_CACHE/${1//\//_}.json}" out
+  [ -z "$f" ] || [ ! -s "$f" ] || { cat "$f"; return; }
+  out="$(gh project item-list "${1#*/}" --owner "${1%/*}" --format json --limit 500)" || return 1
+  [ -z "$f" ] || printf '%s\n' "$out" > "$f"
+  printf '%s\n' "$out"
 }
 
 # jq with these arguments over each board's items: JSON lines, each key once (a card can be on two boards), or nothing

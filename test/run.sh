@@ -1764,7 +1764,7 @@ merged_cfg() { cfg 'TICKETS=jira' 'JIRA_URL=https://acme.atlassian.net' 'JIRA_EM
   "WORKSPACE=$T/ws" "HERDR_SESSION=autopilot-test-$$" "$@"; "$A" trust-guards >/dev/null; }
 export AUTOPILOT_STATE="$T/merged"; mkdir -p "$AUTOPILOT_STATE" && touch "$AUTOPILOT_STATE/PAUSED"
 merged_cfg; : > "$FAKE_LOG"; "$A" refresh >/dev/null 2>&1
-hasnt "with no merged status set, no merged PR is even read" "--merged-at" "$(calls)"
+hasnt "with no merged status set, no merged PR is even read (Jira)" "--merged-at" "$(calls)"
 merged_cfg 'JIRA_MERGED_STATUS="Merged to Main"'; : > "$FAKE_LOG"; "$A" refresh >/dev/null 2>&1
 has "the first check looks back 7 days" "--merged-at >=$(date -u -v-7d +%F 2>/dev/null || date -u -d '7 days ago' +%F)" "$(calls)"
 has "a merged PR's ticket moves on, by its title as a run writes it" '/issue/ABC-1/transitions {"transition":{"id":"71"}}' "$(calls)"
@@ -1804,6 +1804,15 @@ rm -f "$AUTOPILOT_STATE/merged-done" "$AUTOPILOT_STATE/merged-since"
 merged_cfg 'TICKETS=github' 'GITHUB_PROJECT=acme/3' 'GITHUB_MERGED_STATUS=Merged'
 : > "$FAKE_LOG"; FAKE_PROJECT_ITEMS="$T/in-review.json" "$A" refresh >/dev/null 2>&1
 has "a GitHub issue's key, as this repo's runs title their PRs, moves its card" "--single-select-option-id o4" "$(calls)"
+rm -f "$AUTOPILOT_STATE/merged-done" "$AUTOPILOT_STATE/merged-since"
+merged_cfg 'TICKETS=github' 'GITHUB_PROJECT=acme/3'
+: > "$FAKE_LOG"; FAKE_PROJECT_ITEMS="$T/in-review.json" "$A" refresh >/dev/null 2>&1
+has "with no merged status set, a GitHub card moves to Done, as it went to In Progress and In Review" "--single-select-option-id o5" "$(calls)"
+eq "and its board's cards are read once for it, not again for the move (the other read is the ticket list's)" "2" "$(calls | grep -c 'project item-list')"
+rm -f "$AUTOPILOT_STATE/merged-done" "$AUTOPILOT_STATE/merged-since"
+merged_cfg 'TICKETS=github'
+: > "$FAKE_LOG"; "$A" refresh >/dev/null 2>&1
+hasnt "GitHub issues on no board have no card to move: no merged PR is read" "--merged-at" "$(calls)"
 merged_cfg 'JIRA_MERGED_STATUS="Merged to Main"'
 
 rm -f "$AUTOPILOT_STATE/merged-done" "$AUTOPILOT_STATE/merged-since"
