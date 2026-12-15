@@ -181,6 +181,7 @@ impl Cli {
         let (limits, config) = (read(self.limits()), read(self.config.clone()));
         let settings = serde_json::from_str::<Value>(&read(crate::settings::path()));
         let settings = settings.map_or(Value::Null, |v| v["autopilot"].clone());
+        model::mark_rounds(&mut s.items);
         s.at_once = model::LIMITS.map(|(key, _)| model::at_once(key, &limits, &settings, &config));
         Ok(s)
     }

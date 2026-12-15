@@ -2215,6 +2215,25 @@ eq "Codex alone verifies its candidates" "codex,codex" "$(fd21 '[.findings[].by]
 has "the Codex review is read-only" "codex exec --sandbox read-only" "$(calls)"
 has "the Codex second pass ran" "codex verified" "$(calls)"
 hasnt "Codex-only review never starts Claude" "claude cwd" "$(calls)"
+# PR #67: instructions from the verified default branch belong in the review, not the PR author's prose.
+review_base=0123456789abcdef0123456789abcdef01234567
+screen_review() {
+  own
+  FAKE_BASE_SHA="$review_base" FAKE_DEFAULT_BASE="$1" FAKE_GH_PROCESS="$2" \
+    FAKE_GH_CONFIG='{"review":{"provider":"codex"}}' FAKE_CODEX="$clean" run findings-acme-web-21 "$clean"
+}
+screen_review "main@$review_base" "Verify each finding in a second pass."
+has "Codex still screens PR comments" "rewritten by dev2" "$(cat "$FAKE_LOG.screen")"
+hasnt "main guidance is not PR prose" "Verify each finding" "$(cat "$FAKE_LOG.screen")"
+has "main guidance still reaches the review" "Verify each finding" "$(cat "$AUTOPILOT_STATE/text/findings-acme-web-21.rules.txt")"
+screen_review "main@$review_base" "$bad_rules"
+eq "explicit injection in main guidance still holds" flagged "$(jq -r .status "$FI21")"
+FAKE_DEFAULT_RC=1 screen_review "main@$review_base" "Check failed lookup."
+has "a failed default lookup never authenticates its output" "Check failed lookup." "$(cat "$FAKE_LOG.screen")"
+screen_review "main@old" "Check stale rules."
+has "unverified guidance stays screened" "Check stale rules." "$(cat "$FAKE_LOG.screen")"
+screen_review "release@$review_base" "Check branch rules."
+has "non-default branch guidance stays screened" "Check branch rules." "$(cat "$FAKE_LOG.screen")"
 own; FAKE_GH_CONFIG='{"review":{"provider":"both","maxFixRounds":0}}' FAKE_CODEX="$cand" FAKE_CODEX_FINAL="$kept" run findings-acme-web-21 "$cand" "$kept"
 eq "both passes agree on two findings, kept once" "both,both" "$(fd21 '[.findings[].by]|join(",")')"
 eq "one summary for both" 1 "$(gh_calls | grep -c 'issues/21/comments')"
@@ -2656,6 +2675,59 @@ touch "$AUTOPILOT_STATE/PAUSED"; rm "$F/fix-acme-web-88.json"; chmod a-w "$F"
 out="$("$A" fix-pr acme/web#88 2>&1)"; rc=$?; chmod u+w "$F"
 eq "a round it couldn't write fails" 1 "$rc"
 has "saying so" "couldn't write $F/fix-acme-web-88.json" "$out"
+echo "# sync before merge (#71)"
+bash "$ROOT/test/sync.sh" && ok "sync decisions and review handoff" || bad "sync decisions and review handoff"
+S="$F/fix-acme-web-9.json"
+eq "sync wants owner/repo#number" "usage: sync <owner/repo>#<number>" "$("$A" sync 'acme/web#1;x' 2>&1)"
+: > "$FAKE_LOG"
+eq "a PR up to date with its base's tip needs no sync" "acme/web#9 is up to date with main at base99: nothing to sync|0|no" \
+  "$("$A" sync acme/web#9 2>&1)|$?|$([ -e "$S" ] && echo yes || echo no)"
+has "behind is read from the base branch's current tip, not the PR's cached base commit" "api repos/acme/web/compare/main...sha12" "$(calls)"
+eq "a fork's branch is never synced" "acme/web#9's branch is in a fork: not synced, merge its base in by hand|1" \
+  "$(FAKE_GH_FORK=true FAKE_GH_BEHIND=2 "$A" sync acme/web#9 2>&1)|$?"
+eq "nor someone else's" "acme/web#9 isn't yours: not synced, ask its author to merge its base in|1" \
+  "$(FAKE_GH_AUTHOR=ana FAKE_GH_BEHIND=2 "$A" sync acme/web#9 2>&1)|$?"
+eq "nor one whose owner can't be read" "acme/web#9 couldn't be read, so whose branch it is isn't known: not synced|1" \
+  "$(FAKE_GH_FAIL="pr view" FAKE_GH_BEHIND=2 "$A" sync acme/web#9 2>&1)|$?"
+eq "nor one GitHub can't compare" "acme/web#9 couldn't be compared with main: not synced|1|no" \
+  "$(FAKE_GH_FAIL="compare" "$A" sync acme/web#9 2>&1)|$?|$([ -e "$S" ] && echo yes || echo no)"
+eq "a merged one has nothing to sync" "acme/web#9 is merged: nothing to sync|1" "$(FAKE_GH_STATE=MERGED "$A" sync acme/web#9 2>&1)|$?"
+# The PR's worktree in the workspace's clone, with a change nobody committed.
+git init -q -b main "$T/ws/web" && git -C "$T/ws/web" commit -q --allow-empty -m base \
+  && git -C "$T/ws/web" worktree add -q -b autopilot/acme-web-5-export "$T/ws/.worktrees/web-9" && touch "$T/ws/.worktrees/web-9/half-done.txt"
+out="$(FAKE_GH_BEHIND=3 "$A" sync acme/web#9 2>&1)"; rc=$?
+has "a worktree with uncommitted changes is left alone" "web-9 has uncommitted changes: not synced, finish or put them away first" "$out"
+eq "and nothing is queued" "1|no" "$rc|$([ -e "$S" ] && echo yes || echo no)"
+rm "$T/ws/.worktrees/web-9/half-done.txt"
+: > "$FAKE_LOG"
+eq "behind with Autopilot paused: the merge waits and a sync is queued, as you asked" \
+  "acme/web#9 is 3 commits behind main: the merge waits, and a sync is queued|fix|sync|queued|true|main|base77|sha12|3|autopilot/acme-web-5-export" \
+  "$(FAKE_GH_BEHIND=3 FAKE_GH_BASE_TIP=base77 "$A" sync acme/web#9 2>&1)|$(jq -r '[.kind, .followup, .status, .manual, .base, .baseTip, .sha, .behind, .branch] | map(tostring) | join("|")' "$S")"
+has "and it starts though Autopilot is off" "autopilot.sh _continue" "$(calls)"
+eq "a second click while it waits starts nothing more" "acme/web#9 is busy: its round fix-acme-web-9 is queued|1|1" \
+  "$(FAKE_GH_BEHIND=3 "$A" sync acme/web#9 2>&1)|$?|$(jq -r .round "$S")"
+prompt="$("$A" prompt fix-acme-web-9)"
+has "its prompt is the sync's" "Sync acme/web #9 with its base before it is merged" "$prompt"
+has "merging, never rebasing" "Merge the base in, never rebase" "$prompt"
+has "keeping both sides" "keep both sides" "$prompt"
+has "aborting on a conflict of intent" "Leave the branch as it was (\`git merge --abort\`)" "$prompt"
+has "pushing without force, once more after a race" "refused again, stop and end with the BLOCKED line" "$prompt"
+has "never merging" "Never merge the PR" "$prompt"
+has "and saying on the PR what failed" "comment on the PR what failed" "$prompt"
+hasnt "and leave no placeholder" "{{" "$prompt"
+: > "$FAKE_LOG"; "$A" _work fix-acme-web-9 >/dev/null 2>&1
+eq "the sync runs, unscreened: its text is Autopilot's own line" "done|0" "$(jq -r .status "$S")|$(calls | grep -c -- '--model haiku')"
+has "naming the base and its tip" "is 3 commits behind main at base77" "$(cat "$AUTOPILOT_STATE/text/fix-acme-web-9.txt")"
+eq "and the new head gets the project's review" "queued" "$(jq -r .status "$F/findings-acme-web-9.json")"
+jq '.status = "queued"' "$S" > "$T/f.json" && mv "$T/f.json" "$S"
+FAKE_MARKER="AUTOPILOT: FAILED the tests fail after the merge" "$A" _work fix-acme-web-9 >/dev/null 2>&1
+eq "a sync whose checks fail ends failed, and the merge stays paused" "failed" "$(jq -r .status "$S")"
+rm -f "$F/findings-acme-web-9.json"
+: > "$FAKE_LOG"
+eq "a stacked PR is compared with its own base" "acme/web#9 is 1 commits behind feat/x: the merge waits, and a sync is queued" \
+  "$(FAKE_GH_BASE=feat/x FAKE_GH_BEHIND=1 "$A" sync acme/web#9 2>&1)"
+has "its current tip" "api repos/acme/web/compare/feat%2Fx...sha12" "$(calls)"
+rm -f "$S"
 echo "# CI and conflict rounds"
 heads() { jq --arg a "$1" --arg b "$2" --argjson draft "${3:-false}" --arg pre "${4-autopilot/}" '.data.search.nodes[0].headRefOid = $a | .data.search.nodes[1].headRefOid = $b
   | .data.search.nodes[0].headRefName |= $pre + . | .data.search.nodes[1].headRefName |= $pre + .
@@ -3633,7 +3705,8 @@ wt T-5-app autopilot/t-5; ditem T-5 blocked
 wt X-9-app feature/x
 wt T-6-app autopilot/t-6; ditem T-6 done  # its PR's fix round works in it, on its branch
 jq -n '{id: "fix-acme-app-7", kind: "fix", repo: "acme/app", number: 7, branch: "autopilot/t-6", status: "running"}' > "$T/dstate/items/fix-acme-app-7.json"
-wt wiki-acme-app autopilot/wiki-acme-app-pages; ditem wiki-acme-app running  # a wiki's folder is its id
+wt wiki-acme-app autopilot/wiki-acme-app-pages
+echo '{"id":"wiki-acme-app","kind":"wiki","repo":"acme/app","status":"running"}' > "$T/dstate/items/wiki-acme-app.json"
 wt T-7-app autopilot/t-7; ditem T-7 failed  # it pushed everything, and Continue can still resume it
 jq '. + {session: "s7", prs: ["https://github.com/acme/app/pull/9"]}' "$T/dstate/items/T-7.json" > "$T/i" && mv "$T/i" "$T/dstate/items/T-7.json"
 # Another project's clone, with no origin: T-1-web isn't T-1's (that is acme/app's), and its branch isn't Autopilot's.
@@ -3701,6 +3774,49 @@ eq "its branch, local and pushed, stays" "autopilot/t-1 autopilot/t-1" \
   "$(git -C "$T/dws/app" branch --list autopilot/t-1 | tr -d ' *') $(git -C "$T/acme/app.git" branch --list autopilot/t-1 | tr -d ' *')"
 eq "the others stay" "T-1-web T-2-app T-3-app T-4-app T-5-app T-6-app T-7-app X-9-app wiki-acme-app" "$(ls "$W" | paste -sd' ' -)"
 eq "a run can't clean up" "a run can't clean up" "$(BLOCKODILE_RUN=T-4 D disk clean "$W/T-3-app" 2>&1)"
+# A similar personal folder is never proof of ownership. A branch in another repo cannot hold this one.
+wt T-1-experiment personal/test
+wt T-8-app feature/shared; ditem T-8 done
+echo '{"id":"fix-other","kind":"fix","repo":"acme/other","branch":"feature/shared","status":"running"}' > "$T/dstate/items/fix-other.json"
+for flag in assume-unchanged skip-worktree; do
+  wt "$flag" "autopilot/$flag"
+  git -C "$W/$flag" update-index "--$flag" .gitignore
+  echo local >> "$W/$flag/.gitignore"
+done
+l1="$T/dstate/logs/T-8-20261201-101010.jsonl"
+l2="$T/dstate/logs/T-8-20261202-101010.jsonl"
+head -c 65536 /dev/urandom > "$T/store/external"
+ln "$T/store/external" "$l1"
+echo '{"id":"fix-unknown","kind":"fix","branch":"feature/y","status":"running"}' > "$T/dstate/items/fix-unknown.json"
+# Simulate E2BIG for ignored files without creating thousands of them.
+mkdir "$T/du-bin"
+printf '%s\n' '#!/bin/sh' '[ "$1" != -skc ] || exit 1' 'exec /usr/bin/du "$@"' > "$T/du-bin/du"
+chmod +x "$T/du-bin/du"
+j="$(PATH="$T/du-bin:$PATH" D disk --json)"
+eq "no numeric ignored total is unknown" "null" "$(w "$W/T-8-app" .build)"
+has "a personal suffix stays" "not Blockodile's" "$(w "$W/T-1-experiment" .why)"
+eq "another repository's fix cannot hold the same branch" "null" "$(w "$W/T-8-app" .why)"
+has "an unknown repository keeps a possible branch hold" "fix-unknown uses it" "$(w "$W/T-1-web" .why)"
+eq "a shared log has allocated blocks" true "$(w "$T/dstate/logs/T-8-*.jsonl" '.kb > 0')"
+eq "a shared log frees no blocks" 0 "$(w "$T/dstate/logs/T-8-*.jsonl" .reclaimable)"
+out="$(D disk clean "$W/assume-unchanged" "$W/skip-worktree" "$W/T-1-experiment" 2>&1)"
+for flag in assume-unchanged skip-worktree; do
+  has "refuses $flag" "kept $W/$flag: index has" "$out"
+  has "$flag local changes survive" local "$(cat "$W/$flag/.gitignore")"
+done
+has "personal worktree survives cleanup" "kept $W/T-1-experiment: not Blockodile's" "$out"
+chmod 000 "$T/dstate/items"
+out="$(D disk clean "$W/T-4-app" 2>&1)"
+chmod 755 "$T/dstate/items"
+has "an inaccessible item list protects a prefixed branch" "kept $W/T-4-app: couldn't read Autopilot's items" "$out"
+echo second > "$l2"
+out="$(D disk clean "$l1" 2>&1)"
+has "cleanup excludes shared log blocks" "removed $l1 (0K of its own)" "$out"
+eq "only the selected log goes" second "$(cat "$l2")"
+eq "the other hard link stays" true "$([ ! -e "$l1" ] && [ -s "$T/store/external" ] && echo true)"
+echo first > "$l1"
+D disk clean "$T/dstate/logs/T-8-*.jsonl" >/dev/null
+eq "the quoted inventory pattern selects both logs" true "$([ ! -e "$l1" ] && [ ! -e "$l2" ] && echo true)"
 chmod 755 "$W/X-9-app/node_modules/locked"
 unset TZ LC_ALL
 echo

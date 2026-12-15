@@ -92,9 +92,13 @@ A PR that a ticket's run opened is reviewed by itself, and again whenever its br
 - **Priorities.** Each finding is P0 (must not merge), P1 (a real bug) or P2 (worth fixing); `reviewPriority` is the lowest one kept (`P2` by default).
 - **Fixes.** The findings start a fix round on the PR's branch with no click (`prompts/fix-findings.md`), one round per review and `reviewRounds` at most (2 by default; 0, or a value that isn't a number, only lists them). The findings are screened first, as any text a run acts on: one that trips the screen holds the round for your Approve (the screen's patterns match plain words such as `.env`, `sudo ` and `DROP TABLE`, so a finding that names one waits for you). A round that pushed nothing fixed nothing, whatever it says, and the summary says so. A reviewer's fix round that failed is never written over by a round on the findings: they wait. After the last round what is left stays listed for you, each with why. With Autopilot off, the PR of a ticket you started by hand (▶ Start) still gets its review and its rounds, as the ticket got its run; any other waits until Autopilot is on.
 - **The summary.** One comment on the PR, edited in place: the verdict, what the PR changes, the chosen skills that didn't run, and each finding with its priority and what became of it (40 at most, the open ones first, with how many more there are). It is posted as you, in the run's words: each cut to one line, `@name` broken so nobody is notified, and whatever has a secret's shape (the hook's scanner's patterns) replaced by `[REDACTED]`, in the kept findings too. It is written again whenever it no longer says what is so (a fix round held or dead, a finding you dismissed), and a post that failed is tried again at each check; only a comment GitHub says is gone gets a new one.
-- **Its rules.** `reviewRules` and `reviewRulesByRepo` as above, the project's `.blockodile/instructions.md` and `.blockodile/processes/review.md` (legacy fallback `.blockodile/review.md`) read from the PR's base branch by Autopilot itself (so a PR can't rewrite the rules it is reviewed by; 8,000 bytes per file; a file GitHub couldn't give fails the review, and only a repository without one has no such rules; screened with the PR's text, so a file that trips the screen holds the review for your Approve; it adds to what the review flags and never overrides Autopilot's own instructions or the policy), and the skills chosen for the project in `reviewSkillsByRepo` (`owner/repo=review-pr,toolkit:deep-review`: installed Claude Code skills, which the run is told to use; the window's project page picks them from the ones installed; a project listed twice has its last entry). A focus typed on the PR's page in the window is added for that PR.
+- **Its rules.** Reviews combine `reviewRules`, `reviewRulesByRepo`, and the project's `.blockodile/instructions.md` and `.blockodile/processes/review.md` (legacy fallback `.blockodile/review.md`). Autopilot reads up to 8,000 bytes per file from the PR's target revision. Missing files are optional. A failed read stops the review. Guidance can add things to flag, but cannot override policy or engine instructions.
+- **Screening.** Pattern checks cover PR text and project guidance. When GitHub confirms the target is the current default branch tip, the model checks the PR text alone for instructions. Other targets and unverified revisions keep the combined check. Both review passes still receive the project guidance.
+- **Skills and focus.** Project settings list installed Claude Code skills for `reviewSkillsByRepo` (for example `owner/repo=review-pr,toolkit:deep-review`). The last entry for a project wins. A focus entered on the PR page applies to that PR alone.
 
 The window's Changes tab shows the review's state, each finding and what became of it, and has Review again (`findings <owner/repo>#<n>`: the whole diff once more, and its findings may be fixed again).
+
+Merge in the window (the Changes tab and the board) reads the PR's head and its base branch's current tip again at the click. Behind it, on your own branch in the repository itself, the merge waits and `sync <owner/repo>#<n>` queues a round that merges the base in (`prompts/sync.md`), even with Autopilot paused; the new head gets the project's review, and merging it is a new click. A fork's, someone else's, a busy PR or a worktree with uncommitted changes is refused, saying why.
 
 If main moved while a ticket's run worked: with Autopilot on, the run merges it and tests again before going on. Started with ▶ Start while Autopilot is off, it stops once its work is pushed and tells you (`behind`).
 
@@ -236,6 +240,12 @@ and its state in `~/.local/state/blockodile/`. To move an Autopilot you run from
 there), trusts the guards and installs the tick in place of this folder's (the same launchd job). The window drives
 the installed engine when there is one. Run from this folder, as below, it keeps everything beside itself.
 
+### Disk cleanup
+
+Run `disk --json` to see each entry's paths and why it stays. Pass an exact run log filename to `disk clean` to remove only that file. Pass the quoted pattern shown by `disk` to select all listed runs for that item. Reclaimable space excludes hard-linked files.
+
+Worktree cleanup checks item folders and branches within the clone's repository. An unknown repository keeps possible holds in effect. An unreadable item list or any tracked file marked `skip-worktree` or `assume-unchanged` prevents removal.
+
 ### Steering by comments
 
 Each person picks how a held item of theirs reaches them: `talk` in settings.json, or `TALK` in config.env.
@@ -361,6 +371,8 @@ A provider is one executable script; autopilot calls it with a command and reads
   - `pr-head <repo> <n>` → `{"sha", "branch", "base", "draft", "state", "title", "url", "mine", "fork"}`: what a PR's
     own review is keyed on (`mine`: you opened it; `fork`: its branch is another repository's). It fails when your
     login can't be read. GitHub only, for now: the review by itself also asks for `CODE_HOST=github`. The other hosts print only `{"branch"}`, which is all the wiki's check reads
+  - `pr-behind <repo> <n> <head> <base>` → `{"behind", "ahead", "baseTip"}`: how far the head is behind the base
+    branch as GitHub has it now (its compare), never the PR's cached base commit. GitHub only: what `sync` checks
   - `rules-file <repo> <ref> [path]` → the requested project file (default `.blockodile/review.md`) on that branch; nothing, and exit 0, when the
     branch has none; a failure when it couldn't be read
   - `summary <repo> <n> <text> [<comment id>]` → posts the review's summary comment, or edits the one with that id

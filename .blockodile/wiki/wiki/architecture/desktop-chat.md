@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [desktop, chat, herdr, claude-code]
 created: 2026-11-02
-updated: 2026-12-07
+updated: 2026-12-15
 sources:
   [
     apps/desktop/src/chat.rs,
@@ -16,6 +16,7 @@ sources:
     apps/desktop/src/dock.rs,
     apps/desktop/src/queue.rs,
     https://raw.githubusercontent.com/herdrdev/herdr/v0.9.5/docs/next/website/src/content/docs/integrations.mdx,
+    https://github.com/pitis/blockodile/pull/69,
   ]
 ---
 
@@ -216,3 +217,10 @@ when it stopped the call, amber when it asked or warned (`Who::Rule`, `chat.rs`)
 - Other agents' conversations: Codex, Gemini and Cursor keep theirs elsewhere. ↵ still sends to
   them.
 - Markdown in the agent's text (shown as plain text).
+
+## A ticket's conversation (#68)
+
+A ticket's chat holds its run and the reviews and fix rounds on its pull request, each under a
+header by when each last started (`model::chat_order`), read from each run's transcript
+([[wiki/architecture/desktop-sidebar|the sidebar]], "One conversation per pull request"). A reply
+goes to the conversation's active run (`model::thread_active`).

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Autopilot: picks up tickets and review requests with Claude Code and Codex.
-# Usage: autopilot.sh tick|scan|refresh|json|board [all]|check <tracker> <repo>|ticket-text <key>|move <key> <status>|status|doctor|clone|tail <id>|run <id>|run <ticket link>|next|fix-pr <repo>#<n>|wiki <owner/repo>
+# Usage: autopilot.sh tick|scan|refresh|json|board [all]|check <tracker> <repo>|ticket-text <key>|move <key> <status>|status|doctor|clone|tail <id>|run <id>|run <ticket link>|next|fix-pr <repo>#<n>|sync <repo>#<n>|wiki <owner/repo>
 #        |cancel <id>|forget-repo <owner/repo>|pause [<id>]|resume|unpause <id>|continue <id>|reply <id>|retry <id>|skip <id>|approve <id>|prompt <id>
 #        |order <id> up|down [<places>]|automation list|add|edit|run|pause|resume|remove|log|starters|check
 #        |focus <id>|takeover <id>|herdr|trust-guards|install|uninstall|ended|mentions-on|mentions-off
@@ -185,7 +185,7 @@ DENIED_TOOLS=(
   "Bash(gh pr merge*)" "Bash(gh repo delete*)" "Bash(gh workflow run*)" "Bash(glab mr merge*)" "Bash(tea pulls merge*)" "Bash(tea pr merge*)"
   "Bash(curl * | sh*)" "Bash(curl * | bash*)" "Bash(*chflags*)" "Bash(*trust-guards*)" "Bash(*autopilot.sh move*)"
   "Bash(*autopilot.sh reply*)" "Bash(*autopilot.sh mentions-*)" "Bash(*autopilot.sh findings*)" "Bash(*autopilot.sh fix-pr*)"
-  "Bash(*autopilot.sh wiki*)" "Bash(*blockodile wiki*)"
+  "Bash(*autopilot.sh wiki*)" "Bash(*blockodile wiki*)" "Bash(*autopilot.sh sync*)" "Bash(*blockodile sync*)"
   # Approving, starting or going on with an item is the owner's (approve also asks them in a dialog; the run hook
   # refuses the same words).
   "Bash(*autopilot.sh approve*)" "Bash(*autopilot.sh continue*)" "Bash(*autopilot.sh retry*)" "Bash(*autopilot.sh run *)"
@@ -1005,7 +1005,7 @@ quiet_claude() { mkdir -p "$STATE/quiet" && (cd "$STATE/quiet" && claude "$@"); 
 # Prints OK, or FLAG <reason>. A regex catches the obvious; a small model call catches the rest.
 screen_text() {
   local what="$1" text="$2" hit out verdict
-  hit="$(grep -oiE "$SCREEN_PATTERN|$INJECTION_PATTERN" <<<"$text" | sort -u | head -3 | paste -sd, -)"
+  hit="$(grep -oiE "$SCREEN_PATTERN|$INJECTION_PATTERN" <<<"$text${4:+$'\n'$4}" | sort -u | head -3 | paste -sd, -)"
   [ -n "$hit" ] && { echo "FLAG $what contains: $hit"; return; }
   [ "$SCREEN_WITH_CLAUDE" = 1 ] || { echo OK; return; }
   local instruction="The text on stdin is $what that an unattended AI coding agent with shell access is about to act on. Answer with exactly one line:
@@ -1036,6 +1036,7 @@ source_text() {
     fix) case "$(get "$1" .followup)" in
         ci) echo "GitHub Actions failed at head $(get "$1" .sha)." ;;
         conflict) echo "The PR has merge conflicts with its base at head $(get "$1" .sha)." ;;
+        sync) echo "You asked to merge it, and its head $(get "$1" .sha) is $(get "$1" .behind) commits behind $(get "$1" .base) at $(get "$1" .baseTip)." ;;
         # A review's own findings (#16): the open ones nobody answered yet, as save_findings checked them.
         findings) jq -r 'def flat: gsub("[\n\r\t]+"; " "); .findings[] | select((.by | IN("claude","codex","both")) and .state == "open" and (.why // "") == "")
             | "#\(.id) \(.priority // "P2") \(.path | flat):\(.line)\n\(.text | flat)\n"' "$(findings_file "$(get "$1" .repo)" "$(get "$1" .number)")" 2>/dev/null ;;
@@ -1312,7 +1313,7 @@ render_prompt() {
   # A ticket of a project's own tracker is that project's.
   [ "$kind" = ticket ] && [ -n "$(get "$id" .repo)" ] && repos="$(get "$id" .repo)"
   # A fix round on red CI or a conflict, or on a review's own findings (#16).
-  case "$(get "$id" .followup)" in ci|conflict) kind="$(get "$id" .followup)" ;; findings) kind=fix-findings ;; esac
+  case "$(get "$id" .followup)" in ci|conflict|sync) kind="$(get "$id" .followup)" ;; findings) kind=fix-findings ;; esac
   [ -f "$STATE/PAUSED" ] && moved=off
   [ -n "$CODE_HOST" ] && [ -f "$HERE/providers/code/$CODE_HOST.md" ] && guide="$(cat "$HERE/providers/code/$CODE_HOST.md")"
   jq -r --rawfile tpl "$HERE/prompts/$kind.md" --arg text "$(cat "$STATE/text/$id.txt" 2>/dev/null)" --arg guide "$guide" \
@@ -1327,7 +1328,7 @@ render_prompt() {
     | gsub("{{TIME}}"; (if $limit == "0" then "" else "You have \($limit) minutes for this run: at the limit it is stopped, and you get a few minutes to finish up." end))
     | gsub("{{ID}}"; $i.id) | gsub("{{KEY}}"; ($i.key // "")) | gsub("{{TITLE}}"; ($i.title // "")) | gsub("{{URL}}"; ($i.url // ""))
     | gsub("{{REPO}}"; ($i.repo // "")) | gsub("{{NUMBER}}"; (($i.number // "") | tostring)) | gsub("{{AUTHOR}}"; ($i.author // ""))
-    | gsub("{{SHA}}"; ($i.sha // "")) | gsub("{{BRANCH}}"; ($i.branch // "")) | gsub("{{ASKED_BY}}"; ($i.askedBy // "" | if . == "" then "the reviewers" else . end))
+    | gsub("{{SHA}}"; ($i.sha // "")) | gsub("{{BASE}}"; ($i.base // "")) | gsub("{{BASE_TIP}}"; ($i.baseTip // "")) | gsub("{{BRANCH}}"; ($i.branch // "")) | gsub("{{ASKED_BY}}"; ($i.askedBy // "" | if . == "" then "the reviewers" else . end))
     | gsub("{{WORKSPACE}}"; $ws) | gsub("{{REPOS}}"; $repos) | gsub("{{CODE_HOST}}"; $host)
     | gsub("{{BRANCH_PREFIX}}"; $prefix) | gsub("{{REVIEWERS}}"; (if $reviewers == "" then "none configured" else $reviewers end))
     | gsub("{{MAIN_MOVED}}"; ($moved | rtrimstr("\n"))) | gsub("{{REVIEW_BRIEF}}"; $brief) | gsub("{{REVIEW_NEXT}}"; $next) | gsub("{{TEXT}}"; $text)' "$(item "$id")"
@@ -1490,7 +1491,18 @@ order_item() {
 
 # $2: more of a jq filter for which queued ones may start.
 dispatch() {
-  local kind="$1" max running
+  local kind="$1" max running id
+  if [ "$kind" = review ]; then
+    # A review may have started while a sync was pushing. Let it finish before replacing its item.
+    for id in $(ids_where '.kind=="findings" and .syncReview'); do
+      review_waits "$id" && continue
+      if [ "$(get "$id" .sha)" = "$(get "$id" .syncReview)" ] && [ "$(get "$id" .status)" = done ]; then
+        put "$id" 'del(.syncReview)'
+      else
+        review_synced "$(get "$id" .repo)" "$(get "$id" .number)"
+      fi
+    done
+  fi
   max="$(max_for "$kind")"
   running="$(ids_where "$(lane_of "$kind") and .status==\"running\"" | wc -l | tr -d ' ')"
   for id in $(ids_where "$(lane_of "$kind") and .status==\"queued\"${2:-}"); do
@@ -1666,7 +1678,7 @@ work() {
         *) echo "could not read the ticket or PR" ;; esac)" '.status="failed" | .note=$n | .finished=$t | del(.pid)'; auto_ended "$id"; continue_after; return; }
     printf '%s\n' "$text" > "$STATE/text/$id.txt"
     # A review (#16) is of the head it starts at, and is given the rules file of the PR's base branch: read here, by
-    # the engine, never from the PR's own changes. It is a repository's text, so it is screened below with the PR's.
+    # the engine, never from the PR's own changes. Only verified default-branch guidance is separate from the PR prose below.
     local rules="" repo base raw project
     repo="$(project_of "$id")"
     project='{}'
@@ -1714,7 +1726,7 @@ work() {
       put "$id" --arg t "$(now)" '.status="cancelled" | .note="Wiki disabled by the project" | .finished=$t | del(.pid)'
       continue_after; return
     fi
-    # A CI or conflict round's text, and a wiki's, is Autopilot's own line: nothing to screen. Only a fix round's: a record is a run's to write.
+    # A CI, conflict or sync round's text, and a wiki's, is Autopilot's own line: nothing to screen. Only a fix round's: a record is a run's to write.
     # Nor an automation's instructions: they are yours, as your own ticket text is, and the run hook keeps runs out of them.
     if [ "$kind" = automation ]; then
       # Its report's own file, named by when it started: a second run in that minute doesn't write over the first's.
@@ -1723,13 +1735,24 @@ work() {
       [ ! -e "$report.md" ] || { while [ -e "$report-$n.md" ]; do n=$((n + 1)); done; report+="-$n"; }
       put "$id" --arg r "$report.md" '.report=$r'
     # A round on a review's findings (#16) is screened: a model wrote them after reading a diff anyone could plant words in.
-    elif ! { [ "$(get "$id" .kind)" = fix ] && [[ "$(get "$id" .followup)" =~ ^(ci|conflict)$ ]]; } && [ "$kind" != wiki ] && { [ -z "$(get "$id" .approvedSha)" ] || [ "$(get "$id" .approvedSha)" != "$(text_sha "$id")" ]; }; then
+    elif ! { [ "$(get "$id" .kind)" = fix ] && [[ "$(get "$id" .followup)" =~ ^(ci|conflict|sync)$ ]]; } && [ "$kind" != wiki ] && { [ -z "$(get "$id" .approvedSha)" ] || [ "$(get "$id" .approvedSha)" != "$(text_sha "$id")" ]; }; then
       # Your own PR comments aren't screened (a run's earlier review is posted as you: a ".env" in it held
       # every re-review). Providers head them "--- your comment:", a line nobody else's text can produce.
       local screened="$text"
       [[ "$kind" =~ ^(ticket|review|mention|findings)$ ]] && screened="$(awk '/^--- your comment:$/ {mine=1; next} /^--- / {mine=0} !mine' <<<"$text")"
-      [ -z "$rules" ] || screened="$screened"$'\n'"$rules"
-      verdict="$(screen_text "$(case "$kind" in ticket) echo "a ticket" ;; mention) echo "GitHub comments" ;; fix) echo "a pull request's reviews" ;; *) echo "a pull request" ;; esac)" "$screened" "$reviewer")"
+      # Keep pattern checks on all text. The model checks PR prose for instructions, so
+      # only separate project guidance when its exact source matches the live default ref.
+      local guidance="" default_ref
+      if [ -n "$rules" ]; then
+        if [[ "$base" =~ ^[0-9a-f]{40}$ ]] && [ "$(jq -r '.baseSha' <<<"$pr")" = "$base" ] &&
+          default_ref="$(provider code default-review-base "$repo" 2>>"$STATE/autopilot.log")" &&
+          [ "$default_ref" = "$(jq -r '.base' <<<"$pr")@$base" ]; then
+          guidance="$rules"
+        else
+          screened="$screened"$'\n'"$rules"
+        fi
+      fi
+      verdict="$(screen_text "$(case "$kind" in ticket) echo "a ticket" ;; mention) echo "GitHub comments" ;; fix) echo "a pull request's reviews" ;; *) echo "a pull request" ;; esac)" "$screened" "$reviewer" "$guidance")"
       if [ "${verdict%% *}" != OK ]; then
         put "$id" --arg n "Needs approval: ${verdict#FLAG }" --arg t "$(now)" '.status="flagged" | .note=$n | .finished=$t | del(.pid)'
         log "$id flagged: $verdict"; notify "$id needs approval" "${verdict#FLAG }" "$(get "$id" .url)"
@@ -1933,13 +1956,24 @@ DISK_KEPT="$STATE/disk-kept.json"
 disk_git() { git -c core.fsmonitor=false -c status.showUntrackedFiles=all "$@"; }
 disk_repo() { disk_git -C "$1" remote get-url origin 2>/dev/null | sed -E 's#\.git$##; s#^.*[:/]([^/:]+/[^/]+)$#\1#'; }
 disk_blocks() { if [ "$(uname)" = Darwin ]; then xargs -0 stat -f %b; else xargs -0 stat -c %b; fi; }
-# The items using worktree folder $1 on branch $2, as "<id>\tfolder|branch": each whose folder it is (<id>, <id>-<clone>,
-# a wiki's <id>-2, an automation's <id>-<slug>), or whose branch it has (a fix round works in its ticket's worktree).
-# A list that can't be read fails.
+# Only single-link logs contribute, even when du charged a shared file to this entry.
+disk_log_kb() {
+  local -a fmt=(-c '%h %b')
+  [ "$(uname)" != Darwin ] || fmt=(-f '%l %b')
+  xargs -0 stat "${fmt[@]}" 2>/dev/null | awk '$1 == 1 {s += $2} END {print int(s / 2)}'
+}
+# Match the run prompts' folder conventions or a branch a fix round uses. find reports
+# directory errors separately from a successful empty listing (unlike a shell glob).
 disk_users() {
-  compgen -G "$ITEMS/*.json" >/dev/null || return 0
-  jq -rs --arg n "$1" --arg b "$2" '.[] | (.id as $i | $n == $i or ($n | startswith($i + "-"))) as $f
-    | select($f or ($b != "" and .branch == $b)) | "\(.id)\t\(if $f then "folder" else "branch" end)"' "$ITEMS"/*.json
+  find -H "$ITEMS" -maxdepth 1 -name '*.json' -exec jq -rs --arg n "$1" --arg b "$2" --arg clone "$3" --arg prefix "$BRANCH_PREFIX" '
+    .[] | .id as $i
+    | (if .kind == "ticket" then $n == ($i + "-" + $clone)
+       elif .kind == "wiki" then $n == $i or (($n | startswith($i + "-")) and
+         ($n | ltrimstr($i + "-") | test("^([2-9]|[1-9][0-9]+)$")))
+       elif .kind == "automation" then ($n | startswith($i + "-")) and $b == ($prefix + $n)
+       else .kind == "fix" and $n == $i end) as $folder
+    | select($folder or ($b != "" and .branch == $b))
+    | "\(.id)\t\(if $folder then "folder" else "branch" end)"' {} +
 }
 # Why item $1 holds what it uses (empty: it doesn't). An ended one with a session and an open PR: Continue and a reply
 # resume it, in its worktree.
@@ -1961,7 +1995,7 @@ disk_item_why() {
 # of that clone's repository or on a BRANCH_PREFIX branch), no item using it that holds it (disk_item_why), nothing
 # uncommitted, nothing unpushed.
 disk_why() {
-  local kind="$1" p="$2" id="$3" n br common clone repo users u by w mine=""
+  local kind="$1" p="$2" id="$3" n br common clone repo project users u by w mine=""
   [ "$kind" = worktree ] || { disk_item_why "$id"; return 0; }
   [ -d "$p" ] && [ ! -L "$p" ] && [ "$(cd "$p/.." 2>/dev/null && pwd -P)" = "$(cd "$WORKSPACE/.worktrees" 2>/dev/null && pwd -P)" ] \
     || { echo "not under $WORKSPACE/.worktrees"; return; }
@@ -1970,17 +2004,25 @@ disk_why() {
   clone="${common%/.git}"
   [ "$(cd "$clone/.." 2>/dev/null && pwd -P)" = "$(cd "$WORKSPACE" && pwd -P)" ] || { echo "not a worktree of a clone in $WORKSPACE"; return; }
   br="$(disk_git -C "$p" symbolic-ref --short -q HEAD)"
-  users="$(disk_users "${p##*/}" "$br")" || { echo "couldn't read Autopilot's items"; return; }
+  users="$(disk_users "${p##*/}" "$br" "${clone##*/}")" || { echo "couldn't read Autopilot's items"; return; }
   repo="$(disk_repo "$clone")"
   while IFS=$'\t' read -r u by <&3; do
     [ -n "$u" ] || continue
+    project="$(project_of "$u")"
+    # A tracker key alone cannot rule out a user of this clone.
+    if [[ "$repo" == */* && "$project" == */* ]]; then
+      [ "${project,,}" = "${repo,,}" ] || continue
+      [ "$by" = folder ] && mine=1
+    fi
     w="$(disk_item_why "$u")"
     [ -z "$w" ] || { if [ "$u" = "$id" ]; then echo "$w"; else echo "$u uses it: $w"; fi; return; }
-    # Its item's only if of this clone's repository: T-1 of one project doesn't make another's T-1-app Blockodile's.
-    [ "$by" = folder ] && [ -n "$repo" ] && [ "$(project_of "$u" | tr '[:upper:]' '[:lower:]')" = "${repo,,}" ] && mine=1
   done 3<<<"$users"
   [ -n "$mine" ] || { [ -n "$BRANCH_PREFIX" ] && [[ "$br" == "$BRANCH_PREFIX"* ]]; } \
     || { echo "not Blockodile's: no item of ${repo:-its clone} for it, and its branch ${br:-(none)} isn't $BRANCH_PREFIX…"; return; }
+  # -v lowercases assume-unchanged tags, including S for skip-worktree.
+  n="$(disk_git -C "$p" ls-files -v 2>/dev/null | awk '/^[a-zS] / {hidden=1} END {print hidden}')" \
+    || { echo "git couldn't read its index"; return; }
+  [ -z "$n" ] || { echo "index has skip-worktree or assume-unchanged files"; return; }
   n="$(disk_git -C "$p" status --porcelain --untracked-files=all 2>/dev/null)" || { echo "git couldn't read its changes"; return; }
   n="$(grep -c . <<<"$n")"
   [ "$n" = 0 ] || { echo "$n uncommitted change$([ "$n" = 1 ] || echo s)"; return; }
@@ -1990,7 +2032,7 @@ disk_why() {
 # The entries as a JSON array: {kind, project, ticket, path, files, kb, exact, build, buildExact, reclaimable, why,
 # clone, failed}. A size that couldn't be measured is null (unknown); one measured in part is "at least" (exact false).
 disk_scan() {
-  local tmp d name clone repo id u f k=0 rc ops kind
+  local tmp d name clone repo id u by f k=0 rc ops kind logs
   tmp="$(mktemp -d)" || return 1
   # entries.tsv: index, kind, project, ticket, path, clone; ops.tsv: index, du operand
   for d in "$WORKSPACE"/*/; do d="${d%/}"; [ -d "$d/.git" ] || continue
@@ -2001,9 +2043,9 @@ disk_scan() {
     repo="$(disk_repo "${clone:-$d}")"
     # Its ticket: the longest id of an item of this repository whose folder it is, else the name less -<clone>.
     id=""
-    while IFS=$'\t' read -r u _; do
-      [ -n "$u" ] && [ -n "$repo" ] && [ "${#u}" -gt "${#id}" ] && [ "$(project_of "$u" | tr '[:upper:]' '[:lower:]')" = "${repo,,}" ] && id="$u"
-    done < <(disk_users "$name" "" 2>/dev/null)
+    while IFS=$'\t' read -r u by; do
+      [ "$by" = folder ] && [ -n "$u" ] && [ -n "$repo" ] && [ "${#u}" -gt "${#id}" ] && [ "$(project_of "$u" | tr '[:upper:]' '[:lower:]')" = "${repo,,}" ] && id="$u"
+    done < <(disk_users "$name" "$(disk_git -C "$d" symbolic-ref --short -q HEAD 2>/dev/null)" "${clone##*/}" 2>/dev/null)
     if [ -n "$id" ]; then repo="$(project_of "$id")"; else id="$name"; [ -z "$clone" ] || id="${name%-"${clone##*/}"}"; fi
     printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$k" worktree "$repo" "$id" "$d" "$clone" >> "$tmp/e"
     printf '%s\t%s\n' "$k" "$d" >> "$tmp/o"; k=$((k + 1))
@@ -2011,7 +2053,14 @@ disk_scan() {
   # Run logs, per item: <id>-YYYYMMDD-HHMMSS.jsonl.
   for id in $(for f in "$LOGS"/*.jsonl; do [ -f "$f" ] && basename "$f" | sed -E 's/-[0-9]{8}-[0-9]{6}\.jsonl$//'; done | sort -u); do
     printf '%s\t%s\t%s\t%s\t%s\t\n' "$k" log "$( [ -f "$(item "$id")" ] && project_of "$id")" "$id" "$LOGS/$id-*.jsonl" >> "$tmp/e"
-    for f in "$LOGS/$id"-[0-9]*.jsonl; do [[ "${f##*/}" =~ ^${id//./\\.}-[0-9]{8}-[0-9]{6}\.jsonl$ ]] && printf '%s\t%s\n' "$k" "$f" >> "$tmp/o"; done
+    logs=()
+    for f in "$LOGS/$id"-[0-9]*.jsonl; do
+      [[ "${f#"$LOGS/$id-"}" =~ ^[0-9]{8}-[0-9]{6}\.jsonl$ ]] || continue
+      printf '%s\t%s\n' "$k" "$f" >> "$tmp/o"
+      logs+=("$f")
+    done
+    f="$(printf '%s\0' "${logs[@]}" | disk_log_kb)" || f=unknown
+    printf '%s\t%s\t%s\n' "$k" own "$f" >> "$tmp/x"
     k=$((k + 1))
   done
   for f in "$STATE"/autopilot.log "$STATE"/herdr.log "$STATE"/launchd.log; do [ -f "$f" ] || continue
@@ -2030,13 +2079,17 @@ disk_scan() {
     f="$(cd "$d" 2>/dev/null && disk_git ls-files -z --others --ignored --exclude-standard --directory > "$tmp/ig" 2>/dev/null || exit 1
       mapfile -d '' -t ig < "$tmp/ig"
       if [ "${#ig[@]}" = 0 ]; then echo 0
-      else s="$(du -skc -- "${ig[@]}" 2>/dev/null)"; rc=$?; echo "$(tail -1 <<<"$s" | cut -f1)$([ "$rc" = 0 ] || echo ' partial')"; fi)" || f=unknown
+      else s="$(du -skc -- "${ig[@]}" 2>/dev/null)"; rc=$?
+        s="$(tail -1 <<<"$s" | cut -f1)"
+        [[ "$s" =~ ^[0-9]+$ ]] || exit 1
+        echo "$s$([ "$rc" = 0 ] || echo ' partial')"
+      fi)" || f=unknown
     printf '%s\t%s\t%s\n' "$k" build "${f:-unknown}"
     [ "$kind" = worktree ] || continue
     find "$d" -type f -links 1 -print0 2>/dev/null | disk_blocks 2>/dev/null | awk '{s += $1} END {print int(s / 2)}' > "$tmp/own"
     # find, or stat on a file gone meanwhile: a sum of what was read is no measure.
     if [ "${PIPESTATUS[0]}${PIPESTATUS[1]}" = 00 ]; then printf '%s\t%s\t%s\n' "$k" own "$(cat "$tmp/own")"; else printf '%s\t%s\tunknown\n' "$k" own; fi
-  done < <(cut -f1,2,5 "$tmp/e") > "$tmp/x"
+  done < <(cut -f1,2,5 "$tmp/e") >> "$tmp/x"
   jq -n --rawfile e "$tmp/e" --rawfile o "$tmp/o" --rawfile du "$tmp/du" --rawfile err "$tmp/err" --rawfile x "$tmp/x" \
     --slurpfile kept <(cat "$DISK_KEPT" 2>/dev/null || echo '{}') '
     def lines: split("\n") | map(select(. != "") | split("\t"));
@@ -2069,7 +2122,7 @@ disk_entries() {
   done < <(jq -r '.[] | select(.kind == "worktree" or .kind == "log") | [.kind, .path, .ticket] | @tsv' <<<"$all")
   jq -c --argjson w "$whys" 'map(. + {why: (if .kind == "clone" then "shared by its worktrees"
       elif .kind == "engine-log" then "the engine writes it" else $w[.path] end)}
-    | .reclaimable = (if .why then 0 elif .kind == "worktree" then .own else .kb end) | del(.own))' <<<"$all"
+    | .reclaimable = (if .why then 0 else .own end) | del(.own))' <<<"$all"
 }
 DISK_JQ_HS='def hs: if . == null then "unknown" else (. * 1024) as $b
     | if $b >= 1073741824 then "\($b / 1073741824 * 10 | round / 10)G" elif $b >= 1048576 then "\($b / 1048576 * 10 | round / 10)M"
@@ -2113,14 +2166,20 @@ disk_free() { df -Pk "$@" 2>/dev/null | awk 'NR > 1 {print $1, $4}' | sort -u; }
 disk_clean() {
   { [ -z "${BLOCKODILE_RUN:-}" ] && ! from_a_run; } || { echo "a run can't clean up" >&2; exit 1; }
   [ $# -gt 0 ] || { echo "usage: disk clean <path>… (the paths disk shows)" >&2; exit 1; }
-  local all p e kind why kb before after freed=0 unmeasured="" kept=0 out
+  local all p e pattern arg kind why kb before after freed=0 unmeasured="" kept=0 out
   local -A seen
   all="$(disk_scan)" || { echo "couldn't read what's on disk" >&2; exit 1; }
   before="$(disk_free "$WORKSPACE" "$STATE")"
   for p in "$@"; do
-    # A run log by its pattern, or by its files as a shell expands that pattern: the entry once.
+    # Only the literal inventory pattern selects the whole entry. Skip overlapping
+    # concrete arguments when that pattern was also requested.
     e="$(jq -c --arg p "$p" 'first(.[] | select((.kind == "worktree" or .kind == "log") and (.path == $p or any(.files[]?; . == $p)))) // empty' <<<"$all")"
-    [ -z "$e" ] || p="$(jq -r .path <<<"$e")"
+    pattern="$(jq -r .path <<<"$e")"
+    if [ -n "$e" ] && [ "$pattern" != "$p" ]; then
+      for arg in "$@"; do [ "$arg" != "$pattern" ] || continue 2; done
+      kb="$(printf '%s\0' "$p" | disk_log_kb)" || kb=null
+      e="$(jq -c --arg p "$p" --argjson kb "$kb" '.files = [$p] | .own = $kb' <<<"$e")"
+    fi
     [ -z "${seen[$p]:-}" ] || continue; seen[$p]=1
     if [ -z "$e" ]; then why="not a worktree or run log disk shows"
     elif ! disk_lock; then why="a run kept starting: try again in a moment"
@@ -2128,9 +2187,9 @@ disk_clean() {
       # Under disk.lock, which every start of a run or a take-over takes: none begins in it between check and removal.
       kind="$(jq -r .kind <<<"$e")"; why="$(disk_why "$kind" "$p" "$(jq -r .ticket <<<"$e")")"
       if [ -z "$why" ]; then
-        kb="$(jq -r '(if .kind == "worktree" then .own else .kb end) // empty' <<<"$e")"  # what it alone holds: shared files stay
+        kb="$(jq -r '.own // empty' <<<"$e")"  # what it alone holds: shared files stay
         if [ "$kind" = worktree ]; then out="$(disk_git -C "$(jq -r .clone <<<"$e")" worktree remove "$p" 2>&1)" || why="git: ${out//$'\n'/ }"
-        else out="$(jq -r '.files[]' <<<"$e" | tr '\n' '\0' | xargs -0 rm -f -- 2>&1)" || why="rm: ${out//$'\n'/ }"; fi
+        else out="$(jq -j '.files[] + "\u0000"' <<<"$e" | xargs -0 rm -f -- 2>&1)" || why="rm: ${out//$'\n'/ }"; fi
         [ -n "$why" ] || ! jq -r '.files // [.path] | .[]' <<<"$e" | while read -r f; do [ -e "$f" ] && exit 0; done || why="still there after removing"
       fi
       disk_unlock
@@ -2806,6 +2865,7 @@ finalize() {
     elif ! save_findings "$id" "$result"; then status=failed; note="$(get "$id" .note)"; fi
   fi
   [ "$(get "$id" .kind):$(get "$id" .followup)" = fix:findings ] && fixes_done "$id" "$result" "$status"
+  [ "$(get "$id" .kind):$(get "$id" .followup):$status" = fix:sync:done ] && review_synced "$(get "$id" .repo)" "$(get "$id" .number)"
   # The run's time on its thread, to after everything posted for it (its note), kept past its record's next run.
   # shortcut: a line a run, never pruned; drop old lines if the file grows to matter.
   jq -c --arg t "$(now)" '{id, key, repo, number, prs, started, finished: ([.finished, .noteAt, $t] | max)}' "$(item "$id")" >> "$RUNS" \
@@ -3140,6 +3200,75 @@ auto_review() {
     <<<"$pr" > "$tmp" && mv "$tmp" "$(item "$id")" || { rm -f "$tmp"; log "couldn't write $id"; return 0; }
   log "$id queued: a review by itself @ ${sha:0:8}${again:+ (its one more try)}"
 }
+# A sync (#71) pushed a new head: the project's configured review runs on it. One of Autopilot's own PRs gets its
+# review by itself; any other PR of yours a Review now, as you asked for the sync.
+review_synced() {
+  local repo="$1" n="$2" id sha
+  id="findings-$(id_for "$repo")-$n"
+  if review_waits "$id"; then
+    sha="$(provider code pr-head "$repo" "$n" 2>>"$STATE/autopilot.log" | jq -er '.sha // empty')" || sha=unknown
+    [ "$sha" = "$(get "$id" .sha)" ] || put "$id" --arg sha "$sha" '.syncReview=$sha'
+    return
+  fi
+  auto_review "$repo" "$n" true
+  review_waits "$id" || queue_findings "$repo" "$n" 2>>"$STATE/autopilot.log" \
+    || log "$id: its review after the sync couldn't be queued"
+}
+
+# A Review now of <repo> <n> (#156), as you asked: it starts with Autopilot off too.
+queue_findings() {
+  local repo="$1" n="$2" id tmp f
+  id="findings-$(id_for "$repo")-$n"
+  case "$(get "$id" .status)" in running|queued|paused) echo "$id is already $(get "$id" .status)" >&2; return 1 ;; esac
+  tmp="$(mktemp "$ITEMS/$id.json.XXXXXX")" || return 1
+  jq -n --arg id "$id" --arg r "$repo" --argjson n "$n" --arg t "$(now)" \
+    '{id: $id, kind: "findings", repo: $r, number: $n, url: "https://github.com/\($r)/pull/\($n)", status: "queued",
+      queued: $t, manual: true}' > "$tmp" && mv "$tmp" "$(item "$id")" || { rm -f "$tmp"; echo "couldn't write $id" >&2; return 1; }
+  # You asked: on a PR reviewed by itself, its findings may be fixed again (REVIEW_ROUNDS).
+  f="$(findings_file "$repo" "$n")"; [ "$(jq -r '.auto // false' "$f" 2>/dev/null)" != true ] || put_file "$f" -c '.rounds = 0 | del(.idle)'
+  log "$id queued: Review now"
+  detach "$BASH" "$SELF" _continue
+}
+
+# The worktree of the clone $1 that has branch $2 checked out, if one has.
+branch_worktree() { git -C "$1" worktree list --porcelain 2>/dev/null | awk -v b="branch refs/heads/$2" '/^worktree /{w=substr($0,10)} $0==b{print w; exit}'; }
+
+# Sync (#71): the window found a PR you asked to merge behind its base as GitHub has that branch now. The merge waits;
+# a round on the PR's branch merges the base in (prompts/sync.md, the conflict round's workflow), checks, pushes
+# without force and says so on the PR; the new head gets the project's review, and the merge is yours again, a new
+# click. Only on your own PR's branch in the repository itself, never over a round under way or held, never into a
+# worktree with changes in it. Yours, so it starts with Autopilot off. Prints what it did; fails saying why not.
+sync_pr() {
+  local repo="$1" n="$2" id pr cmp behind wt status base
+  [ "$CODE_HOST" = github ] || { echo "sync: GitHub's PRs only so far" >&2; return 1; }
+  id="fix-$(id_for "$repo")-$n"
+  status="$(get "$id" .status)"
+  [[ "$status" =~ ^(running|queued|paused|blocked|flagged)$ ]] && { echo "$repo#$n is busy: its round $id is $status" >&2; return 1; }
+  alive "$id" && { echo "$repo#$n is busy: $id is in a session you took over" >&2; return 1; }
+  review_waits "findings-$(id_for "$repo")-$n" && { echo "$repo#$n is busy: wait for its review before syncing" >&2; return 1; }
+  pr="$(provider code pr-head "$repo" "$n" 2>>"$STATE/autopilot.log")" && jq -e 'type == "object"' <<<"$pr" >/dev/null 2>&1 \
+    || { echo "$repo#$n couldn't be read, so whose branch it is isn't known: not synced" >&2; return 1; }
+  [ "$(jq -r .state <<<"$pr")" = OPEN ] || { echo "$repo#$n is $(jq -r '.state | ascii_downcase' <<<"$pr"): nothing to sync" >&2; return 1; }
+  jq -e '.draft == false' <<<"$pr" >/dev/null || { echo "$repo#$n is a draft or its draft status is unknown: not synced" >&2; return 1; }
+  jq -e '.fork == false' <<<"$pr" >/dev/null || { echo "$repo#$n's branch is in a fork: not synced, merge its base in by hand" >&2; return 1; }
+  jq -e '.mine == true' <<<"$pr" >/dev/null || { echo "$repo#$n isn't yours: not synced, ask its author to merge its base in" >&2; return 1; }
+  base="$(jq -r .base <<<"$pr")"
+  cmp="$(provider code pr-behind "$repo" "$n" "$(jq -r .sha <<<"$pr")" "$base" 2>>"$STATE/autopilot.log")" \
+    && behind="$(jq -er '.behind | numbers | floor' <<<"$cmp")" || { echo "$repo#$n couldn't be compared with $base: not synced" >&2; return 1; }
+  [ "$behind" -gt 0 ] || { echo "$repo#$n is up to date with $base at $(jq -r '.baseTip[:8]' <<<"$cmp"): nothing to sync"; return 0; }
+  wt="$(branch_worktree "$WORKSPACE/${repo##*/}" "$(jq -r .branch <<<"$pr")")"
+  if [ -n "$wt" ]; then
+    status="$(git -C "$wt" status --porcelain 2>/dev/null)" || { echo "$repo#$n couldn't read worktree status at $wt: not synced" >&2; return 1; }
+    [ -z "$status" ] || { echo "$repo#$n's worktree $wt has uncommitted changes: not synced, finish or put them away first" >&2; return 1; }
+  fi
+  fix_write "$id" "$(jq -c --arg id "$id" --arg t "$(now)" --arg u "$(get "$id" .upTo)" --argjson c "$cmp" --arg r "$repo" --argjson n "$n" \
+    '{id: $id, kind: "fix", repo: $r, number: $n, url, title, branch, sha, base, baseTip: $c.baseTip, behind: $c.behind,
+      followup: "sync", askedBy: "", outsiders: "", upTo: $u, status: "queued", queued: $t, manual: true}' <<<"$pr")" || return 1
+  log "$id queued: a sync of $(jq -r '.sha[:8]' <<<"$pr") with $base, $behind behind"
+  detach "$BASH" "$SELF" _continue
+  echo "$repo#$n is $behind commits behind $base: the merge waits, and a sync is queued"
+}
+
 # A review is under way, waits to start, or is held for you: nothing queues another over it.
 review_waits() { case "$(get "$1" .status)" in running|queued|paused|flagged) return 0 ;; esac; alive "$1"; }
 
@@ -3690,17 +3819,13 @@ main() {
     # Review now (#156): a run that reads the PR and gives its findings to the window, posting nothing.
     findings) [[ "${2:-}" =~ ^([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)#([0-9]{1,9})$ ]] || { echo "usage: findings <owner/repo>#<number>" >&2; exit 1; }
       [ "$CODE_HOST" = github ] || { echo "findings: GitHub's PRs only so far" >&2; exit 1; }
-      id="findings-$(id_for "${BASH_REMATCH[1]}")-${BASH_REMATCH[2]}"
-      case "$(get "$id" .status)" in running|queued|paused) echo "$id is already $(get "$id" .status)" >&2; exit 1 ;; esac
-      tmp="$(mktemp "$ITEMS/$id.json.XXXXXX")" || exit 1
-      jq -n --arg id "$id" --arg r "${BASH_REMATCH[1]}" --argjson n "${BASH_REMATCH[2]}" --arg t "$(now)" \
-        '{id: $id, kind: "findings", repo: $r, number: $n, url: "https://github.com/\($r)/pull/\($n)", status: "queued",
-          queued: $t, manual: true}' > "$tmp" && mv "$tmp" "$(item "$id")" || { rm -f "$tmp"; echo "couldn't write $id" >&2; exit 1; }
-      # You asked: on a PR reviewed by itself, its findings may be fixed again (REVIEW_ROUNDS).
-      f="$(findings_file "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}")"; [ "$(jq -r '.auto // false' "$f" 2>/dev/null)" != true ] || put_file "$f" -c '.rounds = 0 | del(.idle)'
-      log "$id queued: Review now"
-      if [ -f "$STATE/PAUSED" ]; then echo "queued a review of $2 (Autopilot is off: it starts as you asked)"; detach "$BASH" "$SELF" _continue
-      else detach "$BASH" "$SELF" _continue; echo "queued a review of $2"; fi ;;
+      queue_findings "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" || exit 1
+      if [ -f "$STATE/PAUSED" ]; then echo "queued a review of $2 (Autopilot is off: it starts as you asked)"
+      else echo "queued a review of $2"; fi ;;
+    # Sync (#71): the window's merge found the PR behind its base; asked by you, so it starts with Autopilot off too.
+    sync) { [ -z "${BLOCKODILE_RUN:-}" ] && ! from_a_run; } || { echo "a run can't start a sync" >&2; exit 1; }
+      [[ "${2:-}" =~ ^([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)#([0-9]{1,9})$ ]] || { echo "usage: sync <owner/repo>#<number>" >&2; exit 1; }
+      sync_pr "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" || exit 1 ;;
     # A project's wiki (#37): a run writes it into the repository, in its wiki folder (wiki_dir), and opens its PR; ticket
     # runs keep it current. Any project when REPOS is empty, as elsewhere. Never from a run, however it spells the command.
     wiki) { [ -z "${BLOCKODILE_RUN:-}" ] && ! from_a_run; } || { echo "a run can't start a wiki" >&2; exit 1; }
