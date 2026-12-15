@@ -105,10 +105,11 @@ impl Desktop {
     /// The chat's lines: each run of the conversation under its header, in order, the live one's
     /// from its reader when its transcript is there.
     fn thread_lines(&self, live: Option<&(String, chat::Reader)>) -> Vec<chat::Line> {
-        if let Some(live) = live
-            && !self.chat_heads.iter().any(|(s, _)| *s == live.0)
+        let unmatched = live.filter(|(at, _)| !self.chat_heads.iter().any(|(s, _)| s == at));
+        if let Some((_, reader)) = unmatched
+            && !matches!(self.selected, Some(Sel::Item(_)))
         {
-            return live.1.lines.clone();
+            return reader.lines.clone();
         }
         let mut out = Vec::new();
         for (session, head) in &self.chat_heads {
@@ -120,6 +121,10 @@ impl Desktop {
                 _ => self.chat_rounds.get(session),
             };
             out.extend(reader.map_or(&[][..], |r| &r.lines[..]).iter().cloned());
+        }
+        // Herdr can see a new live session before the item snapshot names it.
+        if let Some((_, reader)) = unmatched {
+            out.extend_from_slice(&reader.lines);
         }
         out
     }

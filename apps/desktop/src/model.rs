@@ -787,18 +787,22 @@ pub fn sidebar(items: &[Item], all: bool) -> Vec<Vec<&Item>> {
     tickets.into_iter().chain(reviews).collect()
 }
 
-/// A pull request's identity: its repository's whole path in lower case (a GitLab subgroup's
+/// A pull request's identity: the host and its repository's whole path in lower case (a GitLab subgroup's
 /// `g/s/r`, not `pr_repo`'s last two names) and its number, from its link (`pr_repo`'s hosts). The
 /// last route followed by a number: a repository may be named `pull`.
 pub fn pr_id(url: &str) -> Option<(String, u64)> {
-    let path = url.split_once("://")?.1.split_once('/')?.1;
+    let path = url.split_once("://")?.1.split(['?', '#']).next()?;
     ["/pull/", "/pulls/", "/-/merge_requests/", "/pull-requests/"]
         .iter()
-        .find_map(|word| {
+        .filter_map(|word| {
             let (repo, after) = path.rsplit_once(word)?;
-            let digits = after.split(|c: char| !c.is_ascii_digit()).next()?;
+            let digits = after.split('/').next()?;
+            if !repo.contains('/') || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
             Some((repo.to_ascii_lowercase(), digits.parse().ok()?))
         })
+        .max_by_key(|(repo, _)| repo.len())
 }
 
 /// The pull request a review or fix round is on, from its link as a ticket's `prs` are, else its
@@ -817,6 +821,23 @@ fn round_pr(i: &Item) -> Option<(String, u64)> {
 /// first, in the order given, then the pull requests no ticket here opened.
 pub fn threads(items: &[Item]) -> Vec<Vec<&Item>> {
     let mut threads: Vec<Vec<&Item>> = Vec::new();
+    // A round without a link can join only when the host is unambiguous.
+    let mut hosts = HashMap::new();
+    for (full, n) in items
+        .iter()
+        .flat_map(|i| i.prs().iter().chain(i.url.iter()))
+        .filter_map(|u| pr_id(u))
+    {
+        let Some((_, repo)) = full.split_once('/') else {
+            continue;
+        };
+        let entry = hosts
+            .entry((repo.to_owned(), n))
+            .or_insert_with(|| Some(full.clone()));
+        if entry.as_ref() != Some(&full) {
+            *entry = None;
+        }
+    }
     let mut by_pr: HashMap<(String, u64), usize> = HashMap::new();
     for i in items.iter().filter(|i| round_pr(i).is_none()) {
         // A mention lists the PR it answers on, not one it opened: the ticket's rounds aren't its.
@@ -831,7 +852,14 @@ pub fn threads(items: &[Item]) -> Vec<Vec<&Item>> {
         threads.push(vec![i]);
     }
     for i in items {
-        let Some(pr) = round_pr(i) else { continue };
+        let Some(mut pr) = round_pr(i) else { continue };
+        if i.url.as_deref().and_then(pr_id).is_none() {
+            if let Some(Some(full)) = hosts.get(&pr) {
+                pr.0 = full.clone();
+            } else {
+                pr.0.insert(0, '/');
+            }
+        }
         let at = *by_pr.entry(pr).or_insert_with(|| {
             threads.push(Vec::new());
             threads.len() - 1
@@ -857,7 +885,12 @@ pub fn thread_of<'a>(items: &'a [Item], id: &str) -> Option<Vec<&'a Item>> {
 /// resumed in its ticket's session (sending findings) reads last, where the chat scrolls.
 pub fn chat_order<'a>(thread: &[&'a Item]) -> Vec<&'a Item> {
     let mut runs = thread.to_vec();
-    runs.sort_by_key(|i| i.started.clone().or_else(|| i.queued.clone()));
+    runs.sort_by_key(|i| {
+        (
+            i.shows_tab(),
+            i.started.clone().or_else(|| i.queued.clone()),
+        )
+    });
     runs
 }
 
@@ -4074,12 +4107,27 @@ mod tests {
         assert!(ready_for_you(side[0][0]), "#56 isn't held by perch's #67");
         assert_eq!(
             pr_id("https://github.com/Pitis/Blockodile/pull/67/files"),
-            Some(("pitis/blockodile".into(), 67))
+            Some(("github.com/pitis/blockodile".into(), 67))
         );
         assert_eq!(
             pr_id("https://gitlab.com/g/s/r/-/merge_requests/5"),
-            Some(("g/s/r".into(), 5))
+            Some(("gitlab.com/g/s/r".into(), 5))
         );
+    }
+
+    #[test]
+    fn ambiguous_hosts_do_not_share_a_transcript() {
+        let gitlab = T56
+            .replace("github.com", "gitlab.com")
+            .replace("/pull/", "/-/merge_requests/")
+            .replace("pitis-blockodile-56", "other");
+        let r = r#"{"id":"r","kind":"fix","repo":"pitis/blockodile","number":67,"status":"done"}"#;
+        assert_eq!(threads(&step(&format!("{T56},{gitlab},{r}"))).len(), 3);
+        assert_eq!(
+            pr_id("https://gitlab.com/g/pull/123app/-/merge_requests/5"),
+            Some(("gitlab.com/g/pull/123app".into(), 5))
+        );
+        assert_eq!(pr_id("https://github.com/g/r/pull/123app"), None);
     }
 
     #[test]
@@ -4110,11 +4158,11 @@ mod tests {
     fn a_repository_named_pull_keeps_its_pr_route() {
         assert_eq!(
             pr_id("https://github.com/acme/pull/pull/67"),
-            Some(("acme/pull".into(), 67))
+            Some(("github.com/acme/pull".into(), 67))
         );
         assert_eq!(
             pr_id("https://gitlab.com/g/pull/-/merge_requests/5/diffs"),
-            Some(("g/pull".into(), 5))
+            Some(("gitlab.com/g/pull".into(), 5))
         );
         let t = r#"{"id":"P-1","kind":"ticket","title":"P","status":"done","session":"t","prs":["https://github.com/acme/pull/pull/67"]}"#;
         let r = r#"{"id":"findings-acme-pull-67","kind":"findings","repo":"acme/pull","number":67,"status":"running","session":"r"}"#;
@@ -4145,6 +4193,7 @@ mod tests {
         );
         let items = step(&format!("{held},{queued}"));
         let t = thread_of(&items, "pitis-blockodile-56").unwrap();
+        assert_eq!(chat_order(&t).last().unwrap().kind, "ticket");
         assert_eq!(
             thread_active(&t).id,
             "pitis-blockodile-56",
