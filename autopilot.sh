@@ -274,6 +274,13 @@ put() {
   rmdir "$lock" 2>/dev/null
 }
 alive() { local pid; pid="$(get "$1" .pid)"; [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; }
+# Whether this command was started from inside a live run: a running item's process among its ancestors.
+# shortcut: a run that detaches itself (a double fork) leaves the tree; the policy hook and the denied tools are the bar before this.
+from_a_run() {
+  local p=$$ pids; pids=" $(jq -r 'select(.status == "running") | .pid // empty' "$ITEMS"/*.json 2>/dev/null | xargs) "
+  while [ "${p:-0}" -gt 1 ]; do [[ "$pids" == *" $p "* ]] && return 0; p="$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')"; done
+  return 1
+}
 # The order runs start in: queued time, rank, then id (reviews found in one scan share a second and have no rank).
 ids_where() { jq -rs "map(select($1)) | sort_by([.queued, (.rank // 0), .id]) | .[].id" "$ITEMS"/*.json 2>/dev/null; }
 valid_id() { [[ "$1" =~ ^[A-Za-z0-9._-]+$ ]] || { log "refused malformed id"; echo "bad id" >&2; exit 1; }; }
@@ -1062,23 +1069,24 @@ wiki_dirs() {
   echo "\`docs/wiki\`$own"
 }
 # What a wiki run does (#37): the whole wiki; or, with the last generation's record in its index's frontmatter
-# (generatedCommit), only the pages what changed since that commit touched. Read from the clone's default branch, fetched
-# first (a merged wiki not yet fetched isn't "no wiki"); a read that fails says so to the run, never "no wiki here". Only a
-# commit's hex, and only one on the default branch, reaches the prompt: wiki runs aren't screened.
+# (generatedCommit), only the pages what changed since that commit touched. Read from the clone's default branch as last
+# fetched; every text has the run fetch and follow the record it finds there, so a merged wiki not yet fetched isn't
+# rewritten. The engine doesn't fetch: runs can write the clone's git config, and a fetch from here would run its hooks,
+# helpers and transport commands outside the policy hook. A read that fails says so to the run, never "no wiki here".
+# Only a commit's hex, and only one on the default branch, reaches the prompt: wiki runs aren't screened.
 WIKI_READ_IT="After fetching, read %s/index.md on the default branch and follow its record."
 wiki_since() {
   local repo="$1" dir clone index commit read_it
   dir="$(wiki_dir "$repo")"; clone="$WORKSPACE/${repo##*/}"
   # shellcheck disable=SC2059
   read_it="$(printf "$WIKI_READ_IT" "$dir")"
-  perl -e 'alarm shift; exec @ARGV' 60 git -C "$clone" fetch -q origin 2>/dev/null || log "wiki of $repo: couldn't fetch $clone: its last fetch is read"
   if ! git -C "$clone" rev-parse -q --verify origin/HEAD >/dev/null 2>&1; then
     log "wiki of $repo: $clone has no origin/HEAD: its wiki couldn't be read"
     echo "Its wiki couldn't be read here (the clone has no default branch). $read_it If there is none, write it in full, with its index, its log and the record."
     return
   fi
   if ! git -C "$clone" cat-file -e "origin/HEAD:$dir/index.md" 2>/dev/null; then
-    echo "First generation: there is no wiki in $dir yet. Write it in full, with its index, its log and the record. $read_it"
+    echo "First generation: there is no wiki in $dir yet, as the clone last fetched it. $read_it If there is none, write it in full, with its index, its log and the record."
     return
   fi
   index="$(git -C "$clone" show "origin/HEAD:$dir/index.md" 2>&1)" || { log "wiki of $repo: couldn't read $dir/index.md: $index"; index=""; }
@@ -2121,7 +2129,7 @@ main() {
       else detach "$BASH" "$SELF" _continue; echo "queued a review of $2"; fi ;;
     # A project's wiki (#37): a run writes it into the repository, in its wiki folder (wiki_dir), and opens its PR; ticket
     # runs keep it current. Any project when REPOS is empty, as elsewhere. Never from a run, however it spells the command.
-    wiki) [ -z "${BLOCKODILE_RUN:-}" ] || { echo "a run can't start a wiki" >&2; exit 1; }
+    wiki) { [ -z "${BLOCKODILE_RUN:-}" ] && ! from_a_run; } || { echo "a run can't start a wiki" >&2; exit 1; }
       [[ "${2:-}" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || { echo "usage: wiki <owner/repo>" >&2; exit 1; }
       in_list "$2" "$REPOS" || { echo "$2 isn't in REPOS" >&2; exit 1; }
       id="wiki-$(id_for "$2")"

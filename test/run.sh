@@ -1677,10 +1677,12 @@ mkrepo() {
   if [ -n "${2:-}" ]; then mkdir -p "$src/$2"; printf -- '---\ntitle: Index\n---\n# Index\n' > "$src/$2/index.md"; fi
   gitq -C "$src" add -A && gitq -C "$src" commit -m init && gitq clone --bare "$src" "$T/origins/$1.git" && gitq clone "$T/origins/$1.git" "$T/wikiws/$1"
 }
-# index <clone> <dir> <text>: the origin's default branch gets that index, pushed from elsewhere (the clone hasn't fetched).
+# index <clone> <dir> <text>: the origin's default branch gets that index, pushed from elsewhere, and the clone fetches it
+# (UNFETCHED: not).
 index() {
   local o="$T/other-$1"; [ -d "$o" ] || gitq clone "$T/origins/$1.git" "$o"
   gitq -C "$o" pull -q; mkdir -p "$o/$2"; printf '%s\n' "$3" > "$o/$2/index.md"; gitq -C "$o" add -A && gitq -C "$o" commit -m index && gitq -C "$o" push -q origin main
+  [ -n "${UNFETCHED:-}" ] || gitq -C "$T/wikiws/$1" fetch -q
 }
 # pages <clone> <wiki id> <dir> <record>: what a wiki run leaves in the clone, its branch with the index's record.
 pages() {
@@ -1695,6 +1697,8 @@ eq "wiki wants owner/repo" "usage: wiki <owner/repo>" "$("$A" wiki 'acme/web#7' 
 eq "and one of REPOS" "acme/other isn't in REPOS" "$("$A" wiki acme/other 2>&1)"
 eq "a run can't start one, however it spells the command" "a run can't start a wiki|1|" \
   "$(BLOCKODILE_RUN=acme-web-1 "$A" wiki acme/ls 2>&1 | tr -d '\n'; echo "|${PIPESTATUS[0]}|$(ls "$F" | grep wiki-acme-ls)")"
+eq "nor with that unset, from inside a live run's process" "a run can't start a wiki|" \
+  "$(A="$A" F="$F" bash -c 'jq -n --argjson p $$ "{id: \"acme-web-1\", kind: \"ticket\", status: \"running\", pid: \$p}" > "$F/acme-web-1.json"; "$A" wiki acme/ls 2>&1' | tr -d '\n'; rm -f "$F/acme-web-1.json"; echo "|$(ls "$F" | grep wiki-acme-ls)")"
 : > "$FAKE_LOG"
 eq "it says it queued" "queued the wiki of acme/web" "$("$A" wiki acme/web 2>/dev/null)"
 has "and starts it, Autopilot off or not" "autopilot.sh _continue" "$(calls)"
@@ -1706,7 +1710,7 @@ eq "and so are tickets" '(.kind=="ticket" or .kind=="wiki")' "$(bash -c ". <(sed
 pages web wiki-acme-web docs/wiki "$(head_of web)"
 : > "$FAKE_LOG"; "$A" _work wiki-acme-web >/dev/null 2>&1
 eq "the run ends done, with its PR and its record" 'done|["https://git.example.com/acme/app/pulls/1"]' "$(jq -r '"\(.status)|\(.prs | tojson)"' "$WI")"
-has "its text is Autopilot's own: with no wiki yet, the first generation, in full" "First generation: there is no wiki in docs/wiki yet. Write it in full" "$(cat "$AUTOPILOT_STATE/text/wiki-acme-web.txt")"
+has "its text is Autopilot's own: with no wiki yet, the first generation, in full" "First generation: there is no wiki in docs/wiki yet, as the clone last fetched it." "$(cat "$AUTOPILOT_STATE/text/wiki-acme-web.txt")"
 has "and to read the default branch's own after fetching" "After fetching, read docs/wiki/index.md on the default branch and follow its record." "$(cat "$AUTOPILOT_STATE/text/wiki-acme-web.txt")"
 hasnt "and isn't screened" "--model haiku" "$(calls)"
 has "no run can start a wiki itself" 'Bash(*autopilot.sh wiki*)' "$(calls)"
@@ -1752,11 +1756,14 @@ eq "but not over a session you took over" "wiki-acme-web is in a session you too
 kill "$live" 2>/dev/null; wait "$live" 2>/dev/null
 eq "the window's snapshot has each project's wiki folder" "acme/api=docs/vault" "$("$A" json | jq -r .wikiDirByRepo)"
 hasnt "and no warning when its projects are in REPOS" "wikiDirByRepo" "$("$A" json | jq -r '.warn // ""')"
-# The record: merged on the origin, not yet fetched by the clone.
+# The record on the default branch as the clone last fetched it (a run fetches it again and follows it).
 first="$(head_of web)"
-index web docs/wiki "$(printf -- '---\ntitle: Index\ngeneratedCommit: "%s"\n---\n# Index' "$first")"
+UNFETCHED=1 index web docs/wiki "$(printf -- '---\ntitle: Index\ngeneratedCommit: "%s"\n---\n# Index' "$first")"
+wdone; "$A" _work wiki-acme-web >/dev/null 2>&1
+has "a wiki merged but not yet fetched: the run is told to fetch and follow its record" "After fetching, read docs/wiki/index.md on the default branch and follow its record." "$(cat "$AUTOPILOT_STATE/text/wiki-acme-web.txt")"
+gitq -C "$T/wikiws/web" fetch -q
 wdone; "$A" _work wiki-acme-web >/dev/null 2>&1; prompt="$("$A" prompt wiki-acme-web)"
-has "a later generation is incremental: from the recorded commit, fetched first, quoted or not" "the wiki in docs/wiki was last generated at commit $first" "$prompt"
+has "a later generation is incremental: from the recorded commit, quoted or not" "the wiki in docs/wiki was last generated at commit $first" "$prompt"
 has "the changed pages only" "Update only the pages affected by what changed since then" "$prompt"
 has "and the record moves forward" "move the record forward" "$prompt"
 index web docs/wiki "$(printf -- '---\ngeneratedCommit: 0123456789abcdef0123456789abcdef01234567\n---\n# Index')"
