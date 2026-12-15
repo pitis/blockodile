@@ -105,6 +105,8 @@ enum Kind {
     WikiDirs,
     /// `kind=model` pairs, space separated: one of `RUN_KINDS` and a model's name (`MODEL_WORD`).
     Models,
+    /// `owner/repo=skill,skill` pairs, space separated: a project's review skills (`skills::named`).
+    Skills,
 }
 
 impl Kind {
@@ -122,6 +124,7 @@ impl Kind {
             Kind::Trackers => "trackers",
             Kind::WikiDirs => "wikidirs",
             Kind::Models => "models",
+            Kind::Skills => "skills",
         }
     }
 }
@@ -154,7 +157,7 @@ type Setting = (&'static str, &'static str, Kind);
 /// Autopilot's settings in settings.json's "autopilot" object (#38), as `autopilot.sh` reads them (a
 /// test holds the two to the same keys and kinds), what each does (config.example.env), and the
 /// page it is on, in the page's order (#153).
-const AUTOPILOT: [(&str, &str, Kind, Tab); 46] = [
+const AUTOPILOT: [(&str, &str, Kind, Tab); 49] = [
     (
         "tickets",
         "Where the tickets are",
@@ -385,6 +388,24 @@ const AUTOPILOT: [(&str, &str, Kind, Tab); 46] = [
         Tab::Reviews,
     ),
     (
+        "reviewSkillsByRepo",
+        "A project's review skills (owner/repo=skill,skill; its page picks them)",
+        Kind::Skills,
+        Tab::Reviews,
+    ),
+    (
+        "reviewRounds",
+        "Fix rounds the review of a PR Autopilot opened may start (0: its findings are only listed)",
+        Kind::Count(0),
+        Tab::Reviews,
+    ),
+    (
+        "reviewPriority",
+        "The lowest priority a review's finding is kept at (P0 is the worst)",
+        Kind::Pick(&["P0", "P1", "P2"], false),
+        Tab::Reviews,
+    ),
+    (
         "prScreenshots",
         "Before and after screenshots on a PR that changes what you see (on unless switched off here)",
         Kind::Flag,
@@ -557,6 +578,21 @@ fn autopilot_value(kind: Kind, typed: &str) -> Result<serde_json::Value, String>
              capitals, as in ABC-12)"
                 .into(),
         ),
+        Kind::Skills
+            if (t.split(' ').filter(|p| !p.is_empty())).all(|p| {
+                p.split_once('=').is_some_and(|(repo, names)| {
+                    crate::model::tracker_pair(&format!("{repo}=github"))
+                        && names.split(',').all(crate::skills::named)
+                })
+            }) =>
+        {
+            Ok(t.into())
+        }
+        Kind::Skills => Err(
+            "owner/repo=skill,skill pairs, space separated: a project's page picks them from the \
+             ones installed"
+                .into(),
+        ),
         Kind::Efforts => Err(format!(
             "kind=effort pairs, space separated: kinds {}; efforts {}",
             RUN_KINDS.join(", "),
@@ -700,6 +736,10 @@ pub struct Page {
     /// Autopilot: settings.json's "autopilot" object as read when Settings opened and after each
     /// write, or why the file can't be read.
     pub autopilot: Result<serde_json::Value, String>,
+    /// A project's page: the skills Claude Code has installed, read when Settings opened (#16),
+    /// and why not all of them could be listed, when so.
+    pub skills: Vec<String>,
+    pub skills_unread: Option<String>,
     /// Which opening this is: the fade-in runs once per opening.
     pub opened: u64,
 }
@@ -1108,6 +1148,7 @@ impl Desktop {
         // item (its file may have gone, or been rewritten, since).
         self.launchers_read(cx);
         self.start_at_login = crate::login::starts();
+        let (skills, skills_unread) = crate::skills::installed(&crate::chat::config_dir());
         self.settings = Some(Page {
             tab: Tab::General,
             row: 0,
@@ -1121,6 +1162,8 @@ impl Desktop {
             setup: false,
             check: None,
             autopilot: read_autopilot(),
+            skills,
+            skills_unread,
             opened: self.palettes,
         });
         self.focus.focus(window);
@@ -2470,6 +2513,8 @@ mod tests {
             setup: false,
             check: None,
             autopilot: Ok(serde_json::Value::Null),
+            skills: Vec::new(),
+            skills_unread: None,
             opened: 0,
         }
     }
@@ -2743,11 +2788,12 @@ mod tests {
                 .find(&format!("{key}: ["))
                 .unwrap_or_else(|| panic!("{key}"));
             let entry = &table[at..at + table[at..].find(']').unwrap()];
-            assert!(
-                entry.ends_with(&format!("\"{}\"", kind.jq())),
-                "{key}: {}",
-                kind.jq()
-            );
+            // The one choice autopilot.sh checks by its values too: a wrong one would be kept as P2.
+            let jq = match key {
+                "reviewPriority" => "priority",
+                _ => kind.jq(),
+            };
+            assert!(entry.ends_with(&format!("\"{jq}\"")), "{key}: {jq}");
         }
     }
 
@@ -2775,6 +2821,8 @@ mod tests {
             2,
             "settings_shell's and MODEL_PAIR's"
         );
+        // MODEL_NAME, an automation's own model, is the third copy of the word: none may drift.
+        assert_eq!(src.matches(MODEL_WORD).count(), 3);
         assert_eq!(
             autopilot_value(Kind::Models, " fix=sonnet  mention=claude-haiku-5-5 "),
             Ok(serde_json::json!("fix=sonnet  mention=claude-haiku-5-5"))
@@ -2811,7 +2859,7 @@ mod tests {
             AUTOPILOT.len(),
             "none left on no page"
         );
-        assert_eq!(on, [23, 12, 7, 4]);
+        assert_eq!(on, [23, 12, 10, 4]);
         for t in TABS {
             assert_eq!(t.autopilot(), pages.contains(&t), "{t:?}");
             assert_eq!(settings_of(t).is_empty(), !t.autopilot(), "{t:?}");
@@ -3044,6 +3092,21 @@ mod tests {
             "a/b",
         ] {
             assert!(autopilot_value(Kind::Trackers, bad).is_err(), "{bad}");
+        }
+        // A project's review skills: names only, since they reach a run's prompt.
+        assert_eq!(
+            autopilot_value(Kind::Skills, "a/b=tidy,toolkit:review-pr c/d=tidy"),
+            Ok(json!("a/b=tidy,toolkit:review-pr c/d=tidy"))
+        );
+        for bad in [
+            "tidy",
+            "a/b=",
+            "a/b=tidy,",
+            "a/b=tidy now",
+            "a/b=--model",
+            "ABC=tidy",
+        ] {
+            assert!(autopilot_value(Kind::Skills, bad).is_err(), "{bad}");
         }
         assert_eq!(
             autopilot_value(Kind::WikiDirs, " a/b=docs/vault  c.d/e=wiki "),

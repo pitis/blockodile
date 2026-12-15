@@ -4,6 +4,15 @@
 . "$(dirname "$0")/../common.sh"
 command -v gh >/dev/null || die "needs the gh CLI"
 
+# `gh api` where a failure matters: on an HTTP error gh prints the response's body on stdout and exits 1, so its
+# answer is printed only when the call worked. 4 when GitHub said 404, 1 for any other failure; gh's words on stderr.
+api() {
+  local out err rc=0
+  out="$({ err="$(gh api "$@" 2>&1 >&3)" || { printf '%s\n' "$err" >&2; [[ "$err" == *"HTTP 404"* ]] && exit 4; exit 1; }; } 3>&1)" || rc=$?
+  [ "$rc" != 0 ] || printf '%s\n' "$out"
+  return "$rc"
+}
+
 case "${1:-}" in
   review-requests)
     gh search prs --review-requested=@me --state=open ${GITHUB_OWNER:+--owner "$GITHUB_OWNER"} \
@@ -14,7 +23,26 @@ case "${1:-}" in
           jq -c --arg sha "$sha" '. + {sha: $sha}' <<<"$pr"
         done ;;
   pr-state) safe_repo "$2" "$3"; gh pr view "$3" --repo "$2" --json state -q .state ;;
-  pr-head) safe_repo "$2" "$3"; gh pr view "$3" --repo "$2" --json headRefName -q .headRefName ;;  # its branch
+  # What a review by itself (#16) starts from: the PR's head commit, its branch and base, and whether it is a draft or over.
+  pr-head) safe_repo "$2" "$3"
+    # `mine`: I opened it; `fork`: its branch is another repository's (anything but a plain false counts as one).
+    # A login that couldn't be read is a failure, never "someone else's": the PR would stop being reviewed for good.
+    me="$(api user -q .login)" && [ -n "$me" ] || die "pr-head: your GitHub login couldn't be read"
+    pr="$(gh pr view "$3" --repo "$2" --json headRefOid,headRefName,baseRefName,isDraft,state,title,url,author,isCrossRepository)" || exit 1
+    jq -c --arg me "$me" '{sha: .headRefOid, branch: .headRefName, base: .baseRefName, draft: .isDraft, state, title, url,
+        mine: (.author.login == $me), fork: (.isCrossRepository != false)}' <<<"$pr" ;;
+  # The project's review rules as the branch $3 has them: never the PR's own copy. Nothing, and 0, when the branch has
+  # no such file (GitHub's 404); any other failure fails, so "couldn't be read" is never taken for "no rules".
+  rules-file) safe_repo "$2" 0; [[ "${3:-}" =~ ^[A-Za-z0-9._/-]{1,200}$ ]] || die "rules-file needs a branch"
+    api "repos/$2/contents/.blockodile/review.md?ref=$3" -H "Accept: application/vnd.github.raw" || [ $? = 4 ] ;;
+  # A review's one summary comment on the PR: $5 its id, edited in place. A new one only with no id, or when GitHub
+  # says that comment is gone (404): any other failed edit fails, and posts no second comment. Prints the comment's id.
+  summary) safe_repo "$2" "$3"; [[ "${5:-}" =~ ^[0-9]{0,20}$ ]] || die "summary: bad comment id"
+    if [ -n "${5:-}" ]; then
+      api -X PATCH "repos/$2/issues/comments/$5" -f body="$4" --jq .id && exit 0
+      [ $? = 4 ] || exit 1
+    fi
+    api "repos/$2/issues/$3/comments" -f body="$4" --jq .id ;;
   pr-text)  # A PR's, or an issue's (a mention's thread): its title, its text and its comments.
     safe_repo "$2" "$3"
     me="$(gh api user -q .login 2>/dev/null)"
@@ -123,5 +151,5 @@ case "${1:-}" in
   comment) safe_repo "$2" "$3"; gh_comment "$2" "$3" "$4" ;;  # on the PR's conversation; prints its time
   replies) safe_repo "$2" "$3"; since_ok "${4:-}"; gh_replies "$2" "$3" "$4" ;;  # my comments there after $4
   clone-url) echo "https://${GH_HOST:-github.com}/$2.git" ;;
-  *) die "usage: review-requests | pr-state <repo> <n> | pr-head <repo> <n> | pr-text <repo> <n> | mine | merged <since> | review-text <repo> <n> [<logins>] | mentions <since> | replied <repo> <n> <since> | comment <repo> <n> <text> | replies <repo> <n> <since> | clone-url <repo>" ;;
+  *) die "usage: review-requests | pr-state <repo> <n> | pr-text <repo> <n> | mine | merged <since> | review-text <repo> <n> [<logins>] | mentions <since> | replied <repo> <n> <since> | comment <repo> <n> <text> | replies <repo> <n> <since> | pr-head <repo> <n> | rules-file <repo> <branch> | summary <repo> <n> <text> [<comment id>] | clone-url <repo>" ;;
 esac

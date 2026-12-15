@@ -21,3 +21,6 @@ config.env
 
 # The desktop window (Cargo)
 apps/desktop/target/
+
+# A repo copy keeps its automations beside itself
+/automations/

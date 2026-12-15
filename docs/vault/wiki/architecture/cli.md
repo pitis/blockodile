@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [cli, hooks, agents, apply, traps]
 created: 2026-10-30
-updated: 2026-12-14
+updated: 2026-12-15
 sources:
   [
     apps/cli/src/main.ts,
@@ -24,10 +24,10 @@ sources:
 
 # The `blockodile` CLI and agent hooks
 
-Commands: `status [--json]`, `apply [--off]`, `sudo apply --lock | --unlock`, `hook <agent> <event>`, and the agent's (`commands/agent.ts`): `start`, `approve`,
-`reply`, `continue`, `retry`, `skip`, `cancel`, `pause`, `resume`, `tail`, `usage`, `wiki`, each the installed engine's
+Commands: `status [--json]`, `apply [--off]`, `sudo apply --lock | --unlock`, `hook <agent> <event>`, `readiness [<folder>] [--json] [--last]` ([[wiki/architecture/readiness|Readiness]]), and the agent's (`commands/agent.ts`): `start`, `approve`,
+`reply`, `continue`, `retry`, `skip`, `cancel`, `pause`, `resume`, `tail`, `usage`, `wiki` ([[wiki/architecture/project-wiki|Project wiki]]), `automation` ([[wiki/architecture/automations|Automations]]), each the installed engine's
 own command (`start` is its `run`), run with argv and the terminal's stdio, and `agent install
-[--from <folder>] | uninstall | doctor | trust` (`install` copies the `config.env`
+[--from <folder>] | uninstall | doctor | trust` (`install` copies the `config.env`, the automations
 and `.state/` of an Autopilot run from its folder into `~/.config/blockodile/config.env` and `~/.local/state/blockodile/`, never over
 what's there, then `trust-guards` and `install`). `apply` copies the engine (what the guards hash,
 and `config.example.env`) from beside the bundle (`lib/agent`, or the repo the bundle was built in)

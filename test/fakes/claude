@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Test stand-in for Claude Code. The screening call (--model haiku) answers $FAKE_SCREEN (default OK);
-# a run prints a short stream-json log that ends with $FAKE_MARKER.
+# a run prints a short stream-json log that ends with $FAKE_MARKER ($FAKE_MARKER_RESUME, when set, for a turn that resumes).
 echo "claude $*" >> "$FAKE_LOG"
 echo "claude cwd $PWD" >> "$FAKE_LOG"
 echo "claude run ${BLOCKODILE_RUN:-}" >> "$FAKE_LOG"
@@ -98,6 +98,17 @@ fi
 # A turn that only ends when it's stopped: FAKE_HANG the first, FAKE_HANG_RESUME one that resumes.
 hang="${FAKE_HANG:-}"; [[ " $* " == *" --resume "* ]] && hang="${FAKE_HANG_RESUME:-}"
 if [ -n "$hang" ]; then sleep "$hang" >/dev/null 2>&1 & wait $!; exit 143; fi
+# FAKE_SILENT_RESUME: a turn that resumes ends with no answer of its own.
+[[ " $* " != *" --resume "* ]] || [ -z "${FAKE_SILENT_RESUME:-}" ] || exit 0
+[[ " $* " != *" --resume "* ]] || FAKE_MARKER="${FAKE_MARKER_RESUME:-${FAKE_MARKER:-}}"
+# An automation's run writes its report where its prompt says ("report to `<path>`"); FAKE_NO_REPORT: it writes none.
+report="$(grep -o 'report to `[^`]*`' <<<"$*" | head -1 | cut -d'`' -f2)"
+[ -z "$report" ] || [ -n "${FAKE_NO_REPORT:-}" ] || {
+  echo "# Report" > "$report"
+  jq -nc --arg f "$report" '{type: "assistant", message: {content: [{type: "tool_use", name: "Write", input: {file_path: $f}}]}}'
+}
+# FAKE_DO: a shell command the run runs meanwhile, as its Bash tool would.
+[ -z "${FAKE_DO:-}" ] || eval "$FAKE_DO" >/dev/null 2>&1
 cat <<'EOF'
 {"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"git -C ws/app worktree add ws/.worktrees/x -b autopilot/x origin/main"}}]}}
 {"type":"assistant","message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"ws/.worktrees/x/src/a.ts"}}]}}

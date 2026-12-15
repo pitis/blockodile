@@ -47,6 +47,9 @@ pub struct Snapshot {
     pub run_minutes_by_repo: Option<String>,
     #[serde(default)]
     pub review_rules_by_repo: Option<String>,
+    /// REVIEW_SKILLS_BY_REPO as sourced (#16): each project's review skills (`owner/repo=a,b`).
+    #[serde(default)]
+    pub review_skills_by_repo: Option<String>,
     /// TRACKER_BY_REPO as sourced: each project's own tracker (`owner/repo=jira:ABC`, `=linear:ENG`,
     /// `=github`, `=off`), which the Board and a project's Settings page go by. None, as above.
     #[serde(default)]
@@ -344,9 +347,30 @@ pub fn now() -> i64 {
     unsafe { libc::time(std::ptr::null_mut()) }
 }
 
-/// Whether `i` is in lane `lane`: tickets 0, reviews 1 (`LIMITS`' order).
+/// Whether `i` is in lane `lane`: tickets 0, reviews 1 (`LIMITS`' order). An automation's run is in
+/// neither: it takes no ticket's place.
 pub fn in_lane(i: &Item, lane: usize) -> bool {
-    usize::from(i.is_review()) == lane
+    i.kind != "automation" && usize::from(i.is_review()) == lane
+}
+
+/// How many run in `i`'s lane now, and how many may: tickets and reviews by their at-once limit,
+/// automations one at a time (the engine's `lane_of` and `start`).
+fn lane_room(i: &Item, s: &Snapshot) -> (usize, usize) {
+    let auto = i.kind == "automation";
+    let lane = usize::from(i.is_review());
+    let with = |x: &&Item| match auto {
+        true => x.kind == "automation",
+        false => in_lane(x, lane),
+    };
+    let running = (s.items.iter()).filter(|x| x.status == "running" && with(x));
+    let max = if auto { 1 } else { s.at_once[lane] as usize };
+    (running.count(), max)
+}
+
+/// Whether the menu bar panel lists `i` on tab `tab` (Tickets 0, Reviews 1): its lane's, and on
+/// Tickets an automation's run too, which is in neither lane but must show somewhere.
+pub fn on_tab(i: &Item, tab: usize) -> bool {
+    in_lane(i, tab) || (tab == 0 && i.kind == "automation")
 }
 
 /// Whether `i` is done with: done, cancelled or skipped.
@@ -404,19 +428,22 @@ pub fn step_marks(steps: &[String], at: usize) -> Vec<(String, Mark)> {
         .collect()
 }
 
-/// The lane of the item `autopilot.sh next` takes: the first queued one, of either kind
-/// (`up_next`'s order, its own).
+/// The item `autopilot.sh next` takes: the first queued one, of any kind (`up_next`'s order, its own).
+fn next(items: &[Item]) -> Option<&Item> {
+    up_next(items).into_iter().find(|i| i.status == "queued")
+}
+
+/// The lane of the item `autopilot.sh next` takes; none for an automation's run, which is in neither.
 pub fn next_lane(items: &[Item]) -> Option<usize> {
-    let first = up_next(items).into_iter().find(|i| i.status == "queued")?;
-    Some(usize::from(first.is_review()))
+    (0..2).find(|lane| next(items).is_some_and(|i| in_lane(i, *lane)))
 }
 
 /// Whether `autopilot.sh next` would start something: it refuses while the first queued item's
 /// kind runs its at-once limit already.
 pub fn next_fits(s: &Snapshot) -> bool {
-    next_lane(&s.items).is_some_and(|lane| {
-        let running = (s.items.iter()).filter(|i| i.status == "running" && in_lane(i, lane));
-        running.count() < s.at_once[lane] as usize
+    next(&s.items).is_some_and(|i| {
+        let (running, max) = lane_room(i, s);
+        running < max
     })
 }
 
@@ -444,12 +471,12 @@ pub fn held(i: &Item, s: &Snapshot) -> Option<String> {
     if let Some(why) = engine_wait(i) {
         return Some(why);
     }
-    let lane = usize::from(i.is_review());
-    let what = if lane == 1 { "reviews" } else { "tickets" };
-    let max = s.at_once[lane] as usize;
-    let running = (s.items.iter())
-        .filter(|x| x.status == "running" && in_lane(x, lane))
-        .count();
+    let what = match i.kind.as_str() {
+        "automation" => "automations",
+        _ if i.is_review() => "reviews",
+        _ => "tickets",
+    };
+    let (running, max) = lane_room(i, s);
     if s.guards.waiting() {
         // Nothing starts until its changed files are approved (`continue_queue`).
         Some("Waiting: Autopilot needs your approval".into())
@@ -590,6 +617,9 @@ pub struct Item {
     pub title: Option<String>,
     pub url: Option<String>,
     pub note: Option<String>,
+    /// What a fix round is on: `findings` for a review's own (#16), `ci`, `conflict`, or none for a
+    /// reviewer's change request.
+    pub followup: Option<String>,
     /// Why the engine holds this queued run now (`policy_why`), from its snapshot (`json`).
     pub wait: Option<String>,
     pub queued: Option<String>,
@@ -677,6 +707,7 @@ impl Item {
             "fix" => "fix round",
             "mention" => "mention",
             "findings" => "review for you",
+            "automation" => "automation",
             _ => "ticket",
         }
     }
@@ -1817,12 +1848,18 @@ pub fn place_ticket(
 
 /// Whether a ticket's run started, finished or went: Autopilot moves its ticket then.
 pub fn tickets_moved(before: &[Item], now: &[Item]) -> bool {
-    fn runs(items: &[Item]) -> impl Iterator<Item = (&String, &String)> {
+    runs_moved("ticket", before, now)
+}
+
+/// Whether a run of `kind` started, finished or went between two reads.
+pub fn runs_moved(kind: &str, before: &[Item], now: &[Item]) -> bool {
+    let runs = |items: &[Item]| -> Vec<(String, String)> {
         (items.iter())
-            .filter(|i| i.kind == "ticket")
-            .map(|i| (&i.id, &i.status))
-    }
-    !runs(before).eq(runs(now))
+            .filter(|i| i.kind == kind)
+            .map(|i| (i.id.clone(), i.status.clone()))
+            .collect()
+    };
+    runs(before) != runs(now)
 }
 
 /// Up next, in the order Autopilot starts them (queued time, then rank, as `ids_where` sorts); a
@@ -2795,6 +2832,12 @@ mod tests {
         assert_eq!(s.tracker_by_repo.as_deref(), Some("a/b=jira:AB"));
         assert_eq!(s.review_rules_by_repo.as_deref(), Some("a/b: brief"));
         assert_eq!(s.wiki_dir_by_repo.as_deref(), Some("a/b=docs/vault"));
+        assert_eq!(
+            read(r#","reviewSkillsByRepo":"a/b=tidy""#)
+                .review_skills_by_repo
+                .as_deref(),
+            Some("a/b=tidy")
+        );
         // An older autopilot.sh: not said, which isn't the same as none.
         assert_eq!(read("").run_minutes_by_repo, None);
     }
@@ -6199,6 +6242,7 @@ mod tests {
             repos: String::new(),
             run_minutes_by_repo: None,
             review_rules_by_repo: None,
+            review_skills_by_repo: None,
             tracker_by_repo: None,
             wiki_dir_by_repo: None,
             guards: Guards::default(),
@@ -6216,6 +6260,47 @@ mod tests {
         s.items[2].queued = Some("0".into());
         assert!(next_fits(&s), "r1 is first now, and no review runs");
         assert_eq!(next_lane(&s.items), Some(1), "r1, a review, is first");
+    }
+
+    #[test]
+    fn an_automation_s_run_is_in_neither_lane_and_its_own_is_of_one() {
+        let it = |id: &str, kind: &str, status: &str, queued: &str| Item {
+            id: id.into(),
+            kind: kind.into(),
+            status: status.into(),
+            queued: Some(queued.into()),
+            manual: true,
+            ..Item::default()
+        };
+        let mut s = demo();
+        (s.at_once, s.paused) = ([1, 1], false);
+        s.items = vec![
+            it("automation-a", "automation", "running", "1"),
+            it("t1", "ticket", "queued", "2"),
+        ];
+        // The tickets' lane doesn't count it: the ticket starts beside it.
+        assert!(!in_lane(&s.items[0], 0) && !in_lane(&s.items[0], 1));
+        // The menu bar panel lists it on Tickets all the same.
+        assert!(on_tab(&s.items[0], 0) && !on_tab(&s.items[0], 1));
+        assert!(on_tab(&s.items[1], 0) && !on_tab(&s.items[1], 1));
+        assert_eq!(held(&s.items[1], &s), None);
+        assert!(next_fits(&s), "no ticket runs");
+        // A second automation waits for the first, whatever Tickets at once says, on neither tab.
+        s.items[1] = it("automation-b", "automation", "queued", "2");
+        s.at_once = [3, 3];
+        assert_eq!(
+            held(&s.items[1], &s).unwrap(),
+            "Waiting: 1 of 1 running · automations at once"
+        );
+        assert!(!next_fits(&s));
+        assert_eq!(next_lane(&s.items), None);
+        s.items[0].status = "done".into();
+        assert!(next_fits(&s));
+        // Its run starting or ending is news for the Automations page, not for the Board.
+        let before = s.items.clone();
+        s.items[1].status = "running".into();
+        assert!(runs_moved("automation", &before, &s.items));
+        assert!(!tickets_moved(&before, &s.items));
     }
 
     #[test]
