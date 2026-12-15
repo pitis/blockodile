@@ -719,8 +719,10 @@ pub struct Page {
     /// Autopilot: settings.json's "autopilot" object as read when Settings opened and after each
     /// write, or why the file can't be read.
     pub autopilot: Result<serde_json::Value, String>,
-    /// A project's page: the skills Claude Code has installed, read when Settings opened (#16).
+    /// A project's page: the skills Claude Code has installed, read when Settings opened (#16),
+    /// and why not all of them could be listed, when so.
     pub skills: Vec<String>,
+    pub skills_unread: Option<String>,
     /// Which opening this is: the fade-in runs once per opening.
     pub opened: u64,
 }
@@ -1129,6 +1131,7 @@ impl Desktop {
         // item (its file may have gone, or been rewritten, since).
         self.launchers_read(cx);
         self.start_at_login = crate::login::starts();
+        let (skills, skills_unread) = crate::skills::installed(&crate::chat::config_dir());
         self.settings = Some(Page {
             tab: Tab::General,
             row: 0,
@@ -1142,7 +1145,8 @@ impl Desktop {
             setup: false,
             check: None,
             autopilot: read_autopilot(),
-            skills: crate::skills::installed(&crate::chat::config_dir()),
+            skills,
+            skills_unread,
             opened: self.palettes,
         });
         self.focus.focus(window);
@@ -2493,6 +2497,7 @@ mod tests {
             check: None,
             autopilot: Ok(serde_json::Value::Null),
             skills: Vec::new(),
+            skills_unread: None,
             opened: 0,
         }
     }
@@ -2766,11 +2771,12 @@ mod tests {
                 .find(&format!("{key}: ["))
                 .unwrap_or_else(|| panic!("{key}"));
             let entry = &table[at..at + table[at..].find(']').unwrap()];
-            assert!(
-                entry.ends_with(&format!("\"{}\"", kind.jq())),
-                "{key}: {}",
-                kind.jq()
-            );
+            // The one choice autopilot.sh checks by its values too: a wrong one would be kept as P2.
+            let jq = match key {
+                "reviewPriority" => "priority",
+                _ => kind.jq(),
+            };
+            assert!(entry.ends_with(&format!("\"{jq}\"")), "{key}: {jq}");
         }
     }
 

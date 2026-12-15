@@ -589,6 +589,9 @@ pub struct Item {
     pub title: Option<String>,
     pub url: Option<String>,
     pub note: Option<String>,
+    /// What a fix round is on: `findings` for a review's own (#16), `ci`, `conflict`, or none for a
+    /// reviewer's change request.
+    pub followup: Option<String>,
     /// Why the engine holds this queued run now (`policy_why`), from its snapshot (`json`).
     pub wait: Option<String>,
     pub queued: Option<String>,

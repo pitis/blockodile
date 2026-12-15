@@ -14,10 +14,17 @@ pub fn named(s: &str) -> bool {
         && c.all(|x| x.is_ascii_alphanumeric() || ":._-".contains(x))
 }
 
-/// The names under `dir`: its folders that hold a `SKILL.md` (`md` false), or its `.md` files.
-fn names(dir: &Path, md: bool) -> Vec<String> {
-    let Ok(read) = std::fs::read_dir(dir) else {
-        return Vec::new();
+/// The names under `dir`: its folders that hold a `SKILL.md` (`md` false), or its `.md` files. A
+/// folder that isn't there has none; one that is there and can't be read is said (`unread`).
+fn names(dir: &Path, md: bool, unread: &mut Option<String>) -> Vec<String> {
+    let read = match std::fs::read_dir(dir) {
+        Ok(read) => read,
+        Err(e) => {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                unread.get_or_insert(format!("{}: {e}", dir.display()));
+            }
+            return Vec::new();
+        }
     };
     read.flatten()
         .filter_map(|e| {
@@ -31,14 +38,31 @@ fn names(dir: &Path, md: bool) -> Vec<String> {
         .collect()
 }
 
-/// Every installed skill under Claude Code's folder `home` (`~/.claude`), sorted, each once.
+/// Every installed skill under Claude Code's folder `home` (`~/.claude`), sorted, each once; and,
+/// when a folder or the plugins' list is there but couldn't be read, why: the list is then not
+/// all of them, which is not "no skill installed".
 // shortcut: a plugin's skills go by the name before `@` in installed_plugins.json, which is its
 // plugin.json's name for every plugin seen so far; read plugin.json if one differs.
-pub fn installed(home: &Path) -> Vec<String> {
-    let mut all: BTreeSet<String> = names(&home.join("skills"), false).into_iter().collect();
-    let plugins = std::fs::read_to_string(home.join("plugins/installed_plugins.json"))
-        .ok()
-        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+pub fn installed(home: &Path) -> (Vec<String>, Option<String>) {
+    let mut unread = None;
+    let mut all: BTreeSet<String> =
+        (names(&home.join("skills"), false, &mut unread).into_iter()).collect();
+    let list = home.join("plugins/installed_plugins.json");
+    let plugins = match std::fs::read_to_string(&list) {
+        Ok(t) => match serde_json::from_str::<serde_json::Value>(&t) {
+            Ok(v) => Some(v),
+            Err(e) => {
+                unread.get_or_insert(format!("{}: {e}", list.display()));
+                None
+            }
+        },
+        Err(e) => {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                unread.get_or_insert(format!("{}: {e}", list.display()));
+            }
+            None
+        }
+    };
     let plugins = plugins.as_ref().and_then(|v| v["plugins"].as_object());
     for (key, installs) in plugins.into_iter().flatten() {
         let plugin = key.split('@').next().unwrap_or_default();
@@ -46,25 +70,26 @@ pub fn installed(home: &Path) -> Vec<String> {
             (installs.as_array().into_iter().flatten()).filter_map(|i| i["installPath"].as_str());
         for path in paths {
             let (skills, commands) = (
-                names(&Path::new(path).join("skills"), false),
-                names(&Path::new(path).join("commands"), true),
+                names(&Path::new(path).join("skills"), false, &mut unread),
+                names(&Path::new(path).join("commands"), true, &mut unread),
             );
             all.extend((skills.into_iter().chain(commands)).map(|n| format!("{plugin}:{n}")));
         }
     }
-    all.into_iter().filter(|n| named(n)).collect()
+    (all.into_iter().filter(|n| named(n)).collect(), unread)
 }
 
-/// A project's Review skills as typed, checked against what is installed: names separated by
-/// commas or blanks, joined by commas as `reviewSkillsByRepo` keeps them. An unknown one is named.
-pub fn chosen(typed: &str, installed: &[String]) -> Result<String, String> {
+/// A project's Review skills as typed, for when the installed ones couldn't all be listed and so
+/// can't be clicked: names separated by commas or blanks, joined by commas as `reviewSkillsByRepo`
+/// keeps them. Each must be a skill's name by its shape: whether it is installed can't be told.
+pub fn chosen(typed: &str) -> Result<String, String> {
     let names: Vec<&str> = (typed.split([',', ' ']))
         .map(|n| n.trim().trim_start_matches('/'))
         .filter(|n| !n.is_empty())
         .collect();
-    match names.iter().find(|n| !installed.iter().any(|i| i == *n)) {
+    match names.iter().find(|n| !named(n)) {
         Some(n) => Err(format!(
-            "No skill named {n} is installed on this Mac: pick from the list below"
+            "{n} isn't a skill's name: letters, digits, and : . _ - (plugin:skill)"
         )),
         None => Ok(names.join(",")),
     }
@@ -94,12 +119,14 @@ mod tests {
         for d in [
             home.join("skills/tidy"),
             home.join("skills/no-skill-file"),
+            home.join("skills/not a name"),
             plugin.join("skills/deep-review"),
             plugin.join("commands"),
         ] {
             std::fs::create_dir_all(d).unwrap();
         }
         std::fs::write(home.join("skills/tidy/SKILL.md"), "x").unwrap();
+        std::fs::write(home.join("skills/not a name/SKILL.md"), "x").unwrap();
         std::fs::write(plugin.join("skills/deep-review/SKILL.md"), "x").unwrap();
         std::fs::write(plugin.join("commands/review-pr.md"), "x").unwrap();
         std::fs::write(plugin.join("commands/notes.txt"), "x").unwrap();
@@ -111,19 +138,39 @@ mod tests {
             list.to_string(),
         )
         .unwrap();
-        let all = installed(&home);
-        assert_eq!(all, ["tidy", "toolkit:deep-review", "toolkit:review-pr"]);
+        let (all, unread) = installed(&home);
+        assert_eq!(
+            all,
+            ["tidy", "toolkit:deep-review", "toolkit:review-pr"],
+            "a folder whose name couldn't reach a prompt isn't one"
+        );
+        assert_eq!(
+            unread, None,
+            "a plugin's folder that is gone is no skill, not a failure"
+        );
         assert_eq!(
             installed(&home.join("none")),
-            Vec::<String>::new(),
-            "no Claude Code"
+            (Vec::new(), None),
+            "no Claude Code: none, and nothing unread"
+        );
+        // A list that is there and can't be read is not "no skill installed".
+        std::fs::write(
+            home.join("plugins/installed_plugins.json"),
+            "{\"plugins\": ",
+        )
+        .unwrap();
+        let (some, unread) = installed(&home);
+        assert_eq!(some, ["tidy"], "what could be read");
+        assert!(
+            unread.is_some_and(|why| why.contains("installed_plugins.json")),
+            "and why the rest couldn't"
         );
         assert_eq!(
-            chosen(" /tidy, toolkit:review-pr ", &all),
+            chosen(" /tidy, toolkit:review-pr "),
             Ok("tidy,toolkit:review-pr".into())
         );
-        assert_eq!(chosen("", &all), Ok(String::new()), "none of its own");
-        assert!(chosen("tidy,--model", &all).is_err(), "not one of them");
+        assert_eq!(chosen(""), Ok(String::new()), "none of its own");
+        assert!(chosen("tidy,--model").is_err(), "not a skill's name");
         assert_eq!(
             toggled("tidy", "toolkit:review-pr"),
             "tidy,toolkit:review-pr"
@@ -134,6 +181,8 @@ mod tests {
         );
         assert_eq!(toggled("", "tidy"), "tidy");
         assert!(named("toolkit:review-pr") && !named("--model") && !named("a b") && !named(""));
+        // As long as autopilot.sh's review_skills and its settings take: 100 characters.
+        assert!(named(&"a".repeat(100)) && !named(&"a".repeat(101)));
         std::fs::remove_dir_all(&home).ok();
     }
 }

@@ -466,6 +466,16 @@ impl Desktop {
                 self.pick_source(next_source(&picked.or(lit).unwrap_or_default()), cx)
             }
             (Row::Key, Some((repo, _))) => self.type_key(&repo, None, cx),
+            // Picked from the list below, by a click. Typed only when that list couldn't be read.
+            (Row::Skills, Some(_))
+                if (self.settings.as_ref()).is_some_and(|p| p.skills_unread.is_none()) =>
+            {
+                self.show(
+                    "Click a skill below to choose it, or to take it out".into(),
+                    false,
+                    cx,
+                )
+            }
             (_, Some((repo, _))) => self.type_own(row, &repo, cx),
             _ => {}
         }
@@ -752,10 +762,9 @@ impl Desktop {
             self.check_then_set(repo, folder, format!("{kind}:{key}"), cx);
             return true;
         }
-        // Skills typed are checked against the ones installed, as a click on one below needs no check.
-        let installed = (self.settings.as_ref()).map_or_else(Vec::new, |p| p.skills.clone());
+        // Skills are typed only when the installed ones couldn't be listed: checked by their shape.
         let checked = typed(row, text).and_then(|v| match row {
-            Row::Skills => crate::skills::chosen(&v, &installed),
+            Row::Skills => crate::skills::chosen(&v),
             _ => Ok(v),
         });
         let now = match checked.and_then(|v| Ok((v, self.fresh()?))) {
@@ -903,12 +912,12 @@ impl Desktop {
         };
         // Review skills' list to pick from: each skill Claude Code has installed, lit when chosen.
         let chosen = own_of(SKILLS).unwrap_or_default();
-        let skills = match page.skills.is_empty() {
-            true => note(
+        let skills = match (&page.skills_unread, page.skills.is_empty()) {
+            (None, true) => note(
                 "Claude Code has no skill installed on this Mac (its skills folder and its \
                  plugins were read when Settings opened).",
             ),
-            false => div().pl(px(12.)).child(
+            _ => div().pl(px(12.)).child(
                 div()
                     .id("settings-project-skills")
                     .flex()
@@ -929,6 +938,14 @@ impl Desktop {
                         ))
                     })),
             ),
+        };
+        // Not "none installed": the list is what could be read, and the rest can be typed.
+        let skills = match &page.skills_unread {
+            Some(why) => div().child(skills).child(note(&format!(
+                "Not every skill Claude Code has installed could be listed ({why}): ↵ on Review \
+                 skills to type their names."
+            ))),
+            None => skills,
         };
         let minutes = own_of(MINUTES).map(|m| match m.as_str() {
             "0" => "No limit".to_string(),
@@ -1122,7 +1139,7 @@ impl Desktop {
                 "Review skills",
                 &format!(
                     "The skills this project's reviews run, of the ones Claude Code has installed \
-                     on this Mac: click one below, or ↵ to type their names.{}",
+                     on this Mac: click one below.{}",
                     scope("Reviews")
                 ),
                 on(Row::Skills),
@@ -1445,6 +1462,7 @@ mod tests {
         let s = snapshot(json!({
             "tracker": "github", "repos": "a/B c/d e/f",
             "runMinutesByRepo": "a/B=5 c/d=9", "reviewRulesByRepo": "a/B: brief | c/d: tests",
+            "reviewSkillsByRepo": "a/B=tidy,toolkit:review-pr c/d=tidy",
             "trackerByRepo": "a/B=jira:AB c/d=github",
         }));
         // Its name in any case; what isn't in settings.json comes from what's in force.
@@ -1457,7 +1475,7 @@ mod tests {
             json!({
                 "tickets": "github", "maxTickets": 2, "repos": "c/d e/f",
                 "trackerByRepo": "c/d=github", "runMinutesByRepo": "c/d=9",
-                "reviewRulesByRepo": "c/d: tests",
+                "reviewRulesByRepo": "c/d: tests", "reviewSkillsByRepo": "c/d=tidy",
             })
         );
         // Only what had it changes: e/f has no tracker, time limit or rules of its own.

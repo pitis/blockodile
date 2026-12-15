@@ -69,6 +69,8 @@ pub(crate) struct Changes {
     draft: Option<(String, String)>,
     /// The findings of the pull request on screen (#156), by its link: read again at each sync.
     findings: Option<(String, findings::Findings)>,
+    /// Its findings file is there and can't be read: said in the bar, never shown as "No review yet".
+    unread: bool,
     /// A finding's Post on the PR, asked once, by its pull request: the second click posts it.
     arm: Option<(String, Finding)>,
     /// A post is on its way.
@@ -240,11 +242,20 @@ impl Desktop {
         let Some(p) = findings::path(&self.cli.state, url) else {
             return;
         };
-        let now = Some((url.to_string(), findings::read(&p).unwrap_or_default()));
-        if self.changes.findings != now {
-            self.changes.findings = now;
+        let read = findings::read(&p);
+        let unread = read.is_none();
+        let now = Some((url.to_string(), read.unwrap_or_default()));
+        if self.changes.findings != now || self.changes.unread != unread {
+            (self.changes.findings, self.changes.unread) = (now, unread);
             cx.notify();
         }
+    }
+
+    /// The status of `url`'s fix round, while that round is one on its review's findings (#16).
+    fn findings_round(&self, url: &str) -> Option<&str> {
+        (self.item(&id_of(url).replacen("findings-", "fix-", 1)))
+            .filter(|i| i.followup.as_deref() == Some("findings"))
+            .map(|i| i.status.as_str())
     }
 
     /// The findings on screen, when they are `url`'s.
@@ -278,7 +289,7 @@ impl Desktop {
             self.show(format!("Couldn't save the findings: {e}"), true, cx);
             return false;
         }
-        self.changes.findings = Some((url.to_string(), all));
+        (self.changes.findings, self.changes.unread) = (Some((url.to_string(), all)), false);
         cx.notify();
         true
     }
@@ -348,6 +359,15 @@ impl Desktop {
         let (rules, skills) = (self.autopilot.as_ref())
             .map(|s| crate::project_settings::review_of(s, repo))
             .unwrap_or_default();
+        // Before Autopilot's first snapshot nothing is known: not "none".
+        let none = |of: &'static str| match self.autopilot {
+            Some(_) => of,
+            None => "Not read yet",
+        };
+        let fixing = matches!(
+            self.findings_round(url),
+            Some("running" | "queued" | "paused")
+        );
         let project = (self.settings_projects().into_iter())
             .map(|(w, _)| w)
             .find(|w| (self.project_web(w)).is_some_and(|(r, _)| r.eq_ignore_ascii_case(repo)));
@@ -426,7 +446,7 @@ impl Desktop {
                         div()
                             .flex_none()
                             .text_color(c(if done { DIM } else { BRIGHT }))
-                            .child(findings::outcome(f, all.fixing)),
+                            .child(findings::outcome(f, fixing)),
                     )
                     .child(
                         div()
@@ -449,8 +469,15 @@ impl Desktop {
             .border_color(c(LINE))
             .child(
                 line()
-                    .child(says("Review rules", rules, "None of its own"))
-                    .child(says("Skills", skills, "None"))
+                    .child(says("Review rules", rules, none("None of its own")))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(11.))
+                            .text_color(c(DIM))
+                            .child("+ .blockodile/review.md on the base branch, if it has one"),
+                    )
+                    .child(says("Skills", skills, none("None")))
                     .child(edit),
             )
             .child(
@@ -630,22 +657,19 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = format!("findings-{}", url.rsplit('/').next().unwrap_or_default());
-        // Its review run and its fix round, while one is under way or waits to start.
-        let going = |id: String| {
-            (self.item(&id))
-                .map(|i| i.status.as_str())
-                .filter(|s| matches!(*s, "running" | "queued" | "paused"))
-        };
-        let (review, fix) = (
-            going(id_of(url)),
-            going(id_of(url).replacen("findings-", "fix-", 1)),
-        );
-        let running = review.is_some();
+        // Its review run as it stands (one that failed or is held is said, not passed over), and
+        // the fix round on its findings.
+        let review = self.item(&id_of(url)).map(|i| i.status.as_str());
+        let fix = self.findings_round(url);
+        let running = matches!(review, Some("running" | "queued" | "paused"));
         let none = findings::Findings::default();
         let kept = self.findings_of(url).unwrap_or(&none);
         let reviewed = !kept.at.is_empty();
         let n = open.len();
-        let count = findings::state(kept, review, fix);
+        let count = match self.changes.unread {
+            true => "Its findings file can't be read".to_string(),
+            false => findings::state(kept, review, fix),
+        };
         let u = url.to_string();
         let review = match running {
             true => button(

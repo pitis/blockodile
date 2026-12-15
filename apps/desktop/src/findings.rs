@@ -53,9 +53,8 @@ pub struct Findings {
     /// Reviewed by itself (#16): a PR Autopilot opened. Its findings are fixed on its branch.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub auto: bool,
-    /// A fix round on its findings is queued or under way; how many there were, of how many.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub fixing: bool,
+    /// How many fix rounds its findings had, of how many. Whether one is under way is its fix
+    /// item's to say (`state`): the file never keeps it, or a round that died would leave it.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub rounds: u32,
     #[serde(default, rename = "maxRounds", skip_serializing_if = "is_zero")]
@@ -65,7 +64,7 @@ pub struct Findings {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub focus: String,
     /// What else autopilot.sh keeps there (the head reviewed, the summary comment's id, what the PR
-    /// changes): written back as read, or a Dismiss here would lose it.
+    /// changes, a review that didn't finish): written back as read, or a Dismiss here would lose it.
     #[serde(flatten)]
     pub rest: serde_json::Map<String, serde_json::Value>,
 }
@@ -78,22 +77,37 @@ impl Findings {
     pub fn open(&self) -> impl Iterator<Item = (usize, &Finding)> {
         (self.findings.iter().enumerate()).filter(|(_, f)| f.state == "open")
     }
+
+    /// The last review ended without a result (autopilot.sh's `failed`): what the file holds is
+    /// an earlier head's, so it is never shown as this one's verdict.
+    pub fn unfinished(&self) -> bool {
+        self.rest.get("failed").is_some_and(|f| !f.is_null())
+    }
 }
 
-/// The review's state in a few words, for the tab's bar. `review` and `fix` are the statuses of the
-/// pull request's review run and fix round, while one is queued, running or paused.
+/// The review's state in a few words, for the tab's bar. `review` is the status of the pull
+/// request's review run, whatever it is, and `fix` that of its fix round while that is one on the
+/// review's findings. A review that ended without a result is said before anything the file
+/// holds: that is an earlier head's. On a PR reviewed by itself the count is of Claude's findings,
+/// as its summary comment counts them, and your own open comments are said apart.
 pub fn state(f: &Findings, review: Option<&str>, fix: Option<&str>) -> String {
-    let open = f.open().count();
-    let left = |n: usize| match n {
-        1 => "1 finding".to_string(),
-        n => format!("{n} findings"),
+    let count = |n: usize, one: &str| match n {
+        1 => format!("1 {one}"),
+        n => format!("{n} {one}s"),
     };
+    let claude = f.open().filter(|(_, x)| x.by == "claude").count();
+    let yours = f.open().count() - claude;
+    let left = count(claude, "finding");
     match (review, fix) {
         (Some("paused"), _) => "Review paused".into(),
         (Some("queued"), _) => "Review waits to start".into(),
         // The button beside it says Reviewing….
-        (Some(_), _) => "A review is running".into(),
-        (_, Some(s)) if f.fixing => {
+        (Some("running"), _) => "A review is running".into(),
+        (Some("flagged"), _) => "The review waits for your Approve".into(),
+        (Some("blocked"), _) => "The last review is blocked: its item says why".into(),
+        (Some("failed"), _) => "The last review failed: its item says why".into(),
+        _ if f.unfinished() => "The last review didn't finish".into(),
+        (_, Some(s @ ("running" | "queued" | "paused"))) => {
             let of = match f.max_rounds {
                 0 => String::new(),
                 m => format!(" of {m}"),
@@ -105,10 +119,26 @@ pub fn state(f: &Findings, review: Option<&str>, fix: Option<&str>) -> String {
             };
             format!("{doing}, round {}{of}", f.rounds.max(1))
         }
+        (_, Some("flagged")) if claude > 0 => {
+            format!("{left} left: the fix round waits for your Approve")
+        }
+        (_, Some("failed" | "blocked")) if claude > 0 => {
+            format!("{left} left: the fix round didn't finish")
+        }
         _ if f.at.is_empty() => "No review yet".into(),
-        _ if open == 0 => "Clean".into(),
-        _ if f.auto => format!("{} left", left(open)),
-        _ => format!("{} open", left(open)),
+        _ if !f.auto && claude + yours > 0 => format!("{} open", count(claude + yours, "finding")),
+        _ => {
+            let found = f.findings.iter().any(|x| x.by == "claude");
+            let said = match (claude, found) {
+                (0, false) => "Clean".to_string(),
+                (0, true) => "No finding open".to_string(),
+                _ => format!("{left} left"),
+            };
+            match yours {
+                0 => said,
+                y => format!("{said}, {} of yours open", count(y, "comment")),
+            }
+        }
     }
 }
 
@@ -291,7 +321,8 @@ mod tests {
         let p = dir.join("findings").join("a-b-7.json");
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         let kept = r#"{"version":1,"url":"u","at":"t","head":"sha12","comment":501,"changes":"Adds x.",
-            "auto":true,"fixing":true,"rounds":1,"maxRounds":2,"focus":"the quoting",
+            "auto":true,"failed":{"sha":"sha34","why":"x"},"idle":true,"posted":"abc","skipped":["tidy"],
+            "rounds":1,"maxRounds":2,"focus":"the quoting",
             "findings":[{"id":3,"path":"a.rs","line":1,"priority":"P1","text":"x","by":"claude",
             "state":"open","at":"t","head":"sha12","commit":"abc1234"}]}"#;
         std::fs::write(&p, kept).unwrap();
@@ -316,11 +347,19 @@ mod tests {
         let mut f = Findings::default();
         assert_eq!(state(&f, None, None), "No review yet");
         assert_eq!(state(&f, Some("queued"), None), "Review waits to start");
+        assert_eq!(state(&f, Some("paused"), None), "Review paused");
         f.at = "t".into();
         assert_eq!(state(&f, None, None), "Clean");
+        assert_eq!(state(&f, Some("done"), Some("done")), "Clean");
         f.findings = vec![finding("a.rs", 1, "x"), finding("a.rs", 2, "y")];
         assert_eq!(state(&f, None, None), "2 findings open", "Review now's");
-        (f.auto, f.fixing, f.rounds, f.max_rounds) = (true, true, 1, 2);
+        (f.auto, f.rounds) = (true, 1);
+        assert_eq!(
+            state(&f, None, Some("running")),
+            "Fixing, round 1",
+            "of how many isn't known"
+        );
+        f.max_rounds = 2;
         assert_eq!(state(&f, None, Some("running")), "Fixing, round 1 of 2");
         assert_eq!(state(&f, None, Some("paused")), "Fix paused, round 1 of 2");
         assert_eq!(
@@ -331,12 +370,67 @@ mod tests {
             state(&f, Some("running"), Some("running")),
             "A review is running"
         );
-        f.fixing = false;
-        assert_eq!(state(&f, None, None), "2 findings left");
+        // A round that isn't under way is never "being fixed": its item says what it is.
+        assert_eq!(
+            state(&f, Some("done"), Some("flagged")),
+            "2 findings left: the fix round waits for your Approve"
+        );
+        assert_eq!(
+            state(&f, Some("done"), Some("failed")),
+            "2 findings left: the fix round didn't finish"
+        );
+        assert_eq!(state(&f, Some("done"), Some("done")), "2 findings left");
         f.findings[0].state = "fixed".into();
         assert_eq!(state(&f, None, None), "1 finding left");
+        // Your own comment isn't one of the review's findings: the PR's summary doesn't count it.
+        let mut own = finding("a.rs", 3, "mine");
+        own.by = "you".into();
+        f.findings.push(own);
+        assert_eq!(
+            state(&f, None, None),
+            "1 finding left, 1 comment of yours open"
+        );
         f.findings[1].state = "dismissed".into();
-        assert_eq!(state(&f, None, None), "Clean");
+        assert_eq!(
+            state(&f, None, None),
+            "No finding open, 1 comment of yours open"
+        );
+        f.findings[2].state = "posted".into();
+        assert_eq!(state(&f, None, None), "No finding open");
+    }
+
+    #[test]
+    fn a_review_that_ended_without_a_result_is_never_shown_as_clean() {
+        let mut f = Findings {
+            at: "t".into(),
+            auto: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            state(&f, Some("failed"), None),
+            "The last review failed: its item says why"
+        );
+        assert_eq!(
+            state(&f, Some("flagged"), None),
+            "The review waits for your Approve"
+        );
+        assert_eq!(
+            state(&f, Some("blocked"), None),
+            "The last review is blocked: its item says why"
+        );
+        // Its item is gone, or went on to something else: the file still says so.
+        f.rest.insert(
+            "failed".into(),
+            serde_json::json!({"sha": "sha34", "why": "x"}),
+        );
+        assert_eq!(state(&f, None, None), "The last review didn't finish");
+        assert_eq!(
+            state(&f, Some("queued"), None),
+            "Review waits to start",
+            "its one more try"
+        );
+        f.rest.remove("failed");
+        assert_eq!(state(&f, Some("done"), None), "Clean");
     }
 
     #[test]
@@ -355,6 +449,12 @@ mod tests {
         assert_eq!(outcome(&f, true), "Not fixed: A product call.");
         f.state = "dismissed".into();
         assert_eq!(outcome(&f, false), "Dismissed by you");
+        f.state = "sent".into();
+        assert_eq!(outcome(&f, true), "Sent to the PR's run");
+        f.state = "posted".into();
+        assert_eq!(outcome(&f, true), "Posted on the PR as a comment");
+        (f.state, f.commit) = ("fixed".into(), String::new());
+        assert_eq!(outcome(&f, false), "Fixed", "by a commit nobody named");
     }
 
     const PART: &str = "diff --git a/a.rs b/a.rs\nindex 1..2 100644\n--- a/a.rs\n+++ b/a.rs\n\
