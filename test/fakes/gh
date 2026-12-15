@@ -6,6 +6,10 @@ echo "gh $*" >> "$FAKE_LOG"
 # A call whose arguments match the regex FAKE_SLOW takes two seconds, to tell reads made at once from reads one after another.
 [ -z "${FAKE_SLOW:-}" ] || ! [[ "$*" =~ $FAKE_SLOW ]] || sleep 2
 [ -n "${FAKE_GH_FAIL:-}" ] && [[ "$*" == *"$FAKE_GH_FAIL"* ]] && { echo "fake gh: failing" >&2; exit 1; }
+# An HTTP error as the real `gh api` gives it: the response's body on stdout, "gh: … (HTTP <code>)" on stderr, exit 1.
+# FAKE_GH_HTTP is "<text in the call's arguments>=<code>".
+http_error() { echo "{\"message\": \"$2\", \"documentation_url\": \"https://docs.github.com/rest\", \"status\": \"$1\"}"; echo "gh: $2 (HTTP $1)" >&2; exit 1; }
+[ -z "${FAKE_GH_HTTP:-}" ] || [[ "$*" != *"${FAKE_GH_HTTP%=*}"* ]] || http_error "${FAKE_GH_HTTP##*=}" "fake failure"
 # Like the real gh: everything after `--` is the search query, so a flag there would be searched for.
 [[ " $* " =~ \ --\ .*\ --(json|limit|jq)\  ]] && { echo "fake gh: flag after --" >&2; exit 1; }
 filter=""
@@ -22,8 +26,8 @@ case "$1 $2" in
   "pr view")
     case "$*" in
       # pr-head's read: FAKE_GH_HEAD its head commit, FAKE_GH_DRAFT=true a draft, FAKE_GH_AUTHOR who opened it (me),
-      # FAKE_GH_FORK=true from a fork, FAKE_GH_BRANCH its branch.
-      *headRefName*) echo "{\"headRefOid\": \"${FAKE_GH_HEAD:-sha12}\", \"headRefName\": \"${FAKE_GH_BRANCH:-autopilot/acme-web-5-export}\", \"baseRefName\": \"main\", \"isDraft\": ${FAKE_GH_DRAFT:-false}, \"state\": \"${FAKE_GH_STATE:-OPEN}\", \"title\": \"Export\", \"url\": \"https://github.com/acme/web/pull/9\", \"author\": {\"login\": \"${FAKE_GH_AUTHOR:-me}\"}, \"isCrossRepository\": ${FAKE_GH_FORK:-false}}" | out ;;
+      # FAKE_GH_FORK=true from a fork, FAKE_GH_BRANCH its branch, FAKE_GH_BASE its base (main).
+      *headRefName*) echo "{\"headRefOid\": \"${FAKE_GH_HEAD:-sha12}\", \"headRefName\": \"${FAKE_GH_BRANCH:-autopilot/acme-web-5-export}\", \"baseRefName\": \"${FAKE_GH_BASE:-main}\", \"isDraft\": ${FAKE_GH_DRAFT:-false}, \"state\": \"${FAKE_GH_STATE:-OPEN}\", \"title\": \"Export\", \"url\": \"https://github.com/acme/web/pull/9\", \"author\": {\"login\": \"${FAKE_GH_AUTHOR:-me}\"}, \"isCrossRepository\": ${FAKE_GH_FORK:-false}}" | out ;;
       *headRefOid*) echo '{"headRefOid": "sha12"}' | out ;;
       *state*) echo "{\"state\": \"${FAKE_GH_STATE:-OPEN}\"}" | out ;;
       *) echo "fake gh: unexpected $*" >&2; exit 1 ;;
@@ -35,11 +39,11 @@ case "$1 $2" in
   "issue comment"|"issue edit"|"project item-edit") ;;
   "api user") echo '{"login": "me"}' | out ;;
   "api search/issues"*) out < "${FAKE_GH_SEARCH:-$F/gh-mention-search.json}" ;;
-  # The project's rules file on a branch: FAKE_GH_RULES its text, none without it (404).
-  "api repos/"*/contents/*) [ -n "${FAKE_GH_RULES:-}" ] && echo "$FAKE_GH_RULES" || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; } ;;
-  "api -X") echo '{"id": 501}' | out ;;  # a comment edited in place (summary)
+  # The project's rules file on a branch: FAKE_GH_RULES its text; without it there is none, which is a 404.
+  "api repos/"*/contents/*) [ -n "${FAKE_GH_RULES:-}" ] && echo "$FAKE_GH_RULES" || http_error 404 "Not Found" ;;
+  "api -X") echo "{\"id\": ${4##*/}}" | out ;;  # a comment edited in place (summary): its own id
   "api repos/"*/reviews*) echo "${FAKE_GH_REVIEWS_REST:-[]}" | out ;;
-  "api repos/"*/comments*) case "$*" in *" -f body="*) echo "{\"created_at\": \"${FAKE_GH_COMMENT_AT:-2026-11-14T10:00:00Z}\", \"id\": 501}" | out ;;
+  "api repos/"*/comments*) case "$*" in *" -f body="*) echo "{\"created_at\": \"${FAKE_GH_COMMENT_AT:-2026-11-14T10:00:00Z}\", \"id\": ${FAKE_GH_COMMENT_ID:-501}}" | out ;;
       *) case "$2" in */pulls/*) echo '[]' | out ;; *) out < "${FAKE_GH_COMMENTS:-$F/gh-mention-comments.json}" ;; esac ;; esac ;;
   "project item-list") one="FAKE_PROJECT_ITEMS_$3"; cat "${!one:-${FAKE_PROJECT_ITEMS:-$F/gh-project-items.json}}" ;;
   "project view") echo "{\"id\": \"PVT_$3\"}" | out ;;
