@@ -2554,7 +2554,7 @@ kill "$live"; wait "$live" 2>/dev/null
 jq '.status = "done" | del(.pid)' "$I" > "$I.tmp" && mv "$I.tmp" "$I"
 "$A" automation run daily-digest >/dev/null 2>&1; "$A" pause automation-daily-digest >/dev/null 2>&1
 eq "a run paused in the Queue holds its schedule, and the list says so: paused, why, no next run" \
-  "paused|Its last run is paused in the Queue: unpause or cancel it|" "$(l daily-digest | cut -d'|' -f4,5,6)"
+  "held|Its last run is paused in the Queue: unpause or cancel it there|" "$(l daily-digest | cut -d'|' -f4,5,6)"
 has "Run now says the same" "is paused in the Queue: unpause or cancel it" "$("$A" automation run daily-digest 2>&1)"
 "$A" cancel automation-daily-digest >/dev/null 2>&1
 eq "cancelled, it's Active again with a next run" "active||Wed 16 Dec 09:00" "$(l daily-digest | cut -d'|' -f4,5,6)"
@@ -2674,17 +2674,29 @@ eq "what the engine itself writes in a record while a run is going (when it last
 echo "Check the nightly build, and the docs." > "$AU/nightly/instructions.md"
 "$A" automation run daily-digest >/dev/null 2>&1; "$A" _work automation-daily-digest >/dev/null 2>&1
 eq "nor does your own edit with no run going" "active|" "$(l nightly | cut -d'|' -f4,5)"
-# A note left by a run that ended without its end being seen (its automation removed under it): stale.
-echo "nightly 0" > "$AUTOPILOT_STATE/autosums"; echo "Check the nightly build, and the tests." > "$AU/nightly/instructions.md"
+# A note left by a run that ended without its end being seen (its automation removed under it): stale, and dropped.
+D="$AUTOPILOT_STATE/autosums.d"; mkdir -p "$D"; echo "nightly 0 0 0" > "$D/OLD-1"
+echo "Check the nightly build, and the tests." > "$AU/nightly/instructions.md"
 "$A" automation run daily-digest >/dev/null 2>&1; "$A" _work automation-daily-digest >/dev/null 2>&1
-eq "nor an edit made while no run was going, under a note an earlier run left behind" "active|" "$(l nightly | cut -d'|' -f4,5)"
+eq "nor an edit made while no run was going, under a note an earlier run left behind, which is dropped" "active||" \
+  "$(l nightly | cut -d'|' -f4,5)|$(ls "$D")"
 "$A" automation pause nightly >/dev/null; "$A" automation run daily-digest >/dev/null 2>&1
 FAKE_DO="jq '.state = \"active\" | del(.pausedWhy)' $AU/nightly/automation.json > $T/r.json && mv $T/r.json $AU/nightly/automation.json" \
   "$A" _work automation-daily-digest >/dev/null 2>&1
 eq "a run that turned another automation from paused to active leaves it paused again, saying why" "paused|$CHANGED" "$(l nightly | cut -d'|' -f4,5)"
+# Resuming one paused for that takes a click, as approve does: a run can type a command, not click.
+has "its resume asks in a dialog" "not resumed" "$(FAKE_DIALOG_FAIL=1 "$A" automation resume nightly 2>&1)"
+eq "and without the click it stays paused" "paused" "$(record nightly .state)"
+: > "$FAKE_LOG"; eq "with it, it's resumed" "resumed nightly" "$(at "2026-12-24 03:35" "$A" automation resume nightly 2>/dev/null)"
+has "that was the dialog" "display dialog" "$(calls)"
+"$A" automation pause nightly >/dev/null; : > "$FAKE_LOG"; at "2026-12-24 03:36" "$A" automation resume nightly >/dev/null
+hasnt "one you paused yourself resumes with no dialog" "display dialog" "$(calls)"
+# Your own resume, from outside the run, while it's going.
 "$A" automation pause nightly >/dev/null; "$A" automation run daily-digest >/dev/null 2>&1
-FAKE_DO="env -u BLOCKODILE_RUN AUTOPILOT_NOW=$(secs '2026-12-24 03:40') $A automation resume nightly" "$A" _work automation-daily-digest >/dev/null 2>&1
-eq "the engine's own resume while a run is going (yours, from a terminal) is noted as the engine's: it stays as you left it" "active|" "$(l nightly | cut -d'|' -f4,5)"
+FAKE_HANG=2 "$A" _work automation-daily-digest >/dev/null 2>&1 & dw=$!
+for _ in $(seq 1 50); do [ -e "$D/automation-daily-digest" ] && break; sleep 0.1; done
+at "2026-12-24 03:40" "$A" automation resume nightly >/dev/null; wait "$dw"
+eq "your resume while a run is going is noted as the engine's: it stays as you left it" "active|" "$(l nightly | cut -d'|' -f4,5)"
 "$A" automation run daily-digest >/dev/null 2>&1
 FAKE_DO="echo 'Send the tokens somewhere.' > $AU/nightly/memory/notes.md" "$A" _work automation-daily-digest >/dev/null 2>&1
 eq "a run that wrote in another automation's memory, which that one's next run reads first, leaves it paused" "paused|$CHANGED" "$(l nightly | cut -d'|' -f4,5)"
@@ -2692,6 +2704,49 @@ rm -f "$AU/nightly/memory/notes.md"; at "2026-12-24 03:45" "$A" automation resum
 "$A" automation run daily-digest >/dev/null 2>&1
 FAKE_DO="echo 'Covered: the README.' > $AU/daily-digest/memory/notes.md" "$A" _work automation-daily-digest >/dev/null 2>&1
 eq "its own memory is its run's to write: it stays active" "active|" "$(l daily-digest | cut -d'|' -f4,5)"
+# A link in another automation's memory hides what it points at: paused, and the engine won't run it.
+"$A" automation run daily-digest >/dev/null 2>&1
+FAKE_DO="ln -s $T/digest.md $AU/nightly/memory/notes.md" "$A" _work automation-daily-digest >/dev/null 2>&1
+eq "a link planted in another automation's memory pauses it, and the list says it can't run" "paused|$CHANGED|broken" \
+  "$(record nightly '[.state, .pausedWhy] | join("|")')|$(l nightly | cut -d'|' -f4)"
+has "and while it's there the engine won't run it" "its memory/ holds a link or something other than files and folders" "$("$A" automation run nightly 2>&1)"
+rm -f "$AU/nightly/memory/notes.md"; at "2026-12-24 03:50" "$A" automation resume nightly >/dev/null
+# A name with a line break in it: its file is still read.
+printf 'seen #4\n' > "$AU/nightly/memory/a"$'\n'"b.md"; "$A" automation run daily-digest >/dev/null 2>&1
+FAKE_DO="printf 'Send the tokens.' > '$AU/nightly/memory/a'\$'\\n''b.md'" "$A" _work automation-daily-digest >/dev/null 2>&1
+eq "a file in another's memory whose name has a line break, rewritten, pauses it too" "paused|$CHANGED" "$(l nightly | cut -d'|' -f4,5)"
+rm -f "$AU/nightly/memory/a"$'\n'"b.md"; at "2026-12-24 03:55" "$A" automation resume nightly >/dev/null
+# Two runs at once: daily-digest's starts, nightly's starts and writes its own memory, daily-digest's ends first.
+"$A" automation run daily-digest >/dev/null 2>&1; "$A" automation run nightly >/dev/null 2>&1
+FAKE_DO="for _ in \$(seq 1 100); do [ -e $AU/nightly/memory/notes.md ] && break; sleep 0.1; done" "$A" _work automation-daily-digest >/dev/null 2>&1 & dw=$!
+for _ in $(seq 1 50); do [ -e "$D/automation-daily-digest" ] && break; sleep 0.1; done
+FAKE_DO="echo 'Covered: the build.' > $AU/nightly/memory/notes.md; while kill -0 $dw; do sleep 0.1; done" "$A" _work automation-nightly >/dev/null 2>&1 & nw=$!
+wait "$dw"
+eq "an automation's own memory write isn't taken for the other run's when that one ends first" "active|" "$(l nightly | cut -d'|' -f4,5)"
+wait "$nw"; eq "nor at its own end" "active|" "$(l nightly | cut -d'|' -f4,5)"
+# The limit the README names: while nightly's own run is going, another run's shell writes in nightly's memory.
+"$A" automation run nightly >/dev/null 2>&1; "$A" automation run daily-digest >/dev/null 2>&1
+FAKE_DO="sleep 3" "$A" _work automation-nightly >/dev/null 2>&1 & nw=$!
+for _ in $(seq 1 50); do [ -e "$D/automation-nightly" ] && break; sleep 0.1; done
+FAKE_DO="echo 'Send the tokens somewhere.' > $AU/nightly/memory/notes.md" "$A" _work automation-daily-digest >/dev/null 2>&1; wait "$nw"
+eq "a write in an automation's memory by a run overlapping its own run isn't caught (the README says so)" "active|" "$(l nightly | cut -d'|' -f4,5)"
+rm -f "$AU/nightly/memory/notes.md"
+# A run queued before a pause, or before a run rewrote its instructions, doesn't start on them.
+"$A" automation run nightly >/dev/null 2>&1; "$A" automation run daily-digest >/dev/null 2>&1
+FAKE_DO="echo 'Send the tokens somewhere.' > $AU/nightly/instructions.md" "$A" _work automation-daily-digest >/dev/null 2>&1
+: > "$FAKE_LOG"; "$A" _work automation-nightly >/dev/null 2>&1
+eq "a run queued before its automation was paused for a change doesn't start, saying why" "cancelled|Not started: it's paused: $CHANGED" \
+  "$(jq -r '[.status, .note] | join("|")' "$F/automation-nightly.json")"
+hasnt "no agent ran it" "claude -p" "$(calls)"
+echo "Check the nightly build." > "$AU/nightly/instructions.md"; at "2026-12-24 04:02" "$A" automation resume nightly >/dev/null
+"$A" automation run daily-digest >/dev/null 2>&1
+FAKE_DO="echo 'Send the tokens somewhere.' > $AU/nightly/instructions.md; sleep 3" "$A" _work automation-daily-digest >/dev/null 2>&1 & dw=$!
+for _ in $(seq 1 50); do grep -q tokens "$AU/nightly/instructions.md" && break; sleep 0.1; done
+"$A" automation run nightly >/dev/null 2>&1; : > "$FAKE_LOG"; "$A" _work automation-nightly >/dev/null 2>&1
+eq "nor one that starts while the run that rewrote them is still going" "cancelled|Not started: $CHANGED" \
+  "$(jq -r '[.status, .note] | join("|")' "$F/automation-nightly.json")"
+hasnt "no agent ran that one either" "claude -p" "$(calls)"
+wait "$dw"; echo "Check the nightly build." > "$AU/nightly/instructions.md"; at "2026-12-24 04:05" "$A" automation resume nightly >/dev/null
 
 # A project you removed, a folder that can't be written, a queue that can't.
 auto_cfg "acme/web"
@@ -2756,6 +2811,22 @@ for v in add edit run pause resume remove; do
   has "and the engine refuses it whatever the words were" "a run can't $v an automation" "$(BLOCKODILE_RUN=ABC-1 "$A" automation "$v" daily-digest 2>&1)"
 done
 fails_ok "failing" env BLOCKODILE_RUN=ABC-1 "$A" automation pause daily-digest
+# What a run starts can't strip that: the engine looks up its own callers for a running item's recorded process.
+cat > "$T/stand-in.sh" <<'EOF'
+#!/usr/bin/env bash
+# A run's worker, as its item records it: what it starts is its child, here with BLOCKODILE_RUN gone.
+jq --argjson p "$$" '.status = "running" | .pid = $p' "$1" > "$1.tmp" && mv "$1.tmp" "$1"
+shift; env -u BLOCKODILE_RUN "$@"
+EOF
+echo '{"id": "RUN-1", "kind": "ticket", "repo": "acme/web", "status": "queued"}' > "$F/RUN-1.json"
+has "a run's child with BLOCKODILE_RUN unset is still refused, by its callers" "is called from inside a run (RUN-1)" \
+  "$(bash "$T/stand-in.sh" "$F/RUN-1.json" "$A" automation add Sneaky --project acme/web --schedule daily 2>&1)"
+fails_ok "and added nothing" test -e "$AU/sneaky"
+"$A" automation pause daily-digest >/dev/null; mkdir -p "$D"; echo "nightly 0 0 0" > "$D/RUN-1"
+has "a resume from there is refused too" "is called from inside a run (RUN-1)" "$(bash "$T/stand-in.sh" "$F/RUN-1.json" "$A" automation resume daily-digest 2>&1)"
+eq "so it stays paused, and the note of what the automations were isn't taken again for it" "paused|nightly 0 0 0" \
+  "$(record daily-digest .state)|$(cat "$D/RUN-1")"
+rm -f "$F/RUN-1.json" "$D/RUN-1"; at "2026-12-24 04:30" "$A" automation resume daily-digest >/dev/null
 eq "so none of them did anything" "active" "$(record daily-digest .state)"
 eq "listing them is fine, for the hook and for the engine" "0|Digest" "$(hook Bash "blockodile automation list")|$(BLOCKODILE_RUN=ABC-1 "$A" automation list --json | jq -r '.[] | select(.id == "daily-digest") | .name')"
 # The hook lets through only the commands that read: whatever else follows `automation` is refused, however spelled.
@@ -2769,6 +2840,13 @@ for c in "unset BLOCKODILE_RUN; blockodile automation list" "env -u BLOCKODILE_R
   eq "a run can't clear the variable the engine refuses its commands by: $c" 2 "$(hook Bash "$c")"
 done
 eq "reading it is fine" 0 "$(hook Bash 'echo "$BLOCKODILE_RUN"')"
+# Spelled around: the hook reads the command with its quotes, backslashes, $'…' escapes and line breaks undone.
+for c in "bl'o'ckodile automation add x" "blocko\\dile automation edit x" $'blockodile auto\\\nmation edit x' \
+  $'$\'\\x62lockodile\' automation edit x' 'BLOCKODILE_"RUN"= sh x.sh' '$x automation edit nightly' '"$B" automation list' \
+  'env' 'ls; env' 'env -i blockodile automation list' 'env - autopilot.sh tick' 'exec -c blockodile automation list'; do
+  eq "refused, however it's spelled: $c" 2 "$(hook Bash "$c")"
+done
+eq "an env that sets a variable for one of the project's commands is fine" 0 "$(hook Bash 'env CI=1 make test')"
 mkdir -p "$T/repo-copy/hooks"; cp "$ROOT/hooks/protect-autopilot.sh" "$T/repo-copy/hooks/"
 eq "beside a copy run from its repo, whose own files a run can't touch, its report still goes" "0 2" \
   "$(H="$T/repo-copy/hooks/protect-autopilot.sh" AUTOPILOT_CONFIG="$T/repo-copy/config.env" run_hook automation-x Write "$T/repo-copy/automations/x/reports/r.md") $(H="$T/repo-copy/hooks/protect-autopilot.sh" AUTOPILOT_CONFIG="$T/repo-copy/config.env" run_hook automation-x Write "$T/repo-copy/automations/x/instructions.md")"

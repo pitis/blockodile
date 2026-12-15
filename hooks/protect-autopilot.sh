@@ -59,16 +59,27 @@ case "$tool" in
     grep -qiE '\b(chflags|trust-guards)\b' <<<"$cmd" && block "change file flags or trust guard files"
     # Anywhere in the command, strict on purpose: text naming them is refused too (a run rewords it or uses a file).
     # Case-sensitive, as the commands are written, so prose about "a Blockodile run" is fine.
-    grep -qE "(autopilot\.sh|blockodile)[\"']?[[:space:]]+[\"']?(approve|continue|retry|run|start|next|unpause|_work|_continue|reply|agent)\b" <<<"$cmd" \
+    # The rules on names below read the command as the shell will: its line continuations, $'…' escapes, quotes and
+    # backslashes undone. Undoing more than the shell would only refuses more.
+    nl=$'\n'; q="'"; norm="${cmd//\\$nl/}"; norm="${norm//\$$q/$q}"; norm="${norm//\\c/}"
+    norm="$(printf '%b' "$norm" | tr -d "\"'\\\\")"
+    grep -qE "(autopilot\.sh|blockodile)[[:space:]]+(approve|continue|retry|run|start|next|unpause|_work|_continue|reply|agent)\b" <<<"$norm" \
       && block "approve, start or continue an item: that's the owner's"
-    # Of `automation`, a run may only read: what follows each mention, quotes and backslashes taken out, is one of these.
+    # Of `automation`, a run may only read: the word after each mention is one of these.
     while read -r w; do
-      w="${w##*automation}"; w="${w//[\"\'\\]/}"; w="${w#"${w%%[![:space:]]*}"}"
+      w="${w##*automation}"; w="${w#"${w%%[![:space:]]*}"}"
       case "$w" in list | log | starters | check) ;; *) block "change an automation: a run may only list, log, starters or check" ;; esac
-    done < <(grep -oE "(autopilot\.sh|blockodile)[\"'\\]*[[:space:]]+[\"'\\]*automation[\"'\\]*([[:space:]]+[^[:space:];|&)]*)?" <<<"$cmd")
-    # The engine refuses those commands by BLOCKODILE_RUN: a command that clears or sets it is refused too.
-    grep -q 'BLOCKODILE_RUN' <<<"$cmd" && grep -qE '\bunset\b|\benv\b.*[[:space:]](-[a-zA-Z]*u|--unset)|BLOCKODILE_RUN[[:space:]]*\+?=' <<<"$cmd" \
+    done < <(grep -oE "(autopilot\.sh|blockodile)[[:space:]]+automation([[:space:]]+[^[:space:];|&)]*)?" <<<"$norm")
+    # A program named by a variable can be any of them.
+    grep -qE '(^|[[:space:];&|(])(\$|`)[^[:space:]]*[[:space:]]+automation\b' <<<"$norm" \
+      && block "run a command named by a variable on automations"
+    # The engine knows a run by BLOCKODILE_RUN, and by its callers: a command that clears or sets it, or empties the
+    # environment for the engine, is refused. So is a bare env, which would print it all.
+    grep -q 'BLOCKODILE_RUN' <<<"$norm" && grep -qE '\bunset\b|\benv\b.*[[:space:]](-[a-zA-Z]*u|--unset)|BLOCKODILE_RUN[[:space:]]*\+?=' <<<"$norm" \
       && block "clear or set BLOCKODILE_RUN (the engine knows a run by it)"
+    grep -qE '\b(env[[:space:]]+(-[a-zA-Z]*i\b|-([[:space:]]|$)|--ignore-environment)|exec[[:space:]]+-[a-zA-Z]*c\b)[^;&|]*(blockodile|autopilot)' <<<"$norm" \
+      && block "run the engine with its environment emptied"
+    grep -qE '(^|[;&|(]|\$\()[[:space:]]*env[[:space:]]*($|[;&|)])' <<<"$norm" && block "print the whole environment (env alone)"
     grep -qiF -e "$(basename "$config")" -e "$config_real" <<<"$cmd" && block "touch autopilot's config (it holds tokens)"
     # Any mention of autopilot's folder or its state (the trusted manifest, the limits, the item records)
     # together with anything that can write, move or delete.

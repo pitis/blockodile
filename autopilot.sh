@@ -1389,6 +1389,11 @@ work() {
   kind="$(get "$id" .kind)"
   resume_msg="$(get "$id" .resumeMsg)"
   if [ -n "$resume_msg" ] && [ -n "$(get "$id" .session)" ]; then sid="$(get "$id" .session)"; else sid="$(new_uuid)"; resume_msg=""; fi
+  if [ "$kind" = automation ]; then
+    local held; held="$(auto_held "$(auto_of "$id")" "$(get "$id" .by)")"
+    [ -z "$held" ] || { put "$id" --arg t "$(now)" --arg n "Not started: $held" '.status="cancelled" | .note=$n | .finished=$t | del(.pid)'
+      log "$id not started: $held"; auto_ended "$id"; continue_after; return; }
+  fi
   if [ -z "$resume_msg" ]; then
     put "$id" --arg t "$(now)" '.status="running" | .started=$t | del(.note,.finished,.noteAt,.thread)'
     mkdir -p "$STATE/text"
@@ -1592,7 +1597,8 @@ auto_broken() {
   jq -e 'type == "object" and ([.name, .project, .schedule] | all(type == "string" and . != ""))' "$f" >/dev/null 2>&1 \
     || { echo "its record can't be read: $f"; return; }
   schedule_cron "$(auto_get "$1" .schedule)" >/dev/null 2>&1 || { echo "its schedule \"$(auto_get "$1" .schedule)\" can't be read"; return; }
-  case "$(auto_get "$1" .state)" in active | paused) ;; *) echo "its state is neither active nor paused" ;; esac
+  case "$(auto_get "$1" .state)" in active | paused) ;; *) echo "its state is neither active nor paused"; return ;; esac
+  ! auto_odd_memory "$1" || echo "its memory/ holds a link or something other than files and folders: $AUTOS/$1/memory"
 }
 # Said once, not at every tick: why ($2) automation $1 is left alone. With no reason, that's forgotten.
 auto_say() {
@@ -1609,46 +1615,100 @@ auto_homeless() {
 }
 
 # What each automation is, a line each: its id, then hashes of its definition (its instructions and its record without
-# what the engine itself keeps there: when it last looked, its count), of its state and why, and of its memory/ (the
-# names and contents a run reads first). The memory of $1, the automation whose run is going, is its run's to write: "-".
+# what the engine itself keeps there: when it last looked, its count), of its state and why, and of its memory/ (what
+# a run reads first).
 auto_sums() {
-  local a m
+  local a
   for a in $(auto_ids); do
-    m=-; [ "$a" = "${1:-}" ] || m="$(cd "$AUTOS/$a/memory" 2>/dev/null && find . -type f | LC_ALL=C sort | while read -r n; do echo "$n"; cat "$n"; done | sha256 | cut -d' ' -f1)"
-    echo "$a $({ cat "$AUTOS/$a/instructions.md"; jq -cS 'del(.checked, .fails, .state, .pausedWhy)' "$(auto_file "$a")" || cat "$(auto_file "$a")"; } 2>/dev/null | sha256 | cut -d' ' -f1) $(auto_state_sum "$a") ${m:--}"
+    echo "$a $(auto_def_sum "$a") $(auto_state_sum "$a") $(auto_mem_sum "$a")"
   done
 }
+auto_def_sum() {
+  { cat "$AUTOS/$1/instructions.md"; jq -cS 'del(.checked, .fails, .state, .pausedWhy)' "$(auto_file "$1")" || cat "$(auto_file "$1")"; } 2>/dev/null \
+    | sha256 | cut -d' ' -f1
+}
+# Its memory/: every name in it (NUL-separated, so a line break in one is only a letter) and each file's size and
+# contents. "odd" when it holds a link or anything but files and folders: a link would hide what it points at.
+auto_mem_sum() {
+  local d="$AUTOS/$1/memory" n
+  [ -d "$d" ] || { echo -; return; }
+  [ -z "$(find "$d" ! -type f ! -type d -print 2>/dev/null | head -c 1)" ] || { echo odd; return; }
+  (cd "$d" && find . -print0 | LC_ALL=C sort -z | while IFS= read -r -d '' n; do
+    printf '%s\0' "$n"; [ ! -f "$n" ] || { wc -c < "$n"; cat "$n"; }
+  done) | sha256 | cut -d' ' -f1
+}
+auto_odd_memory() { [ "$(auto_mem_sum "$1")" = odd ]; }
 auto_state_sum() { jq -c '[.state, .pausedWhy]' "$(auto_file "$1")" 2>/dev/null | sha256 | cut -d' ' -f1; }
-# The engine changed automation $1's state itself (a pause, your resume): noted, so a run's end doesn't take it for
-# the run's. shortcut: a run that gets past both checks on the commands can resume one through the engine, noted so too.
+# The engine changed automation $1's state itself (a pause, your resume): noted in each going run's note, so its end
+# doesn't take it for a run's.
 auto_resnap() {
-  local f="$STATE/autosums" s; [ -f "$f" ] || return 0
-  s="$(auto_state_sum "$1")"; awk -v a="$1" -v s="$s" '$1 == a { $3 = s } { print }' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+  local g st tmp="$STATE/autosums.tmp.$$"
+  # A pause is noted whoever made it; anything else only for a caller that passed auto_owner.
+  [ -n "${AUTO_OWNER:-}" ] || [ "$(auto_get "$1" .state)" = paused ] || return 0
+  st="$(auto_state_sum "$1")"
+  for g in "$STATE/autosums.d"/*; do
+    [ -f "$g" ] || continue
+    awk -v a="$1" -v s="$st" '$1 == a { $3 = s } { print }' "$g" > "$tmp" && mv "$tmp" "$g"
+  done
 }
-# The automation whose run is going, other than run $1's (one at a time: they share a lane of one).
-auto_going() { local i; i="$(ids_where ".status==\"running\" and .kind==\"automation\" and .id!=\"$1\"" | head -1)"; [ -z "$i" ] || auto_of "$i"; }
 AUTO_CHANGED="it changed while a run was going (its instructions, its record or its memory): read them, then Resume"
-# Run $1 starts: what the automations are now, unless a run already going said so (one note for all the runs going).
-# With none going, a note there is stale (a run whose end nobody saw: its automation removed under it), so it's new.
+# Run $1 starts: a note of its own of what the automations are now, and of the automations whose runs are going
+# beside it ("~<id>"); an automation's run adds itself to the notes of the runs already going. A note of a run that
+# isn't going anymore (one whose end nobody saw: its automation removed under it) is dropped.
 auto_snap() {
-  [ -e "$STATE/autosums" ] && [ -n "$(ids_where ".status==\"running\" and .id!=\"$1\"")" ] || auto_sums "$(auto_of "$1")" > "$STATE/autosums"
+  local d="$STATE/autosums.d" g i a; mkdir -p "$d"
+  for g in "$d"/*; do
+    [ -f "$g" ] || continue; i="${g##*/}"; [ "$i" = "$1" ] || [ "$(get "$i" .status)" = running ] || rm -f "$g"
+  done
+  { auto_sums; for i in $(ids_where ".status==\"running\" and .kind==\"automation\" and .id!=\"$1\""); do a="$(auto_of "$i")"; [ -z "$a" ] || echo "~$a"; done; } > "$d/$1"
+  a="$(auto_of "$1")"; [ -n "$a" ] || return 0
+  for g in "$d"/*; do [ ! -f "$g" ] || [ "${g##*/}" = "$1" ] || echo "~$a" >> "$g"; done
 }
-# A run ($1) ended or was stopped: an automation that isn't what it was when the runs going started is paused until
-# you've read it, since the run hook reads a shell command only by its text. Your own change while a run is going
-# costs a Resume too: the engine can't tell whose it was.
+# A run ($1) ended or was stopped: an automation that isn't what it was in that run's note is paused until you've read
+# it, since the run hook reads a shell command only by its text. Your own change while a run is going costs a Resume
+# too: the engine can't tell whose it was. Memory is left out for $1's own automation and for any whose own run
+# overlapped $1: that run writes its memory, and a hash can't tell its writes from another run's.
 auto_changed() {
-  local a def st mem was f="$STATE/autosums"
+  local a def st mem was skip f="$STATE/autosums.d/$1"
   [ -f "$f" ] || return 0
+  skip=" $(auto_of "$1") $(sed -n 's/^~//p' "$f" | tr '\n' ' ') "
   while read -r a def st mem; do
     was="$(awk -v a="$a" '$1 == a { print $2, $3, $4 }' "$f")"
     # A new one added paused waits for you as it is.
     if [ -z "$was" ]; then [ "$(auto_get "$a" .state)" = paused ] && continue
-    # Memory is compared where both looks read it: not the memory of an automation whose run was going.
-    elif [ "$def $st" = "${was% *}" ]; then [ "$mem" = - ] || [ "${was##* }" = - ] || [ "$mem" = "${was##* }" ] && continue
+    elif [ "$def $st" = "${was% *}" ]; then [[ "$skip" == *" $a "* ]] || [ "$mem" = "${was##* }" ] && continue
     fi
     log "automation $a changed while a run was going ($1 ended)"; auto_pause "$a" "$AUTO_CHANGED"
-  done < <(auto_sums "$(auto_of "$1")")
-  if [ -n "$(ids_where ".status==\"running\" and .id!=\"$1\"")" ]; then auto_sums "$(auto_going "$1")" > "$f"; else rm -f "$f"; fi
+  done < <(auto_sums)
+  rm -f "$f"
+}
+# Why a queued run of automation $1 (queued by $2) mustn't start now: what the tick or Run now checked may have
+# changed since. Not while it is paused (a Run now of yours goes on, unless it changed during a run), nor when its
+# instructions or record aren't what a going run's note has: they changed while that run was going.
+auto_held() {
+  local why g was; why="$(auto_broken "$1")"; [ -z "$why" ] || { echo "$why"; return; }
+  if [ "$(auto_get "$1" .state)" != active ] && { [ "$2" != you ] || [ "$(auto_get "$1" .pausedWhy)" = "$AUTO_CHANGED" ]; }; then
+    why="$(auto_get "$1" .pausedWhy)"; echo "it's paused${why:+: $why}"; return
+  fi
+  for g in "$STATE/autosums.d"/*; do
+    [ -f "$g" ] && [ "$(get "${g##*/}" .status)" = running ] || continue
+    was="$(awk -v a="$1" '$1 == a { print $2 }' "$g")"
+    [ -z "$was" ] || [ "$was" = "$(auto_def_sum "$1")" ] || { echo "$AUTO_CHANGED"; return; }
+  done
+}
+# Whether this process is the owner's: none of its callers is a running item's recorded process (its tab's), which
+# what a run starts can't unset as it can BLOCKODILE_RUN. Sets AUTO_OWNER, or RUN_ABOVE to the run it came from.
+# shortcut: a process that left its parent chain (started detached, launchd as its parent) isn't found; the check
+# after the run (auto_changed) is what's left for what it changes.
+auto_owner() {
+  local p=$$ i pid runs=""
+  for i in $(ids_where '.status=="running"'); do pid="$(get "$i" .pid)"; [[ "$pid" =~ ^[0-9]+$ ]] && runs+="$pid $i"$'\n'; done
+  while [[ "$p" =~ ^[0-9]+$ ]] && [ "$p" -gt 1 ]; do
+    RUN_ABOVE="$(awk -v p="$p" '$1 == p { print $2; exit }' <<<"$runs")"
+    [ -z "$RUN_ABOVE" ] || return 1
+    p="$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')"
+  done
+  AUTO_OWNER=1
 }
 epoch() { echo "${AUTOPILOT_NOW:-$(date +%s)}"; }  # AUTOPILOT_NOW: the tests' clock, in seconds
 when() { printf '%(%a %d %b %H:%M)T' "$1"; }
@@ -1956,9 +2016,9 @@ auto_list() {
       --argjson last "${last:-null}" --arg run "$run" "$FMT_JQ"'
       . + [$d[0] | {id: $dir | split("/") | last, name, description: ((.description | strings) // ""), project, schedule, cron: $cron,
         model: ((.model | strings) // ""),
-        state: (if .state == "paused" or $run == "paused" then "paused" elif $run == "blocked" then "blocked"
+        state: (if .state == "paused" then "paused" elif $run == "paused" then "held" elif $run == "blocked" then "blocked"
           elif $last.status == "failed" then "failed" else "active" end),
-        why: (if $run == "paused" then "Its last run is paused in the Queue: unpause or cancel it"
+        why: (if .state == "paused" then ((.pausedWhy | strings) // "") elif $run == "paused" then "Its last run is paused in the Queue: unpause or cancel it there"
           elif $run == "blocked" and .state != "paused" then "Its last run waits for your answer" else ((.pausedWhy | strings) // "") end),
         nextAt: $next, running: ($run == "running" or $run == "queued"),
         last: (if $last then {status: $last.status, at: ($last.started | secs | localtime | strftime("%a %d %b %H:%M"))} else null end),
@@ -2003,7 +2063,8 @@ automation() {
   # A run changes no automation, said here and not only by the run hook's reading of a command's words: every run has
   # BLOCKODILE_RUN, and blockodile hands its environment on.
   case "$sub" in add | edit | run | pause | resume | remove)
-    [ -z "${BLOCKODILE_RUN:-}" ] || { echo "a run can't $sub an automation: that's the owner's" >&2; exit 1; } ;;
+    [ -z "${BLOCKODILE_RUN:-}" ] || { echo "a run can't $sub an automation: that's the owner's" >&2; exit 1; }
+    auto_owner || { echo "a run can't $sub an automation: this is called from inside a run ($RUN_ABOVE)" >&2; exit 1; } ;;
   esac
   case "$sub" in
     list) auto_list "${1:-}" ;;
@@ -2021,6 +2082,13 @@ automation() {
     # From now: what it missed while paused isn't made up, and its failures start over.
     resume) valid_auto "${1:-}"
       has_instructions "$1" || { echo "$1 has no instructions yet: write them in $AUTOS/$1/instructions.md" >&2; exit 1; }
+      # Paused for what a run may have written, or for a prompt you haven't read: a click, as approve, since a run can
+      # type a command (from a script file no text check reads) but can't click.
+      case "$(auto_get "$1" .pausedWhy)" in "$AUTO_CHANGED" | "Paused until you've read its instructions")
+        [ "$(/usr/bin/uname 2>/dev/null)" != Darwin ] \
+          || dialog_approves "Resume $(auto_get "$1" .name)?"$'\n\n'"$(auto_get "$1" .pausedWhy)"$'\n\n'"Its instructions: $AUTOS/$1/instructions.md" >&2 \
+          || { echo "not resumed" >&2; exit 1; } ;;
+      esac
       auto_put "$1" --argjson t "$(epoch)" '.state = "active" | .fails = 0 | .checked = $t | del(.pausedWhy)'; auto_resnap "$1"
       [ "$(auto_get "$1" .state)" = active ] || { echo "couldn't write $(auto_file "$1")" >&2; exit 1; }
       log "automation $1 resumed"; echo "resumed $1" ;;
