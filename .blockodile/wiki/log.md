@@ -479,4 +479,4 @@ Opening [[wiki/architecture/desktop-wiki|Wiki]] keeps the existing session tabs 
 A ticket's run and the reviews and fix rounds on its pull request are one sidebar row and one chat
 (`#56 Show disk use · PR #67`), grouped by the PR's repository and number; its status is the active
 run's, and a ticket isn't "ready for you" while a round is pending (#68).
-[[wiki/architecture/desktop-sidebar|The sidebar]].
+[[wiki/architecture/desktop-sidebar|The sidebar]]. https://github.com/pitis/blockodile/pull/69

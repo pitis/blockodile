@@ -11,6 +11,7 @@ sources:
     apps/desktop/src/ticket_board.rs,
     apps/desktop/src/branch.rs,
     apps/desktop/src/project_page.rs,
+    https://github.com/pitis/blockodile/pull/69,
   ]
 ---
 

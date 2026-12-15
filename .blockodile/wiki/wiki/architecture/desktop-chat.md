@@ -16,6 +16,7 @@ sources:
     apps/desktop/src/dock.rs,
     apps/desktop/src/queue.rs,
     https://raw.githubusercontent.com/herdrdev/herdr/v0.9.5/docs/next/website/src/content/docs/integrations.mdx,
+    https://github.com/pitis/blockodile/pull/69,
   ]
 ---
 
