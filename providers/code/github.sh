@@ -33,6 +33,11 @@ case "${1:-}" in
     pr="$(gh pr view "$3" --repo "$2" --json headRefOid,headRefName,baseRefName,isDraft,state,title,url,author,isCrossRepository,baseRefOid)" || exit 1
     jq -c --arg me "$me" '{sha: .headRefOid, branch: .headRefName, base: .baseRefName, baseSha: .baseRefOid, draft: .isDraft, state, title, url,
         mine: (.author.login == $me), fork: (.isCrossRepository != false)}' <<<"$pr" ;;
+  default-review-base)
+    safe_repo "$2" 0
+    api graphql -f o="${2%%/*}" -f r="${2#*/}" -f query='query DefaultReviewBase($o: String!, $r: String!) {
+      repository(owner: $o, name: $r) { defaultBranchRef { name target { oid } } }
+    }' --jq '.data.repository.defaultBranchRef | .name + "@" + .target.oid' ;;
   # The project's review rules as the branch $3 has them: never the PR's own copy. Nothing, and 0, when the branch has
   # no such file (GitHub's 404); any other failure fails, so "couldn't be read" is never taken for "no rules".
   rules-file) safe_repo "$2" 0; [[ "${3:-}" =~ ^[A-Za-z0-9._/-]{1,200}$ ]] || die "rules-file needs a branch"

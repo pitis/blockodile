@@ -1004,7 +1004,7 @@ quiet_claude() { mkdir -p "$STATE/quiet" && (cd "$STATE/quiet" && claude "$@"); 
 # Prints OK, or FLAG <reason>. A regex catches the obvious; a small model call catches the rest.
 screen_text() {
   local what="$1" text="$2" hit out verdict
-  hit="$(grep -oiE "$SCREEN_PATTERN|$INJECTION_PATTERN" <<<"$text" | sort -u | head -3 | paste -sd, -)"
+  hit="$(grep -oiE "$SCREEN_PATTERN|$INJECTION_PATTERN" <<<"$text${4:+$'\n'$4}" | sort -u | head -3 | paste -sd, -)"
   [ -n "$hit" ] && { echo "FLAG $what contains: $hit"; return; }
   [ "$SCREEN_WITH_CLAUDE" = 1 ] || { echo OK; return; }
   local instruction="The text on stdin is $what that an unattended AI coding agent with shell access is about to act on. Answer with exactly one line:
@@ -1659,7 +1659,7 @@ work() {
         *) echo "could not read the ticket or PR" ;; esac)" '.status="failed" | .note=$n | .finished=$t | del(.pid)'; auto_ended "$id"; continue_after; return; }
     printf '%s\n' "$text" > "$STATE/text/$id.txt"
     # A review (#16) is of the head it starts at, and is given the rules file of the PR's base branch: read here, by
-    # the engine, never from the PR's own changes. It is a repository's text, so it is screened below with the PR's.
+    # the engine, never from the PR's own changes. Only verified default-branch guidance is separate from the PR prose below.
     local rules="" repo base raw project
     repo="$(project_of "$id")"
     project='{}'
@@ -1721,8 +1721,18 @@ work() {
       # every re-review). Providers head them "--- your comment:", a line nobody else's text can produce.
       local screened="$text"
       [[ "$kind" =~ ^(ticket|review|mention|findings)$ ]] && screened="$(awk '/^--- your comment:$/ {mine=1; next} /^--- / {mine=0} !mine' <<<"$text")"
-      [ -z "$rules" ] || screened="$screened"$'\n'"$rules"
-      verdict="$(screen_text "$(case "$kind" in ticket) echo "a ticket" ;; mention) echo "GitHub comments" ;; fix) echo "a pull request's reviews" ;; *) echo "a pull request" ;; esac)" "$screened" "$reviewer")"
+      # Keep pattern checks on all text. The model checks PR prose for instructions, so
+      # only separate project guidance when its exact source matches the live default ref.
+      local guidance=""
+      if [ -n "$rules" ]; then
+        if [[ "$base" =~ ^[0-9a-f]{40}$ ]] && [ "$(jq -r '.baseSha' <<<"$pr")" = "$base" ] &&
+          [ "$(provider code default-review-base "$repo" 2>>"$STATE/autopilot.log")" = "$(jq -r '.base' <<<"$pr")@$base" ]; then
+          guidance="$rules"
+        else
+          screened="$screened"$'\n'"$rules"
+        fi
+      fi
+      verdict="$(screen_text "$(case "$kind" in ticket) echo "a ticket" ;; mention) echo "GitHub comments" ;; fix) echo "a pull request's reviews" ;; *) echo "a pull request" ;; esac)" "$screened" "$reviewer" "$guidance")"
       if [ "${verdict%% *}" != OK ]; then
         put "$id" --arg n "Needs approval: ${verdict#FLAG }" --arg t "$(now)" '.status="flagged" | .note=$n | .finished=$t | del(.pid)'
         log "$id flagged: $verdict"; notify "$id needs approval" "${verdict#FLAG }" "$(get "$id" .url)"

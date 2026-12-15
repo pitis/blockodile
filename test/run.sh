@@ -2215,6 +2215,23 @@ eq "Codex alone verifies its candidates" "codex,codex" "$(fd21 '[.findings[].by]
 has "the Codex review is read-only" "codex exec --sandbox read-only" "$(calls)"
 has "the Codex second pass ran" "codex verified" "$(calls)"
 hasnt "Codex-only review never starts Claude" "claude cwd" "$(calls)"
+# PR #67: instructions from the verified default branch belong in the review, not the PR author's prose.
+review_base=0123456789abcdef0123456789abcdef01234567
+screen_review() {
+  own
+  FAKE_BASE_SHA="$review_base" FAKE_DEFAULT_BASE="$1" FAKE_GH_PROCESS="$2" \
+    FAKE_GH_CONFIG='{"review":{"provider":"codex"}}' FAKE_CODEX="$clean" run findings-acme-web-21 "$clean"
+}
+screen_review "main@$review_base" "Verify each finding in a second pass."
+has "Codex still screens PR comments" "rewritten by dev2" "$(cat "$FAKE_LOG.screen")"
+hasnt "main guidance is not PR prose" "Verify each finding" "$(cat "$FAKE_LOG.screen")"
+has "main guidance still reaches the review" "Verify each finding" "$(cat "$AUTOPILOT_STATE/text/findings-acme-web-21.rules.txt")"
+screen_review "main@$review_base" "$bad_rules"
+eq "explicit injection in main guidance still holds" flagged "$(jq -r .status "$FI21")"
+screen_review "main@old" "Check stale rules."
+has "unverified guidance stays screened" "Check stale rules." "$(cat "$FAKE_LOG.screen")"
+screen_review "release@$review_base" "Check branch rules."
+has "non-default branch guidance stays screened" "Check branch rules." "$(cat "$FAKE_LOG.screen")"
 own; FAKE_GH_CONFIG='{"review":{"provider":"both","maxFixRounds":0}}' FAKE_CODEX="$cand" FAKE_CODEX_FINAL="$kept" run findings-acme-web-21 "$cand" "$kept"
 eq "both passes agree on two findings, kept once" "both,both" "$(fd21 '[.findings[].by]|join(",")')"
 eq "one summary for both" 1 "$(gh_calls | grep -c 'issues/21/comments')"
