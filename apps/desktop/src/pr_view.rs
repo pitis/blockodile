@@ -79,6 +79,7 @@ pub(crate) struct Changes {
     pub(crate) pick: Option<String>,
     /// QA (#73): the kept results of the pull request on screen, by its link.
     pub(crate) qa: Option<(String, Option<crate::qa::Results>)>,
+    pub(crate) qa_generation: u64,
     /// Its project's QA config from the default branch, by its link: None inside when its project
     /// isn't in the window.
     pub(crate) qa_config: Option<(String, Option<crate::qa::ConfigRead>)>,

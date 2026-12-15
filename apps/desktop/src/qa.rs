@@ -128,6 +128,8 @@ pub struct Results {
     pub base: String,
     /// Unix seconds.
     pub at: i64,
+    #[serde(default)]
+    pub in_progress: bool,
     pub checks: Vec<Outcome>,
 }
 
@@ -167,6 +169,8 @@ pub fn shown<'a>(
         .collect()
 }
 
+const QA_PENDING: &str = "QA in progress or interrupted: wait for results or run QA again";
+
 /// Why Merge must wait, if it must: a required check that hasn't passed on `head`. `cfg` is the
 /// default branch's: Ok(None) is a project with no QA, which nothing waits for.
 pub fn gate(
@@ -174,6 +178,9 @@ pub fn gate(
     results: Option<&Results>,
     head: &str,
 ) -> Option<String> {
+    if results.is_some_and(|r| r.in_progress) {
+        return Some(QA_PENDING.into());
+    }
     let cfg = match cfg {
         None => return Some("QA: its checks aren't read yet".into()),
         Some(Err(why)) => return Some(format!("QA can't be checked: {why}")),
@@ -190,6 +197,9 @@ pub fn gate(
 /// Removing a project from the window must not clear known required failures or stale results.
 fn without_project(results: Option<&Results>, head: &str) -> Option<String> {
     let r = results?;
+    if r.in_progress {
+        return Some(QA_PENDING.into());
+    }
     r.checks
         .iter()
         .any(|o| o.required && (r.head != head || o.state != State::Passed))
@@ -203,9 +213,10 @@ pub fn merge_check(
     state: &Path,
     head: &str,
 ) -> Result<(), String> {
+    let cfg = folder.map(config);
     let kept = path(state, url).and_then(|p| read(&p));
-    let wait = match folder {
-        Some(dir) => gate(Some(&config(dir)), kept.as_ref(), head),
+    let wait = match cfg.as_ref() {
+        Some(cfg) => gate(Some(cfg), kept.as_ref(), head),
         None => without_project(kept.as_ref(), head),
     };
     match wait {
@@ -228,19 +239,22 @@ fn git(folder: &Path, args: &[&str]) -> Result<String, String> {
     crate::board::run_first("git", args, folder)
 }
 
-/// The clone's default branch as its remote-tracking name, `origin/main`.
-fn default_branch(folder: &Path) -> String {
-    git(
-        folder,
-        &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
-    )
-    .unwrap_or_else(|_| "origin/main".into())
+/// Ask origin directly. A clone's origin/HEAD can outlive a change of default branch.
+fn advertised_branch(refs: &str) -> Result<&str, String> {
+    refs.lines()
+        .find_map(|line| {
+            line.strip_prefix("ref: refs/heads/")?
+                .strip_suffix("\tHEAD")
+        })
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| "Cannot determine origin's default branch from its advertised HEAD".into())
 }
 
 /// Pin the freshly fetched default tip. Background strip reads must leave the PR's FETCH_HEAD alone.
 fn fetch_base(folder: &Path) -> Result<String, String> {
-    let base = default_branch(folder);
-    let short = base.strip_prefix("origin/").unwrap_or(&base);
+    let refs = git(folder, &["ls-remote", "--symref", "origin", "HEAD"])?;
+    let short = advertised_branch(&refs)?;
+    let base = format!("refs/remotes/origin/{short}");
     let refspec = format!("+refs/heads/{short}:refs/remotes/origin/{short}");
     git(
         folder,
@@ -301,7 +315,16 @@ pub fn run(
         .tempdir_in(runs)
         .map_err(|e| e.to_string())?
         .keep();
-    let mut checks = Vec::new();
+    let mut r = Results {
+        url: url.into(),
+        head: head.into(),
+        base: base_sha,
+        at: crate::model::now(),
+        in_progress: true,
+        checks: Vec::new(),
+    };
+    save(&kept, &r)?;
+
     for spec in &cfg.checks {
         let scratch = tempfile::Builder::new()
             .prefix("blockodile-qa-")
@@ -313,19 +336,23 @@ pub fn run(
             folder,
             &["worktree", "add", "--quiet", "--detach", &src_s, head],
         )?;
-        checks.push(check(spec, &src, scratch.path(), &out, path));
+        r.checks.push(check(spec, &src, scratch.path(), &out, path));
         git(folder, &["worktree", "remove", "--force", &src_s])?;
     }
-    let r = Results {
-        url: url.into(),
-        head: head.into(),
-        base: base_sha,
-        at: crate::model::now(),
-        checks,
-    };
-    let json = serde_json::to_vec_pretty(&r).map_err(|e| e.to_string())?;
-    fs::write(&kept, json).map_err(|e| format!("{}: {e}", kept.display()))?;
+    r.in_progress = false;
+    r.at = crate::model::now();
+    save(&kept, &r)?;
     Ok(r)
+}
+
+// Merge may read concurrently. Never expose a truncated file as absent QA.
+fn save(kept: &Path, results: &Results) -> Result<(), String> {
+    let file =
+        tempfile::NamedTempFile::new_in(kept.parent().unwrap()).map_err(|e| e.to_string())?;
+    serde_json::to_writer_pretty(file.as_file(), results).map_err(|e| e.to_string())?;
+    file.persist(kept)
+        .map_err(|e| format!("{}: {e}", kept.display()))?;
+    Ok(())
 }
 
 /// One check, in `src`, its output in `out/logs/<name>.log`.
@@ -410,14 +437,14 @@ fn wait_for_check(
     started: Instant,
     limit: Duration,
 ) -> Result<Option<i32>, String> {
-    let why = loop {
+    let result = loop {
         match child.try_wait() {
-            Ok(Some(status)) => return Ok(status.code()),
+            Ok(Some(status)) => break Ok(status.code()),
             Ok(None) if started.elapsed() >= limit => {
-                break format!("Stopped at its {}-second limit", limit.as_secs());
+                break Err(format!("Stopped at its {}-second limit", limit.as_secs()));
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(250)),
-            Err(e) => break format!("Could not wait for check: {e}"),
+            Err(e) => break Err(format!("Could not wait for check: {e}")),
         }
     };
     // SAFETY: process_group(0) made this child the leader of its own group.
@@ -425,7 +452,7 @@ fn wait_for_check(
         let _ = child.kill();
     }
     let _ = child.wait();
-    Err(why)
+    result
 }
 
 /// The tab's chips for a ticket with more than one pull request: each by its number, the shown one
@@ -475,6 +502,16 @@ pub fn pick_needed(prs: &[String], picked: Option<&str>, shown: &str) -> Option<
     })
 }
 
+impl crate::pr_view::Changes {
+    fn accept_qa_config(&mut self, generation: u64, url: String, config: ConfigRead) -> bool {
+        if self.qa_generation != generation {
+            return false;
+        }
+        self.qa_config = Some((url, Some(config)));
+        true
+    }
+}
+
 impl Desktop {
     /// The project's clone for `url`'s repository: a project in the window whose folder's remote it is.
     pub(crate) fn qa_folder(&self, url: &str) -> Option<String> {
@@ -486,6 +523,8 @@ impl Desktop {
 
     /// `url`'s kept results and its project's config, read again: the config off the UI thread.
     pub(crate) fn load_qa(&mut self, url: &str, cx: &mut Context<Self>) {
+        self.changes.qa_generation += 1;
+        let generation = self.changes.qa_generation;
         let kept = path(&self.cli.state, url).and_then(|p| read(&p));
         self.changes.qa = Some((url.to_string(), kept));
         let Some(folder) = self.qa_folder(url) else {
@@ -500,8 +539,9 @@ impl Desktop {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 // A read for a pull request no longer on screen is dropped.
-                if this.changes_url().as_deref() == Some(u.as_str()) {
-                    this.changes.qa_config = Some((u, Some(r)));
+                if this.changes_url().as_deref() == Some(u.as_str())
+                    && this.changes.accept_qa_config(generation, u, r)
+                {
                     cx.notify();
                 }
             });
@@ -533,6 +573,9 @@ impl Desktop {
         // A sync still needs an explicit pick. Preflight checks QA if it can merge instead.
         if self.changes_pr(url).is_some_and(crate::pr::syncable) {
             return None;
+        }
+        if self.changes.qa_running.as_deref() == Some(url) {
+            return Some(QA_PENDING.into());
         }
         match self.qa_config_of(url) {
             Some(None) => without_project(self.qa_results_of(url), head),
@@ -599,7 +642,7 @@ impl Desktop {
     /// that head, with its log and evidence a click away.
     pub(crate) fn qa_strip(&self, url: &str, head: &str, cx: &mut Context<Self>) -> AnyElement {
         let running = self.changes.qa_running.as_deref() == Some(url);
-        let results = self.qa_results_of(url);
+        let results = self.qa_results_of(url).filter(|_| !running);
         let line = |color: u32, text: String| {
             div()
                 .min_w_0()
@@ -634,6 +677,8 @@ impl Desktop {
                 }
             };
         let head_says = match results {
+            _ if running => format!("QA · head {} · running", short(head)),
+            Some(r) if r.in_progress => QA_PENDING.into(),
             Some(r) if r.head == head => format!(
                 "QA · head {} · ran {}",
                 short(head),
@@ -690,7 +735,7 @@ impl Desktop {
             )
             .children(cfg_says.map(|(color, t)| line(color, t)))
             .children(error)
-            .children(rows)
+            .when(!rows.is_empty(), |strip| strip.child(results_list(rows)))
             .into_any_element()
     }
 
@@ -722,6 +767,7 @@ impl Desktop {
         };
         div()
             .flex()
+            .flex_none()
             .items_center()
             .gap(px(8.))
             .min_w_0()
@@ -764,6 +810,18 @@ impl Desktop {
             ))
             .into_any_element()
     }
+}
+
+fn results_list(rows: Vec<AnyElement>) -> impl IntoElement {
+    div()
+        .id("changes-qa-results")
+        .debug_selector(|| "changes-qa-results".into())
+        .flex()
+        .flex_col()
+        .gap(px(3.))
+        .max_h(px(120.))
+        .overflow_y_scroll()
+        .children(rows)
 }
 
 /// A commit as its first seven characters.
@@ -908,6 +966,27 @@ mod tests {
         );
     }
 
+    #[gpui::test]
+    fn twenty_checks_leave_room_for_the_diff(cx: &mut gpui::TestAppContext) {
+        struct FullList;
+        impl gpui::Render for FullList {
+            fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
+                let rows = (0..20)
+                    .map(|_| div().flex_none().h(px(24.)).into_any_element())
+                    .collect();
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .child(results_list(rows))
+            }
+        }
+        let (_view, cx) = cx.add_window_view(|_, _| FullList);
+        cx.run_until_parked();
+        let bounds = cx.debug_bounds("changes-qa-results").unwrap();
+        assert_eq!(bounds.size.height, px(120.));
+    }
+
     /// The Changes tab's PR chips in a view of their own, drawn and clicked by GPUI's test harness.
     struct Picker {
         prs: Vec<String>,
@@ -981,11 +1060,35 @@ mod tests {
     }
 
     #[test]
+    fn older_config_error_cannot_replace_a_newer_read_of_the_same_pr() {
+        let mut changes = crate::pr_view::Changes::default();
+        changes.qa_generation = 2;
+        let url = "https://github.com/acme/app/pull/7";
+        assert!(changes.accept_qa_config(2, url.into(), Ok(None)));
+        assert!(!changes.accept_qa_config(1, url.into(), Err("obsolete".into())));
+        assert_eq!(changes.qa_config, Some((url.into(), Some(Ok(None)))));
+    }
+
+    #[test]
     fn timeout_stops_the_shell_and_its_child() {
+        assert!(
+            check_background_cleanup("sleep 30 & echo $! > pid; wait", Duration::ZERO).is_err()
+        );
+    }
+
+    #[test]
+    fn normal_exit_stops_background_processes_and_preserves_status() {
+        assert_eq!(
+            check_background_cleanup("sleep 30 & echo $! > pid; exit 0", Duration::from_secs(5)),
+            Ok(Some(0))
+        );
+    }
+
+    fn check_background_cleanup(command: &str, limit: Duration) -> Result<Option<i32>, String> {
         let dir = tempfile::tempdir().unwrap();
         let mut child = Command::new("sh")
             .current_dir(dir.path())
-            .args(["-c", "sleep 30 & echo $! > pid; wait"])
+            .args(["-c", command])
             .process_group(0)
             .spawn()
             .unwrap();
@@ -1000,12 +1103,13 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(5));
             std::thread::sleep(Duration::from_millis(10));
         };
-        assert!(wait_for_check(&mut child, start, Duration::ZERO).is_err());
+        let result = wait_for_check(&mut child, start, limit);
         let stopped = Instant::now();
         while unsafe { libc::kill(pid, 0) } == 0 {
             assert!(stopped.elapsed() < Duration::from_secs(3), "child survived");
             std::thread::sleep(Duration::from_millis(10));
         }
+        result
     }
 
     fn sh(dir: &Path, cmd: &str) {
@@ -1022,13 +1126,15 @@ mod tests {
     }
 
     #[test]
-    fn strip_and_merge_fetch_new_requirements_from_an_initially_empty_base() {
+    fn strip_and_merge_follow_the_changed_remote_default_even_when_main_still_exists() {
         let fixture = tempfile::tempdir().unwrap();
         let root = fixture.path();
         sh(
             root,
             "git init -q -b main && git -c user.name=t -c user.email=t@t commit -qm initial --allow-empty && git clone -q . strip && git clone -q . merge",
         );
+        // Both clones still point origin/HEAD at main, which remains fetchable.
+        sh(root, "git checkout -qb develop");
         let text = r#"{"checks":[{"name":"new","run":"true","required":true}]}"#;
         fs::create_dir(root.join(".blockodile")).unwrap();
         fs::write(root.join(CONFIG), text).unwrap();
@@ -1043,6 +1149,66 @@ mod tests {
         let url = "https://github.com/acme/app/pull/7";
         let err = merge_check(Some(&root.join("merge")), url, root, "unchanged").unwrap_err();
         assert!(err.contains("new not run"), "{err}");
+        sh(root, "git checkout -q --detach");
+        assert!(
+            config(&root.join("strip"))
+                .unwrap_err()
+                .contains("advertised HEAD")
+        );
+    }
+
+    #[test]
+    fn rerun_blocks_changes_and_board_until_results_are_replaced() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path();
+        let clone = root.join("clone");
+        let url = "https://github.com/acme/app/pull/7";
+        let path = std::env::var("PATH").unwrap();
+        // Keep the second check open while preflight reads the rerun after the first failed.
+        fs::create_dir(root.join(".blockodile")).unwrap();
+        let checks = serde_json::json!({"checks":[
+            {"name":"required","required":true,"run":format!("test ! -f '{}/hold'",root.display())},
+            {"name":"later","run":format!("cd '{}' && if test -f hold; then touch waiting; i=0; while test -f hold && test $i -lt 100; do sleep 0.1; i=$((i+1)); done; fi",root.display())}
+        ]});
+        fs::write(root.join(CONFIG), checks.to_string()).unwrap();
+        sh(
+            root,
+            "git init -q -b main && git add .blockodile/qa.json && git -c user.name=t -c user.email=t@t commit -qm config && git update-ref refs/pull/7/head HEAD && git clone -q . clone",
+        );
+        let head = git(&clone, &["rev-parse", "HEAD"]).unwrap();
+        let execute = || run(&clone, url, &head, root, &path).unwrap();
+        execute();
+        merge_check(Some(&clone), url, root, &head).unwrap();
+        let hold = root.join("hold");
+        fs::write(&hold, "").unwrap();
+        std::thread::scope(|scope| {
+            let rerun = scope.spawn(execute);
+            let start = Instant::now();
+            while !root.join("waiting").exists() {
+                assert!(!rerun.is_finished() && start.elapsed() < Duration::from_secs(10));
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let pending = read(&self::path(root, url).unwrap()).unwrap();
+            assert!(pending.in_progress);
+            assert_eq!(
+                gate(Some(&config(&clone)), Some(&pending), &head).as_deref(),
+                Some(QA_PENDING)
+            );
+            for folder in [Some(clone.as_path()), None] {
+                assert!(
+                    merge_check(folder, url, root, &head)
+                        .unwrap_err()
+                        .contains(QA_PENDING)
+                );
+            }
+            fs::remove_file(hold).unwrap();
+            assert!(!rerun.join().unwrap().in_progress);
+        });
+        assert!(
+            merge_check(Some(&clone), url, root, &head)
+                .unwrap_err()
+                .contains("required failed")
+        );
     }
 
     /// A disposable project with a fake GitHub (a bare remote with a pull request's ref): QA runs
