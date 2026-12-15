@@ -31,6 +31,28 @@ comment on the PR says where it stands. It chains pieces that were there: the `f
 ([[wiki/architecture/my-prs|fix-pr]]). Nothing here was run against GitHub or a real Claude
 run: **unverified** beyond `test/run.sh`'s fakes and the window's `cargo test`.
 
+## Review providers
+
+The GitHub target revision determines `review.provider` (claude, codex or both).
+The default Claude route remains compatible with existing projects.
+`review.claude.command` can select `/pr-review-toolkit:review-pr`. The engine checks for
+a matching Skill call and successful result in Claude’s event stream. A missing call, a tool
+error or an explicitly skipped toolkit fails the review. The toolkit supersedes review.skills.
+`review.codex.command` can select `/review`. Blockodile runs `codex exec review` with the
+PR diff as input, then verifies and formats the report with a separate read-only turn.
+The engine maps these exact values to known operations. It never evaluates command text.
+ For Codex, the engine
+fetches the diff and passes it through stdin to an ephemeral read-only session.
+A fresh pass checks candidates and proposed closures. In Both mode Claude separately
+checks the PR. The engine validates each response and rechecks the head and base before
+using the result. A failed pass stops the review. The common deadline covers both readers.
+
+`combined_review` keeps the higher priority at a matching path and line or matching path
+and text, marking agreement as `both`. Only shared closures count. Distinct issues on the
+same line can be combined. Review requests get one GitHub verdict. Review now and automatic
+reviews use the findings file, with the same summary and follow-up policy as before.
+Fix rounds still run on Claude. The recorded cost covers Claude only.
+
 ## The loop (`autopilot.sh`)
 
 1. **A ticket ends DONE with a PR** (`finalize`): `auto_review <repo> <n>` for each PR link in a
@@ -57,14 +79,14 @@ run: **unverified** beyond `test/run.sh`'s fakes and the window's `cargo test`.
    `skipped` (the chosen skills that didn't run). A path is one line; a finding's words are put on
    one line (they are printed between markers in the next prompts). It drops what is below
    `REVIEW_PRIORITY`, anything with the path and text of an earlier finding, and anything on the
-   same path within 3 lines of an earlier finding of Claude's that isn't fixed nor closed by this
+   same path within 3 lines of an earlier automated finding that isn't fixed nor closed by this
    review (so none is there twice and a dismissed one stays dismissed when reworded), marks `closed` ones `fixed` (only
    open ones: a dismissed one stays dismissed), clears the `commit` of an open one it didn't
    confirm, and numbers new ones (`id`). The file keeps `head`, `changes`, `skipped`, `rounds`,
    `maxRounds`, `focus`, `comment`, `posted`, `auto`, and `failed` and `idle` below. **A block
    that doesn't check fails the item** and leaves the file as it was.
 4. **`review_next`** (only for an `auto` item on a `BRANCH_PREFIX` branch): open findings of
-   Claude's without a `why` start `fix-<repo>-<n>` with `followup: "findings"` (prompt
+   automated findings without a `why` start `fix-<repo>-<n>` with `followup: "findings"` (prompt
    `prompts/fix-findings.md`, its text the open findings by number), unless `rounds` reached
    `REVIEW_ROUNDS` or the PR's fix item is taken (`fix_taken`, the one test `enqueue_heads` and
    `enqueue_auto_reviews` use too: under way, held, waiting, or a reviewer's round that failed and
@@ -93,7 +115,7 @@ to 0.
 ## What the review goes by (`review_brief`)
 
 - `reviewRules` and `reviewRulesByRepo`, as before.
-- **`.blockodile/review.md` from the PR's base branch**, fetched by the engine
+- **`.blockodile/instructions.md` and `.blockodile/processes/review.md` (fallback `.blockodile/review.md`) from the PR's base branch**, fetched by the engine
   (`provider code rules-file`, first 8,000 bytes, a longer one logged) before the run starts,
   never from the checkout: a PR can't change the rules it is reviewed by. The provider prints the
   file only when the read worked: the real `gh api` prints an error's body on stdout, which would
@@ -156,14 +178,14 @@ Settings → Reviews.
 ## The window
 
 - **Changes tab** (`pr_view.rs` `review_strip`, `findings.rs` `state` and `outcome`): the bar's
-  state, a strip with the project's review rules (and that `.blockodile/review.md` on the base
+  state, a strip with the project's review rules (and the project review guide on the base
   branch is read too) and skills and **Edit** (its project's Settings page), this PR's focus with
-  **Set focus** (the title bar's field, `Naming::Focus`), and each of Claude's findings with its
+  **Set focus** (the title bar's field, `Naming::Focus`), and each automated finding with its
   priority and what became of it. Review again was there. The bar reads the review item's status
   first ("The last review failed: its item says why", "The review waits for your Approve", "The
   last review didn't finish" from the file's `failed`), then the fix round's from its item
   (`followup` findings: "Fixing, round 1 of 2", "2 findings left: the fix round didn't finish"),
-  then the count: on a PR reviewed by itself only Claude's open findings, as the summary counts
+  then the count: on a PR reviewed by itself only automated open findings, as the summary counts
   them ("1 finding left, 1 comment of yours open", "No finding open", "Clean" when it found
   none). A findings file that can't be read says "Its findings file can't be read"; the engine
   moves such a file aside (`<name>.unreadable-<time>`) at the next review and begins again.

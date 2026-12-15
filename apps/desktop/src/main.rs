@@ -28,6 +28,7 @@ mod modules;
 mod palette;
 mod pr;
 mod pr_view;
+mod processes;
 mod project_page;
 mod project_settings;
 mod projects;
@@ -824,6 +825,7 @@ struct Desktop {
     /// The Automations page: the engine's list, and the view shown (`automations.rs`).
     automations: automations::State,
     readiness: readiness::State,
+    processes: processes::State,
     start: project_page::Start,
     /// The chat block's Claude session and its transcript as read so far, each session's draft (by
     /// pane), and its scroll (kept at the newest line as lines come).
@@ -1137,6 +1139,7 @@ impl Desktop {
             usage: Default::default(),
             automations: Default::default(),
             readiness: Default::default(),
+            processes: Default::default(),
             start: Default::default(),
             board_stale: false,
             board_read_at: None,
@@ -1624,6 +1627,8 @@ impl Desktop {
 
     fn select(&mut self, sel: Sel, window: &mut Window, cx: &mut Context<Self>) {
         self.leave_page(cx);
+        self.wiki.shown = false;
+        self.wiki.finding = false;
         if let Sel::Pane(p) = &sel {
             self.answered.remove(p);
             let pane = (self.herdr.panes.iter()).find(|x| &x.pane_id == p);
@@ -1720,6 +1725,7 @@ impl Desktop {
             w.release_keys();
         }
         let view = match self.grid.blocks.get(self.grid.focus).map(|b| &b.0) {
+            Some(Block::Session) if self.terminal_wiki() => None,
             Some(Block::Session) => self.terminal.as_ref(),
             Some(Block::Shell { pane, .. }) => self.shells.get(pane).map(|(v, _)| v),
             Some(Block::Chat | Block::Opening(_) | Block::Web { .. }) | None => None,
@@ -4812,6 +4818,8 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.wiki.shown = false;
+        self.wiki.finding = false;
         let (from, to) = match board {
             None => (Block::Chat, Block::Session),
             Some(_) => (Block::Session, Block::Chat),
@@ -6843,6 +6851,9 @@ impl Desktop {
         // Not drawn as a bar: a terminal squeezed that small would tell Herdr that size.
         if fold == Some(true) {
             return block(header, div()).border_color(c(if cut { DROPPED } else { LINE }));
+        }
+        if self.terminal_wiki() {
+            return block(header, self.wiki_view(cx));
         }
         // A ticket's step line, over its run's terminal or its page (`ticket_spec.rs`).
         let ticket = self.selected_item().filter(|i| !i.is_review());

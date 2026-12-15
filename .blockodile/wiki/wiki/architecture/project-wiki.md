@@ -27,10 +27,9 @@ its Wiki tab ([[wiki/architecture/desktop-wiki|The Wiki tab]]).
 
 ## Its folder
 
-`docs/wiki` unless the project names another in `WIKI_DIR_BY_REPO` (config.env) or `wikiDirByRepo`
+`.blockodile/wiki` unless the project names another in `WIKI_DIR_BY_REPO` (config.env) or `wikiDirByRepo`
 (settings.json, kind `wikidirs`; the window's Settings → Runs, `Kind::WikiDirs`), space-separated
-`owner/repo=<folder>`, as `RUN_MINUTES_BY_REPO`. **This repository's is `docs/vault`**: the owner
-sets `pitis/blockodile=docs/vault`. The engine's `wiki_dir` (by `owner/repo` or the clone's name),
+`owner/repo=<folder>`, as `RUN_MINUTES_BY_REPO`. This repository uses the default. The engine's `wiki_dir` (by `owner/repo` or the clone's name),
 the `wiki` prompt, the ticket prompt, the check and the window's `wiki::dir_of` read the same
 setting. A pair that would leave the repository (absolute, `..`, a dot segment, a trailing `/`) is
 refused in settings.json and the window, and logged and left out from config.env; a pair whose

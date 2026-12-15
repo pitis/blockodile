@@ -16,7 +16,7 @@ pub struct Finding {
     /// Its line on the new side of the diff.
     pub line: usize,
     pub text: String,
-    /// "claude" or "you".
+    /// "claude", "codex", "both" or "you".
     pub by: String,
     /// "open", "sent" (to the PR's run), "posted" (on the PR), "dismissed", or "fixed" (a review
     /// confirmed its fix).
@@ -95,9 +95,9 @@ pub fn state(f: &Findings, review: Option<&str>, fix: Option<&str>) -> String {
         1 => format!("1 {one}"),
         n => format!("{n} {one}s"),
     };
-    let claude = f.open().filter(|(_, x)| x.by == "claude").count();
-    let yours = f.open().count() - claude;
-    let left = count(claude, "finding");
+    let automated = f.open().filter(|(_, x)| x.is_review()).count();
+    let yours = f.open().count() - automated;
+    let left = count(automated, "finding");
     let said: String = match (review, fix) {
         (Some("paused"), _) => "Review paused".into(),
         (Some("queued"), _) => "Review waits to start".into(),
@@ -119,17 +119,17 @@ pub fn state(f: &Findings, review: Option<&str>, fix: Option<&str>) -> String {
             };
             format!("{doing}, round {}{of}", f.rounds.max(1))
         }
-        (_, Some("flagged")) if claude > 0 => {
+        (_, Some("flagged")) if automated > 0 => {
             format!("{left} left: the fix round waits for your Approve")
         }
-        (_, Some("failed" | "blocked")) if claude > 0 => {
+        (_, Some("failed" | "blocked")) if automated > 0 => {
             format!("{left} left: the fix round didn't finish")
         }
         _ if f.at.is_empty() => "No review yet".into(),
-        _ if !f.auto && claude + yours > 0 => format!("{} open", count(claude + yours, "finding")),
+        _ if !f.auto && automated + yours > 0 => format!("{} open", count(automated + yours, "finding")),
         _ => {
-            let found = f.findings.iter().any(|x| x.by == "claude");
-            let said = match (claude, found) {
+            let found = f.findings.iter().any(|x| x.is_review());
+            let said = match (automated, found) {
                 (0, false) => "Clean".to_string(),
                 (0, true) => "No finding open".to_string(),
                 _ => format!("{left} left"),
@@ -254,6 +254,20 @@ pub fn plain(f: &Finding) -> bool {
         && !crate::modules::hides(&f.path)
 }
 
+impl Finding {
+    pub fn is_review(&self) -> bool {
+        matches!(self.by.as_str(), "claude" | "codex" | "both")
+    }
+
+    pub fn reviewer(&self) -> &'static str {
+        match self.by.as_str() {
+            "codex" => "Codex review",
+            "both" => "Claude + Codex review",
+            _ => "Claude's review",
+        }
+    }
+}
+
 /// What Send to Claude to fix says to the PR's run: one message naming each place.
 pub fn fix_message(fs: &[&Finding]) -> String {
     let mut m =
@@ -262,7 +276,7 @@ pub fn fix_message(fs: &[&Finding]) -> String {
         let who = if f.by == "you" {
             "my comment"
         } else {
-            "Claude's review"
+            f.reviewer()
         };
         m.push_str(&format!("\n{}:{} ({who})\n{}\n", f.path, f.line, f.text));
     }
@@ -345,6 +359,18 @@ mod tests {
         want["findings"][0]["state"] = "dismissed".into();
         assert_eq!(after, want, "a Dismiss changes its state and nothing else");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn both_reviewers_count_as_automated_and_keep_their_attribution() {
+        let mut f = finding("a.rs", 3, "This fails.");
+        for (by, label) in [("codex", "Codex review"), ("both", "Claude + Codex review")] {
+            f.by = by.into();
+            assert!(f.is_review());
+            assert!(fix_message(&[&f]).contains(label));
+        }
+        f.by = "you".into();
+        assert!(!f.is_review());
     }
 
     #[test]

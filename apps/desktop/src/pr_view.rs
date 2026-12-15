@@ -422,7 +422,7 @@ impl Desktop {
         };
         let line = || div().flex().items_center().gap(px(10.)).min_w_0();
         let found: Vec<AnyElement> = (all.findings.iter())
-            .filter(|f| f.by == "claude")
+            .filter(|f| f.is_review())
             .map(|f| {
                 let done = f.state != "open";
                 div()
@@ -441,7 +441,7 @@ impl Desktop {
                         div()
                             .flex_none()
                             .text_color(c(if done { DIM } else { FG }))
-                            .child(format!("{}:{}", f.path, f.line)),
+                            .child(format!("{} · {}:{}", f.reviewer(), f.path, f.line)),
                     )
                     .child(
                         div()
@@ -476,7 +476,7 @@ impl Desktop {
                             .flex_none()
                             .text_size(px(11.))
                             .text_color(c(DIM))
-                            .child("+ .blockodile/review.md on the base branch, if it has one"),
+                            .child("+ project processes from the base branch"),
                     )
                     .child(says("Skills", skills, none("None")))
                     .child(edit),
@@ -766,10 +766,10 @@ impl Desktop {
                         ("you", false) => {
                             format!("Your comment on line {}, not in the diff any more", f.line)
                         }
-                        (_, true) => "Claude's review".to_string(),
+                        (_, true) => f.reviewer().to_string(),
                         _ => format!(
-                            "Claude's review of line {}, not in the diff any more",
-                            f.line
+                            "{} of line {}, not in the diff any more",
+                            f.reviewer(), f.line
                         ),
                     }),
             )

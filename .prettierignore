@@ -15,7 +15,7 @@ worktrees
 test-results
 playwright-report
 .superpowers
-docs/vault
+.blockodile/wiki
 pnpm-lock.yaml
 # Design docs and plans, kept verbatim like the vault.
 docs/superpowers

@@ -1,7 +1,7 @@
 /*
  * Blockodile's desktop window, 1196 x 700 design pixels (460 x 706 on a
  * phone). `--u` is one design pixel, so everything scales with the frame.
- * The palette is the window's own (docs/vault/wiki/architecture/desktop.md):
+ * The palette is the window's own (.blockodile/wiki/wiki/architecture/desktop.md):
  * near-black greys, one lime accent, amber for waiting, red for failure.
  */
 .desk {

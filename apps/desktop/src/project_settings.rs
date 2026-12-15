@@ -1138,8 +1138,8 @@ impl Desktop {
             setting(
                 "Review skills",
                 &format!(
-                    "The skills this project's reviews run, of the ones Claude Code has installed \
-                     on this Mac: click one below.{}",
+                    "Choose Claude, Codex or Both in the project’s Processes tab. These local Claude skills \
+                     apply when the project has no shared skill list.{}",
                     scope("Reviews")
                 ),
                 on(Row::Skills),

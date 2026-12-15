@@ -31,15 +31,15 @@ page in the window.
   agent's runs end done), **the owner's to change**: the ticket's comment has every level reached
   from the one below only.
 - **Nine pillars** (`PILLARS`), each with at least one criterion.
-- **27 criteria** (`CRITERIA`, in listed order), each with a level, a pillar, and a result: passed,
+- **28 criteria** (`CRITERIA`, in listed order), each with a level, a pillar, and a result: passed,
   failed or n/a, a one-line reason (what was found, or what is missing) and, failed, a fix line.
   - L1: README, Linter, Type checker, Unit tests, Lockfile, .gitignore.
-  - L2: Agent instructions (CLAUDE.md or AGENTS.md), README shows its commands, Pre-commit hooks,
+  - L2: Agent instructions (.blockodile/instructions.md, CLAUDE.md or AGENTS.md), README shows its commands, Pre-commit hooks,
     Formatter, Runtime version pinned, Issue templates.
   - L3: CI checks, Integration tests, Secret scanning, Dependency updates, Pull request template,
     Code owners, Reproducible environment, Logging.
   - L4: CI caches its work, Flaky-test detection, Test coverage measured, Error tracking, Feature
-    flags, Product analytics.
+    flags, Product analytics, Project processes.
   - L5: The agent's runs end done.
 - **The progress** is the share of the criteria that apply which pass; a pillar's rate is the same
   over its own.

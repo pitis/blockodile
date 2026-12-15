@@ -1,0 +1,109 @@
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { config } from '../project.js';
+import { git } from '../readiness.js';
+import { inspect, propose } from './processes.js';
+let dir: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'bd-process-'));
+  git(dir, ['init', '-q']);
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+it('reads without creating files and sets up only missing processes', () => {
+  expect(inspect(dir).every((f) => f.text === null)).toBe(true);
+  expect(existsSync(join(dir, '.blockodile'))).toBe(false);
+  expect(inspect(dir, 'init').filter((f) => f.text && !f.issue)).toHaveLength(8);
+  writeFileSync(join(dir, '.blockodile/processes/review.md'), 'Owner rules');
+  expect(inspect(dir, 'init').find((f) => f.path === 'processes/review.md')?.text).toBe(
+    'Owner rules',
+  );
+});
+it('imports guidance explicitly and preserves the source and an existing destination', () => {
+  writeFileSync(join(dir, 'AGENTS.md'), 'Use make');
+  expect(inspect(dir, 'import')[0].text).toContain('Use make');
+  expect(existsSync(join(dir, 'AGENTS.md'))).toBe(true);
+  expect(() => inspect(dir, 'import')).toThrow('preserved');
+});
+it('does not follow a linked project folder', () => {
+  symlinkSync(tmpdir(), join(dir, '.blockodile'));
+  expect(() => inspect(dir, 'init')).toThrow('link');
+});
+it('accepts one reviewer, both or the existing Claude default', () => {
+  for (const provider of ['codex', 'claude', 'both', undefined])
+    expect(config.safeParse({ review: { provider } }).success).toBe(true);
+  expect(JSON.parse(inspect(dir, 'init')[1].text!).review.provider).toBe('claude');
+});
+it('accepts independent native review tools and rejects arbitrary commands', () => {
+  const review = {
+    provider: 'both',
+    claude: { command: '/pr-review-toolkit:review-pr' },
+    codex: { command: '/review' },
+  };
+  expect(config.parse({ review })).toEqual({ review });
+  for (const invalid of [
+    { codex: review.claude },
+    { claude: review.codex },
+    { codex: { command: '/review', args: 'extra' } },
+    { claude: { command: 'other' } },
+  ])
+    expect(config.safeParse({ review: invalid }).success).toBe(false);
+});
+it('rejects invalid overrides', () => {
+  for (const settings of [
+    { review: { maxFixRounds: 11 } },
+    { review: { provider: 'other' } },
+    { review: { skills: ['bad name'] } },
+    { pullRequest: { requireHumanMerge: false } },
+    { wiki: { enabled: 0 } },
+    { typo: 1 },
+  ])
+    expect(config.safeParse(settings).success).toBe(false);
+});
+it('compares the base before publishing and opens only a draft for the selected file', () => {
+  const requests: object[] = [];
+  const api = (endpoint: string, body?: object) => {
+    if (body) requests.push(body);
+    if (endpoint.endsWith('pulls')) return { html_url: 'https://github.com/acme/web/pull/42' };
+    if (endpoint.endsWith('/web')) return { default_branch: 'main' };
+    if (endpoint.endsWith('heads/main')) return { object: { sha: 'head' } };
+    if (endpoint.endsWith('commits/head')) return { sha: 'head', tree: { sha: 'root' } };
+    if (endpoint.endsWith('/root'))
+      return { truncated: false, tree: [{ path: '.blockodile', mode: '040000', sha: 'bd' }] };
+    if (endpoint.endsWith('/bd'))
+      return {
+        truncated: false,
+        tree: [
+          {
+            path: 'instructions.md',
+            mode: '100644',
+            sha: createHash('sha1').update('blob 3\0old').digest('hex'),
+          },
+        ],
+      };
+    return { sha: 'new' };
+  };
+  expect(() => propose('acme/web', 'instructions.md', 'stale', 'new', api)).toThrow('differs');
+  expect(() => propose('acme/web', '../file', 'old', 'new', api)).toThrow('Unknown');
+  expect(requests).toEqual([]);
+  expect(propose('acme/web', 'instructions.md', 'old', 'new', api)).toContain('/pull/42');
+  expect(requests[0]).toMatchObject({
+    base_tree: 'root',
+    tree: [{ path: '.blockodile/instructions.md', content: 'new' }],
+  });
+  expect(requests.at(-1)).toMatchObject({ base: 'main', draft: true });
+});
+
+it('lists shared skill and automation Markdown without running or importing it', () => {
+  inspect(dir, 'init');
+  writeFileSync(join(dir, '.blockodile/skills/test.md'), 'Review');
+  writeFileSync(join(dir, '.blockodile/automations/report.md'), 'Every Friday');
+  writeFileSync(join(dir, '.blockodile/skills/ignore.sh'), 'exit 1');
+  expect(
+    inspect(dir)
+      .slice(8)
+      .map((f) => f.path),
+  ).toEqual(['skills/test.md', 'automations/report.md']);
+});

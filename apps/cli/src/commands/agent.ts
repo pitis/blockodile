@@ -18,6 +18,7 @@ export const AGENT_COMMANDS: Record<string, string> = {
   resume: 'resume',
   tail: 'tail',
   usage: 'usage',
+  findings: 'findings',
   wiki: 'wiki',
   automation: 'automation',
 };

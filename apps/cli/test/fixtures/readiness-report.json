@@ -2,7 +2,7 @@
   "level": 1,
   "name": "Functional",
   "passed": 2,
-  "total": 26,
+  "total": 27,
   "apps": ["apps/api", "apps/web"],
   "levels": [
     {
@@ -27,7 +27,7 @@
       "level": 4,
       "name": "Optimized",
       "passed": 0,
-      "total": 6
+      "total": 7
     },
     {
       "level": 5,
@@ -55,7 +55,7 @@
     {
       "pillar": "Documentation",
       "passed": 1,
-      "total": 3
+      "total": 4
     },
     {
       "pillar": "Development environment",
@@ -148,8 +148,8 @@
       "level": 2,
       "pillar": "Documentation",
       "result": "failed",
-      "reason": "No CLAUDE.md or AGENTS.md at the root",
-      "fix": "Add a CLAUDE.md or AGENTS.md: how to build, test and check, and the project's rules",
+      "reason": "No project instructions in .blockodile/instructions.md, CLAUDE.md or AGENTS.md",
+      "fix": "Describe how to build and test in .blockodile/instructions.md",
       "count": [0, 1]
     },
     {
@@ -343,6 +343,16 @@
       "count": [0, 1]
     },
     {
+      "id": "project-processes",
+      "name": "Project processes",
+      "level": 4,
+      "pillar": "Documentation",
+      "result": "failed",
+      "reason": "Missing or incomplete in .blockodile: processes/development.md, processes/pull-request.md, processes/review.md, processes/testing.md, processes/release.md, processes/documentation.md, config.json",
+      "fix": "Open Processes and set up or complete the listed files.",
+      "count": [0, 1]
+    },
+    {
       "id": "agent-runs",
       "name": "The agent's runs end done",
       "level": 5,
@@ -365,7 +375,7 @@
       "at": "2026-12-15T09:00:00.000Z",
       "level": 1,
       "passed": 2,
-      "total": 26
+      "total": 27
     }
   ],
   "note": "blockodile: the kept readiness of /repo couldn't be read (not JSON): its history starts again"

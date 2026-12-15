@@ -40,6 +40,7 @@ pub enum ProjectTab {
     #[default]
     Board,
     Wiki,
+    Processes,
     Readiness,
 }
 
@@ -447,6 +448,9 @@ impl Desktop {
         let Some(w) = self.page_project().map(String::from) else {
             return false;
         };
+        if self.start.tab == ProjectTab::Processes && self.process_key(k, cx) {
+            return true;
+        }
         // Search gets Escape first. Other tabs must never type into the hidden ticket box.
         if self.start.tab != ProjectTab::Board {
             let back = k.key == "escape" && !k.modifiers.modified();
@@ -643,6 +647,14 @@ impl Desktop {
                     ),
                 )
             })
+            .when(self.project_folder(w).is_some(), |d| {
+                d.child(
+                    crate::ticket_board::tab("Processes", None, active == ProjectTab::Processes)
+                        .on_click(
+                            cx.listener(|this, _: &ClickEvent, _, cx| this.open_processes(cx)),
+                        ),
+                )
+            })
             .child(self.readiness_tab(w, cx))
             .child(div().flex_1())
             .when(active == ProjectTab::Readiness, |d| {
@@ -653,6 +665,7 @@ impl Desktop {
             });
         let body = match active {
             ProjectTab::Wiki => self.wiki_view(cx),
+            ProjectTab::Processes => self.processes_view(w, cx),
             ProjectTab::Readiness => self.readiness_view(w, cx),
             ProjectTab::Board => self.project_board(w, &name, cx),
         };
@@ -821,6 +834,7 @@ impl Desktop {
             _ if self.page == Some(Page::Welcome) => "click a step's button to do it · Esc back",
             _ if self.page == Some(Page::Usage) => "Esc back",
             _ if self.page == Some(Page::Automations) => self.automations_keys_line(),
+            _ if self.start.tab == ProjectTab::Processes => "Enter preview · Esc back to Board",
             _ if self.start.tab == ProjectTab::Wiki => "/ search · Esc board",
             _ if self.start.tab == ProjectTab::Readiness => {
                 "click a criterion for its reason and fix · Esc board"
@@ -848,6 +862,7 @@ mod tests {
             "nor under its page's Readiness tab"
         );
         assert!(!board_has_keys(Some(&project), true, ProjectTab::Wiki));
+        assert!(!board_has_keys(Some(&project), true, ProjectTab::Processes));
         assert!(
             board_has_keys(None, true, ProjectTab::Wiki)
                 && !board_has_keys(None, false, ProjectTab::Board)

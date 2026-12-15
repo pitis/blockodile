@@ -18,12 +18,12 @@ cask (`brew install pitis/tap/blockodile`: the app carries the CLI and the engin
 nothing is released yet). **Next**
 (`docs/superpowers/specs/2026-12-02-local-agentic-ide-design.md`): the first release, on the
 owner's go, once Install works with Homebrew's Node
-(`docs/vault/wiki/decisions/2026-12-06-brew-install.md`).
+(`.blockodile/wiki/wiki/decisions/2026-12-06-brew-install.md`).
 
 **This repo is `pitis/blockodile`, the product's home.**
 Blockodile builds itself: a ticket here can be ▶ Started in the window like any other, in a clone
 under Autopilot's workspace. Autopilot, the shell engine that works your
-tickets and reviews in headless Claude Code runs, stays at the root (`autopilot.sh`,
+tickets with Claude Code and reviews with the project’s selected reviewers, stays at the root (`autopilot.sh`,
 `providers/`, `prompts/`, `hooks/`, `test/run.sh`; its own README is `README.md`).
 The pnpm monorepo (`apps/`, `packages/`) sits beside it. Prettier skips Autopilot's files, and
 editing them trips its guard hashes (Approve in the window, or `./autopilot.sh trust-guards`). Autopilot runs each item in
@@ -42,7 +42,7 @@ itself), and the window drives it when it's there, else the copy its own app bun
   CLI's own strings and its IDE follows `apps/desktop`'s look: change them together. Live on
   Cloudflare (Workers static assets; Cloudflare also runs the domain's DNS);
   `pnpm --filter @blockodile/web run deploy` publishes it by hand.
-  Details: `docs/vault/wiki/architecture/website.md`.
+  Details: `.blockodile/wiki/wiki/architecture/website.md`.
 - **The browser extension** (`apps/extension`, WXT + Vue + heroui-vue, Chrome MV3): the menu bar
   panel in the toolbar (badge and popup), nothing on web pages. The popup is built from heroui-vue's
   own components at HeroUI's own look, its only theme change the lime `--accent` (and its foreground). Its only
@@ -51,7 +51,7 @@ itself), and the window drives it when it's there, else the copy its own app bun
   `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/`. Permissions exactly `nativeMessaging`, `storage`,
   `alarms`: widening them disables the installed extension until it's approved again. Loaded
   unpacked from the folder Settings → Browser extension shows; the app bundle carries the build.
-  The ID is pinned; its key stays outside the repo. Details: `docs/vault/wiki/architecture/extension.md`.
+  The ID is pinned; its key stays outside the repo. Details: `.blockodile/wiki/wiki/architecture/extension.md`.
 - **Enforcement points**: each agent has a blocking pre-action hook, which `apply` merges into
   its own settings; the Lock (`sudo blockodile apply --lock`) writes native managed settings instead. Claude Code is recorded and
   dogfooded; Codex, Gemini CLI (best effort: env vars and users can disable hooks) and Cursor
@@ -59,7 +59,8 @@ itself), and the window drives it when it's there, else the copy its own app bun
 - **The decision log** (`~/.blockodile/decisions.jsonl`) keeps only `ask`, `warn` and `block`,
   never `allow`, and never the command, file or prompt text; the Rules panel and the chat read it.
 - **The CLI** (`apps/cli`): `status [--json]`, `apply [--off]`, `sudo apply --lock | --unlock`, `hook <agent> <event>`,
-  `readiness [<folder>] [--json] [--last]` (a repository scored from its files, `docs/vault/wiki/architecture/readiness.md`);
+  `processes [show|init|import|propose] [folder]` (project guidance in `.blockodile/`),
+  `readiness [<folder>] [--json] [--last]` (a repository scored from its files, `.blockodile/wiki/wiki/architecture/readiness.md`);
   the agent's `start`, `approve`, `reply`,
   `continue`, `retry`, `skip`, `cancel`, `pause`, `resume`, `tail`, `usage`, `wiki`, `automation` (each the installed engine's own,
   `start` its `run`) and `agent install [--from <folder>] | uninstall | doctor | trust`. Test overrides: `BLOCKODILE_HOME` (state
@@ -70,8 +71,8 @@ itself), and the window drives it when it's there, else the copy its own app bun
   `~/.local/share/blockodile/`; the Lock's copy is root-owned, in `/Library/Application Support/Blockodile/`
   or `/opt/blockodile/`. Dogfood without sudo: build, set `BLOCKODILE_HOME` (a `rules.json` there),
   then `claude -p --settings <file>` with a `PreToolUse` hook running the built bundle (same
-  env). Details and traps: `docs/vault/wiki/architecture/cli.md`.
-- Details, traps and open owner decisions: `docs/vault/wiki/architecture/ai-governance.md`.
+  env). Details and traps: `.blockodile/wiki/wiki/architecture/cli.md`.
+- Details, traps and open owner decisions: `.blockodile/wiki/wiki/architecture/ai-governance.md`.
 
 ## Working principles
 
@@ -97,12 +98,13 @@ mechanics.
 4. Verify: `pnpm format && make check`, then check the change where it shows: the window
    (`make desktop`), the CLI with `BLOCKODILE_HOME` set to a scratch folder, or the website
    (below).
-5. Update the vault on this branch (docs/vault/CLAUDE.md).
+5. Update the vault on this branch (.blockodile/wiki/CLAUDE.md).
 6. Push and open the PR: `gh pr create`. Title: the effect in a plain sentence. Body: what
    changed, why, how it was tested, any deploy step, the ticket. Move the card to In review.
-7. **Right after opening the PR, without being asked,** run `/pr-review-toolkit:review-pr` on
-   the PR's own diff (`git diff origin/main...HEAD`; a stacked PR's base is its parent branch).
-   There are no other reviewers, so this is the review. Fix every Critical and Important
+7. **Right after opening the PR, without being asked,** use Blockodile’s Review now action
+   or `blockodile findings pitis/blockodile#<number>`. Use the reviewers and process configured
+   on the target branch. Verify the resulting findings against the PR’s own diff
+   (`git diff origin/main...HEAD`, or the parent branch for a stacked PR). Fix every Critical and Important
    finding on the same branch without waiting, re-run the checks, push, and post one PR comment
    listing each finding and its fix; declining a finding is a stated ruling, not silence. A
    finding that needs a product decision stays unfixed and goes to the owner. Then report the
@@ -192,5 +194,5 @@ nothing).
 
 ## Keeping the docs current
 
-`docs/vault/` is part of the work (see docs/vault/CLAUDE.md). A Stop hook blocks once per
+`.blockodile/wiki/` is part of the work (see .blockodile/wiki/CLAUDE.md). A Stop hook blocks once per
 branch when code changed and the vault did not: update it, or say why no update is needed.

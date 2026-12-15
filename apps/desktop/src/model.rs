@@ -54,7 +54,7 @@ pub struct Snapshot {
     /// `=github`, `=off`), which the Board and a project's Settings page go by. None, as above.
     #[serde(default)]
     pub tracker_by_repo: Option<String>,
-    /// WIKI_DIR_BY_REPO as sourced: a project's wiki folder when it isn't `docs/wiki`
+    /// WIKI_DIR_BY_REPO as sourced: a project's wiki folder when it isn't `.blockodile/wiki`
     /// (`owner/repo=docs/vault`), which the Wiki tab reads (`wiki::dir_of`, #37).
     #[serde(default)]
     pub wiki_dir_by_repo: Option<String>,

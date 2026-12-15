@@ -224,7 +224,7 @@ A round on one of Autopilot's own PRs whose CI is red or that has merge conflict
   Autopilot is off." while it is). **Only on Autopilot's own PRs** (the branch starts with
   `BRANCH_PREFIX`) and **never on a draft**; **the first check records the heads already red or
   conflicting and starts nothing**: the owner's three calls, 2026-11-12. In this repo almost every
-  merge leaves the other open PRs conflicting in `docs/vault/log.md`, and chat sessions' PRs would
+  merge leaves the other open PRs conflicting in `.blockodile/wiki/log.md`, and chat sessions' PRs would
   have had merge commits pushed under them.
 - **A head waits** (logged once, `.state/<why>-waits`) while the PR's round is running, queued,
   paused, held or blocked, while a session you took over lives (its pid), behind a failed review

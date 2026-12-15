@@ -1,0 +1,18 @@
+{
+  "review": {
+    "enabled": true,
+    "provider": "both",
+    "claude": { "command": "/pr-review-toolkit:review-pr" },
+    "codex": { "command": "/review" },
+    "maxFixRounds": 2,
+    "minimumPriority": "P2"
+  },
+  "wiki": {
+    "enabled": true,
+    "updateOnPullRequest": true
+  },
+  "pullRequest": {
+    "screenshots": "ui-changes",
+    "requireHumanMerge": true
+  }
+}

@@ -64,8 +64,8 @@ it('prints the level, the progress, each pillar, what fails with its fix, and wh
   const { code, out } = run(dir);
   expect(code).toBe(0);
   expect(out).toContain(`Readiness of ${dir}: Level 1, Functional`);
-  expect(out).toContain('1 of 26 criteria pass (4%), 1 not applicable');
-  expect(out).toMatch(/Documentation +1 \/ 3/);
+  expect(out).toContain('1 of 27 criteria pass (4%), 1 not applicable');
+  expect(out).toMatch(/Documentation +1 \/ 4/);
   expect(out).toMatch(/Style and validation +0 \/ 4/);
   expect(out).toContain(
     '  L1  Linter (0 / 1): Not found\n      Fix: Add ESLint: the package and an eslint.config.js',
@@ -91,11 +91,11 @@ it('--json holds the whole report, and each run is kept: the level has a history
     level: 1,
     name: 'Functional',
     passed: 1,
-    total: 26,
+    total: 27,
     apps: ['.'],
-    history: [{ at: START.toISO(), level: 1, passed: 1, total: 26 }],
+    history: [{ at: START.toISO(), level: 1, passed: 1, total: 27 }],
   });
-  expect(first.criteria).toHaveLength(27);
+  expect(first.criteria).toHaveLength(28);
   expect(first.pillars).toHaveLength(9);
   expect(first.levels).toHaveLength(5);
 

@@ -334,7 +334,7 @@ const AUTOPILOT: [(&str, &str, Kind, Tab); 49] = [
     ),
     (
         "wikiDirByRepo",
-        "A project's wiki folder when it isn't docs/wiki (owner/repo=docs/vault, space separated)",
+        "A project's wiki folder when it isn't .blockodile/wiki (owner/repo=docs/vault, space separated)",
         Kind::WikiDirs,
         Tab::Runs,
     ),
@@ -570,7 +570,7 @@ fn autopilot_value(kind: Kind, typed: &str) -> Result<serde_json::Value, String>
         }
         Kind::WikiDirs => Err(
             "owner/repo=<folder> pairs, space separated: a folder inside the repository, as \
-             docs/vault (no / at either end, no .., no dot folder)"
+             docs/vault (no / at either end, no .., only .blockodile/wiki may start with a dot)"
                 .into(),
         ),
         Kind::Trackers => Err(

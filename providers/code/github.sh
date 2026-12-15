@@ -22,19 +22,23 @@ case "${1:-}" in
           sha="$(gh pr view "$(jq -r .number <<<"$pr")" --repo "$(jq -r .repo <<<"$pr")" --json headRefOid -q .headRefOid)" || continue
           jq -c --arg sha "$sha" '. + {sha: $sha}' <<<"$pr"
         done ;;
+  review-diff) safe_repo "$2" "$3"; gh pr diff "$3" --repo "$2" --color never ;;
+  submit-review) safe_repo "$2" "$3"; gh api "repos/$2/pulls/$3/reviews" --method POST --input - ;;
   pr-state) safe_repo "$2" "$3"; gh pr view "$3" --repo "$2" --json state -q .state ;;
   # What a review by itself (#16) starts from: the PR's head commit, its branch and base, and whether it is a draft or over.
   pr-head) safe_repo "$2" "$3"
     # `mine`: I opened it; `fork`: its branch is another repository's (anything but a plain false counts as one).
     # A login that couldn't be read is a failure, never "someone else's": the PR would stop being reviewed for good.
     me="$(api user -q .login)" && [ -n "$me" ] || die "pr-head: your GitHub login couldn't be read"
-    pr="$(gh pr view "$3" --repo "$2" --json headRefOid,headRefName,baseRefName,isDraft,state,title,url,author,isCrossRepository)" || exit 1
-    jq -c --arg me "$me" '{sha: .headRefOid, branch: .headRefName, base: .baseRefName, draft: .isDraft, state, title, url,
+    pr="$(gh pr view "$3" --repo "$2" --json headRefOid,headRefName,baseRefName,isDraft,state,title,url,author,isCrossRepository,baseRefOid)" || exit 1
+    jq -c --arg me "$me" '{sha: .headRefOid, branch: .headRefName, base: .baseRefName, baseSha: .baseRefOid, draft: .isDraft, state, title, url,
         mine: (.author.login == $me), fork: (.isCrossRepository != false)}' <<<"$pr" ;;
   # The project's review rules as the branch $3 has them: never the PR's own copy. Nothing, and 0, when the branch has
   # no such file (GitHub's 404); any other failure fails, so "couldn't be read" is never taken for "no rules".
   rules-file) safe_repo "$2" 0; [[ "${3:-}" =~ ^[A-Za-z0-9._/-]{1,200}$ ]] || die "rules-file needs a branch"
-    api "repos/$2/contents/.blockodile/review.md?ref=$3" -H "Accept: application/vnd.github.raw" || [ $? = 4 ] ;;
+    path="${4:-review.md}"
+    case "$path" in config.json|instructions.md|processes/review.md|review.md) ;; *) die "unknown project file" ;; esac
+    api "repos/$2/contents/.blockodile/$path?ref=$3" -H "Accept: application/vnd.github.raw" || [ $? = 4 ] ;;
   # A review's one summary comment on the PR: $5 its id, edited in place. A new one only with no id, or when GitHub
   # says that comment is gone (404): any other failed edit fails, and posts no second comment. Prints the comment's id.
   summary) safe_repo "$2" "$3"; [[ "${5:-}" =~ ^[0-9]{0,20}$ ]] || die "summary: bad comment id"

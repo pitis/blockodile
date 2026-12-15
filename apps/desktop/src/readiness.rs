@@ -519,7 +519,7 @@ mod tests {
             (r.level, r.name.as_str(), r.stale),
             (1, "Functional", false)
         );
-        assert_eq!((r.passed, r.total, r.criteria.len()), (2, 26, 27));
+        assert_eq!((r.passed, r.total, r.criteria.len()), (2, 27, 28));
         assert_eq!((r.levels.len(), r.pillars.len()), (5, 9));
         let marks = ["readme", "types", "agent-runs"].map(|id| mark(criterion(&r, id)));
         assert_eq!(

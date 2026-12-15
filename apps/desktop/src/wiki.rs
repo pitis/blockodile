@@ -1,5 +1,5 @@
 //! A project's wiki as the Wiki tab reads it (#37): the markdown pages in its folder of the project's
-//! checkout (`docs/wiki`, or the project's own in `wikiDirByRepo`), the tree its index's links give,
+//! checkout (`.blockodile/wiki`, or the project's own in `wikiDirByRepo`), the tree its index's links give,
 //! each page's blocks and headings, the search, and how fresh it is. Pure: `wiki_view.rs` draws it.
 
 use std::ops::Range;
@@ -44,13 +44,13 @@ pub fn pair(p: &str) -> bool {
         return false;
     };
     (repo.split_once('/')).is_some_and(|(o, r)| word(o, true) && word(r, true))
-        && dir.split('/').all(|s| word(s, false))
+        && (dir == ".blockodile/wiki" || dir.split('/').all(|s| word(s, false)))
 }
 
 /// The project's wiki folder, as the engine's `wiki_dir` takes it: the pair for `repo` in
-/// `wikiDirByRepo` ("owner/repo=docs/vault", space separated), else `docs/wiki`.
+/// `wikiDirByRepo` ("owner/repo=docs/vault", space separated), else `.blockodile/wiki`.
 pub fn dir_of(by_repo: Option<&str>, repo: &str) -> String {
-    let mut dir = "docs/wiki".to_string();
+    let mut dir = ".blockodile/wiki".to_string();
     for p in by_repo.unwrap_or("").split_whitespace().filter(|p| pair(p)) {
         if let Some((r, d)) = p.split_once('=')
             && r == repo
@@ -716,7 +716,10 @@ mod tests {
 
     #[test]
     fn a_snapshot_never_read_says_its_error_not_reading() {
-        assert_eq!(waiting(false, Some("Autopilot: no engine")), "Autopilot: no engine");
+        assert_eq!(
+            waiting(false, Some("Autopilot: no engine")),
+            "Autopilot: no engine"
+        );
         assert_eq!(waiting(false, None), "Reading…");
         // A snapshot read once stays: the folder is what's still unknown.
         assert_eq!(waiting(true, Some("Autopilot: no engine")), "Reading…");
@@ -752,10 +755,10 @@ mod tests {
     }
 
     #[test]
-    fn its_folder_is_the_projects_own_else_docs_wiki() {
-        assert_eq!(dir_of(None, "a/b"), "docs/wiki");
+    fn its_folder_is_the_projects_own_else_blockodile_wiki() {
+        assert_eq!(dir_of(None, "a/b"), ".blockodile/wiki");
         assert_eq!(dir_of(Some("x/y=wiki a/b=docs/vault"), "a/b"), "docs/vault");
-        assert_eq!(dir_of(Some("x/y=wiki"), "a/b"), "docs/wiki");
+        assert_eq!(dir_of(Some("x/y=wiki"), "a/b"), ".blockodile/wiki");
         // Out of the checkout, or not a pair: not taken.
         for bad in [
             "a/b=../up",
@@ -766,9 +769,13 @@ mod tests {
             "a/b=docs/vault/",
             "a=docs",
         ] {
-            assert_eq!(dir_of(Some(bad), "a/b"), "docs/wiki", "{bad}");
+            assert_eq!(dir_of(Some(bad), "a/b"), ".blockodile/wiki", "{bad}");
             assert!(!pair(bad), "{bad}");
         }
+        assert!(pair("a/b=.blockodile/wiki"));
+        assert!(!pair("a/b=.blockodile/other"));
+        assert!(!pair("a/b=.blockodile/wiki/.."));
+        assert_eq!(dir_of(Some("a/b=docs/wiki"), "a/b"), "docs/wiki");
         assert!(pair("a.b/c-d=docs/vault"));
     }
 
@@ -1041,7 +1048,7 @@ mod tests {
     #[test]
     fn this_repos_own_vault_reads_as_a_tree() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let w = Wiki::new(read(&root, "docs/vault").unwrap(), 0);
+        let w = Wiki::new(read(&root, ".blockodile/wiki").unwrap(), 0);
         assert_eq!(w.pages[w.tree[0].0].path, "index.md");
         assert_eq!(w.tree.len(), w.pages.len(), "each page once");
         assert_eq!(w.left_out, 0);

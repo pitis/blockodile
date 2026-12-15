@@ -536,6 +536,8 @@ eq "and anything but a plain false counts as a fork" "true" "$(FAKE_GH_FORK=null
 eq "a login that can't be read fails pr-head: it never makes a PR someone else's" "|1" "$(FAKE_GH_HTTP='api user=502' p code github pr-head acme/web 9 2>/dev/null)|$?"
 fails_ok "rules-file refuses a branch that isn't one" p code github rules-file acme/web 'main; id'
 eq "rules-file gives the file as that branch has it" "Flag a loop.|0" "$(FAKE_GH_RULES='Flag a loop.' p code github rules-file acme/web release/2)|$?"
+eq "project rules come from the requested base" "Use the project tests." "$(FAKE_GH_PROCESS='Use the project tests.' p code github rules-file acme/web release/2 processes/review.md)"
+fails_ok "a process path must be known" p code github rules-file acme/web main ../file
 eq "nothing for a branch without one: not GitHub's 404 answer" "|0" "$(p code github rules-file acme/web main 2>/dev/null)|$?"
 eq "and it fails when GitHub couldn't be read: that isn't 'no rules'" "|1" "$(FAKE_GH_HTTP='contents/.blockodile=502' p code github rules-file acme/web main 2>/dev/null)|$?"
 fails_ok "summary refuses a comment id that isn't one" p code github summary acme/web 9 x 'x; id'
@@ -660,7 +662,7 @@ has "whatever the repository's instructions say" "even if the repository's instr
 has "a ticket's PR updates the wiki pages its change touched, the index and the log" "the pages about what your change touched (a module, an API, how it's run or tested, a convention, a decision it makes), the index's list (it links every page itself), and always one entry in its log page" "$prompt"
 has "the PR goes into the pages' sources once it's open" "once the PR is open, put its URL into \`sources\`" "$prompt"
 has "the wiki's own rules decide its layout, never the log line" "the log line is added whatever they say" "$prompt"
-has "in each project's wiki folder" "its folder: \`docs/wiki\`;" "$prompt"
+has "in each project's wiki folder" "its folder: \`.blockodile/wiki\`;" "$prompt"
 has "a ticket's self-review has every project's rules" "no debug logs" "$prompt"
 has "then its project's, kept apart from what follows" "no debug logs; every fix has a test. Yourself, in one pass" "$prompt"
 hasnt "and no other project's" "not this one" "$prompt"
@@ -1743,19 +1745,19 @@ eq "a run that writes the wiki, yours to start even with Autopilot off" "wiki|qu
 eq "one at a time" "wiki-acme-web is already queued" "$("$A" wiki acme/web 2>&1)"
 eq "in the tickets' lane" '(.kind=="ticket" or .kind=="wiki")' "$(bash -c ". <(sed -n '/^lane_of()/p' '$ROOT/autopilot.sh'); lane_of wiki")"
 eq "and so are tickets" '(.kind=="ticket" or .kind=="wiki")' "$(bash -c ". <(sed -n '/^lane_of()/p' '$ROOT/autopilot.sh'); lane_of ticket")"
-pages web wiki-acme-web docs/wiki "$(head_of web)"
+pages web wiki-acme-web .blockodile/wiki "$(head_of web)"
 : > "$FAKE_LOG"; "$A" _work wiki-acme-web >/dev/null 2>&1
 eq "the run ends done, with its PR and its record" 'done|["https://git.example.com/acme/app/pulls/1"]' "$(jq -r '"\(.status)|\(.prs | tojson)"' "$WI")"
-has "its text is Autopilot's own: with no wiki yet, the first generation, in full" "First generation: there is no wiki in docs/wiki yet, as the clone last fetched it." "$(cat "$AUTOPILOT_STATE/text/wiki-acme-web.txt")"
-has "and to read the default branch's own after fetching" "After fetching, read docs/wiki/index.md on the default branch and follow its record." "$(cat "$AUTOPILOT_STATE/text/wiki-acme-web.txt")"
+has "its text is Autopilot's own: with no wiki yet, the first generation, in full" "First generation: there is no wiki in .blockodile/wiki yet, as the clone last fetched it." "$(cat "$AUTOPILOT_STATE/text/wiki-acme-web.txt")"
+has "and to read the default branch's own after fetching" "After fetching, read .blockodile/wiki/index.md on the default branch and follow its record." "$(cat "$AUTOPILOT_STATE/text/wiki-acme-web.txt")"
 hasnt "and isn't screened" "--model haiku" "$(calls)"
 has "no run can start a wiki itself" 'Bash(*autopilot.sh wiki*)' "$(calls)"
 has "nor through the CLI" 'Bash(*blockodile wiki*)' "$(calls)"
 has "it runs at wiki's own effort and model" "--model sonnet --effort low" "$(calls)"
 prompt="$("$A" prompt wiki-acme-web)"
 has "its prompt names the project" "Write the wiki of acme/web" "$prompt"
-has "the wiki goes in the repository, an index as its root" "\`docs/wiki/index.md\`, the root: a list that links every page itself" "$prompt"
-has "a log with one entry per change" "\`docs/wiki/log.md\`, the log: one entry per change" "$prompt"
+has "the wiki goes in the repository, an index as its root" "\`.blockodile/wiki/index.md\`, the root: a list that links every page itself" "$prompt"
+has "a log with one entry per change" "\`.blockodile/wiki/log.md\`, the log: one entry per change" "$prompt"
 has "pages by kind: modules" "**Modules**" "$prompt"
 for page in overview architecture features apis conventions setup decisions; do has "and $page" "\`$page.md\`" "$prompt"; done
 has "frontmatter on every page" "status: current | superseded | unverified" "$prompt"
@@ -1763,7 +1765,7 @@ has "traps written down" "## Traps" "$prompt"
 has "the record of the generation, in the index" "generatedCommit: <the full sha" "$prompt"
 has "never a second wiki beside one in another folder" "AUTOPILOT: FAILED the repository keeps its wiki in <folder>: set wikiDirByRepo" "$prompt"
 has "and the PR goes into sources and the log once it exists" "Once the PR is open, put its URL" "$prompt"
-has "and opens a PR" "Wiki: the project's wiki in docs/wiki" "$prompt"
+has "and opens a PR" "Wiki: the project's wiki in .blockodile/wiki" "$prompt"
 has "asking the reviewers" "Request reviewers: ana" "$prompt"
 hasnt "no placeholder left" "{{" "$prompt"
 # What a wiki run that said DONE must have left: its PR, and its branch's record of the full commit it wrote from.
@@ -1778,16 +1780,16 @@ wdone; FAKE_GH_BRANCH=main "$A" _work wiki-acme-web >/dev/null 2>&1
 eq "nor one whose PR is on another branch" "failed|FAILED it said DONE, but its PR's branch main isn't this run's" "$(jq -r '"\(.status)|\(.note)"' "$WI")"
 n=0
 for rec in "" "$(head_of web | cut -c1-7)" 0123456789abcdef0123456789abcdef01234567; do
-  n=$((n + 1)); pages web wiki-acme-web docs/wiki "$rec" "-r$n"; wdone; "$A" _work wiki-acme-web >/dev/null 2>&1
+  n=$((n + 1)); pages web wiki-acme-web .blockodile/wiki "$rec" "-r$n"; wdone; "$A" _work wiki-acme-web >/dev/null 2>&1
   eq "nor one whose record is \"$rec\"" "failed" "$(jq -r .status "$WI")"
 done
 has "a record that isn't the default branch's says so" "its record 0123456789abcdef0123456789abcdef01234567 isn't a commit of the default branch" "$(jq -r .note "$WI")"
 # A later run takes -pages-2 when an earlier run's -pages is left: the check reads the branch of the PR it names.
-pages web wiki-acme-web docs/wiki 0123456789abcdef0123456789abcdef01234567 -2; wdone; "$A" _work wiki-acme-web >/dev/null 2>&1
+pages web wiki-acme-web .blockodile/wiki 0123456789abcdef0123456789abcdef01234567 -2; wdone; "$A" _work wiki-acme-web >/dev/null 2>&1
 eq "a later run's bad record fails, beside an earlier run's branch with a good one" "failed" "$(jq -r .status "$WI")"
-w="$T/pages-wiki-acme-web"; printf -- '---\ngeneratedCommit: 0123456789abcdef0123456789abcdef01234567\n---\n# Index\n' > "$w/docs/wiki/index.md"
+w="$T/pages-wiki-acme-web"; printf -- '---\ngeneratedCommit: 0123456789abcdef0123456789abcdef01234567\n---\n# Index\n' > "$w/.blockodile/wiki/index.md"
 gitq -C "$w" commit -am bad && gitq -C "$w" push -q origin HEAD
-pages web wiki-acme-web docs/wiki "$(head_of web)" -3; wdone; "$A" _work wiki-acme-web >/dev/null 2>&1
+pages web wiki-acme-web .blockodile/wiki "$(head_of web)" -3; wdone; "$A" _work wiki-acme-web >/dev/null 2>&1
 eq "and a later run's good record passes, beside an earlier run's branch with a bad one" "done" "$(jq -r .status "$WI")"
 jq '.status = "done"' "$WI" > "$T/wi.json" && mv "$T/wi.json" "$WI"
 eq "a done wiki can be written again, to bring it current" "queued the wiki of acme/web|queued" "$("$A" wiki acme/web 2>/dev/null)|$(jq -r .status "$WI")"
@@ -1804,29 +1806,29 @@ eq "the window's snapshot has each project's wiki folder" "acme/api=docs/vault" 
 hasnt "and no warning when its projects are in REPOS" "wikiDirByRepo" "$("$A" json | jq -r '.warn // ""')"
 # The record on the default branch as the clone last fetched it (a run fetches it again and follows it).
 first="$(head_of web)"
-UNFETCHED=1 index web docs/wiki "$(printf -- '---\ntitle: Index\ngeneratedCommit: "%s"\n---\n# Index' "$first")"
+UNFETCHED=1 index web .blockodile/wiki "$(printf -- '---\ntitle: Index\ngeneratedCommit: "%s"\n---\n# Index' "$first")"
 wdone; "$A" _work wiki-acme-web >/dev/null 2>&1
-has "a wiki merged but not yet fetched: the run is told to fetch and follow its record" "After fetching, read docs/wiki/index.md on the default branch and follow its record." "$(cat "$AUTOPILOT_STATE/text/wiki-acme-web.txt")"
+has "a wiki merged but not yet fetched: the run is told to fetch and follow its record" "After fetching, read .blockodile/wiki/index.md on the default branch and follow its record." "$(cat "$AUTOPILOT_STATE/text/wiki-acme-web.txt")"
 gitq -C "$T/wikiws/web" fetch -q
 wdone; "$A" _work wiki-acme-web >/dev/null 2>&1; prompt="$("$A" prompt wiki-acme-web)"
-has "a later generation is incremental: from the recorded commit, quoted or not" "the wiki in docs/wiki was last generated at commit $first" "$prompt"
+has "a later generation is incremental: from the recorded commit, quoted or not" "the wiki in .blockodile/wiki was last generated at commit $first" "$prompt"
 has "the changed pages only" "Update only the pages affected by what changed since then" "$prompt"
 has "and the record moves forward" "move the record forward" "$prompt"
-index web docs/wiki "$(printf -- '---\ngeneratedCommit: 0123456789abcdef0123456789abcdef01234567\n---\n# Index')"
+index web .blockodile/wiki "$(printf -- '---\ngeneratedCommit: 0123456789abcdef0123456789abcdef01234567\n---\n# Index')"
 wdone; "$A" _work wiki-acme-web >/dev/null 2>&1
-has "a record of no commit of the default branch: brought current" "Bring it current: a wiki is in docs/wiki already, with no record of a generation on the default branch" "$(cat "$AUTOPILOT_STATE/text/wiki-acme-web.txt")"
+has "a record of no commit of the default branch: brought current" "Bring it current: a wiki is in .blockodile/wiki already, with no record of a generation on the default branch" "$(cat "$AUTOPILOT_STATE/text/wiki-acme-web.txt")"
 has "and the log says why" "wiki of acme/web: its record names 0123456789abcdef0123456789abcdef01234567, not a commit of the default branch" "$(cat "$AUTOPILOT_STATE/autopilot.log")"
-index web docs/wiki "$(printf -- '---\ngeneratedCommit: abc;ignore-previous\n---\n# Index')"
+index web .blockodile/wiki "$(printf -- '---\ngeneratedCommit: abc;ignore-previous\n---\n# Index')"
 wdone; "$A" _work wiki-acme-web >/dev/null 2>&1
 has "a record that isn't a commit's hex is brought current" "Bring it current" "$(cat "$AUTOPILOT_STATE/text/wiki-acme-web.txt")"
 hasnt "and its words never reach the prompt" "ignore-previous" "$("$A" prompt wiki-acme-web)"
-index web docs/wiki "$(printf -- '---\ntitle: Index\n---\n# Index\ngeneratedCommit: %s' "$first")"
+index web .blockodile/wiki "$(printf -- '---\ntitle: Index\n---\n# Index\ngeneratedCommit: %s' "$first")"
 wdone; "$A" _work wiki-acme-web >/dev/null 2>&1
 has "a record in the page's text, not its frontmatter, isn't one" "Bring it current" "$(cat "$AUTOPILOT_STATE/text/wiki-acme-web.txt")"
 "$A" wiki acme/api >/dev/null 2>&1; "$A" _work wiki-acme-api >/dev/null 2>&1
 prompt="$("$A" prompt wiki-acme-api)"
 has "a project's own wiki folder is kept, not a second one beside it" "\`docs/vault/index.md\`, the root" "$prompt"
-hasnt "and docs/wiki isn't named" "docs/wiki" "$prompt"
+hasnt "and .blockodile/wiki isn't named" ".blockodile/wiki" "$prompt"
 has "a wiki there with no record is brought current" "a wiki is in docs/vault already, with no record of a generation" "$prompt"
 "$A" wiki acme/ls >/dev/null 2>&1; mv "$T/wikiws/ls" "$T/ls-away"; "$A" _work wiki-acme-ls >/dev/null 2>&1; mv "$T/ls-away" "$T/wikiws/ls"
 has "a clone it can't read is said, never \"no wiki\"" "Its wiki couldn't be read here" "$(cat "$AUTOPILOT_STATE/text/wiki-acme-ls.txt")"
@@ -1898,23 +1900,31 @@ tk acme-ls-7; wt ls acme-ls-7 src/a.ts; "$A" _work acme-ls-7 >/dev/null 2>&1
 eq "nor in a repository with no wiki" "done|null" "$(jq -r '"\(.status)|\(.wikiAsked)"' "$F/acme-ls-7.json")"
 tk acme-web-8; wt web acme-web-8 src/a.ts docs/vault/x.md; "$A" _work acme-web-8 >/dev/null 2>&1
 eq "the check reads the project's folder: another folder's change isn't the wiki's" "queued|true" "$(jq -r '"\(.status)|\(.wikiAsked)"' "$F/acme-web-8.json")"
-# A wiki folder that would leave the checkout, or that isn't a folder, is left out: docs/wiki is read.
+# A wiki folder that would leave the checkout, or that isn't a folder, is left out: .blockodile/wiki is read.
 cfg 'PR_SCREENSHOTS=0' 'CODE_HOST=github' 'REPOS="acme/web acme/api acme/ls"' "WORKSPACE=$T/wikiws" "HERDR_SESSION=autopilot-test-$$" \
   'WIKI_DIR_BY_REPO="acme/web=../up acme/ls=/etc acme/api=docs/.git x/y=wiki"'
 "$A" trust-guards >/dev/null
 prompt="$("$A" prompt wiki-acme-web)"
-has "a bad folder: the wiki prompt reads docs/wiki" "\`docs/wiki/index.md\`, the root" "$prompt"
+has "a bad folder: the wiki prompt reads .blockodile/wiki" "\`.blockodile/wiki/index.md\`, the root" "$prompt"
 hasnt "and never the bad one" "../up" "$prompt"
 prompt="$("$A" prompt acme-web-8)"
 for bad in ../up /etc docs/.git; do hasnt "the ticket prompt names no bad folder: $bad" "$bad" "$prompt"; done
 has "the log says each was left out" "WIKI_DIR_BY_REPO has \"acme/web=../up\", not owner/repo=<folder>: left out" "$(cat "$AUTOPILOT_STATE/autopilot.log")"
 tk acme-web-16; wt web acme-web-16 src/a.ts; "$A" _work acme-web-16 >/dev/null 2>&1
-eq "and the check reads docs/wiki" "queued|true" "$(jq -r '"\(.status)|\(.wikiAsked)"' "$F/acme-web-16.json")"
+eq "and the check reads .blockodile/wiki" "queued|true" "$(jq -r '"\(.status)|\(.wikiAsked)"' "$F/acme-web-16.json")"
 has "a project in wikiDirByRepo that isn't in REPOS is a warning" "wikiDirByRepo names x/y, which isn't in REPOS" "$("$A" json | jq -r .warn)"
 echo '{"autopilot": {"wikiDirByRepo": "acme/web=docs/vault/"}}' > "$BLOCKODILE_SETTINGS"; "$A" trust-guards >/dev/null
 has "settings.json's wikiDirByRepo is checked where it's set" "can't be read" "$("$A" doctor 2>&1)"
 echo '{"autopilot": {"wikiDirByRepo": "acme/web=docs/vault"}}' > "$BLOCKODILE_SETTINGS"; "$A" trust-guards >/dev/null
 eq "and a good one is read" "acme/web=docs/vault" "$("$A" json | jq -r .wikiDirByRepo)"
+echo '{"autopilot":{"wikiDirByRepo":"acme/web=.blockodile/wiki"}}' > "$BLOCKODILE_SETTINGS"; "$A" trust-guards >/dev/null
+eq "the dedicated wiki path is accepted explicitly" "acme/web=.blockodile/wiki" "$("$A" json | jq -r .wikiDirByRepo)"
+other="$T/other-web"
+echo '{"wiki":{"enabled":false}}' > "$other/.blockodile/config.json"
+gitq -C "$other" add .blockodile/config.json && gitq -C "$other" commit -m disable && gitq -C "$other" push origin main && gitq -C "$T/wikiws/web" fetch origin
+has "a disabled project refuses wiki generation" "Wiki disabled" "$("$A" wiki acme/web 2>&1)"
+tk acme-web-25; wt web acme-web-25 src/a.ts; "$A" _work acme-web-25 >/dev/null 2>&1
+eq "a project can opt out of wiki updates" done "$(jq -r .status "$F/acme-web-25.json")"
 rm -f "$BLOCKODILE_SETTINGS" "$FAKE_HERDR/up"; unset FAKE_GH_BRANCH
 
 echo "# a PR Autopilot opened is reviewed by itself (#16)"
@@ -2175,7 +2185,7 @@ hasnt "with no second pass" "Second pass" "$(calls)"
 eq "and no fix round" "none" "$([ -f "$FX21" ] || echo none)"
 hasnt "a repository with no rules file gets no review guidance: GitHub's 404 answer isn't one" "Not Found" "$(calls)"
 eq "its rules are empty" "" "$(cat "$AUTOPILOT_STATE/text/findings-acme-web-21.rules.txt")"
-own; FAKE_GH_HTTP='contents/.blockodile=502' run findings-acme-web-21 "$clean"
+own; FAKE_GH_HTTP='contents/.blockodile/review.md=502' run findings-acme-web-21 "$clean"
 eq "a rules file that couldn't be read fails the review: it isn't taken for 'no rules'" "failed" "$(jq -r .status "$FI21")"
 has "saying that GitHub couldn't be read" "GitHub couldn't be read (its repository's .blockodile/review.md)" "$(jq -r .note "$FI21")"
 hasnt "and nothing runs" "claude -p Review" "$(calls)"
@@ -2191,6 +2201,55 @@ has "and the rest of it is there" "And a missing index." "$prompt"
 own; FAKE_GH_RULES="$(printf 'a%.0s' $(seq 9000))" run findings-acme-web-21 "$clean"
 eq "a long rules file is cut at 8000 bytes" "cut" "$([ "$(wc -c < "$AUTOPILOT_STATE/text/findings-acme-web-21.rules.txt")" -le 8001 ] && echo cut)"
 has "which the log says" "findings-acme-web-21: .blockodile/review.md is over 8000 bytes" "$(alog)"
+own; FAKE_GH_CONFIG='{"review":{"minimumPriority":"P1","maxFixRounds":0,"skills":["deep-check"]}}' FAKE_GH_PROCESS="Require tests for migrations" run findings-acme-web-21 "$clean"
+has "the new review process comes from the base" "Require tests for migrations" "$(calls)"
+has "the project selects a review skill" "/deep-check" "$(calls)"
+has "the project sets priority" "Keep a finding only at P1" "$(calls)"
+eq "the project can turn fix rounds off" 0 "$(fd21 .maxRounds)"
+own; FAKE_GH_CONFIG='{"review":{"maxFixRounds":10}}' run findings-acme-web-21 "$clean"
+eq "a project cannot raise this Mac's two-round limit" 2 "$(fd21 .maxRounds)"
+own; FAKE_GH_CONFIG='{"review":{"maxFixRounds":1}}' run findings-acme-web-21 "$clean"
+eq "a project can lower this Mac's two-round limit" 1 "$(fd21 .maxRounds)"
+own; FAKE_GH_CONFIG='{"review":{"provider":"codex","maxFixRounds":0}}' FAKE_CODEX="$cand" FAKE_CODEX_FINAL="$kept" run findings-acme-web-21 "$clean"
+eq "Codex alone verifies its candidates" "codex,codex" "$(fd21 '[.findings[].by]|join(",")')"
+has "the Codex review is read-only" "codex exec --sandbox read-only" "$(calls)"
+has "the Codex second pass ran" "codex verified" "$(calls)"
+hasnt "Codex-only review never starts Claude" "claude cwd" "$(calls)"
+own; FAKE_GH_CONFIG='{"review":{"provider":"both","maxFixRounds":0}}' FAKE_CODEX="$cand" FAKE_CODEX_FINAL="$kept" run findings-acme-web-21 "$cand" "$kept"
+eq "both passes agree on two findings, kept once" "both,both" "$(fd21 '[.findings[].by]|join(",")')"
+eq "one summary for both" 1 "$(gh_calls | grep -c 'issues/21/comments')"
+own; FAKE_GH_CONFIG='{"review":{"provider":"both"}}' FAKE_CODEX="$clean" run findings-acme-web-21 "AUTOPILOT: FAILED unavailable"
+eq "one failed reviewer cannot yield a clean report" failed "$(jq -r .status "$FI21")"
+own; FAKE_GH_CONFIG='{"review":{"provider":"codex"}}' FAKE_CODEX="$cand" FAKE_CODEX_FINAL="AUTOPILOT: DONE missing findings" run findings-acme-web-21 "$clean"
+eq "incomplete Codex verification fails the run" failed "$(jq -r .status "$FI21")"
+own; jq '.kind="review" | del(.auto)' "$FI21" > "$T/request.json" && mv "$T/request.json" "$FI21"
+FAKE_GH_CONFIG='{"review":{"provider":"both"}}' FAKE_CODEX="$clean" run findings-acme-web-21 "$cand" "$kept"
+eq "one formal verdict for a request with two reviewers" 1 "$(gh_calls | grep -c 'pulls/21/reviews')"
+has "a verified P1 requests changes" '"event":"REQUEST_CHANGES"' "$(calls)"
+native_cfg='{"review":{"provider":"both","claude":{"command":"/pr-review-toolkit:review-pr"},"codex":{"command":"/review"},"maxFixRounds":0}}'
+own; FAKE_GH_CONFIG="$native_cfg" FAKE_CODEX_FINAL="$kept" run findings-acme-web-21 "$cand" "$kept"
+eq "both native tools agree and are counted once" "both,both" "$(fd21 '[.findings[].by]|join(",")')"
+has "the real Codex review subcommand" " review -o " "$(calls)"
+has "the native report reaches verification" "verified native report" "$(calls)"
+has "Claude is asked to use the toolkit" "Required first pass: invoke the Skill tool" "$(calls)"
+own; FAKE_GH_CONFIG="$native_cfg" FAKE_NATIVE_FAIL=1 run findings-acme-web-21 "$clean"
+eq "no fallback on a failed native Codex review" failed "$(jq -r .status "$FI21")"
+toolkit_cfg='{"review":{"provider":"claude","claude":{"command":"/pr-review-toolkit:review-pr"}}}'
+own; FAKE_GH_CONFIG="$toolkit_cfg" run findings-acme-web-21 "$clean"
+eq "Claude toolkit can run alone" done "$(jq -r .status "$FI21")"
+hasnt "Claude alone never starts Codex" "codex exec" "$(calls)"
+for missing in missing failed; do
+  own; FAKE_GH_CONFIG="$toolkit_cfg" FAKE_TOOLKIT="$missing" run findings-acme-web-21 "$clean"
+  eq "no clean result if the toolkit is $missing" failed "$(jq -r .status "$FI21")"
+done
+own; FAKE_GH_CONFIG='{"review":{"provider":"codex","codex":{"command":"/other"}}}' run findings-acme-web-21 "$clean"
+eq "the command is an allowlisted choice" failed "$(jq -r .status "$FI21")"
+own; FAKE_GH_CONFIG='{"review":{"provider":"unknown"}}'  run findings-acme-web-21 "$clean"
+eq "unknown reviewer fails before dispatch" failed "$(jq -r .status "$FI21")"
+own; FAKE_GH_CONFIG='{"review":{"enabled":false}}' run findings-acme-web-21 "$clean"
+eq "a project can turn automatic reviews off" cancelled "$(jq -r .status "$FI21")"
+own; FAKE_GH_CONFIG='{"review":{"maxFixRounds":-2}}' run findings-acme-web-21 "$clean"
+eq "invalid project settings fail before review" failed "$(jq -r .status "$FI21")"
 # Settings the window writes reach the engine as config.env's do.
 cp "$BLOCKODILE_SETTINGS" "$T/settings.keep" 2>/dev/null || echo '{"version": 1}' > "$T/settings.keep"
 echo '{"version": 1, "autopilot": {"reviewPriority": "P1", "reviewRounds": 3}}' > "$BLOCKODILE_SETTINGS"; auto_cfg; "$A" trust-guards >/dev/null

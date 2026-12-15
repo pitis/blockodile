@@ -457,3 +457,19 @@ A connected Claude pane no longer repeats its name and LIVE while waiting for mo
 ## [2026-12-15 15:30] fix | Wiki on the project page and in default sessions
 
 Open [[wiki/architecture/desktop-wiki|Wiki]] without changing layouts or starting a session. Hidden Board commands stay inactive.
+
+## [2026-12-15 16:43] feature | Project processes
+
+Moved the vault to .blockodile/wiki and added [[wiki/architecture/project-processes|Project processes]], review configuration and readiness checks.
+
+## [2026-12-15 17:12] feature | Project review providers
+
+Added the Claude, Codex and Both selector to [[wiki/architecture/project-processes|Processes]]. Blockodile selects both for its own [[wiki/architecture/auto-review|PR reviews]].
+
+## [2026-12-15 18:18] feature | Native PR review tools
+
+Added the Claude PR Review Toolkit and Codex native review choices to [[wiki/architecture/project-processes|Processes]]. Both are selected in this project. See [[wiki/architecture/auto-review|review execution and verification]].
+
+## [2026-12-15 18:33] fix | Session Wiki tab
+
+Opening [[wiki/architecture/desktop-wiki|Wiki]] keeps the existing session tabs and grid layout.
