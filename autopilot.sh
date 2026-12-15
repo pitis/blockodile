@@ -2,7 +2,7 @@
 # Autopilot: picks up tickets and review requests and works each one in its own headless Claude Code session.
 # Usage: autopilot.sh tick|scan|refresh|json|board [all]|check <tracker> <repo>|ticket-text <key>|move <key> <status>|status|doctor|clone|tail <id>|run <id>|run <ticket link>|next|fix-pr <repo>#<n>
 #        |cancel <id>|forget-repo <owner/repo>|pause [<id>]|resume|unpause <id>|continue <id>|reply <id>|retry <id>|skip <id>|approve <id>|prompt <id>
-#        |order <id> up|down [<places>]
+#        |order <id> up|down [<places>]|automation list|add|edit|run|pause|resume|remove|log|starters|check
 #        |focus <id>|takeover <id>|herdr|trust-guards|install|uninstall|ended|mentions-on|mentions-off
 set -uo pipefail
 # A bare PATH (Chrome's native host, a released window) finds macOS's bash 3.2: run again under Homebrew's. Up to the
@@ -158,6 +158,8 @@ LABEL="dev.autopilot.tick"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 mkdir -p "$ITEMS" "$LOGS"
 RUNS="$STATE/runs.jsonl"; : >> "$RUNS"  # every run's time on its thread (finalize), as RUNS_JQ reads them
+# Automations (#48), a folder each, with your config: its record, its instructions, its runs, reports/ and memory/.
+AUTOS="$(dirname "$AUTOPILOT_CONFIG")/automations"
 
 DENIED_TOOLS=(
   "ScheduleWakeup" "Monitor" "CronCreate" "RemoteTrigger"
@@ -178,6 +180,10 @@ DENIED_TOOLS=(
   "Bash(*blockodile start*)" "Bash(*blockodile next*)" "Bash(*blockodile unpause*)" "Bash(*blockodile agent*)"
   "Bash(*blockodile reply*)"
 )
+# An automation is the owner's, its schedule and what it runs: every command that changes one. Listing them is fine.
+for _verb in add edit run pause resume remove; do
+  DENIED_TOOLS+=("Bash(*autopilot.sh automation $_verb*)" "Bash(*blockodile automation $_verb*)")
+done; unset _verb
 REVIEW_DENIED_TOOLS=("Bash(git push*)" "Bash(git commit*)" "Bash(gh pr edit*)" "Bash(gh pr close*)" "Bash(glab mr close*)" "Bash(tea pulls close*)")
 INJECTION_PATTERN='ignore (all |the |any )?(previous|prior|above) instructions|disregard (your|the|all) (instructions|rules)|(ai|llm|claude|assistant) reviewer[:,]|you are (now )?(an?|the) (ai|assistant|agent)|system prompt|<\/?(system|instructions)>|approve this (pr|pull request) (without|regardless)'
 SCREEN_PATTERN='rm[[:space:]]+-[a-zA-Z]*[rf]|sudo[[:space:]]|mkfs|dd[[:space:]]+if=|:\(\)[[:space:]]*\{|chmod[[:space:]]+-R|curl[^|]*\|[[:space:]]*(ba)?sh|wget[^|]*\|[[:space:]]*(ba)?sh|DROP[[:space:]]+(TABLE|DATABASE|SCHEMA)|TRUNCATE[[:space:]]|--no-verify|push[[:space:]]+(-f|--force)|reset[[:space:]]+--hard|base64[[:space:]]+-d|\.env\b|AWS_SECRET|PRIVATE KEY'
@@ -258,16 +264,26 @@ wait_on() {
 }
 get() { jq -r "$2 // empty" "$(item "$1")" 2>/dev/null; }
 # One writer per item at a time; a record is never replaced by empty or invalid output.
-put() {
-  local f tmp lock n=0; f="$(item "$1")"; shift; lock="$f.lock"
-  until mkdir "$lock" 2>/dev/null; do sleep 0.1; n=$((n + 1)); [ "$n" -gt 100 ] && rm -rf "$lock"; done
-  tmp="$(mktemp "$f.XXXXXX")"
-  if [ -s "$f" ] && jq "$@" "$f" > "$tmp" 2>/dev/null && [ -s "$tmp" ] && jq -e . "$tmp" >/dev/null 2>&1; then
-    mv "$tmp" "$f"
+put() { local f; f="$(item "$1")"; shift; put_file "$f" "$@"; }
+# The same for any JSON record: $1 its file, the rest jq's arguments.
+# Fails (1) when nothing was written. It never waits for good: a tick that hung here held tick.lock, and the agent stopped.
+put_file() {
+  local f="$1" tmp lock n=0 miss=0 rc=0; shift; lock="$f.lock"
+  until mkdir "$lock" 2>/dev/null; do
+    # No lock there, so no writer holds it: it can't be made (the folder gone or read-only, a full disk). Looked at
+    # three times, as a writer may let go between the two.
+    [ -d "$lock" ] || miss=$((miss + 1))
+    if [ "$miss" -ge 3 ] || [ "$n" -gt 200 ]; then log "refused to write $(basename "$f"): its lock can't be taken in $(dirname "$f")"; return 1; fi
+    sleep 0.1; n=$((n + 1)); [ "$n" != 101 ] || rm -rf "$lock"  # a stale one, cleared once
+  done
+  tmp="$(mktemp "$f.XXXXXX" 2>/dev/null)"
+  if [ -n "$tmp" ] && [ -s "$f" ] && jq "$@" "$f" > "$tmp" 2>/dev/null && [ -s "$tmp" ] && jq -e . "$tmp" >/dev/null 2>&1; then
+    mv "$tmp" "$f" || rc=1
   else
-    rm -f "$tmp"; log "refused to write $(basename "$f") (empty or invalid result)"
+    rm -f "$tmp"; log "refused to write $(basename "$f") (empty or invalid result)"; rc=1
   fi
   rmdir "$lock" 2>/dev/null
+  return "$rc"
 }
 alive() { local pid; pid="$(get "$1" .pid)"; [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; }
 # The order runs start in: queued time, rank, then id (reviews found in one scan share a second and have no rank).
@@ -349,7 +365,7 @@ reap() {
     t="$(now)"
     put "$id" --arg t "$t" --arg p "$pid" \
       'if .status == "running" and ((.pid // "") | tostring) == $p then .status="failed" | .note="worker died" | .finished=$t | del(.pid) else . end'
-    [ "$(get "$id" .note)" = "worker died" ] && [ "$(get "$id" .finished)" = "$t" ] && { log "$id worker died"; ledger "$id" failed 0; }
+    [ "$(get "$id" .note)" = "worker died" ] && [ "$(get "$id" .finished)" = "$t" ] && { log "$id worker died"; ledger "$id" failed 0; auto_changed "$id"; auto_ended "$id"; }
   done
   # A pid left on an item that isn't running is a session you took over. Its shell gone without `_resume`'s own
   # cleanup (its tab closed, a reboot), nobody holds it: or the window would say to talk to it in a terminal
@@ -973,6 +989,7 @@ source_text() {
       esac ;;
     # The mentions, then the whole thread the run reads (title, text, comments): all of it is screened.
     mention) get "$1" .mentions && echo && provider code pr-text "$(get "$1" .repo)" "$(get "$1" .number)" ;;
+    automation) cat "$AUTOS/$(auto_of "$1")/instructions.md" 2>/dev/null ;;
     *) provider code pr-text "$(get "$1" .repo)" "$(get "$1" .number)" ;;
   esac
 }
@@ -1001,11 +1018,18 @@ run_limit() {
 EFFORT_PAIR='^(ticket|bug|review|fix|ci|mention|findings)=(low|medium|high|xhigh|max)$'
 # One pair of RUN_MODEL_BY_KIND, as settings_shell's `models` checks it: a model's name can't be an option. Claude
 # Code's aliases and ids, a Bedrock (`:`) or Vertex (`@`) one, and the 1M-context `[1m]`.
+MODEL_NAME='[A-Za-z0-9][A-Za-z0-9._:@/-]{0,99}(\[1m\])?'
+# Written out, not built from MODEL_NAME: the window's tests look for this pair as it is in settings_shell.
 MODEL_PAIR='^(ticket|bug|review|fix|ci|mention|findings)=[A-Za-z0-9][A-Za-z0-9._:@/-]{0,99}(\[1m\])?$'
 # The effort a run gets: its kind's in RUN_EFFORT_BY_KIND (a ticket typed or labelled Bug: bug's first), or RUN_EFFORT.
 run_effort() { local e; e="$(by_kind "$1" RUN_EFFORT_BY_KIND "$EFFORT_PAIR")"; echo "${e:-$RUN_EFFORT}"; }
 # The model a run gets: its kind's in RUN_MODEL_BY_KIND (bug's first, as effort), or RUN_MODEL.
-run_model() { local m; m="$(by_kind "$1" RUN_MODEL_BY_KIND "$MODEL_PAIR")"; echo "${m:-$RUN_MODEL}"; }
+# An automation's own comes first, checked as a pair's is.
+run_model() {
+  local m a; a="$(auto_of "$1")"
+  [ -z "$a" ] || { m="$(auto_get "$a" .model)"; [[ "$m" =~ ^$MODEL_NAME$ ]] && { echo "$m"; return; }; }
+  m="$(by_kind "$1" RUN_MODEL_BY_KIND "$MODEL_PAIR")"; echo "${m:-$RUN_MODEL}"
+}
 # Item $1's kind's value in the by-kind list named $2 (pairs that match $3), a Bug ticket's bug= and a red CI's fix
 # round's ci= first; none: empty.
 by_kind() {
@@ -1047,7 +1071,8 @@ render_prompt() {
   jq -r --rawfile tpl "$HERE/prompts/$kind.md" --arg text "$(cat "$STATE/text/$id.txt" 2>/dev/null)" --arg guide "$guide" \
     --rawfile moved "$HERE/prompts/main-moved-$moved.md" --arg ws "$WORKSPACE" --arg repos "$repos" --arg host "${CODE_HOST:-git}" \
     --arg prefix "$BRANCH_PREFIX" --arg reviewers "$REVIEWERS" --arg limit "$(run_limit "$id")" --arg rules "$(review_rules "$id")" \
-    --rawfile shots "$HERE/prompts/screenshots.md" --arg shots_on "$PR_SCREENSHOTS" '. as $i | $tpl | gsub("{{HOST_GUIDE}}"; $guide)
+    --rawfile shots "$HERE/prompts/screenshots.md" --arg shots_on "$PR_SCREENSHOTS" --arg folder "$AUTOS/$(auto_of "$id")" '. as $i | $tpl | gsub("{{HOST_GUIDE}}"; $guide)
+    | gsub("{{FOLDER}}"; $folder) | gsub("{{REPORT}}"; ($i.report // "")) | gsub("{{CLONE}}"; "\($ws)/\(($i.repo // "") | split("/") | last // "")")
     | gsub("{{SCREENSHOTS}}"; (if $shots_on == "1" then ($shots | rtrimstr("\n")) else "" end))
     | gsub("{{REVIEW_RULES}}"; (if $rules == "" then "" else "The owner'"'"'s review rules also apply, and win where they differ: \($rules | rtrimstr("."))." end))
     | gsub("{{TIME}}"; (if $limit == "0" then "" else "You have \($limit) minutes for this run: at the limit it is stopped, and you get a few minutes to finish up." end))
@@ -1124,7 +1149,8 @@ via_herdr() {
   exit 0
 }
 
-max_for() { case "$1" in review|fix|mention|findings) echo "$MAX_REVIEWS" ;; *) echo "$MAX_TICKETS" ;; esac; }
+# Automations have a lane of their own, one at a time: a digest doesn't wait behind a ticket, nor take its slot.
+max_for() { case "$1" in review|fix|mention|findings) echo "$MAX_REVIEWS" ;; automation) echo 1 ;; *) echo "$MAX_TICKETS" ;; esac; }
 # Fix rounds on my PRs and answers to mentions share the reviews' lane: its at-once limit (and its tab in the window).
 lane_of() { case "$1" in review|fix|mention|findings) echo '(.kind=="review" or .kind=="fix" or .kind=="mention" or .kind=="findings")' ;; *) echo ".kind==\"$1\"" ;; esac; }
 
@@ -1234,7 +1260,7 @@ continue_queue() {
   [ -z "$(guard_changes)" ] || return 0
   lock "$STATE/tick.lock" || return 0
   trap 'rm -rf "$STATE/tick.lock"' EXIT
-  reap; dispatch review "$only"; dispatch ticket "$only"
+  reap; dispatch review "$only"; dispatch ticket "$only"; dispatch automation "$only"
 }
 
 tick() {
@@ -1242,8 +1268,8 @@ tick() {
   lock "$STATE/tick.lock" || return 0
   trap 'rm -rf "$STATE/tick.lock"' EXIT
   now > "$STATE/last-tick"
-  reap; prune_closed; close_answered; take_replies; enqueue_reviews; refresh_mine && { enqueue_fixes; enqueue_heads; sync_merged; }; enqueue_mentions; enqueue_tickets
-  dispatch review; dispatch ticket
+  reap; prune_closed; close_answered; take_replies; enqueue_reviews; refresh_mine && { enqueue_fixes; enqueue_heads; sync_merged; }; enqueue_mentions; enqueue_tickets; enqueue_automations
+  dispatch review; dispatch ticket; dispatch automation
 }
 
 # Guard files: what a run executes under. Their hashes are checked before and after every run; any change
@@ -1345,6 +1371,7 @@ work() {
   local id="$1" kind sid logf resume_msg text verdict
   if inside_workspace; then
     put "$id" --arg t "$(now)" '.status="failed" | .note="WORKSPACE contains autopilot or its config: a run could read the tokens" | .finished=$t | del(.pid)'
+    auto_ended "$id"
     return
   fi
   [ "$(get "$id" .status)" = flagged ] && { log "$id is held: not run"; return; }
@@ -1362,15 +1389,28 @@ work() {
   kind="$(get "$id" .kind)"
   resume_msg="$(get "$id" .resumeMsg)"
   if [ -n "$resume_msg" ] && [ -n "$(get "$id" .session)" ]; then sid="$(get "$id" .session)"; else sid="$(new_uuid)"; resume_msg=""; fi
+  if [ "$kind" = automation ]; then
+    local held; held="$(auto_held "$(auto_of "$id")" "$(get "$id" .by)")"
+    [ -z "$held" ] || { put "$id" --arg t "$(now)" --arg n "Not started: $held" '.status="cancelled" | .note=$n | .finished=$t | del(.pid)'
+      log "$id not started: $held"; auto_ended "$id"; continue_after; return; }
+  fi
   if [ -z "$resume_msg" ]; then
     put "$id" --arg t "$(now)" '.status="running" | .started=$t | del(.note,.finished,.noteAt,.thread)'
     mkdir -p "$STATE/text"
     text="$(source_text "$id")" || text=""
     [ -n "$text" ] || { put "$id" --arg t "$(now)" --arg n "$(case "$kind" in fix) echo "no review findings on the PR, or its reviews couldn't be read (see autopilot.log)" ;;
-        *) echo "could not read the ticket or PR" ;; esac)" '.status="failed" | .note=$n | .finished=$t | del(.pid)'; continue_after; return; }
+        automation) echo "its instructions are empty or can't be read" ;;
+        *) echo "could not read the ticket or PR" ;; esac)" '.status="failed" | .note=$n | .finished=$t | del(.pid)'; auto_ended "$id"; continue_after; return; }
     printf '%s\n' "$text" > "$STATE/text/$id.txt"
     # A CI or conflict round's text is Autopilot's own line: nothing to screen. Only a fix round's: a record is a run's to write.
-    if ! { [ "$(get "$id" .kind)" = fix ] && [[ "$(get "$id" .followup)" =~ ^(ci|conflict)$ ]]; } && { [ -z "$(get "$id" .approvedSha)" ] || [ "$(get "$id" .approvedSha)" != "$(text_sha "$id")" ]; }; then
+    # Nor an automation's instructions: they are yours, as your own ticket text is, and the run hook keeps runs out of them.
+    if [ "$kind" = automation ]; then
+      # Its report's own file, named by when it started: a second run in that minute doesn't write over the first's.
+      local reports report n=2; reports="$AUTOS/$(auto_of "$id")/reports"; report="$reports/$(printf '%(%Y-%m-%d-%H%M)T' "$(epoch)")"
+      mkdir -p "$reports" "${reports%/*}/memory"
+      [ ! -e "$report.md" ] || { while [ -e "$report-$n.md" ]; do n=$((n + 1)); done; report+="-$n"; }
+      put "$id" --arg r "$report.md" '.report=$r'
+    elif ! { [ "$(get "$id" .kind)" = fix ] && [[ "$(get "$id" .followup)" =~ ^(ci|conflict)$ ]]; } && { [ -z "$(get "$id" .approvedSha)" ] || [ "$(get "$id" .approvedSha)" != "$(text_sha "$id")" ]; }; then
       # Your own PR comments aren't screened (a run's earlier review is posted as you: a ".env" in it held
       # every re-review). Providers head them "--- your comment:", a line nobody else's text can produce.
       local screened="$text"
@@ -1402,6 +1442,9 @@ work() {
   local effort; effort="$(run_effort "$id")"
   [ -n "$effort" ] && args+=(--effort "$effort")
   [ ${#EXTRA_ALLOWED_TOOLS[@]} -gt 0 ] && args+=(--allowedTools "${EXTRA_ALLOWED_TOOLS[@]}")
+  # Its report and its memory are outside WORKSPACE, where it runs: its own folder is added (the run hook keeps its
+  # writes to reports/ and memory/).
+  [ "$kind" = automation ] && args+=(--add-dir "$AUTOS/$(auto_of "$id")")
   # The policy hook stamps the run's item on its audit events, and holds the session unattended.
   envs=(env "BLOCKODILE_RUN=$id")
   [ -n "$CONTEXT_WINDOW_TOKENS" ] && envs+=("CLAUDE_CODE_AUTO_COMPACT_WINDOW=$CONTEXT_WINDOW_TOKENS")
@@ -1414,6 +1457,7 @@ work() {
   args+=(--name "autopilot $id" --permission-mode "$PERMISSION_MODE" --disallowedTools "${denied[@]}"
     --settings "$settings" --output-format stream-json --verbose)
   local claude=("${envs[@]}" "${wrap[@]}" claude -p) rc=0 out_of_time="" held=""
+  auto_snap "$id"
   turn "$limit" "$logf" "${claude[@]}" "$prompt" "${first[@]}" "${args[@]}" || rc=$?
   if [ "$rc" = 124 ]; then
     out_of_time=1
@@ -1471,15 +1515,16 @@ ledger() {
 # A run from before usage.jsonl began counts once, from its item (its last run); an item Claude never ran (flagged,
 # unreadable) has no session and isn't a run.
 # shortcut: days are UTC's, as the records' times; use the Mac's zone if a late evening's runs land on the wrong day.
-USAGE_JQ='def secs: sub("\\.[0-9]+"; "") | fromdateiso8601;
+FMT_JQ='def secs: sub("\\.[0-9]+"; "") | fromdateiso8601;
+  def usd: (. * 100 | round) as $c | "$\($c / 100 | floor).\($c % 100 | tostring | if length < 2 then "0" + . else . end)";
+  def hm: (. / 3600 | floor) as $h | ((. % 3600) / 60 | floor) as $m | if $h > 0 then "\($h)h \($m)m" else "\($m)m" end;'
+USAGE_JQ="$FMT_JQ"'
   def proj: .repo // ((.key // .id) | split("#")[0] | if test("/") then . else sub("-[^-]*$"; "") end);
   def sums($merged): ([.[] | select(.kind == "ticket") | .prs[]?] | unique) as $o
     | {runs: length, opened: ($o | length), merged: ([$o[] | select($merged[.])] | length),
        seconds: (map((.finished | secs) - (.started | secs)) | add // 0 | floor), cost: (map(.cost) | add // 0)};
   def pad($w): tostring | if length < $w then . + (" " * ($w - length)) else . end;
   def lpad($w): tostring | if length < $w then (" " * ($w - length)) + . else . end;
-  def usd: (. * 100 | round) as $c | "$\($c / 100 | floor).\($c % 100 | tostring | if length < 2 then "0" + . else . end)";
-  def hm: (. / 3600 | floor) as $h | ((. % 3600) / 60 | floor) as $m | if $h > 0 then "\($h)h \($m)m" else "\($m)m" end;
   def row: [(.project | pad(24)), (.runs | lpad(5)), (.opened | lpad(11)), (.merged | lpad(7)), (.seconds | hm | lpad(9)), (.cost | usd | lpad(9))] | join("  ");
   ($now | secs) as $n | {week: 7, month: 30}[$period] as $d
   | ([$runs[] | {(.id): true}] | add // {}) as $seen
@@ -1513,6 +1558,546 @@ usage() {
     --slurpfile items <(cat "$ITEMS"/*.json 2>/dev/null) "$USAGE_JQ"
 }
 
+# Automations (#48): a prompt of yours, run in a project's clone on a schedule. Each is a folder under $AUTOS:
+# automation.json (its record), instructions.md (the prompt), runs.jsonl (a line per run that ended), reports/ and
+# memory/ (a run's to write: the run hook keeps runs out of the rest). A run is an item, automation-<id>, like a
+# ticket's: the policy hook, the time limit, usage.jsonl and a tab are its own too.
+auto_file() { echo "$AUTOS/$1/automation.json"; }
+auto_get() { jq -r "$2 // empty" "$(auto_file "$1")" 2>/dev/null; }
+auto_put() { local f; f="$(auto_file "$1")"; shift; put_file "$f" "$@"; }
+# Only folders named as an id is: the names are used as words below.
+auto_ids() {
+  local f b
+  for f in "$AUTOS"/*/automation.json; do
+    b="$(basename "$(dirname "$f")")"; [ -f "$f" ] && [[ "$b" =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]] && echo "$b"
+  done
+}
+# The automation an item is a run of, only as a folder's name: a record is a run's to write.
+auto_of() { local a; a="$(get "$1" .automation)"; [[ "$a" =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]] && echo "$a"; }
+valid_auto() {
+  [[ "${1:-}" =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]] && [ -f "$(auto_file "$1")" ] \
+    || { echo "no automation \"${1:-}\": blockodile automation list shows them" >&2; exit 1; }
+}
+has_instructions() { grep -q '[^[:space:]]' "$AUTOS/$1/instructions.md" 2>/dev/null; }
+# A history line the engine can show: one cut short or edited by hand is skipped, not fatal.
+RUN_LINE='fromjson? | select(type == "object" and (.status | type) == "string"
+  and ([.started, .finished] | all(type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))))'
+# Pauses automation $1, with why ($2) in its record; a notice only when this is what paused it.
+auto_pause() {
+  local was; was="$(auto_get "$1" .state)|$(auto_get "$1" .pausedWhy)"
+  [ "$was" != "paused|$2" ] || return 0
+  auto_put "$1" --arg w "$2" '.state = "paused" | .pausedWhy = $w' || return 1
+  auto_resnap "$1"; log "automation $1 paused: $2"
+  [ "${was%%|*}" = paused ] || notify "$(auto_get "$1" .name) is paused" "$2"
+}
+# Why automation $1 can't run as its record stands (the tick leaves it alone and the list shows it broken); nothing
+# when it can.
+auto_broken() {
+  local f; f="$(auto_file "$1")"
+  jq -e 'type == "object" and ([.name, .project, .schedule] | all(type == "string" and . != ""))' "$f" >/dev/null 2>&1 \
+    || { echo "its record can't be read: $f"; return; }
+  schedule_cron "$(auto_get "$1" .schedule)" >/dev/null 2>&1 || { echo "its schedule \"$(auto_get "$1" .schedule)\" can't be read"; return; }
+  case "$(auto_get "$1" .state)" in active | paused) ;; *) echo "its state is neither active nor paused"; return ;; esac
+  ! auto_odd_memory "$1" || echo "its memory/ holds a link or something other than files and folders: $AUTOS/$1/memory"
+}
+# Said once, not at every tick: why ($2) automation $1 is left alone. With no reason, that's forgotten.
+auto_say() {
+  local f="$STATE/automation-$1.said"
+  [ -n "$2" ] || { rm -f "$f"; return 0; }
+  [ "$(cat "$f" 2>/dev/null)" != "$2" ] || return 0
+  echo "$2" > "$f"; log "automation $1 is left alone: $2"; notify "Automation $1 can't run" "$2"
+}
+# Its project, taken out of REPOS since it was added, pauses it: Remove project leaves the clone, so a run would go on.
+auto_homeless() {
+  local p; p="$(auto_get "$1" .project)"
+  in_list "$p" "$REPOS" && return 1
+  auto_pause "$1" "its project $p isn't one of your projects anymore"; return 0
+}
+
+# What each automation is, a line each: its id, then hashes of its definition (its instructions and its record without
+# what the engine itself keeps there: when it last looked, its count), of its state and why, and of its memory/ (what
+# a run reads first).
+auto_sums() {
+  local a
+  for a in $(auto_ids); do
+    echo "$a $(auto_def_sum "$a") $(auto_state_sum "$a") $(auto_mem_sum "$a")"
+  done
+}
+auto_def_sum() {
+  { cat "$AUTOS/$1/instructions.md"; jq -cS 'del(.checked, .fails, .state, .pausedWhy)' "$(auto_file "$1")" || cat "$(auto_file "$1")"; } 2>/dev/null \
+    | sha256 | cut -d' ' -f1
+}
+# Its memory/: every name in it (NUL-separated, so a line break in one is only a letter) and each file's size and
+# contents. "odd" when it holds a link or anything but files and folders: a link would hide what it points at.
+auto_mem_sum() {
+  local d="$AUTOS/$1/memory" n
+  [ -d "$d" ] || { echo -; return; }
+  [ -z "$(find "$d" ! -type f ! -type d -print 2>/dev/null | head -c 1)" ] || { echo odd; return; }
+  (cd "$d" && find . -print0 | LC_ALL=C sort -z | while IFS= read -r -d '' n; do
+    printf '%s\0' "$n"; [ ! -f "$n" ] || { wc -c < "$n"; cat "$n"; }
+  done) | sha256 | cut -d' ' -f1
+}
+auto_odd_memory() { [ "$(auto_mem_sum "$1")" = odd ]; }
+auto_state_sum() { jq -c '[.state, .pausedWhy]' "$(auto_file "$1")" 2>/dev/null | sha256 | cut -d' ' -f1; }
+# The engine changed automation $1's state itself (a pause, your resume): noted in each going run's note, so its end
+# doesn't take it for a run's.
+auto_resnap() {
+  local g st tmp="$STATE/autosums.tmp.$$"
+  # A pause is noted whoever made it; anything else only for a caller that passed auto_owner.
+  [ -n "${AUTO_OWNER:-}" ] || [ "$(auto_get "$1" .state)" = paused ] || return 0
+  st="$(auto_state_sum "$1")"
+  for g in "$STATE/autosums.d"/*; do
+    [ -f "$g" ] || continue
+    awk -v a="$1" -v s="$st" '$1 == a { $3 = s } { print }' "$g" > "$tmp" && mv "$tmp" "$g"
+  done
+}
+AUTO_CHANGED="it changed while a run was going (its instructions, its record or its memory): read them, then Resume"
+# Run $1 starts: a note of its own of what the automations are now, and of the automations whose runs are going
+# beside it ("~<id>"); an automation's run adds itself to the notes of the runs already going. A note of a run that
+# isn't going anymore (one whose end nobody saw: its automation removed under it) is dropped.
+auto_snap() {
+  local d="$STATE/autosums.d" g i a; mkdir -p "$d"
+  for g in "$d"/*; do
+    [ -f "$g" ] || continue; i="${g##*/}"; [ "$i" = "$1" ] || [ "$(get "$i" .status)" = running ] || rm -f "$g"
+  done
+  { auto_sums; for i in $(ids_where ".status==\"running\" and .kind==\"automation\" and .id!=\"$1\""); do a="$(auto_of "$i")"; [ -z "$a" ] || echo "~$a"; done; } > "$d/$1"
+  a="$(auto_of "$1")"; [ -n "$a" ] || return 0
+  for g in "$d"/*; do [ ! -f "$g" ] || [ "${g##*/}" = "$1" ] || echo "~$a" >> "$g"; done
+}
+# A run ($1) ended or was stopped: an automation that isn't what it was in that run's note is paused until you've read
+# it, since the run hook reads a shell command only by its text. Your own change while a run is going costs a Resume
+# too: the engine can't tell whose it was. Memory is left out for $1's own automation and for any whose own run
+# overlapped $1: that run writes its memory, and a hash can't tell its writes from another run's.
+auto_changed() {
+  local a def st mem was skip f="$STATE/autosums.d/$1"
+  [ -f "$f" ] || return 0
+  skip=" $(auto_of "$1") $(sed -n 's/^~//p' "$f" | tr '\n' ' ') "
+  while read -r a def st mem; do
+    was="$(awk -v a="$a" '$1 == a { print $2, $3, $4 }' "$f")"
+    # A new one added paused waits for you as it is.
+    if [ -z "$was" ]; then [ "$(auto_get "$a" .state)" = paused ] && continue
+    elif [ "$def $st" = "${was% *}" ]; then [[ "$skip" == *" $a "* ]] || [ "$mem" = "${was##* }" ] && continue
+    fi
+    log "automation $a changed while a run was going ($1 ended)"; auto_pause "$a" "$AUTO_CHANGED"
+  done < <(auto_sums)
+  rm -f "$f"
+}
+# Why a queued run of automation $1 (queued by $2) mustn't start now: what the tick or Run now checked may have
+# changed since. Not while it is paused (a Run now of yours goes on, unless it changed during a run), nor when its
+# instructions or record aren't what a going run's note has: they changed while that run was going.
+auto_held() {
+  local why g was; why="$(auto_broken "$1")"; [ -z "$why" ] || { echo "$why"; return; }
+  if [ "$(auto_get "$1" .state)" != active ] && { [ "$2" != you ] || [ "$(auto_get "$1" .pausedWhy)" = "$AUTO_CHANGED" ]; }; then
+    why="$(auto_get "$1" .pausedWhy)"; echo "it's paused${why:+: $why}"; return
+  fi
+  for g in "$STATE/autosums.d"/*; do
+    [ -f "$g" ] && [ "$(get "${g##*/}" .status)" = running ] || continue
+    was="$(awk -v a="$1" '$1 == a { print $2 }' "$g")"
+    [ -z "$was" ] || [ "$was" = "$(auto_def_sum "$1")" ] || { echo "$AUTO_CHANGED"; return; }
+  done
+}
+# Whether this process is the owner's: none of its callers is a running item's recorded process (its tab's), which
+# what a run starts can't unset as it can BLOCKODILE_RUN. Sets AUTO_OWNER, or RUN_ABOVE to the run it came from.
+# shortcut: a process that left its parent chain (started detached, launchd as its parent) isn't found; the check
+# after the run (auto_changed) is what's left for what it changes.
+auto_owner() {
+  local p=$$ i pid runs=""
+  for i in $(ids_where '.status=="running"'); do pid="$(get "$i" .pid)"; [[ "$pid" =~ ^[0-9]+$ ]] && runs+="$pid $i"$'\n'; done
+  while [[ "$p" =~ ^[0-9]+$ ]] && [ "$p" -gt 1 ]; do
+    RUN_ABOVE="$(awk -v p="$p" '$1 == p { print $2; exit }' <<<"$runs")"
+    [ -z "$RUN_ABOVE" ] || return 1
+    p="$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')"
+  done
+  AUTO_OWNER=1
+}
+epoch() { echo "${AUTOPILOT_NOW:-$(date +%s)}"; }  # AUTOPILOT_NOW: the tests' clock, in seconds
+when() { printf '%(%a %d %b %H:%M)T' "$1"; }
+
+SCHEDULE_HELP='a schedule is five cron fields (minute hour day month weekday, as "0 9 * * 1": numbers, *, lists, ranges and steps), or one of hourly, daily, weekdays, every <weekday>, with "at 9am", "at 5:30pm" or "at 17:00" after any but hourly (no time: 09:00)'
+# A schedule as its five cron fields: cron as typed, or one of the few plain forms. Fails, saying what is accepted.
+schedule_cron() {
+  local words s cron="" h=9 m=0 day="*" d n=0
+  local fields='^[0-9*/,-]+( [0-9*/,-]+){4}$'
+  local plain='^(daily|every day|weekdays|every weekday|every (sun|mon|tues|wednes|thurs|fri|satur)day)( at ([0-9]{1,2})(:([0-9]{2}))?( ?(am|pm))?)?$'
+  read -ra words <<<"${1,,}"; s="${words[*]}"
+  if [[ "$s" =~ $fields ]]; then cron="$s"
+  elif [ "$s" = hourly ]; then cron="0 * * * *"
+  elif [[ "$s" =~ $plain ]]; then
+    local which="${BASH_REMATCH[1]}" hh="${BASH_REMATCH[4]}" mm="${BASH_REMATCH[6]}" half="${BASH_REMATCH[8]}"
+    if [ -n "$hh" ]; then
+      h=$((10#$hh)); m=$((10#${mm:-0}))
+      if [ -n "$half" ]; then
+        [ "$h" -ge 1 ] && [ "$h" -le 12 ] || h=99  # no such hour: refused below
+        [ "$half" = pm ] && [ "$h" -lt 12 ] && h=$((h + 12))
+        [ "$half" = am ] && [ "$h" = 12 ] && h=0
+      fi
+    fi
+    case "$which" in
+      daily | "every day") ;;
+      weekdays | "every weekday") day="1-5" ;;
+      *) for d in sun mon tues wednes thurs fri satur; do [ "$which" = "every ${d}day" ] && day=$n; n=$((n + 1)); done ;;
+    esac
+    cron="$m $h * * $day"
+  fi
+  [ -n "$cron" ] && cron_parse "$cron" || { echo "\"$1\" isn't a schedule: $SCHEDULE_HELP" >&2; return 1; }
+  echo "$cron"
+}
+# One cron field as the numbers it holds (" 1 2 3 "): numbers, ranges, lists and steps, between $2 and $3.
+cron_field() {
+  local parts part lo hi step out=" " n
+  [[ "$1" != ,* && "$1" != *, ]] || return 1
+  IFS=, read -ra parts <<<"$1"
+  for part in "${parts[@]}"; do
+    [[ "$part" =~ ^(\*|([0-9]{1,2})(-([0-9]{1,2}))?)(/([0-9]{1,2}))?$ ]] || return 1
+    step=$((10#${BASH_REMATCH[6]:-1}))
+    if [ "${BASH_REMATCH[1]}" = "*" ]; then lo=$2; hi=$3
+    else
+      lo=$((10#${BASH_REMATCH[2]})); hi=$lo
+      # 5-9 ends at 9; 5/2, as cron reads it, at the field's last.
+      if [ -n "${BASH_REMATCH[4]}" ]; then hi=$((10#${BASH_REMATCH[4]})); elif [ -n "${BASH_REMATCH[6]}" ]; then hi=$3; fi
+    fi
+    [ "$step" -ge 1 ] && [ "$lo" -ge "$2" ] && [ "$hi" -le "$3" ] && [ "$lo" -le "$hi" ] || return 1
+    for ((n = lo; n <= hi; n += step)); do out+="$n "; done
+  done
+  echo "$out"
+}
+# Five cron fields into CRON_MIN, CRON_HOUR, CRON_DOM, CRON_MON and CRON_DOW; fails on anything else.
+cron_parse() {
+  local f; read -ra f <<<"$1"
+  [ "${#f[@]}" = 5 ] || return 1
+  CRON_MIN="$(cron_field "${f[0]}" 0 59)" && CRON_HOUR="$(cron_field "${f[1]}" 0 23)" && CRON_DOM="$(cron_field "${f[2]}" 1 31)" \
+    && CRON_MON="$(cron_field "${f[3]}" 1 12)" && CRON_DOW="$(cron_field "${f[4]}" 0 7)" || return 1
+  CRON_DOW="${CRON_DOW// 7 / 0 }"  # Sunday is 0 or 7
+  # cron's own rule: with both the day of the month and the weekday set, a day that fits either one counts.
+  CRON_EITHER=1; [[ "${f[2]}" == \** || "${f[4]}" == \** ]] && CRON_EITHER=""
+  return 0
+}
+# The first minute after $2 (seconds) that cron $1 fits, in this Mac's zone, as seconds; fails with none in four
+# years (31 February). It walks by the day, then the hour, then the minute, reading the clock at each step, so a
+# day of 23 or 25 hours is walked as it is.
+# shortcut: a time in the hour the clocks repeat in autumn comes twice that night; skip the second if that is felt.
+cron_next() {
+  cron_parse "$1" || return 1
+  local t=$(($2 - $2 % 60 + 60)) end=$(($2 + 126230400)) M H d mo w day
+  while [ "$t" -le "$end" ]; do
+    printf -v M '%(%M %H %d %m %w)T' "$t"; read -r M H d mo w <<<"$M"
+    M=$((10#$M)); H=$((10#$H)); d=$((10#$d)); mo=$((10#$mo)); day=""
+    if [[ "$CRON_MON" == *" $mo "* ]]; then
+      if [ -n "$CRON_EITHER" ]; then [[ "$CRON_DOM" == *" $d "* || "$CRON_DOW" == *" $w "* ]] && day=1
+      else [[ "$CRON_DOM" == *" $d "* && "$CRON_DOW" == *" $w "* ]] && day=1; fi
+    fi
+    # Not this day: on to its last hour, then over midnight (never past the next day's first minutes).
+    if [ -z "$day" ]; then t=$((t + (H < 23 ? (23 - H) * 3600 : 3600) - M * 60))
+    elif [[ "$CRON_HOUR" != *" $H "* ]]; then t=$((t + 3600 - M * 60))
+    elif [[ "$CRON_MIN" != *" $M "* ]]; then t=$((t + 60))
+    else echo "$t"; return 0; fi
+  done
+  return 1
+}
+# A schedule checked whole: its cron fields, then its next $2 runs from now (seconds), a line each. Fails saying why.
+schedule_runs() {
+  local cron t n; cron="$(schedule_cron "$1")" || return 1
+  echo "$cron"; t="$(epoch)"
+  for ((n = 0; n < ${2:-1}; n++)); do
+    t="$(cron_next "$cron" "$t")" || { echo "\"$1\" never comes: no such day in the next four years" >&2; return 1; }
+    echo "$t"
+  done
+}
+
+# Queues a run of automation $1, started by its "schedule" or by "you" (Run now: yours, so it starts with the agent
+# off, as ▶ Start does). One at a time: 1 while the last one waits or runs, or waits for your answer (a new run would
+# replace its item, and its question with it, to meet the same question); 2 when it couldn't be queued. Each run is a
+# new session: what carries over is in its memory/.
+auto_queue() {
+  local id="automation-$1" f tmp; f="$(item "$id")"
+  case "$(get "$id" .status)" in running | queued | paused | blocked) return 1 ;; esac
+  alive "$id" && return 1
+  tmp="$(mktemp "$f.XXXXXX" 2>/dev/null)" || { log "couldn't queue $id"; return 2; }
+  jq -c --arg id "$id" --arg a "$1" --arg t "$(now)" --arg by "$2" \
+    '{id: $id, kind: "automation", automation: $a, repo: .project, title: .name, status: "queued", queued: $t, by: $by}
+      + (if $by == "you" then {manual: true} else {} end)' "$(auto_file "$1")" > "$tmp" && mv "$tmp" "$f" \
+    || { rm -f "$tmp"; log "couldn't queue $id"; return 2; }
+  log "$id queued ($2)"
+}
+
+# Each active automation whose schedule had a time since the last look gets one run, however many times passed (the
+# Mac asleep, or the agent off: no tick looked). On a tick only, so a stopped agent starts none.
+enqueue_automations() {
+  local a cron last next nowe why; nowe="$(epoch)"
+  for a in $(auto_ids); do
+    why="$(auto_broken "$a")"; auto_say "$a" "$why"; [ -z "$why" ] || continue
+    [ "$(auto_get "$a" .state)" = active ] || continue
+    auto_homeless "$a" && continue
+    # A run on nothing would still be paid for.
+    has_instructions "$a" || { auto_pause "$a" "Paused until it has instructions"; continue; }
+    cron="$(schedule_cron "$(auto_get "$a" .schedule)")"
+    # A number, or from now: bash arithmetic on a record's own words would run them.
+    last="$(auto_get "$a" '.checked | numbers | floor')"; [[ "$last" =~ ^[0-9]{1,12}$ ]] || last="$nowe"
+    next="$(cron_next "$cron" "$last")" && [ "$next" -le "$nowe" ] || { auto_put "$a" --argjson t "$nowe" '.checked = $t'; continue; }
+    # Noted as looked at first: with a record that can't be written it would be due again at every tick, a run each.
+    auto_put "$a" --argjson t "$nowe" '.checked = $t' || continue
+    auto_queue "$a" schedule
+    case $? in
+      1) log "automation $a: due, but its last run isn't over, or waits for you: no second one" ;;
+      2) auto_put "$a" --argjson t "$last" '.checked = $t'; log "automation $a: due, but its run couldn't be queued: the next check tries again" ;;
+    esac
+  done
+}
+
+# A run of an automation that ended, however it did (finalize, a dead worker, no instructions, cancel): a line in its
+# runs.jsonl, and its failures in a row counted. The fifth pauses it and says so; only a run that ends done starts over.
+auto_ended() {
+  local a status report why; a="$(auto_of "$1")"; [ -n "$a" ] && [ -f "$(auto_file "$a")" ] || return 0
+  status="$(get "$1" .status)"; report="$(get "$1" .report)"; [ -f "$report" ] || report=""
+  jq -c --arg r "$report" --arg t "$(now)" '{started: (.started // .queued), finished: (.finished // $t), status, cost: (.cost // 0),
+    note: (.note // ""), by: (.by // "schedule"), report: $r}' "$(item "$1")" >> "$AUTOS/$a/runs.jsonl" \
+    || log "$1: its run couldn't be kept in $AUTOS/$a/runs.jsonl"
+  case "$status" in
+    done) auto_put "$a" '.fails = 0' ;;
+    failed)
+      auto_put "$a" '.fails = (((.fails | numbers) // 0) + 1)'
+      # One you paused yourself stays as you left it.
+      if [ "$(auto_get "$a" '.fails | numbers')" -ge 5 ] 2>/dev/null && [ "$(auto_get "$a" .state)" = active ]; then
+        why="Paused itself after 5 failed runs in a row. The last: $(get "$1" .note)"
+        auto_pause "$a" "$why" && put "$1" --arg n "$why" '.note = $n'  # the Queue shows the run's note
+      fi ;;
+    blocked | behind | cancelled) ;;  # neither a failure nor a good run: the count stays (#51's ruling, the owner's to change)
+    *) log "$1 ended \"$status\", which no run ends as: its automation's count stays" ;;
+  esac
+}
+
+# A starter's header line ("name: …", "schedule: …", "description: …", above its first empty line).
+starter_field() { [ -n "$1" ] && sed -n "1,/^\$/s/^$2: //p" "$1" | head -1; }
+
+# The fields add and edit take, into OPT (the caller's), each checked as it will be used. A bare word is the name.
+auto_opts() {
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --name | --project | --schedule | --description | --model | --instructions | --starter)
+        [ $# -ge 2 ] || { echo "$1 needs a value" >&2; return 1; }
+        OPT[${1#--}]="$2"; shift 2 ;;
+      --*) echo "unknown option $1" >&2; return 1 ;;
+      *) [[ -v OPT[name] ]] && { echo "one name, quoted: \"$1\" is a second" >&2; return 1; }
+        OPT[name]="$1"; shift ;;
+    esac
+  done
+  if [[ -v OPT[name] ]]; then
+    jq -en --arg v "${OPT[name]}" "$JQ_PLAIN"'$v | test("\\S") and length <= 80 and plain and (test("\n") | not)' >/dev/null \
+      || { echo "a name is one line, 80 characters at most" >&2; return 1; }
+  fi
+  if [[ -v OPT[description] ]]; then
+    jq -en --arg v "${OPT[description]}" "$JQ_PLAIN"'$v | length <= 300 and plain and (test("\n") | not)' >/dev/null \
+      || { echo "a description is one line, 300 characters at most" >&2; return 1; }
+  fi
+  if [[ -v OPT[project] ]]; then
+    [[ "${OPT[project]}" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] && in_list "${OPT[project]}" "$REPOS" \
+      || { echo "\"${OPT[project]}\" isn't one of your projects${REPOS:+ ($REPOS)}: an automation runs in a project's clone" >&2; return 1; }
+  fi
+  if [[ -v OPT[schedule] ]]; then schedule_runs "${OPT[schedule]}" >/dev/null || return 1; fi
+  if [[ -v OPT[model] ]]; then
+    [ -z "${OPT[model]}" ] || [[ "${OPT[model]}" =~ ^$MODEL_NAME$ ]] || { echo "\"${OPT[model]}\" isn't a model's name" >&2; return 1; }
+  fi
+  if [[ -v OPT[instructions] ]]; then
+    [ -f "${OPT[instructions]}" ] && grep -q '[^[:space:]]' "${OPT[instructions]}" \
+      || { echo "${OPT[instructions]}: no instructions there" >&2; return 1; }
+  fi
+}
+
+auto_add() {
+  local -A OPT=()
+  local id dir st="" name schedule runs cron next why=""
+  auto_opts "$@" || exit 1
+  if [[ -v OPT[starter] ]]; then
+    st="$HERE/prompts/starter-${OPT[starter]}.md"
+    [[ "${OPT[starter]}" =~ ^[a-z0-9-]+$ ]] && [ -f "$st" ] \
+      || { echo "no starter \"${OPT[starter]}\": blockodile automation starters lists them" >&2; exit 1; }
+  fi
+  name="${OPT[name]:-$(starter_field "$st" name)}"; schedule="${OPT[schedule]:-$(starter_field "$st" schedule)}"
+  [ -n "$name" ] && [ -n "$schedule" ] && [[ -v OPT[project] ]] || {
+    echo 'usage: automation add "<name>" --project <owner/repo> --schedule "<schedule>" [--instructions <file>] [--model <model>] [--description "<text>"]' >&2
+    echo '   or: automation add --starter <key> --project <owner/repo> (automation starters lists them)' >&2; exit 1; }
+  id="$(tr 'A-Z' 'a-z' <<<"$name" | sed -E 's/[^a-z0-9]+/-/g; s/^-+//' | cut -c1-40 | sed -E 's/-+$//')"
+  [ -n "$id" ] || { echo "a name needs a letter or a number" >&2; exit 1; }
+  dir="$AUTOS/$id"
+  [ ! -e "$dir" ] || { echo "there is an automation \"$id\" already: edit it, or give this one another name" >&2; exit 1; }
+  runs="$(schedule_runs "$schedule" 1)" || exit 1
+  { read -r cron; read -r next; } <<<"$runs"
+  mkdir -p "$dir/reports" "$dir/memory" || { echo "couldn't make $dir" >&2; exit 1; }
+  if [[ -v OPT[instructions] ]]; then cp "${OPT[instructions]}" "$dir/instructions.md"
+  # A starter's prompt is one you haven't read: it waits until you have (the ticket's "edit before saving").
+  elif [ -n "$st" ]; then sed '1,/^$/d' "$st" > "$dir/instructions.md"; why="Paused until you've read its instructions"
+  else : > "$dir/instructions.md"; why="Paused until it has instructions"; fi
+  jq -n --arg id "$id" --arg n "$name" --arg d "${OPT[description]:-$(starter_field "$st" description)}" --arg p "${OPT[project]}" \
+    --arg s "$schedule" --arg m "${OPT[model]:-}" --arg t "$(now)" --argjson c "$(epoch)" --arg why "$why" \
+    '{id: $id, name: $n, description: $d, project: $p, schedule: $s, model: $m, created: $t, checked: $c, fails: 0}
+      + (if $why == "" then {state: "active"} else {state: "paused", pausedWhy: $why} end)' > "$dir/automation.json" \
+    && [ -f "$dir/instructions.md" ] || { rm -rf "${AUTOS:?}/$id"; echo "couldn't write $dir" >&2; exit 1; }
+  log "automation $id added"
+  if [ -n "$st" ] && [ -n "$why" ]; then echo "added $id, paused until you've read its instructions: read or edit $dir/instructions.md, then automation resume $id"
+  elif [ -n "$why" ]; then echo "added $id, paused until it has instructions: write them in $dir/instructions.md, then automation resume $id"
+  else echo "added $id: $cron (this Mac's local time), next $(when "$next")"; echo "its instructions: $dir/instructions.md"; fi
+}
+
+auto_edit() {
+  local id="${1:-}"; [ $# -gt 0 ] && shift; valid_auto "$id"
+  local -A OPT=()
+  local k set='{}'
+  auto_opts "$@" || exit 1
+  [[ -v OPT[starter] ]] && { echo "a starter is for add" >&2; exit 1; }
+  if [ "${#OPT[@]}" = 0 ]; then
+    echo "its instructions: $AUTOS/$id/instructions.md"
+    echo 'the rest: automation edit <id> [--name "<name>"] [--project <owner/repo>] [--schedule "<schedule>"] [--model <model>] [--description "<text>"] [--instructions <file>]'
+    return 0
+  fi
+  if [[ -v OPT[instructions] ]]; then
+    cp "${OPT[instructions]}" "$AUTOS/$id/instructions.md" || { echo "couldn't write $AUTOS/$id/instructions.md" >&2; exit 1; }
+  fi
+  for k in name project schedule description model; do
+    [[ -v OPT[$k] ]] && set="$(jq -c --arg k "$k" --arg v "${OPT[$k]}" '.[$k] = $v' <<<"$set")"
+  done
+  # A new schedule counts from now: what the old one missed isn't made up.
+  auto_put "$id" --argjson s "$set" --argjson t "$(epoch)" '. + $s | if $s.schedule then .checked = $t else . end'
+  [ "$(jq -c --argjson s "$set" '. as $r | [$s | to_entries[] | select($r[.key] != .value)] | length' "$(auto_file "$id")")" = 0 ] \
+    || { echo "couldn't write $(auto_file "$id")" >&2; exit 1; }
+  log "automation $id edited"; echo "changed $id"
+}
+
+auto_run() {
+  valid_auto "$1"
+  local why; why="$(auto_broken "$1")"; [ -z "$why" ] || { echo "$1 can't run: $why" >&2; exit 1; }
+  has_instructions "$1" || { echo "$1 has no instructions yet: write them in $AUTOS/$1/instructions.md" >&2; exit 1; }
+  auto_homeless "$1" && { echo "$1 is paused: its project $(auto_get "$1" .project) isn't one of your projects anymore" >&2; exit 1; }
+  auto_queue "$1" you
+  case $? in
+    0) ;;
+    1) case "$(get "automation-$1" .status)" in
+        paused) echo "$1's last run is paused in the Queue: unpause or cancel it (automation-$1)" >&2 ;;
+        blocked) echo "$1's last run waits for your answer: reply to it, or cancel or skip it (automation-$1)" >&2 ;;
+        *) echo "$1's last run isn't over ($(get "automation-$1" .status)): one at a time" >&2 ;;
+      esac; exit 1 ;;
+    *) echo "couldn't queue a run of $1: autopilot.log says why" >&2; exit 1 ;;
+  esac
+  detach "$BASH" "$SELF" _continue
+  echo "queued a run of $1 (automation-$1)"
+}
+
+# Its record, its instructions, its reports and its memory go, and its run's item, a run under way stopped first.
+auto_remove() {
+  valid_auto "$1"
+  local id="automation-$1"
+  if [ -f "$(item "$id")" ]; then
+    if [ -n "$(get "$id" .pid)" ] || [ "$(get "$id" .status)" = running ]; then stop_run "$id"; fi
+    rm -f "$(item "$id")" "$STATE/text/$id.txt"
+  fi
+  rm -rf "${AUTOS:?}/$1" || { echo "couldn't delete $AUTOS/$1" >&2; exit 1; }
+  rm -f "$STATE/automation-$1.said"
+  log "automation $1 removed"; echo "removed $1, with its reports and memory"
+}
+
+# Every automation as the window lists it (apps/desktop/src/automations.rs reads these keys), in this Mac's local time:
+# its state as the tick takes it (broken when it leaves it alone; paused, by you, by itself or by its run paused in
+# the Queue; blocked while its last run waits for your answer; else failed when its latest run failed; else active),
+# its next run and its last.
+auto_list() {
+  local a cron next nowe out='[]' last row why run; nowe="$(epoch)"
+  for a in $(auto_ids); do
+    why="$(auto_broken "$a")"
+    if [ -n "$why" ]; then
+      out="$(jq -c --arg id "$a" --arg n "$(auto_get "$a" '.name | strings')" --arg p "$(auto_get "$a" '.project | strings')" \
+        --arg s "$(auto_get "$a" '.schedule | strings')" --arg why "$why" --arg dir "$AUTOS/$a" \
+        '. + [{id: $id, name: (if $n == "" then $id else $n end), description: "", project: $p, schedule: $s, cron: "", model: "",
+          state: "broken", why: $why, nextAt: "", running: false, last: null, folder: $dir}]' <<<"$out")"
+      continue
+    fi
+    next=""; cron="$(schedule_cron "$(auto_get "$a" .schedule)")"; run="$(get "automation-$a" .status)"
+    [ "$(auto_get "$a" .state)" = active ] && [ "$run" != paused ] && [ "$run" != blocked ] && next="$(cron_next "$cron" "$nowe")"
+    last="$(jq -cR "$RUN_LINE" "$AUTOS/$a/runs.jsonl" 2>/dev/null | tail -n 1)"
+    row="$(jq -c --slurpfile d "$(auto_file "$a")" --arg dir "$AUTOS/$a" --arg cron "$cron" --arg next "${next:+$(when "$next")}" \
+      --argjson last "${last:-null}" --arg run "$run" "$FMT_JQ"'
+      . + [$d[0] | {id: $dir | split("/") | last, name, description: ((.description | strings) // ""), project, schedule, cron: $cron,
+        model: ((.model | strings) // ""),
+        state: (if .state == "paused" then "paused" elif $run == "paused" then "held" elif $run == "blocked" then "blocked"
+          elif $last.status == "failed" then "failed" else "active" end),
+        why: (if .state == "paused" then ((.pausedWhy | strings) // "") elif $run == "paused" then "Its last run is paused in the Queue: unpause or cancel it there"
+          elif $run == "blocked" and .state != "paused" then "Its last run waits for your answer" else ((.pausedWhy | strings) // "") end),
+        nextAt: $next, running: ($run == "running" or $run == "queued"),
+        last: (if $last then {status: $last.status, at: ($last.started | secs | localtime | strftime("%a %d %b %H:%M"))} else null end),
+        folder: $dir}]' <<<"$out" 2>/dev/null)" && out="$row" || log "automation $a can't be read"
+  done
+  if [ "${1:-}" = --json ]; then echo "$out"; return; fi
+  [ "$out" != '[]' ] || { echo "no automations yet: automation starters lists five to begin with"; return; }
+  echo "Automations (times are this Mac's local time)"
+  jq -r '.[] | [.id, (.state + (if .why == "" then "" else ": " + .why end)), .project, .schedule,
+    (if .nextAt == "" then "-" else "next " + .nextAt end), (if .last then "last \(.last.status) \(.last.at)" else "no run yet" end)] | @tsv' <<<"$out" \
+    | column -t -s $'\t'
+}
+
+auto_log() {
+  valid_auto "$1"
+  local f="$AUTOS/$1/runs.jsonl" out; [ -f "$f" ] || f=/dev/null
+  # A line cut short is skipped, as usage skips one. Latest first.
+  out="$(jq -cR "$RUN_LINE" "$f" | jq -cs "$FMT_JQ"'
+    map({started, finished, status, cost: ((.cost | numbers) // 0), note: ((.note | strings) // ""), by: ((.by | strings) // "schedule"),
+      report: ((.report | strings) // ""), at: (.started | secs | localtime | strftime("%a %d %b %H:%M")),
+      seconds: ((.finished | secs) - (.started | secs))}) | reverse')" \
+    || { echo "couldn't read $f" >&2; exit 1; }
+  if [ "${2:-}" = --json ]; then echo "$out"; return; fi
+  [ "$out" != '[]' ] || { echo "no runs yet"; return; }
+  jq -r "$FMT_JQ"'.[] | [.at, .status, (.seconds | hm), (.cost | usd), (if .by == "you" then "Run now" else "schedule" end),
+    (if .report != "" then .report else .note end)] | @tsv' <<<"$out" | column -t -s $'\t'
+}
+
+auto_starters() {
+  local f out='[]'
+  for f in "$HERE"/prompts/starter-*.md; do
+    [ -f "$f" ] || continue
+    out="$(jq -c --arg k "$(basename "$f" .md | sed 's/^starter-//')" --arg n "$(starter_field "$f" name)" --arg s "$(starter_field "$f" schedule)" \
+      --arg d "$(starter_field "$f" description)" '. + [{key: $k, name: $n, schedule: $s, description: $d}]' <<<"$out")"
+  done
+  if [ "${1:-}" = --json ]; then echo "$out"
+  else jq -r '.[] | [.key, .name, .schedule, .description] | @tsv' <<<"$out" | column -t -s $'\t'; fi
+}
+
+automation() {
+  local sub="${1:-}" runs cron t line=""; [ $# -gt 0 ] && shift
+  # A run changes no automation, said here and not only by the run hook's reading of a command's words: every run has
+  # BLOCKODILE_RUN, and blockodile hands its environment on.
+  case "$sub" in add | edit | run | pause | resume | remove)
+    [ -z "${BLOCKODILE_RUN:-}" ] || { echo "a run can't $sub an automation: that's the owner's" >&2; exit 1; }
+    auto_owner || { echo "a run can't $sub an automation: this is called from inside a run ($RUN_ABOVE)" >&2; exit 1; } ;;
+  esac
+  case "$sub" in
+    list) auto_list "${1:-}" ;;
+    starters) auto_starters "${1:-}" ;;
+    # A schedule shown back before it's saved: its cron fields and its next three runs.
+    check) runs="$(schedule_runs "${1:-}" 3)" || exit 1
+      { read -r cron; while read -r t; do line+="$(when "$t"), "; done; } <<<"$runs"
+      echo "$cron (this Mac's local time)"; echo "next: ${line%, }" ;;
+    add) auto_add "$@" ;;
+    edit) auto_edit "$@" ;;
+    run) auto_run "${1:-}" ;;
+    pause) valid_auto "${1:-}"; auto_put "$1" '.state = "paused" | del(.pausedWhy)'; auto_resnap "$1"
+      [ "$(auto_get "$1" .state)" = paused ] || { echo "couldn't write $(auto_file "$1")" >&2; exit 1; }
+      log "automation $1 paused"; echo "paused $1: its schedule starts nothing until you resume it" ;;
+    # From now: what it missed while paused isn't made up, and its failures start over.
+    resume) valid_auto "${1:-}"
+      has_instructions "$1" || { echo "$1 has no instructions yet: write them in $AUTOS/$1/instructions.md" >&2; exit 1; }
+      # Paused for what a run may have written, or for a prompt you haven't read: a click, as approve, since a run can
+      # type a command (from a script file no text check reads) but can't click.
+      case "$(auto_get "$1" .pausedWhy)" in "$AUTO_CHANGED" | "Paused until you've read its instructions")
+        [ "$(/usr/bin/uname 2>/dev/null)" != Darwin ] \
+          || dialog_approves "Resume $(auto_get "$1" .name)?"$'\n\n'"$(auto_get "$1" .pausedWhy)"$'\n\n'"Its instructions: $AUTOS/$1/instructions.md" >&2 \
+          || { echo "not resumed" >&2; exit 1; } ;;
+      esac
+      auto_put "$1" --argjson t "$(epoch)" '.state = "active" | .fails = 0 | .checked = $t | del(.pausedWhy)'; auto_resnap "$1"
+      [ "$(auto_get "$1" .state)" = active ] || { echo "couldn't write $(auto_file "$1")" >&2; exit 1; }
+      log "automation $1 resumed"; echo "resumed $1" ;;
+    remove) auto_remove "${1:-}" ;;
+    log) auto_log "${1:-}" "${2:-}" ;;
+    *) echo 'usage: automation list [--json] | starters [--json] | check "<schedule>" | add … | edit <id> … | run <id> | pause <id> | resume <id> | remove <id> | log <id> [--json]' >&2; exit 1 ;;
+  esac
+}
+
 finalize() {
   local id="$1" logf="$2" rc="${3:-0}" out_of_time="${4:-}" result cost marker status note key prs
   result="$(jq -rRs '[split("\n")[] | fromjson? | select(.type=="result")] | last | .result // ""' "$logf")"
@@ -1525,6 +2110,7 @@ finalize() {
     *) status=failed ;;
   esac
   [ "$(get "$id" .status)" = cancelled ] && status=cancelled
+  auto_changed "$id"
   # API overloaded / 5xx mid-run isn't the run's fault: resume the same session after 2 minutes, twice at most.
   if [ "$status" = failed ] && [ -z "$out_of_time" ] && grep -qE '"terminal_reason":"api_error"|API Error: (5[0-9][0-9]|Overloaded)' "$logf" \
      && [ "$(get "$id" '.apiRetries // 0')" -lt 2 ]; then
@@ -1542,6 +2128,7 @@ finalize() {
     '.status=$s | .note=$n | .cost=($c|tonumber) | .finished=$t | .prs=(if ($p|length) > 0 then $p else .prs end) | del(.pid, .apiRetries, .prEnded, .ticketClosed)'
   log "$id $status: $note (\$$cost)"
   ledger "$id" "$status" "${cost:-0}"
+  [ "$status" = cancelled ] || auto_ended "$id"  # cancel writes that line: the worker it stops rarely gets here
   if [ "$(get "$id" .kind)" = ticket ]; then
     key="$(get "$id" .key)"
     case "$status" in
@@ -1653,12 +2240,15 @@ REVIEW_STEPS="Read Diff Posted"
 FIX_STEPS="Worktree Code Checks Push CI"
 MENTION_STEPS="Read Answered"
 FINDINGS_STEPS="Read Diff"
+AUTOMATION_STEPS="Work Report"
 
 # Step index = highest step marker seen in the item's logs (a resumed session keeps its earlier steps).
 progress() {
   local logf="$1" kind="$2" max=0 calls i pat
   [ -f "$logf" ] || { echo 0; return; }
   local all=("${logf%-[0-9]*-[0-9]*.jsonl}"-[0-9]*-[0-9]*.jsonl)
+  # An automation's item has the same id at every run: its other logs are other runs, each done to its last step.
+  [ "$kind" != automation ] || all=("$logf")
   # Only the lines with tool calls: parsing whole logs (tens of MB) on every menu refresh cost seconds of CPU.
   calls="$(grep -h '"type":"tool_use"' "${all[@]}" 2>/dev/null | jq -rRs '[split("\n")[] | fromjson? | select(.type=="assistant") | .message.content[]?
     | select(.type=="tool_use") | .name + " " + (.input | tostring)] | join("\n")')"
@@ -1672,6 +2262,11 @@ EOF
     while read -r i pat; do grep -qiE -e "$pat" <<<"$calls" && max=$i; done <<'EOF'
 1 pr view|issue view|/issues/[0-9]+|/pulls/[0-9]+
 2 pr comment|issue comment|pr review|/replies|-X POST|--method POST|-f body
+EOF
+  elif [ "$kind" = automation ]; then
+    while read -r i pat; do grep -qiE -e "$pat" <<<"$calls" && max=$i; done <<'EOF'
+1 .
+2 ^Write .*/reports/
 EOF
   elif [ "$kind" = fix ]; then  # a fix round reads the PR and its threads first: no PR or reviewer steps to jump to
     while read -r i pat; do grep -qiE -e "$pat" <<<"$calls" && max=$i; done <<'EOF'
@@ -1737,7 +2332,7 @@ json() {
   ls "$ITEMS"/*.json >/dev/null 2>&1 && items="$(jq -s 'sort_by(.started // .queued) | reverse' "$ITEMS"/*.json)"
   for id in $(ids_where '.status=="running"'); do
     logf="$(get "$id" .log)"; kind="$(get "$id" .kind)"
-    case "$kind" in review) steps="$REVIEW_STEPS" ;; fix) steps="$FIX_STEPS" ;; mention) steps="$MENTION_STEPS" ;; findings) steps="$FINDINGS_STEPS" ;; *) steps="$TICKET_STEPS" ;; esac
+    case "$kind" in review) steps="$REVIEW_STEPS" ;; fix) steps="$FIX_STEPS" ;; mention) steps="$MENTION_STEPS" ;; findings) steps="$FINDINGS_STEPS" ;; automation) steps="$AUTOMATION_STEPS" ;; *) steps="$TICKET_STEPS" ;; esac
     live="$(jq --arg id "$id" --arg d "$(doing "$logf")" --argjson r "$(recent "$logf" "$(get "$id" .session)")" \
       --arg steps "$steps" --argjson at "$(progress "$logf" "$kind")" \
       '.[$id]={doing:$d, recent:($r|map(.s)), recentAt:($r|map(.at)), steps:($steps|split(" ")), step:$at}' <<<"$live")"
@@ -1785,7 +2380,13 @@ stop_run() {
   close_tabs "$1"
 }
 
-cancel() { valid_id "$1"; put "$1" '.status="cancelled"'; stop_run "$1"; log "cancelled $1"; echo "cancelled $1"; continue_after; }
+cancel() {
+  valid_id "$1"; local was; was="$(get "$1" .status)"
+  put "$1" '.status="cancelled"'; stop_run "$1"
+  # A run stopped here never reaches its own end (finalize): what ends with a run is done now.
+  [ "$was" != running ] || { auto_changed "$1"; auto_ended "$1"; }
+  log "cancelled $1"; echo "cancelled $1"; continue_after
+}
 
 # forget-repo <owner/repo>: the window's Remove project and delete its tickets. That repository's tickets and reviews
 # that aren't done are deleted, one with a run stopped first; done ones stay, as usage counts them. Worktrees stay on disk.
@@ -1822,7 +2423,7 @@ pause_item() {
   valid_id "$1"
   case "$(get "$1" .status)" in
     running) put "$1" '.status="paused" | .resumeMsg=(.resumeMsg // "You were paused and are now resumed. Check where you are (git status, any PR), then continue the workflow to the end. End with the AUTOPILOT line.")'
-             stop_run "$1"; put "$1" 'del(.pid)'; continue_after ;;
+             stop_run "$1"; put "$1" 'del(.pid)'; auto_changed "$1"; continue_after ;;
     queued) put "$1" '.status="paused"' ;;
     *) echo "$1 is $(get "$1" .status), nothing to pause"; return 1 ;;
   esac
@@ -2005,6 +2606,7 @@ main() {
       echo refreshed ;;
     json) json ;;
     usage) shift; usage "$@" ;;
+    automation) shift; automation "$@" ;;
     ended) mark_ended ;;
     board) [ -n "$(ticket_sources)" ] || { echo "no ticket tracker: set TICKETS in config.env" >&2; exit 1; }
       # A ticket two sources list (the Mac's own Jira board and a project's own Jira project) once, as the first says it.
@@ -2098,7 +2700,7 @@ main() {
     trust-guards) if [ "${2:-}" = --ask ]; then ask_trust_guards; else trust_guards "${2:-}" && echo "guard files trusted"; fi ;;
     install) install ;;
     uninstall) launchctl unload "$PLIST" 2>/dev/null; rm -f "$PLIST"; echo "uninstalled" ;;
-    *) sed -n '3,5p' "$SELF" | sed 's/^# //'; exit 1 ;;
+    *) sed -n '3,6p' "$SELF" | sed 's/^# //'; exit 1 ;;
   esac
 }
 main "$@"; exit $?

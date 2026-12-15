@@ -2,6 +2,7 @@
 //! A sidebar of projects, each with its tickets and sessions, the selected one's terminal, what needs
 //! you, and Autopilot's queue.
 
+mod automations;
 mod bar_panel;
 mod board;
 mod board_view;
@@ -256,6 +257,8 @@ enum Cmd {
     Welcome,
     /// The Usage page (`usage.rs`).
     Usage,
+    /// The Automations page (`automations.rs`).
+    Automations,
     /// The Changes tab: the selected ticket's pull request, read in the window (`pr_view.rs`).
     Changes,
     /// Approves the pull request at this link, as the owner, of this head commit (the one on screen).
@@ -811,6 +814,8 @@ struct Desktop {
     page: Option<project_page::Page>,
     /// The Usage page's period and its last read (`usage.rs`).
     usage: usage::State,
+    /// The Automations page: the engine's list, and the view shown (`automations.rs`).
+    automations: automations::State,
     readiness: readiness::State,
     start: project_page::Start,
     /// The chat block's Claude session and its transcript as read so far, each session's draft (by
@@ -1123,6 +1128,7 @@ impl Desktop {
             run_trees: None,
             page: None,
             usage: Default::default(),
+            automations: Default::default(),
             readiness: Default::default(),
             start: Default::default(),
             board_stale: false,
@@ -1308,12 +1314,17 @@ impl Desktop {
             Ok(s) => {
                 self.approving = model::approving(self.approving.take(), &s.guards);
                 self.board_stale |= model::tickets_moved(self.items(), &s.items);
+                let autos_moved = model::runs_moved("automation", self.items(), &s.items);
                 // A ticket taken off the list that has news is on it again, for good (`model::back`).
                 let back = model::back(&s.items, &self.projects.hidden);
                 for id in &back {
                     self.projects.hidden.remove(id);
                 }
                 (self.autopilot, self.autopilot_error) = (Some(s), None);
+                // "running now", the last run and the next are the engine's list's: read again.
+                if autos_moved && matches!(self.page, Some(project_page::Page::Automations)) {
+                    self.read_automations(cx);
+                }
                 self.approve_own(cx);
                 // Saved now, not at Herdr's next read: a restart meanwhile would hide it again.
                 if !back.is_empty() {
@@ -4200,6 +4211,12 @@ fn palette_entries(
     e.push(Entry::new("Welcome guide", "App", None, Cmd::Welcome));
     e.push(Entry::new("Usage", "Autopilot", None, Cmd::Usage));
     e.push(Entry::new(
+        "Automations",
+        "Autopilot",
+        None,
+        Cmd::Automations,
+    ));
+    e.push(Entry::new(
         "Start copied ticket",
         "Autopilot",
         None,
@@ -4743,6 +4760,7 @@ impl Desktop {
             Some(Cmd::QueuePage) => self.open_queue(window, cx),
             Some(Cmd::Welcome) => self.open_welcome(window, cx),
             Some(Cmd::Usage) => self.open_usage(window, cx),
+            Some(Cmd::Automations) => self.open_automations(window, cx),
             Some(Cmd::Changes) => self.show_changes(window, cx),
             Some(Cmd::PrApprove(url, head)) => self.pr_review(url, Some(head), None, cx),
             Some(Cmd::PrMerge(url, head)) => self.pr_merge(url, head, cx),
@@ -5449,6 +5467,66 @@ fn block(header: impl IntoElement, body: impl IntoElement) -> Div {
         .child(body)
 }
 
+/// A page in place of the selection (Usage, Automations): one block, its header row over its body.
+fn page(header: Div, body: Stateful<Div>) -> AnyElement {
+    div()
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .p(px(3.))
+        .child(block(header, body).flex_1())
+        .into_any_element()
+}
+
+/// A page's header row: its title, then a `div().flex_1()` and its buttons.
+fn page_header() -> Div {
+    div().flex().flex_1().min_w_0().items_center().gap(px(8.))
+}
+
+/// A page's body, scrolling.
+fn page_body(id: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .px(px(16.))
+        .pb(px(12.))
+}
+
+/// A page's Done: back to the selection.
+fn done_button(cx: &mut Context<Desktop>) -> Stateful<Div> {
+    button("page-done", "Done", true, true)
+        .flex_none()
+        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.leave_page(cx)))
+}
+
+/// A line that stands for a page's rows: nothing yet, or why there are none.
+fn page_line(text: impl Into<SharedString>, color: u32) -> Div {
+    div().py(px(12.)).text_color(c(color)).child(text.into())
+}
+
+/// A page's small print: a section's title, the note at its end.
+fn page_note(text: impl Into<SharedString>) -> Div {
+    div()
+        .pt(px(16.))
+        .text_size(px(12.))
+        .text_color(c(DIM))
+        .child(text.into())
+}
+
+/// What a page read, or the line to show while the read runs or when it failed.
+fn unread<T>(read: &Option<Result<T, String>>) -> Result<&T, AnyElement> {
+    match read {
+        None => Err(page_line("Reading…", DIM).into_any_element()),
+        Some(Err(e)) => Err(page_line(e.clone(), RED).into_any_element()),
+        Some(Ok(t)) => Ok(t),
+    }
+}
+
 /// A terminal block's header icon (ThinkRail's "Terminal 1" tab).
 fn terminal_icon() -> gpui::Svg {
     svg()
@@ -5662,6 +5740,7 @@ impl Render for Desktop {
                         Some(project_page::Page::Project(w)) => self.page_view(w, cx),
                         Some(project_page::Page::Welcome) => self.welcome_view(cx),
                         Some(project_page::Page::Usage) => self.usage_view(cx),
+                        Some(project_page::Page::Automations) => self.automations_view(cx),
                         None => self.blocks(cx).into_any_element(),
                     })
                     .children(self.dock_view(cx))
@@ -6174,21 +6253,43 @@ impl Desktop {
             );
         }
         list = list.child(
-            div().flex().px(px(6.)).mt(px(6.)).child(
-                button(
-                    "usage",
-                    "Usage",
-                    self.page == Some(project_page::Page::Usage),
-                    true,
+            div()
+                .flex()
+                .gap(px(6.))
+                .px(px(6.))
+                .mt(px(6.))
+                .child(
+                    button(
+                        "usage",
+                        "Usage",
+                        self.page == Some(project_page::Page::Usage),
+                        true,
+                    )
+                    .tooltip(|_, cx| {
+                        cx.new(|_| dock::Tip("Runs, PRs and cost per project".into()))
+                            .into()
+                    })
+                    .on_click(
+                        cx.listener(|this, _: &ClickEvent, window, cx| this.open_usage(window, cx)),
+                    ),
                 )
-                .tooltip(|_, cx| {
-                    cx.new(|_| dock::Tip("Runs, PRs and cost per project".into()))
+                .child(
+                    button(
+                        "automations",
+                        "Automations",
+                        self.page == Some(project_page::Page::Automations),
+                        true,
+                    )
+                    .tooltip(|_, cx| {
+                        cx.new(|_| {
+                            dock::Tip("Prompts of yours the agent runs on a schedule".into())
+                        })
                         .into()
-                })
-                .on_click(
-                    cx.listener(|this, _: &ClickEvent, window, cx| this.open_usage(window, cx)),
+                    })
+                    .on_click(cx.listener(
+                        |this, _: &ClickEvent, window, cx| this.open_automations(window, cx),
+                    )),
                 ),
-            ),
         );
         let off = self.hidden_count();
         if off > 0 {
@@ -7680,6 +7781,7 @@ mod tests {
         assert_eq!(find(&e, "Open queue"), Some(Cmd::QueuePage));
         assert_eq!(find(&e, "Welcome guide"), Some(Cmd::Welcome));
         assert_eq!(find(&e, "Usage"), Some(Cmd::Usage));
+        assert_eq!(find(&e, "Automations"), Some(Cmd::Automations));
         assert_eq!(find(&e, "Leave fullscreen"), Some(Cmd::Grid(GridKey::Full)));
         assert_eq!(
             find(&e, "Start Autopilot"),

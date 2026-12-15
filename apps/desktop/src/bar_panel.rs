@@ -160,7 +160,7 @@ impl Desktop {
         let items: &[Item] = s.as_ref().map_or(&[], |s| &s.items);
         let open = |lane: usize| {
             (items.iter())
-                .filter(|i| model::in_lane(i, lane) && !model::finished(i))
+                .filter(|i| model::on_tab(i, lane) && !model::finished(i))
                 .count()
         };
         let to_do = match &self.board {
@@ -455,7 +455,7 @@ impl Desktop {
             };
             return crate::empty(says).into_any_element();
         };
-        let ours = |i: &&Item| model::in_lane(i, lane);
+        let ours = |i: &&Item| model::on_tab(i, lane);
         let lane_of =
             |items: Vec<&Item>| -> Vec<Item> { items.into_iter().filter(ours).cloned().collect() };
         let needs = lane_of(model::needs_you(&s.items));

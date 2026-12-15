@@ -18,6 +18,7 @@ export const AGENT_COMMANDS: Record<string, string> = {
   resume: 'resume',
   tail: 'tail',
   usage: 'usage',
+  automation: 'automation',
 };
 
 type Io = { write: (s: string) => void };
@@ -55,8 +56,8 @@ export const agentPaths = (home = homedir()) => ({
 });
 
 /**
- * `agent install [--from <folder>]`: an Autopilot run from its repo moves in (its config and state
- * copied, never over yours), the guards are trusted as they now are, and the tick is installed (it
+ * `agent install [--from <folder>]`: an Autopilot run from its repo moves in (its config, state and
+ * automations copied, never over yours), the guards are trusted as they now are, and the tick is installed (it
  * replaces the old one: same launchd label). Then `uninstall`, `doctor` and `trust`.
  */
 export function agentSetup(argv: string[], io: Io = stdout): number {
@@ -98,6 +99,12 @@ export function agentSetup(argv: string[], io: Io = stdout): number {
     if (existsSync(state)) {
       cpSync(state, to.state, { recursive: true, force: false, errorOnExist: false });
       io.write(`copied ${state} into ${to.state} (what was there is kept)\n`);
+    }
+    // Its automations live beside its config, and so beside yours here: the same merge.
+    const [autos, yours] = [join(from, 'automations'), join(dirname(to.config), 'automations')];
+    if (existsSync(autos)) {
+      cpSync(autos, yours, { recursive: true, force: false, errorOnExist: false });
+      io.write(`copied ${autos} into ${yours} (what was there is kept)\n`);
     }
   }
   return runEngine(['trust-guards']) || runEngine(['install']);

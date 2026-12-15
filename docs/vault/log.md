@@ -347,6 +347,21 @@ level's criteria reach the next), nine pillars, 27 criteria each with a reason a
 200 runs kept so the level has a history. A project's page shows it on a Readiness tab beside its Board.
 Handing the failing list to the agent is not built. [[wiki/architecture/readiness|Readiness]].
 
+## [2026-12-15 04:30] feature | Automations: a prompt of yours on a schedule
+
+Ticket #48. The engine keeps each automation in a folder of its own beside its config, the tick queues a run
+when a scheduled time has passed (missed ones made up once), and a run is an item of kind `automation` in its
+own lane. `blockodile automation …` and the window's Automations page are the engine's commands.
+[[wiki/architecture/automations|Automations]].
+
+## [2026-12-15 09:30] fix | Automations: what a run can't change, and what no longer fails silently
+
+The review of PR #51. A run can't change an automation: the engine refuses its six changing commands inside
+a run, the hook lets it write only its own `reports/` and `memory/` (every compared path in small letters,
+which closes #53), and an automation that changed while a run was going is paused until you've read it. A
+blocked run holds its schedule; a broken record is listed and said once; `put_file` gives up instead of
+hanging the tick; a starter is added paused. [[wiki/architecture/automations|Automations]].
+
 ## [2026-12-15 09:40] review | Readiness after PR #50's review
 
 A folder inside a repository is scored as the repository; a git failure, an unreadable file and a
@@ -355,3 +370,21 @@ link are each said as what they are; a kept file that doesn't fit loses nothing 
 end-to-end folder is not a unit test; the window keeps a report through a failed Refresh and checks
 Node's version. One fixture holds the CLI's JSON and the window's parser together.
 [[wiki/architecture/readiness|Readiness]].
+
+## [2026-12-15 12:30] fix | Automations: the after-the-run check covers state and memory
+
+A security review of PR #51: the check that pauses an automation changed during a run now also
+compares its state and another automation's `memory/`, with the engine's own pauses and resumes
+noted as they happen; the run hook lets only `automation list|log|starters|check` through and
+refuses a command that unsets or sets `BLOCKODILE_RUN`. Text checks narrow, the check after the
+run is the backstop. [[wiki/architecture/automations|Automations]].
+
+## [2026-12-15 14:00] fix | Automations: the engine knows a run by its callers, and each run keeps its own note
+
+The second security review of PR #51. `automation add|edit|run|pause|resume|remove` is refused when a
+caller is a running item's process (a run's child can't unset that, as it can `BLOCKODILE_RUN`); resuming
+one paused for a change during a run, or a starter not read, takes a dialog's click; each run keeps its
+own note of the automations (`autosums.d/<run id>`), leaving out memory of automations whose own run
+overlapped it; a queued run doesn't start on a definition that changed; a link in `memory/` keeps an
+automation from running; the menu bar panel lists automation runs on Tickets; a run held in the Queue
+is `held`, with no Resume. [[wiki/architecture/automations|Automations]].

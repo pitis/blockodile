@@ -31,6 +31,8 @@ pub enum Page {
     Welcome,
     /// The Usage page (`usage.rs`).
     Usage,
+    /// The Automations page (`automations.rs`).
+    Automations,
 }
 
 #[derive(Default)]
@@ -288,7 +290,7 @@ pub fn type_key(draft: &mut String, k: &Keystroke) -> Typed {
 pub fn board_has_keys(page: Option<&Page>, tab: bool, readiness: bool) -> bool {
     match page {
         Some(Page::Project(_)) => !readiness,
-        Some(Page::Welcome | Page::Usage) => false,
+        Some(Page::Welcome | Page::Usage | Page::Automations) => false,
         None => tab,
     }
 }
@@ -330,7 +332,7 @@ impl Desktop {
     pub(crate) fn page_project(&self) -> Option<&str> {
         match self.page.as_ref()? {
             Page::Project(w) => Some(w),
-            Page::Welcome | Page::Usage => None,
+            Page::Welcome | Page::Usage | Page::Automations => None,
         }
     }
 
@@ -425,6 +427,9 @@ impl Desktop {
 
     /// The page's keys, each to whose it is (`page_step`).
     pub(crate) fn page_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) -> bool {
+        if self.page == Some(Page::Automations) {
+            return self.automations_key(k, cx);
+        }
         // The welcome guide's and Usage's own key is Escape, back to the selection; any other is the window's.
         if matches!(self.page, Some(Page::Welcome | Page::Usage)) {
             let back = k.key == "escape" && !k.modifiers.modified();
@@ -789,6 +794,7 @@ impl Desktop {
         match self.box_typing() {
             _ if self.page == Some(Page::Welcome) => "click a step's button to do it · Esc back",
             _ if self.page == Some(Page::Usage) => "Esc back",
+            _ if self.page == Some(Page::Automations) => self.automations_keys_line(),
             _ if self.readiness.shown => "click a criterion for its reason and fix · Esc board",
             true => "↵ send · ⇧↵ new line · Tab board · Esc clear, then board",
             false => "←→↑↓ pick · ↵ details · ⌘↵ start · / find · type to write · Esc back",

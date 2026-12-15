@@ -23,6 +23,8 @@ const COMMANDS: Record<string, string> = {
   resume: 'Turn the agent back on',
   tail: "Follow an item's run",
   usage: 'Runs, PRs and cost per project: [week|month|all] [--json|--csv]',
+  automation:
+    'A prompt of yours on a schedule: list, add, edit, run, pause, resume, remove, log (starters, check)',
   readiness: 'How ready a repository is for an agent: [<folder>] [--json] [--last]',
   agent: 'Set the agent up: install [--from <folder>], uninstall, doctor, trust',
 };
@@ -31,7 +33,7 @@ const HELP = `Usage: blockodile <command> [options]
 
 Commands:
 ${Object.entries(COMMANDS)
-  .map(([name, about]) => `  ${name.padEnd(11)}${about}`)
+  .map(([name, about]) => `  ${name.padEnd(12)}${about}`)
   .join('\n')}
 `;
 
