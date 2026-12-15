@@ -123,11 +123,12 @@ Autopilot's settings in settings.json's `autopilot` object
 ([[wiki/architecture/autopilot-settings|Autopilot's settings]]). Chips and switches keep typos out:
 a `runModel` typed `opus-5.5` stops every run.
 
-- **Each key is on one page** (`AUTOPILOT`'s fourth column, `settings_of`, tested: 22, 10, 7 and 4).
+- **Each key is on one page** (`AUTOPILOT`'s fourth column, `settings_of`, tested: 23, 12, 7 and 4).
   - **Tracker**: where the tickets and the code are, the repositories, how often it checks, then
     each tracker's own keys (GitHub's first). Its last line says tokens stay in config.env.
   - **Runs**: the model, the effort (and a kind of run's own, `Kind::Efforts`: checked against
-    `RUN_KINDS` and `chat::EFFORTS`, a test holding both to autopilot.sh's pattern), how long a run may go (and a project's own limit), the
+    `RUN_KINDS` and `chat::EFFORTS`, a test holding both to autopilot.sh's pattern), how long a run may go (and a project's own limit), a project's wiki folder (`wikiDirByRepo`,
+    `Kind::WikiDirs`: checked as the engine checks it, `wiki::pair`), the
     branches' prefix, the workspace, the context window, `maxTickets`, `talk`.
   - **Reviews**: whose PRs, the reviewers its PRs ask, the review rules (and a project's own), PR
     screenshots, `githubOwner`, `maxReviews`.
