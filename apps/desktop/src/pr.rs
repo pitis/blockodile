@@ -73,13 +73,27 @@ pub fn posts_on(shown: Option<&str>, asked: &str) -> Result<(), String> {
     }
 }
 
-/// The pull request an item's Changes tab shows: the one a review or a fix round is of (its own
-/// link: its summary can name another), a ticket's first GitHub one. None for one that isn't GitHub's.
+/// The pull request an item's Changes tab shows first: the one a review or a fix round is of (its
+/// own link: its summary can name another), a ticket's first GitHub one. None for one that isn't GitHub's.
 pub fn of(i: &crate::model::Item) -> Option<String> {
+    all_of(i).into_iter().next()
+}
+
+/// Every pull request the item's Changes tab can show: a review's own, a ticket's GitHub ones, in
+/// its order. With more than one, the tab asks which (`qa::pr_tabs`).
+pub fn all_of(i: &crate::model::Item) -> Vec<String> {
     if i.is_review() {
-        return i.url.clone().filter(|u| github(u).is_some());
+        return i
+            .url
+            .clone()
+            .filter(|u| github(u).is_some())
+            .into_iter()
+            .collect();
     }
-    i.prs().iter().find(|u| github(u).is_some()).cloned()
+    (i.prs().iter())
+        .filter(|u| github(u).is_some())
+        .cloned()
+        .collect()
 }
 
 /// What a write goes by: the read on screen, of the head commit shown when it was asked (`head`).

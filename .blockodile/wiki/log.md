@@ -477,3 +477,13 @@ Opening [[wiki/architecture/desktop-wiki|Wiki]] keeps the existing session tabs 
 ## [2026-12-15 20:25] config | Codex reviews Blockodile PRs
 
 Blockodile uses Codex `/review` alone. The Claude toolkit remains available in [[wiki/architecture/project-processes|Processes]] for projects that select Claude or Both.
+
+## [2026-12-15 21:30] feature | QA and a human Merge on a ticket's pull request
+
+The Changes tab gets Run QA. The checks come from the default branch's `.blockodile/qa.json` and
+run on the PR's head in a disposable checkout, with scratch state. Each result is passed, failed,
+unavailable or stale, tied to that head, with its log and evidence kept on this Mac. Merge waits
+for required checks and, on a ticket with several PRs, for a pick. Blockodile's own QA:
+`test/run.sh` and the window's `cargo test`, now with a GPUI test-harness scenario.
+[[wiki/architecture/qa|QA]] (#73).
+

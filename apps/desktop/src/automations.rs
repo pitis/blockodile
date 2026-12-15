@@ -1029,7 +1029,9 @@ mod tests {
         );
         // Run now only where the engine would start one; Resume only for the automation's own pause.
         assert_eq!(
-            list.iter().map(|a| (can_run(a), turn(a))).collect::<Vec<_>>(),
+            list.iter()
+                .map(|a| (can_run(a), turn(a)))
+                .collect::<Vec<_>>(),
             vec![
                 (true, Some("pause")),
                 (true, Some("resume")),

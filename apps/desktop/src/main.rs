@@ -32,6 +32,7 @@ mod processes;
 mod project_page;
 mod project_settings;
 mod projects;
+mod qa;
 mod queue;
 mod queue_page;
 mod readiness;

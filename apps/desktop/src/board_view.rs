@@ -547,17 +547,22 @@ impl Desktop {
         }
         self.busy(&t.id, true, cx);
         let dir = t.worktree.clone().unwrap_or(t.folder.clone());
-        let (id, merged) = (t.id.clone(), pr.clone());
+        let (id, merged, state) = (t.id.clone(), pr.clone(), self.cli.state.clone());
         cx.spawn(async move |this, cx| {
             let r = (cx.background_executor())
                 .spawn(async move {
                     let dir = Path::new(&dir);
+                    // QA its project requires (#73), on the head merged.
+                    let head = crate::qa::merge_check(dir, &pr, &state)?;
+                    let matched = head.map(|h| format!("--match-head-commit={h}"));
                     let allowed = "mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed";
                     let repo = board::run("gh", &["repo", "view", "--json", allowed], dir)?;
                     let repo =
                         serde_json::from_str(&repo).map_err(|e| format!("gh repo view: {e}"))?;
                     let flag = board::merge_flag(&repo).ok_or("The repository allows no merge")?;
-                    board::run("gh", &["pr", "merge", flag, "--", &pr], dir)
+                    let mut args = vec!["pr", "merge", flag];
+                    args.extend(matched.as_deref());
+                    board::run("gh", &[args, vec!["--", &pr]].concat(), dir)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {

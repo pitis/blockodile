@@ -1,0 +1,18 @@
+{
+  "checks": [
+    {
+      "name": "engine",
+      "run": "test/run.sh",
+      "needs": ["bash", "jq", "git"],
+      "required": true,
+      "timeoutMinutes": 30
+    },
+    {
+      "name": "desktop",
+      "run": "cd apps/desktop && touch src/main.rs && CARGO_TARGET_DIR=\"$HOME/.cache/blockodile/desktop-target\" cargo test",
+      "needs": ["cargo"],
+      "required": true,
+      "timeoutMinutes": 40
+    }
+  ]
+}

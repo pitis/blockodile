@@ -1,0 +1,944 @@
+//! QA of a pull request (#73): the checks its project lists in `.blockodile/qa.json` on its default
+//! branch, run on the PR's head in a disposable checkout of the project's own clone, with scratch
+//! state, logs and evidence kept on this Mac. A result is of the head it ran on: a push, a base sync
+//! included, makes it stale. Merge waits for the required ones (`gate`); nothing here merges.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use gpui::prelude::FluentBuilder;
+use gpui::{
+    AnyElement, ClickEvent, Context, Div, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, div, px,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::{AMBER, BRIGHT, DIM, Desktop, FG, LIME, LINE, RED, button, c};
+
+/// Where a project lists its checks: read from its default branch, never from the pull request's
+/// head, so a pull request can't change what it is checked by.
+pub const CONFIG: &str = ".blockodile/qa.json";
+
+/// What a check's exit says: 0 passed; 77 ("can't run here", as automake's skip) and 127 (a
+/// command not found) unavailable, never passed; anything else failed.
+const UNAVAILABLE: [i32; 2] = [77, 127];
+
+/// A project's config as read from its default branch: Ok(None) when it has none.
+pub type ConfigRead = Result<Option<Config>, String>;
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    pub checks: Vec<Spec>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Spec {
+    pub name: String,
+    /// A `sh -c` line, run at the checkout's root.
+    pub run: String,
+    /// Tools it can't run without: one missing from PATH makes it unavailable, never passed.
+    #[serde(default)]
+    pub needs: Vec<String>,
+    /// Merge waits until it passed on the head shown.
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default = "minutes")]
+    pub timeout_minutes: u64,
+}
+
+fn minutes() -> u64 {
+    20
+}
+
+/// The config, checked: at most 20 checks, each named once in `[A-Za-z0-9._-]`, a command, and a
+/// time limit of 1 to 120 minutes.
+pub fn parse(text: &str) -> Result<Config, String> {
+    let cfg: Config = serde_json::from_str(text).map_err(|e| format!("{CONFIG}: {e}"))?;
+    if cfg.checks.is_empty() || cfg.checks.len() > 20 {
+        return Err(format!("{CONFIG}: list 1 to 20 checks"));
+    }
+    for (i, s) in cfg.checks.iter().enumerate() {
+        let named = !s.name.is_empty()
+            && s.name.len() <= 40
+            && (s.name.chars()).all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
+        if !named || cfg.checks[..i].iter().any(|o| o.name == s.name) {
+            return Err(format!(
+                "{CONFIG}: check {} needs a unique plain name",
+                i + 1
+            ));
+        }
+        if s.run.trim().is_empty() || !(1..=120).contains(&s.timeout_minutes) {
+            return Err(format!(
+                "{CONFIG}: {} needs a command and 1 to 120 minutes",
+                s.name
+            ));
+        }
+    }
+    Ok(cfg)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum State {
+    Passed,
+    Failed,
+    Unavailable,
+    /// Shown only: it ran on another head.
+    Stale,
+    /// Shown only: no run of it is kept.
+    NotRun,
+}
+
+impl State {
+    pub fn word(self) -> &'static str {
+        match self {
+            State::Passed => "passed",
+            State::Failed => "failed",
+            State::Unavailable => "unavailable",
+            State::Stale => "stale",
+            State::NotRun => "not run",
+        }
+    }
+}
+
+/// A run of every check, on one head.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Results {
+    pub url: String,
+    pub head: String,
+    /// The default branch's tip when it ran, for the record: a base sync is a new head anyway.
+    pub base: String,
+    /// Unix seconds.
+    pub at: i64,
+    pub checks: Vec<Outcome>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Outcome {
+    pub name: String,
+    pub required: bool,
+    pub state: State,
+    /// Why, in a line: its exit, its time limit, the tool it lacks.
+    pub why: String,
+    /// Its output, and the folder its screenshots and other evidence go to.
+    pub log: String,
+    pub evidence: String,
+    pub seconds: u64,
+}
+
+/// Each configured check as shown for `head`: its kept outcome, stale when of another head.
+pub fn shown<'a>(
+    cfg: &'a Config,
+    results: Option<&'a Results>,
+    head: &str,
+) -> Vec<(&'a Spec, State, Option<&'a Outcome>)> {
+    (cfg.checks.iter())
+        .map(|s| {
+            let o = results.and_then(|r| r.checks.iter().find(|o| o.name == s.name));
+            let state = match (o, results) {
+                (Some(_), Some(r)) if r.head != head => State::Stale,
+                (Some(o), _) => o.state,
+                _ => State::NotRun,
+            };
+            (s, state, o)
+        })
+        .collect()
+}
+
+/// Why Merge must wait, if it must: a required check that hasn't passed on `head`. `cfg` is the
+/// default branch's: Ok(None) is a project with no QA, which nothing waits for.
+pub fn gate(
+    cfg: Option<&Result<Option<Config>, String>>,
+    results: Option<&Results>,
+    head: &str,
+) -> Option<String> {
+    let cfg = match cfg {
+        None => return Some("QA: its checks aren't read yet".into()),
+        Some(Err(why)) => return Some(format!("QA can't be checked: {why}")),
+        Some(Ok(None)) => return None,
+        Some(Ok(Some(cfg))) => cfg,
+    };
+    let missing: Vec<String> = (shown(cfg, results, head).into_iter())
+        .filter(|(s, state, _)| s.required && *state != State::Passed)
+        .map(|(s, state, _)| format!("{} {}", s.name, state.word()))
+        .collect();
+    (!missing.is_empty()).then(|| format!("QA required on this head: {}", missing.join(", ")))
+}
+
+/// For a merge with no QA strip on screen (the task board's): refused while the project's required
+/// QA hasn't passed on the head GitHub has now, and that head is the one merged (`--match-head-commit`).
+/// Ok(None): the project has no QA.
+pub fn merge_check(folder: &Path, url: &str, state: &Path) -> Result<Option<String>, String> {
+    let Some(cfg) = config(folder)? else {
+        return Ok(None);
+    };
+    let view = [
+        "pr",
+        "view",
+        url,
+        "--json",
+        "headRefOid",
+        "-q",
+        ".headRefOid",
+    ];
+    let head = crate::board::run_first("gh", &view, folder)?;
+    let kept = path(state, url).and_then(|p| read(&p));
+    match gate(Some(&Ok(Some(cfg))), kept.as_ref(), &head) {
+        Some(why) => Err(format!("Not merged: {why}")),
+        None => Ok(Some(head)),
+    }
+}
+
+/// Where `url`'s results are kept, beside its findings: `<state>/qa/<repo>-<n>.json`.
+pub fn path(state: &Path, url: &str) -> Option<PathBuf> {
+    let p = crate::findings::path(state, url)?;
+    Some(state.join("qa").join(p.file_name()?))
+}
+
+pub fn read(p: &Path) -> Option<Results> {
+    serde_json::from_slice(&fs::read(p).ok()?).ok()
+}
+
+fn git(folder: &Path, args: &[&str]) -> Result<String, String> {
+    crate::board::run_first("git", args, folder)
+}
+
+/// The clone's default branch as its remote-tracking name, `origin/main`.
+fn default_branch(folder: &Path) -> String {
+    git(
+        folder,
+        &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+    )
+    .unwrap_or_else(|_| "origin/main".into())
+}
+
+/// The project's QA config on its default branch as last fetched: None when it has none.
+pub fn config(folder: &Path) -> Result<Option<Config>, String> {
+    let file = format!("{}:{CONFIG}", default_branch(folder));
+    if git(folder, &["cat-file", "-e", &file]).is_err() {
+        return Ok(None);
+    }
+    parse(&git(folder, &["show", &file])?).map(Some)
+}
+
+/// Runs `url`'s QA on `head` in a disposable checkout of the project's clone at `folder`: its
+/// default branch and the pull request's head fetched, the config read from that branch, each
+/// check run with `path` as its PATH and its own scratch home; its logs and evidence go under
+/// `state/qa/`. Refused when the head moved since it was shown. The results are written and
+/// returned.
+pub fn run(
+    folder: &Path,
+    url: &str,
+    head: &str,
+    state: &Path,
+    path: &str,
+) -> Result<Results, String> {
+    let (_, n) = crate::pr::github(url).ok_or("QA runs on GitHub pull requests only")?;
+    let kept = self::path(state, url).ok_or("QA runs on GitHub pull requests only")?;
+    let base = default_branch(folder);
+    let short = base.strip_prefix("origin/").unwrap_or(&base);
+    git(folder, &["fetch", "--quiet", "origin", short])?;
+    git(
+        folder,
+        &["fetch", "--quiet", "origin", &format!("refs/pull/{n}/head")],
+    )?;
+    if git(folder, &["rev-parse", "FETCH_HEAD"])? != head {
+        return Err("Commits were pushed since: Refresh, then run QA again".into());
+    }
+    let cfg = config(folder)?.ok_or_else(|| {
+        format!(
+            "No QA configured: add {CONFIG} on its default branch (.blockodile/processes/qa.md)"
+        )
+    })?;
+    let base_sha = git(folder, &["rev-parse", &base])?;
+    let stem = kept
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string();
+    let scratch =
+        std::env::temp_dir().join(format!("blockodile-qa-{stem}-{}", crate::model::now()));
+    let src = scratch.join("src");
+    let src_s = src.to_string_lossy().to_string();
+    git(
+        folder,
+        &["worktree", "add", "--quiet", "--detach", &src_s, head],
+    )?;
+    let out = kept.with_extension("").join(head);
+    let checks = (cfg.checks.iter())
+        .map(|s| check(s, &src, &scratch, &out, path))
+        .collect();
+    // The checkout and its scratch home go; the logs and evidence stay.
+    let _ = git(folder, &["worktree", "remove", "--force", &src_s]);
+    let _ = fs::remove_dir_all(&scratch);
+    let r = Results {
+        url: url.into(),
+        head: head.into(),
+        base: base_sha,
+        at: crate::model::now(),
+        checks,
+    };
+    fs::create_dir_all(kept.parent().unwrap_or(state)).map_err(|e| e.to_string())?;
+    let json = serde_json::to_vec_pretty(&r).map_err(|e| e.to_string())?;
+    fs::write(&kept, json).map_err(|e| format!("{}: {e}", kept.display()))?;
+    Ok(r)
+}
+
+/// One check, in `src`, its output in `out/<name>.log`.
+fn check(s: &Spec, src: &Path, scratch: &Path, out: &Path, path: &str) -> Outcome {
+    let (log, evidence) = (out.join(format!("{}.log", s.name)), out.join(&s.name));
+    let mut o = Outcome {
+        name: s.name.clone(),
+        required: s.required,
+        state: State::Unavailable,
+        why: String::new(),
+        log: log.to_string_lossy().into(),
+        evidence: evidence.to_string_lossy().into(),
+        seconds: 0,
+    };
+    let lacks: Vec<&str> = (s.needs.iter())
+        .filter(|t| crate::install::on_path(t, path).is_none())
+        .map(String::as_str)
+        .collect();
+    if !lacks.is_empty() {
+        o.why = format!("Needs {}, not on PATH", lacks.join(", "));
+        return o;
+    }
+    let (home, tmp) = (scratch.join("home"), scratch.join("tmp"));
+    let files = ([&evidence, &home, &tmp]
+        .iter()
+        .try_for_each(fs::create_dir_all))
+    .and_then(|_| fs::File::create(&log))
+    .and_then(|f| f.try_clone().map(|e| (f, e)));
+    let Ok((stdout, stderr)) = files else {
+        o.why = format!("Its log couldn't be written in {}", out.display());
+        return o;
+    };
+    let started = Instant::now();
+    let child = Command::new("sh")
+        .args(["-c", &s.run])
+        .current_dir(src)
+        .env("PATH", path)
+        // Isolated: Blockodile's state and system paths, and temp files, in the scratch folder.
+        .env("BLOCKODILE_HOME", &home)
+        .env("BLOCKODILE_ROOT", scratch.join("root"))
+        .env("TMPDIR", &tmp)
+        .env("BLOCKODILE_QA", "1")
+        .env("BLOCKODILE_QA_EVIDENCE", &evidence)
+        .stdin(Stdio::null())
+        .stdout(stdout)
+        .stderr(stderr)
+        .spawn();
+    let mut child = match child {
+        Ok(c) => c,
+        Err(e) => {
+            o.why = format!("sh: {e}");
+            return o;
+        }
+    };
+    let limit = Duration::from_secs(s.timeout_minutes * 60);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break Some(st),
+            Ok(None) if started.elapsed() > limit => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(250)),
+            Err(_) => break None,
+        }
+    };
+    o.seconds = started.elapsed().as_secs();
+    (o.state, o.why) = match status.map(|st| st.code()) {
+        None => (
+            State::Failed,
+            format!("Stopped at its {}-minute limit", s.timeout_minutes),
+        ),
+        Some(Some(0)) => (State::Passed, "Exit 0".into()),
+        Some(Some(c)) if UNAVAILABLE.contains(&c) => {
+            (State::Unavailable, format!("Exit {c}: can't run here"))
+        }
+        Some(Some(c)) => (State::Failed, format!("Exit {c}")),
+        Some(None) => (State::Failed, "Killed by a signal".into()),
+    };
+    o
+}
+
+/// The tab's chips for a ticket with more than one pull request: each by its number, the shown one
+/// lit. Merge acts on the one picked here, never on a guess (`pick_needed`).
+pub fn pr_tabs<V: 'static>(
+    prs: &[String],
+    shown: &str,
+    cx: &mut Context<V>,
+    pick: fn(&mut V, String, &mut Context<V>),
+) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .px(px(12.))
+        .py(px(4.))
+        .border_b_1()
+        .border_color(c(LINE))
+        .child(
+            div()
+                .text_size(px(11.))
+                .text_color(c(DIM))
+                .child(format!("{} pull requests:", prs.len())),
+        )
+        .children(prs.iter().enumerate().map(|(i, u)| {
+            let label = crate::pr::name(u).unwrap_or_else(|| u.clone());
+            let u = u.clone();
+            button(
+                SharedString::from(format!("changes-pr-{i}")),
+                &label,
+                u == shown,
+                true,
+            )
+            .debug_selector(|| format!("changes-pr-{i}"))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| pick(this, u.clone(), cx)))
+        }))
+}
+
+/// Why Merge must wait for a pick: a ticket with several pull requests whose shown one wasn't picked.
+pub fn pick_needed(prs: &[String], picked: Option<&str>, shown: &str) -> Option<String> {
+    (prs.len() > 1 && picked != Some(shown)).then(|| {
+        format!(
+            "This ticket has {} pull requests: pick the one to merge above",
+            prs.len()
+        )
+    })
+}
+
+impl Desktop {
+    /// The project's clone for `url`'s repository: a project in the window whose folder's remote it is.
+    fn qa_folder(&self, url: &str) -> Option<String> {
+        let (repo, _) = crate::pr::github(url)?;
+        (self.settings_projects().into_iter())
+            .filter_map(|(w, _)| self.project_folder(&w).map(String::from))
+            .find(|f| (self.repo_of(f)).is_some_and(|(r, _)| r.eq_ignore_ascii_case(repo)))
+    }
+
+    /// `url`'s kept results and its project's config, read again: the config off the UI thread.
+    pub(crate) fn load_qa(&mut self, url: &str, cx: &mut Context<Self>) {
+        let kept = path(&self.cli.state, url).and_then(|p| read(&p));
+        self.changes.qa = Some((url.to_string(), kept));
+        let Some(folder) = self.qa_folder(url) else {
+            // shortcut: no clone in the window, so its config can't be read; Merge doesn't wait on
+            // what isn't known, and the strip says how to add it. Read it with gh if that's wanted.
+            self.changes.qa_config = Some((url.to_string(), None));
+            return cx.notify();
+        };
+        let u = url.to_string();
+        cx.spawn(async move |this, cx| {
+            let r = (cx.background_executor())
+                .spawn(async move { config(Path::new(&folder)) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                // A read for a pull request no longer on screen is dropped.
+                if this.changes_url().as_deref() == Some(u.as_str()) {
+                    this.changes.qa_config = Some((u, Some(r)));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The config read for `url`: None until read; Some(None) when its project isn't in the window.
+    fn qa_config_of(&self, url: &str) -> Option<Option<&Result<Option<Config>, String>>> {
+        let (u, r) = self.changes.qa_config.as_ref()?;
+        (u == url).then_some(r.as_ref())
+    }
+
+    fn qa_results_of(&self, url: &str) -> Option<&Results> {
+        let (u, r) = self.changes.qa.as_ref()?;
+        (u == url).then_some(r.as_ref()).flatten()
+    }
+
+    /// Why Merge of `url` at `head` must wait: a pull request not picked among its ticket's, or
+    /// QA its project requires that hasn't passed on `head`.
+    pub(crate) fn merge_wait(&self, url: &str, head: &str) -> Option<String> {
+        let prs = self
+            .selected_item()
+            .map(crate::pr::all_of)
+            .unwrap_or_default();
+        if let Some(why) = pick_needed(&prs, self.changes.pick.as_deref(), url) {
+            return Some(why);
+        }
+        match self.qa_config_of(url) {
+            Some(None) => None,
+            cfg => gate(cfg.flatten(), self.qa_results_of(url), head),
+        }
+    }
+
+    /// Run QA: `run` off the UI thread, on the head shown; one at a time.
+    fn run_qa(&mut self, url: String, head: String, cx: &mut Context<Self>) {
+        if self.changes.qa_running.is_some() {
+            return self.show("QA is already running: one run at a time".into(), true, cx);
+        }
+        let Some(folder) = self.qa_folder(&url) else {
+            let why = "QA runs in its project's clone: add the project to the window first";
+            return self.show(why.into(), true, cx);
+        };
+        let state = self.cli.state.clone();
+        let path = (self.agent_path.clone())
+            .or_else(|| std::env::var("PATH").ok())
+            .unwrap_or_default();
+        self.changes.qa_running = Some(url.clone());
+        self.changes.qa_error = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let (u, h) = (url.clone(), head.clone());
+            let r = (cx.background_executor())
+                .spawn(async move { run(Path::new(&folder), &u, &h, &state, &path) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.changes.qa_running = None;
+                match r {
+                    Ok(r) => {
+                        let n = |s| r.checks.iter().filter(|o| o.state == s).count();
+                        let said = format!(
+                            "QA on {}: {} passed, {} failed, {} unavailable",
+                            short(&r.head),
+                            n(State::Passed),
+                            n(State::Failed),
+                            n(State::Unavailable)
+                        );
+                        this.show(said, n(State::Failed) > 0, cx);
+                    }
+                    Err(why) => {
+                        this.changes.qa_error = Some((url.clone(), why.clone()));
+                        this.show(format!("QA didn't run: {why}"), true, cx);
+                    }
+                }
+                if this.changes_url().as_deref() == Some(url.as_str()) {
+                    this.load_qa(&url, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Under the review strip: the head QA is of, Run QA, and each configured check's state on
+    /// that head, with its log and evidence a click away.
+    pub(crate) fn qa_strip(&self, url: &str, head: &str, cx: &mut Context<Self>) -> AnyElement {
+        let running = self.changes.qa_running.as_deref() == Some(url);
+        let results = self.qa_results_of(url);
+        let line = |color: u32, text: String| {
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(px(11.))
+                .text_color(c(color))
+                .child(text)
+        };
+        let (cfg_says, rows): (Option<(u32, String)>, Vec<AnyElement>) =
+            match self.qa_config_of(url) {
+                None => (Some((DIM, "Reading its QA checks…".into())), Vec::new()),
+                Some(None) => (
+                    Some((
+                        DIM,
+                        "Its project isn't in the window: add it to run QA".into(),
+                    )),
+                    Vec::new(),
+                ),
+                Some(Some(Err(why))) => (Some((RED, why.clone())), Vec::new()),
+                Some(Some(Ok(None))) => (
+                    Some((
+                        DIM,
+                        format!("No QA configured: add {CONFIG} on its default branch"),
+                    )),
+                    Vec::new(),
+                ),
+                Some(Some(Ok(Some(cfg)))) => {
+                    let rows = (shown(cfg, results, head).into_iter().enumerate())
+                        .map(|(i, (s, state, o))| self.qa_row(i, s, state, o, cx))
+                        .collect();
+                    (None, rows)
+                }
+            };
+        let head_says = match results {
+            Some(r) if r.head == head => format!(
+                "QA · head {} · ran {}",
+                short(head),
+                crate::wiki::ago(r.at, crate::model::now(), false)
+            ),
+            Some(r) => format!(
+                "QA · head {} · last run on {}, before the latest push: stale",
+                short(head),
+                short(&r.head)
+            ),
+            None => format!("QA · head {} · not run yet", short(head)),
+        };
+        let can_run = !running
+            && !head.is_empty()
+            && matches!(self.qa_config_of(url), Some(Some(Ok(Some(_)))));
+        let (u, h) = (url.to_string(), head.to_string());
+        let run_button =
+            button(
+                "changes-qa-run",
+                match (running, results.is_some()) {
+                    (true, _) => "Running QA…",
+                    (false, true) => "Run QA again",
+                    (false, false) => "Run QA",
+                },
+                false,
+                can_run,
+            )
+            .when(can_run, |b| {
+                b.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.run_qa(u.clone(), h.clone(), cx)
+                }))
+            });
+        let error = (self.changes.qa_error.as_ref())
+            .filter(|(u, _)| u == url)
+            .map(|(_, why)| line(RED, format!("Last QA didn't run: {why}")));
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap(px(3.))
+            .px(px(12.))
+            .py(px(6.))
+            .border_b_1()
+            .border_color(c(LINE))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .min_w_0()
+                    .child(line(FG, head_says))
+                    .child(div().flex_1())
+                    .child(run_button),
+            )
+            .children(cfg_says.map(|(color, t)| line(color, t)))
+            .children(error)
+            .children(rows)
+            .into_any_element()
+    }
+
+    fn qa_row(
+        &self,
+        i: usize,
+        s: &Spec,
+        state: State,
+        o: Option<&Outcome>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let color = match state {
+            State::Passed => LIME,
+            State::Failed => RED,
+            State::Unavailable | State::Stale => AMBER,
+            State::NotRun => DIM,
+        };
+        let why = o.map_or_else(String::new, |o| format!("{} · {}s", o.why, o.seconds));
+        let link = |id: String, label: &str, target: Option<String>| {
+            let on = target.as_deref().is_some_and(|t| Path::new(t).exists());
+            button(SharedString::from(id), label, false, on).when_some(
+                target.filter(|_| on),
+                |b, t| {
+                    b.on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                        cx.open_with_system(Path::new(&t))
+                    }))
+                },
+            )
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .min_w_0()
+            .text_size(px(11.))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(80.))
+                    .text_color(c(color))
+                    .child(state.word()),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(c(BRIGHT))
+                    .child(s.name.clone()),
+            )
+            .child(div().flex_none().text_color(c(DIM)).child(if s.required {
+                "required"
+            } else {
+                "optional"
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(c(DIM))
+                    .child(why),
+            )
+            .child(link(
+                format!("changes-qa-log-{i}"),
+                "Log",
+                o.map(|o| o.log.clone()),
+            ))
+            .child(link(
+                format!("changes-qa-evidence-{i}"),
+                "Evidence",
+                o.map(|o| o.evidence.clone()),
+            ))
+            .into_any_element()
+    }
+}
+
+/// A commit as its first seven characters.
+fn short(sha: &str) -> &str {
+    &sha[..sha.len().min(7)]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(name: &str, run: &str, required: bool) -> Spec {
+        Spec {
+            name: name.into(),
+            run: run.into(),
+            required,
+            timeout_minutes: 1,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn config_is_checked() {
+        let ok = parse(
+            r#"{"checks":[{"name":"e2e","run":"pnpm e2e","required":true,"needs":["pnpm"]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(ok.checks[0].timeout_minutes, 20);
+        assert!(ok.checks[0].required);
+        for bad in [
+            r#"{"checks":[]}"#,
+            r#"{"checks":[{"name":"a b","run":"x"}]}"#,
+            r#"{"checks":[{"name":"a","run":"x"},{"name":"a","run":"y"}]}"#,
+            r#"{"checks":[{"name":"a","run":" "}]}"#,
+            r#"{"checks":[{"name":"a","run":"x","timeoutMinutes":0}]}"#,
+            r#"{"checks":[{"name":"a","run":"x","auto":true}]}"#,
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    fn outcome(name: &str, state: State) -> Outcome {
+        Outcome {
+            name: name.into(),
+            required: true,
+            state,
+            why: String::new(),
+            log: String::new(),
+            evidence: String::new(),
+            seconds: 0,
+        }
+    }
+
+    #[test]
+    fn results_are_of_their_head_and_merge_waits_for_required_ones() {
+        let cfg = Config {
+            checks: vec![
+                spec("e2e", "x", true),
+                spec("screens", "y", false),
+                spec("unit", "z", true),
+            ],
+        };
+        let r = Results {
+            head: "h1".into(),
+            checks: vec![
+                outcome("e2e", State::Passed),
+                outcome("screens", State::Unavailable),
+                outcome("unit", State::Failed),
+            ],
+            ..Default::default()
+        };
+        let states = |head| {
+            shown(&cfg, Some(&r), head)
+                .iter()
+                .map(|(_, s, _)| *s)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            states("h1"),
+            [State::Passed, State::Unavailable, State::Failed]
+        );
+        // A push, a base sync too, is another head: every result is stale.
+        assert_eq!(states("h2"), [State::Stale; 3]);
+        let some = Some(Ok(Some(cfg.clone())));
+        // Failing: merge waits for unit; the optional unavailable check doesn't hold it.
+        assert_eq!(
+            gate(some.as_ref(), Some(&r), "h1").unwrap(),
+            "QA required on this head: unit failed"
+        );
+        assert_eq!(
+            gate(some.as_ref(), Some(&r), "h2").unwrap(),
+            "QA required on this head: e2e stale, unit stale"
+        );
+        assert_eq!(
+            gate(some.as_ref(), None, "h1").unwrap(),
+            "QA required on this head: e2e not run, unit not run"
+        );
+        // Successful.
+        let mut ok = r.clone();
+        ok.checks[2].state = State::Passed;
+        assert_eq!(gate(some.as_ref(), Some(&ok), "h1"), None);
+        // An unavailable required check is never a pass.
+        ok.checks[0].state = State::Unavailable;
+        assert!(
+            gate(some.as_ref(), Some(&ok), "h1")
+                .unwrap()
+                .contains("e2e unavailable")
+        );
+        // No QA configured: nothing to wait for; not read or invalid: wait, and say why.
+        assert_eq!(gate(Some(&Ok(None)), None, "h1"), None);
+        assert!(gate(None, None, "h1").is_some());
+        assert!(
+            gate(Some(&Err("bad".into())), None, "h1")
+                .unwrap()
+                .contains("bad")
+        );
+    }
+
+    /// The Changes tab's PR chips in a view of their own, drawn and clicked by GPUI's test harness.
+    struct Picker {
+        prs: Vec<String>,
+        picked: Option<String>,
+    }
+
+    impl gpui::Render for Picker {
+        fn render(&mut self, _: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let shown = (self.picked.clone()).unwrap_or_else(|| self.prs[0].clone());
+            let prs = self.prs.clone();
+            div()
+                .size_full()
+                .child(pr_tabs(&prs, &shown, cx, |this: &mut Self, u, cx| {
+                    this.picked = Some(u);
+                    cx.notify();
+                }))
+        }
+    }
+
+    /// Ticket navigation (#73): a ticket with two pull requests shows the first, Merge waits for a
+    /// pick, and a click on the second's chip shows it and lets Merge act on that one only.
+    #[gpui::test]
+    fn qa_a_click_picks_which_of_a_tickets_prs_merge_acts_on(cx: &mut gpui::TestAppContext) {
+        let prs = vec![
+            "https://github.com/acme/app/pull/3".to_string(),
+            "https://github.com/acme/app/pull/4".to_string(),
+        ];
+        let (view, cx) = cx.add_window_view(|_, _| Picker {
+            prs: prs.clone(),
+            picked: None,
+        });
+        cx.run_until_parked();
+        assert!(
+            pick_needed(&prs, None, &prs[0])
+                .unwrap()
+                .contains("2 pull requests")
+        );
+        let chip = cx
+            .debug_bounds("changes-pr-1")
+            .expect("the second PR's chip is drawn");
+        cx.simulate_click(chip.center(), gpui::Modifiers::none());
+        let picked = view.read_with(cx, |v, _| v.picked.clone());
+        assert_eq!(picked.as_deref(), Some(prs[1].as_str()));
+        assert_eq!(pick_needed(&prs, picked.as_deref(), &prs[1]), None);
+        // The other one isn't picked: Merge of it still waits.
+        assert!(pick_needed(&prs, picked.as_deref(), &prs[0]).is_some());
+        // One pull request: nothing to pick.
+        assert_eq!(pick_needed(&prs[..1], None, &prs[0]), None);
+    }
+
+    fn sh(dir: &Path, cmd: &str) {
+        let ok = Command::new("sh")
+            .args(["-c", cmd])
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(
+            ok.status.success(),
+            "{cmd}: {}",
+            String::from_utf8_lossy(&ok.stderr)
+        );
+    }
+
+    /// A disposable project with a fake GitHub (a bare remote with a pull request's ref): QA runs
+    /// the default branch's checks on the PR's head, isolated, and keeps each check's log.
+    #[test]
+    fn a_run_checks_the_heads_code_with_the_default_branchs_config() {
+        let root = std::env::temp_dir().join(format!("bk-qa-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (remote, clone, state) = (
+            root.join("remote.git"),
+            root.join("clone"),
+            root.join("state"),
+        );
+        fs::create_dir_all(&clone).unwrap();
+        sh(&root, "git init -q --bare -b main remote.git");
+        let config = r#"{"checks":[
+            {"name":"pass","run":"test -f feature && echo $BLOCKODILE_HOME > \"$BLOCKODILE_QA_EVIDENCE/home\"","required":true},
+            {"name":"fail","run":"exit 3"},
+            {"name":"skip","run":"exit 77"},
+            {"name":"tool","run":"true","needs":["no-such-tool-qa"]}]}"#;
+        fs::create_dir_all(clone.join(".blockodile")).unwrap();
+        fs::write(clone.join(".blockodile/qa.json"), config).unwrap();
+        sh(
+            &clone,
+            "git init -q -b main && git -c user.name=t -c user.email=t@t commit -qam x --allow-empty && git add -A && git -c user.name=t -c user.email=t@t commit -qm config",
+        );
+        sh(
+            &clone,
+            &format!(
+                "git remote add origin {} && git push -q origin main && git fetch -q origin && git remote set-head origin main",
+                remote.display()
+            ),
+        );
+        // The PR's head: adds `feature` and tries to turn every check off; its own qa.json is ignored.
+        sh(
+            &clone,
+            "git checkout -qb pr && touch feature && echo '{\"checks\":[{\"name\":\"pass\",\"run\":\"true\"}]}' > .blockodile/qa.json && git add -A && git -c user.name=t -c user.email=t@t commit -qm pr && git push -q origin HEAD:refs/pull/7/head && git checkout -q main",
+        );
+        let head = git(&clone, &["rev-parse", "pr"]).unwrap();
+        let url = "https://github.com/acme/app/pull/7";
+        let path = std::env::var("PATH").unwrap();
+
+        let r = run(&clone, url, &head, &state, &path).unwrap();
+        let by = |n: &str| r.checks.iter().find(|o| o.name == n).unwrap().clone();
+        assert_eq!(r.checks.len(), 4);
+        assert_eq!(by("pass").state, State::Passed);
+        assert_eq!(by("fail").state, State::Failed);
+        assert_eq!(by("skip").state, State::Unavailable);
+        assert_eq!(by("tool").state, State::Unavailable);
+        assert!(by("tool").why.contains("no-such-tool-qa"));
+        // Its home was the scratch one, not yours, and the evidence stays after the checkout went.
+        let home = fs::read_to_string(Path::new(&by("pass").evidence).join("home")).unwrap();
+        assert!(home.contains("blockodile-qa-"), "{home}");
+        assert!(Path::new(&by("fail").log).is_file());
+        assert_eq!(read(&self::path(&state, url).unwrap()), Some(r.clone()));
+        assert!(
+            !git(&clone, &["worktree", "list"])
+                .unwrap()
+                .contains("blockodile-qa-")
+        );
+
+        // A head pushed since the one shown: refused, nothing run.
+        let err = run(&clone, url, "0000000", &state, &path).unwrap_err();
+        assert!(err.contains("pushed since"), "{err}");
+        let _ = fs::remove_dir_all(&root);
+    }
+}

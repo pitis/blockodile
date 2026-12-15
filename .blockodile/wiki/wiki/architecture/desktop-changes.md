@@ -12,6 +12,7 @@ sources:
     apps/desktop/src/chat_view.rs,
     apps/desktop/src/files.rs,
     apps/desktop/src/main.rs,
+    apps/desktop/src/qa.rs,
   ]
 ---
 
@@ -25,7 +26,7 @@ was opened).
 
 - **A Changes tab in the chat block's header**, after Board, the terminal's and Chat
   (`chat_tabs`), while the selected ticket has a pull request on GitHub or the selected review or
-  fix round is of one (`pr::of`: a ticket's first, as its chip has it). Its count is the pull
+  fix round is of one (`pr::of`: a ticket's first, as its chip has it; a ticket with several shows chips to pick another, [[wiki/architecture/qa|QA]]). Its count is the pull
   request's files, once read. Picking Board or Chat leaves it (`show_ticket_board`), a selection
   with no pull request leaves it for the chat (`sync_changes`), and while it shows, keys don't
   reach the chat's draft under it.
@@ -37,6 +38,7 @@ was opened).
   pane scrolling both ways (its lines `items_start`, as wide as they are: stretched to the pane,
   the sideways range was zero). One file at a time, styled when picked (`files::styled`, the Files
   panel's own, cut at its 2,000 lines).
+- **Under the review strip:** the QA strip, with Run QA and each check's result on the head shown ([[wiki/architecture/qa|QA]]). Merge also waits for required QA and for a pick among a ticket's pull requests.
 - **Bottom:** Open on GitHub, then Request changes, Approve and Merge, with why Merge is off
   beside it.
 
