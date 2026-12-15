@@ -1404,9 +1404,15 @@ max_for() { case "$1" in review|fix|mention|findings) echo "$MAX_REVIEWS" ;; aut
 # A project's wiki is written in the tickets' lane: it is a PR of code-sized work.
 lane_of() { case "$1" in review|fix|mention|findings) echo '(.kind=="review" or .kind=="fix" or .kind=="mention" or .kind=="findings")' ;; ticket|wiki) echo '(.kind=="ticket" or .kind=="wiki")' ;; *) echo ".kind==\"$1\"" ;; esac; }
 
-# Hard cap per kind, also for manual starts: over the cap the item stays queued until a slot frees.
+# disk clean (#56) checks and removes a worktree under disk.lock: no run starts meanwhile. A queued one starts next tick.
 start() {
   valid_id "$1"
+  lock "$STATE/disk.lock" || { echo "$1 not started: disk clean is removing a worktree"; return 1; }
+  start_now "$1"; local rc=$?
+  rm -rf "$STATE/disk.lock"; return "$rc"
+}
+# Hard cap per kind, also for manual starts: over the cap the item stays queued until a slot frees.
+start_now() {
   # Held means held: only Approve (or Retry, which asks the same) lets it go.
   [ "$(get "$1" .status)" = flagged ] && { echo "$1 is held: approve it first (approve $1)"; return 1; }
   local pid cmd kind max running
@@ -1922,39 +1928,69 @@ usage() {
 # shortcut: APFS clones (pnpm's import on macOS) share blocks no link count shows, so "reclaimable" can overstate;
 # `disk clean` reports the volumes' free space before and after, the real number.
 DISK_KEPT="$STATE/disk-kept.json"
-# A clone's config could name a command git runs on status (core.fsmonitor): never here.
-disk_git() { git -c core.fsmonitor=false "$@"; }
+# A clone's config could name a command git runs on status (core.fsmonitor): never here. Nor can it hide untracked
+# files (status.showUntrackedFiles=no) from status or from the check `git worktree remove` makes, which reads this too.
+disk_git() { git -c core.fsmonitor=false -c status.showUntrackedFiles=all "$@"; }
 disk_repo() { disk_git -C "$1" remote get-url origin 2>/dev/null | sed -E 's#\.git$##; s#^.*[:/]([^/:]+/[^/]+)$#\1#'; }
 disk_blocks() { if [ "$(uname)" = Darwin ]; then xargs -0 stat -f %b; else xargs -0 stat -c %b; fi; }
+# The items using worktree folder $1 on branch $2, as "<id>\tfolder|branch": each whose folder it is (<id>, <id>-<clone>,
+# a wiki's <id>-2, an automation's <id>-<slug>), or whose branch it has (a fix round works in its ticket's worktree).
+# A list that can't be read fails.
+disk_users() {
+  compgen -G "$ITEMS/*.json" >/dev/null || return 0
+  jq -rs --arg n "$1" --arg b "$2" '.[] | (.id as $i | $n == $i or ($n | startswith($i + "-"))) as $f
+    | select($f or ($b != "" and .branch == $b)) | "\(.id)\t\(if $f then "folder" else "branch" end)"' "$ITEMS"/*.json
+}
+# Why item $1 holds what it uses (empty: it doesn't). An ended one with a session and an open PR: Continue and a reply
+# resume it, in its worktree.
+disk_item_why() {
+  local st; [ -f "$(item "$1")" ] || return 0
+  st="$(get "$1" .status)"
+  alive "$1" && { echo "a session you took over is open"; return; }
+  case "$st" in
+    running|queued|paused) echo "its run is $st" ;;
+    skipped|cancelled) ;;
+    done|failed) [ -n "$(get "$1" .session)" ] && [ -n "$(get "$1" '.prs[0]')" ] && [ -z "$(get "$1" .prEnded)" ] || return 0
+      case "$(run_pr_state "$1" </dev/null)" in MERGED|CLOSED) ;; OPEN) echo "Continue can resume it: its PR is open" ;;
+        *) echo "Continue may resume it: its PR couldn't be looked up" ;; esac ;;
+    *) echo "it waits for you ($st)" ;;
+  esac
+}
 # Why an entry must stay (empty: it may go), checked again right before `disk clean` removes it. $1 kind, $2 path,
-# $3 the item's id. A worktree: Blockodile's (under .worktrees, a worktree of a clone in WORKSPACE, its item's or on a
-# BRANCH_PREFIX branch), no run or take-over using it and none waiting for you, nothing uncommitted, nothing unpushed.
+# $3 its ticket. A worktree: Blockodile's (under .worktrees, a worktree of a clone in WORKSPACE, the folder of an item
+# of that clone's repository or on a BRANCH_PREFIX branch), no item using it that holds it (disk_item_why), nothing
+# uncommitted, nothing unpushed.
 disk_why() {
-  local kind="$1" p="$2" id="$3" st n br common
-  if [ -f "$(item "$id")" ]; then
-    st="$(get "$id" .status)"
-    alive "$id" && { echo "a session you took over is open"; return; }
-    case " done failed skipped cancelled " in *" $st "*) ;;
-      *) case "$st" in running|queued|paused) echo "its run is $st" ;; *) echo "it waits for you ($st)" ;; esac; return ;; esac
-  fi
-  [ "$kind" = worktree ] || return 0
+  local kind="$1" p="$2" id="$3" n br common clone repo users u by w mine=""
+  [ "$kind" = worktree ] || { disk_item_why "$id"; return 0; }
   [ -d "$p" ] && [ ! -L "$p" ] && [ "$(cd "$p/.." 2>/dev/null && pwd -P)" = "$(cd "$WORKSPACE/.worktrees" 2>/dev/null && pwd -P)" ] \
     || { echo "not under $WORKSPACE/.worktrees"; return; }
   common="$(disk_git -C "$p" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" && [ -e "$p/.git" ] \
     || { echo "git couldn't read it"; return; }
-  [ "$(cd "${common%/.git}/.." 2>/dev/null && pwd -P)" = "$(cd "$WORKSPACE" && pwd -P)" ] || { echo "not a worktree of a clone in $WORKSPACE"; return; }
+  clone="${common%/.git}"
+  [ "$(cd "$clone/.." 2>/dev/null && pwd -P)" = "$(cd "$WORKSPACE" && pwd -P)" ] || { echo "not a worktree of a clone in $WORKSPACE"; return; }
   br="$(disk_git -C "$p" symbolic-ref --short -q HEAD)"
-  [ -f "$(item "$id")" ] || { [ -n "$BRANCH_PREFIX" ] && [[ "$br" == "$BRANCH_PREFIX"* ]]; } \
-    || { echo "not Blockodile's: no item $id, and its branch ${br:-(none)} isn't $BRANCH_PREFIX…"; return; }
-  n="$(disk_git -C "$p" status --porcelain 2>/dev/null)" || { echo "git couldn't read its changes"; return; }
+  users="$(disk_users "${p##*/}" "$br")" || { echo "couldn't read Autopilot's items"; return; }
+  repo="$(disk_repo "$clone")"
+  while IFS=$'\t' read -r u by <&3; do
+    [ -n "$u" ] || continue
+    w="$(disk_item_why "$u")"
+    [ -z "$w" ] || { if [ "$u" = "$id" ]; then echo "$w"; else echo "$u uses it: $w"; fi; return; }
+    # Its item's only if of this clone's repository: T-1 of one project doesn't make another's T-1-app Blockodile's.
+    [ "$by" = folder ] && [ -n "$repo" ] && [ "$(project_of "$u" | tr '[:upper:]' '[:lower:]')" = "${repo,,}" ] && mine=1
+  done 3<<<"$users"
+  [ -n "$mine" ] || { [ -n "$BRANCH_PREFIX" ] && [[ "$br" == "$BRANCH_PREFIX"* ]]; } \
+    || { echo "not Blockodile's: no item of ${repo:-its clone} for it, and its branch ${br:-(none)} isn't $BRANCH_PREFIX…"; return; }
+  n="$(disk_git -C "$p" status --porcelain --untracked-files=all 2>/dev/null)" || { echo "git couldn't read its changes"; return; }
   n="$(grep -c . <<<"$n")"
   [ "$n" = 0 ] || { echo "$n uncommitted change$([ "$n" = 1 ] || echo s)"; return; }
   n="$(disk_git -C "$p" rev-list --count HEAD --not --remotes 2>/dev/null)" || { echo "git couldn't read its commits"; return; }
   [ "$n" = 0 ] || echo "$n commit$([ "$n" = 1 ] || echo s) not on a remote"
 }
-# The entries as a JSON array: {kind, project, ticket, path, files, kb, exact, build, reclaimable, why, clone, failed}.
+# The entries as a JSON array: {kind, project, ticket, path, files, kb, exact, build, buildExact, reclaimable, why,
+# clone, failed}. A size that couldn't be measured is null (unknown); one measured in part is "at least" (exact false).
 disk_scan() {
-  local tmp d name clone id f k=0
+  local tmp d name clone repo id u f k=0 rc ops kind
   tmp="$(mktemp -d)" || return 1
   # entries.tsv: index, kind, project, ticket, path, clone; ops.tsv: index, du operand
   for d in "$WORKSPACE"/*/; do d="${d%/}"; [ -d "$d/.git" ] || continue
@@ -1962,8 +1998,14 @@ disk_scan() {
   done
   for d in "$WORKSPACE"/.worktrees/*/; do d="${d%/}"; [ -d "$d" ] || continue
     name="${d##*/}"; clone="$(disk_git -C "$d" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"; clone="${clone%/.git}"
-    id="$name"; [ -z "$clone" ] || id="${name%-"${clone##*/}"}"
-    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$k" worktree "$( { [ -f "$(item "$id")" ] && project_of "$id"; } || disk_repo "${clone:-$d}")" "$id" "$d" "$clone" >> "$tmp/e"
+    repo="$(disk_repo "${clone:-$d}")"
+    # Its ticket: the longest id of an item of this repository whose folder it is, else the name less -<clone>.
+    id=""
+    while IFS=$'\t' read -r u _; do
+      [ -n "$u" ] && [ -n "$repo" ] && [ "${#u}" -gt "${#id}" ] && [ "$(project_of "$u" | tr '[:upper:]' '[:lower:]')" = "${repo,,}" ] && id="$u"
+    done < <(disk_users "$name" "" 2>/dev/null)
+    if [ -n "$id" ]; then repo="$(project_of "$id")"; else id="$name"; [ -z "$clone" ] || id="${name%-"${clone##*/}"}"; fi
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$k" worktree "$repo" "$id" "$d" "$clone" >> "$tmp/e"
     printf '%s\t%s\n' "$k" "$d" >> "$tmp/o"; k=$((k + 1))
   done
   # Run logs, per item: <id>-YYYYMMDD-HHMMSS.jsonl.
@@ -1976,22 +2018,29 @@ disk_scan() {
     printf '%s\t%s\t\t\t%s\t\n' "$k" engine-log "$f" >> "$tmp/e"; printf '%s\t%s\n' "$k" "$f" >> "$tmp/o"; k=$((k + 1))
   done
   [ -s "$tmp/e" ] || { rm -rf "$tmp"; echo '[]'; return; }
-  # One run, so a file linked into several entries counts once (in the first: a clone before its worktrees).
-  cut -f2- "$tmp/o" | tr '\n' '\0' | xargs -0 du -sk > "$tmp/du" 2> "$tmp/err"
-  # What git ignores (build outputs, dependencies, caches) in each clone and worktree, and what a worktree alone holds.
-  while IFS=$'\t' read -r k kind _ _ d _; do
+  # One du, so a file linked into several entries counts once (in the first: a clone before its worktrees). Not through
+  # xargs: each batch would count such a file again. Too many operands for one call measures none (unknown).
+  mapfile -t ops < <(cut -f2- "$tmp/o")
+  du -sk -- "${ops[@]}" > "$tmp/du" 2> "$tmp/err"
+  # What git ignores (build outputs, dependencies, caches) in each clone and worktree, and what a worktree alone holds:
+  # "<kb>", "<kb> partial" (some couldn't be read) or "unknown". Columns by cut: `read` would merge empty ones.
+  while IFS=$'\t' read -r k kind d; do
     case "$kind" in clone|worktree) ;; *) continue ;; esac
-    # Read first: xargs with nothing to pass runs du on the whole folder (GNU) or not at all (BSD).
-    ( cd "$d" 2>/dev/null && mapfile -d '' -t ig < <(disk_git ls-files -z --others --ignored --exclude-standard --directory 2>/dev/null) \
-      && if [ "${#ig[@]}" = 0 ]; then echo 0; else du -skc -- "${ig[@]}" 2>/dev/null | tail -1 | cut -f1; fi ) \
-      | sed "s/^/$k	build	/" >> "$tmp/x"
+    # Listed first: xargs with nothing to pass runs du on the whole folder (GNU) or not at all (BSD).
+    f="$(cd "$d" 2>/dev/null && disk_git ls-files -z --others --ignored --exclude-standard --directory > "$tmp/ig" 2>/dev/null || exit 1
+      mapfile -d '' -t ig < "$tmp/ig"
+      if [ "${#ig[@]}" = 0 ]; then echo 0
+      else s="$(du -skc -- "${ig[@]}" 2>/dev/null)"; rc=$?; echo "$(tail -1 <<<"$s" | cut -f1)$([ "$rc" = 0 ] || echo ' partial')"; fi)" || f=unknown
+    printf '%s\t%s\t%s\n' "$k" build "${f:-unknown}"
     [ "$kind" = worktree ] || continue
-    { find "$d" -type f -links 1 -print0 2>/dev/null | disk_blocks | awk '{s += $1} END {print int(s / 2)}'; [ "${PIPESTATUS[0]}" = 0 ] || echo partial; } \
-      | paste -sd' ' - | sed "s/^/$k	own	/" >> "$tmp/x"
-  done < "$tmp/e"
-  jq -n --rawfile e "$tmp/e" --rawfile o "$tmp/o" --rawfile du "$tmp/du" --rawfile err "$tmp/err" --rawfile x <(cat "$tmp/x" 2>/dev/null) \
+    find "$d" -type f -links 1 -print0 2>/dev/null | disk_blocks 2>/dev/null | awk '{s += $1} END {print int(s / 2)}' > "$tmp/own"
+    # find, or stat on a file gone meanwhile: a sum of what was read is no measure.
+    if [ "${PIPESTATUS[0]}${PIPESTATUS[1]}" = 00 ]; then printf '%s\t%s\t%s\n' "$k" own "$(cat "$tmp/own")"; else printf '%s\t%s\tunknown\n' "$k" own; fi
+  done < <(cut -f1,2,5 "$tmp/e") > "$tmp/x"
+  jq -n --rawfile e "$tmp/e" --rawfile o "$tmp/o" --rawfile du "$tmp/du" --rawfile err "$tmp/err" --rawfile x "$tmp/x" \
     --slurpfile kept <(cat "$DISK_KEPT" 2>/dev/null || echo '{}') '
     def lines: split("\n") | map(select(. != "") | split("\t"));
+    def num: if . == null or . == "unknown" then null else split(" ")[0] | tonumber end;
     ($du | lines | map({(.[1:] | join("\t")): (.[0] | tonumber)}) | add // {}) as $kb
     | ($err | split("\n") | map(select(. != ""))) as $errs
     | ($o | lines | group_by(.[0]) | map({(.[0][0]): map(.[1:] | join("\t"))}) | add // {}) as $ops
@@ -2002,11 +2051,13 @@ disk_scan() {
        | . + {files: (if .kind == "log" then $f else null end),
               kb: ([$f[] | $kb[.] // null] | if any(. == null) then null else add end),
               exact: ([$f[] | . as $p | $errs | any(contains($p))] | any | not),
-              build: ($x[.i + "/build"] // null | if . == null then null else tonumber end),
-              own: ($x[.i + "/own"] // null | if . == null or test("partial") then null else tonumber end),
+              build: ($x[.i + "/build"] | num), buildExact: ($x[.i + "/build"] // "" | test("partial") | not),
+              own: ($x[.i + "/own"] | num),
               failed: ($kept[0][.path] // null)}
        | del(.i)]'
+  rc=$?
   rm -rf "$tmp"
+  return "$rc"
 }
 # The entries with why each must stay and what removing it frees: a clone and the engine's logs never go.
 disk_entries() {
@@ -2028,16 +2079,19 @@ DISK_JQ="$DISK_JQ_HS"'
   def lpad($w): tostring | if length < $w then (" " * ($w - length)) + . else . end;
   def size: (if .exact == false and .kb != null then "≥" else "" end) + (.kb | hs);
   def sum(f): if any(.[]; f == null) then null else (map(f) | add // 0) end;
+  def total: (if sum(.kb) != null and any(.[]; .exact == false) then "≥" else "" end) + (sum(.kb) | hs);
   def row($a; $b; $c; $d; $e; $f; $g): [($a | pad(24)), ($b | pad(30)), ($c | pad(10)), ($d | lpad(8)), ($e | lpad(8)), ($f | lpad(11)), $g] | join("  ");
   "Disk use by project and ticket (a file several entries share counts once)",
   row("project"; "ticket"; "kind"; "size"; "ignored"; "reclaimable"; "path"),
   (sort_by(.project // "~", .ticket // "", .kind)[]
-    | row(.project // "-"; .ticket // "-"; .kind; size; (.build | if . == null then "-" else hs end); (.reclaimable | hs); .path),
+    | row(.project // "-"; .ticket // "-"; .kind; size;
+        (if .kind == "clone" or .kind == "worktree" then (if .buildExact == false and .build != null then "≥" else "" end) + (.build | hs) else "-" end);
+        (.reclaimable | hs); (if .kind == "log" then "\u0027" + .path + "\u0027" else .path end)),
       (if .why then "    kept: " + .why else empty end),
       (if .failed then "    last cleanup failed: " + .failed.why + " (" + .failed.at + ")" else empty end)),
   "",
-  (group_by(.project // "-")[] | "\(.[0].project // "-" | pad(24))  \(sum(.kb) | hs | lpad(8)) in all, \(sum(.reclaimable) | hs) reclaimable"),
-  "All: \(sum(.kb) | hs), \(sum(.reclaimable) | hs) reclaimable in \(map(select(.reclaimable > 0)) | length) entries",
+  (group_by(.project // "-")[] | "\(.[0].project // "-" | pad(24))  \(total | lpad(8)) in all, \(sum(.reclaimable) | hs) reclaimable"),
+  "All: \(total), \(sum(.reclaimable) | hs) reclaimable in \(map(select(.reclaimable > 0)) | length) entries",
   "ignored: what git ignores in it (build outputs, dependencies, caches), files it shares included",
   "Remove some: disk clean <path>… (each is checked again right before)"'
 disk() {
@@ -2046,6 +2100,11 @@ disk() {
   local all; all="$(disk_entries)" || { echo "couldn't read what's on disk" >&2; exit 1; }
   if [ "$as" = json ]; then echo "$all"; else jq -r "$DISK_JQ" <<<"$all"; fi
 }
+# disk.lock: held by disk clean while it checks and removes an entry, and by each start of a run or a take-over, so
+# none begins in a worktree between its check and its removal. disk_lock waits up to 2 min for a start to finish.
+disk_lock() { local n=0; until lock "$STATE/disk.lock"; do sleep 0.2; n=$((n + 1)); [ "$n" -lt 600 ] || return 1; done
+  trap 'rm -rf "$STATE/disk.lock"' EXIT; }
+disk_unlock() { rm -rf "$STATE/disk.lock"; trap - EXIT; }
 # Free kilobytes on each volume holding the paths, as "<filesystem> <kb>" lines.
 disk_free() { df -Pk "$@" 2>/dev/null | awk 'NR > 1 {print $1, $4}' | sort -u; }
 # disk clean <path>…: removes the entries named by their path as `disk` shows it, each checked again first (a worktree
@@ -2054,32 +2113,40 @@ disk_free() { df -Pk "$@" 2>/dev/null | awk 'NR > 1 {print $1, $4}' | sort -u; }
 disk_clean() {
   { [ -z "${BLOCKODILE_RUN:-}" ] && ! from_a_run; } || { echo "a run can't clean up" >&2; exit 1; }
   [ $# -gt 0 ] || { echo "usage: disk clean <path>… (the paths disk shows)" >&2; exit 1; }
-  local all p e kind why kb before after freed=0 kept=0 out
+  local all p e kind why kb before after freed=0 unmeasured="" kept=0 out
+  local -A seen
   all="$(disk_scan)" || { echo "couldn't read what's on disk" >&2; exit 1; }
   before="$(disk_free "$WORKSPACE" "$STATE")"
   for p in "$@"; do
-    e="$(jq -c --arg p "$p" 'first(.[] | select(.path == $p and (.kind == "worktree" or .kind == "log"))) // empty' <<<"$all")"
+    # A run log by its pattern, or by its files as a shell expands that pattern: the entry once.
+    e="$(jq -c --arg p "$p" 'first(.[] | select((.kind == "worktree" or .kind == "log") and (.path == $p or any(.files[]?; . == $p)))) // empty' <<<"$all")"
+    [ -z "$e" ] || p="$(jq -r .path <<<"$e")"
+    [ -z "${seen[$p]:-}" ] || continue; seen[$p]=1
     if [ -z "$e" ]; then why="not a worktree or run log disk shows"
+    elif ! disk_lock; then why="a run kept starting: try again in a moment"
     else
+      # Under disk.lock, which every start of a run or a take-over takes: none begins in it between check and removal.
       kind="$(jq -r .kind <<<"$e")"; why="$(disk_why "$kind" "$p" "$(jq -r .ticket <<<"$e")")"
-    fi
-    if [ -z "$why" ]; then
-      kb="$(jq -r 'if .kind == "worktree" then .own else .kb end // 0' <<<"$e")"  # what it alone holds: shared files stay
-      if [ "$kind" = worktree ]; then out="$(disk_git -C "$(jq -r .clone <<<"$e")" worktree remove "$p" 2>&1)" || why="git: ${out//$'\n'/ }"
-      else out="$(jq -r '.files[]' <<<"$e" | tr '\n' '\0' | xargs -0 rm -f -- 2>&1)" || why="rm: ${out//$'\n'/ }"; fi
-      [ -n "$why" ] || ! jq -r '.files // [.path] | .[]' <<<"$e" | while read -r f; do [ -e "$f" ] && exit 0; done || why="still there after removing"
+      if [ -z "$why" ]; then
+        kb="$(jq -r '(if .kind == "worktree" then .own else .kb end) // empty' <<<"$e")"  # what it alone holds: shared files stay
+        if [ "$kind" = worktree ]; then out="$(disk_git -C "$(jq -r .clone <<<"$e")" worktree remove "$p" 2>&1)" || why="git: ${out//$'\n'/ }"
+        else out="$(jq -r '.files[]' <<<"$e" | tr '\n' '\0' | xargs -0 rm -f -- 2>&1)" || why="rm: ${out//$'\n'/ }"; fi
+        [ -n "$why" ] || ! jq -r '.files // [.path] | .[]' <<<"$e" | while read -r f; do [ -e "$f" ] && exit 0; done || why="still there after removing"
+      fi
+      disk_unlock
     fi
     if [ -n "$why" ]; then
       kept=$((kept + 1)); echo "kept $p: $why"; log "disk clean kept $p: $why"
       if [ -n "$e" ]; then [ -s "$DISK_KEPT" ] || echo '{}' > "$DISK_KEPT"
         put_file "$DISK_KEPT" --arg p "$p" --arg w "$why" --arg t "$(now)" '.[$p] = {why: $w, at: $t}'; fi
     else
-      freed=$((freed + ${kb:-0})); echo "removed $p ($(jq -rn --argjson k "${kb:-0}" "$DISK_JQ_HS"'$k | hs') of its own)"; log "disk clean removed $p"
+      if [ -n "$kb" ]; then freed=$((freed + kb)); else unmeasured=1; fi
+      echo "removed $p ($(jq -rn --argjson k "${kb:-null}" "$DISK_JQ_HS"'$k | hs') of its own)"; log "disk clean removed $p"
       [ ! -f "$DISK_KEPT" ] || put_file "$DISK_KEPT" --arg p "$p" 'del(.[$p])'
     fi
   done
   after="$(disk_free "$WORKSPACE" "$STATE")"
-  echo "removed $(jq -rn --argjson k "$freed" "$DISK_JQ_HS"'$k | hs') by measure; free space: $(join -a1 <(echo "$before") <(echo "$after") \
+  echo "removed ${unmeasured:+at least }$(jq -rn --argjson k "$freed" "$DISK_JQ_HS"'$k | hs') by measure${unmeasured:+ (some had no measure)}; free space: $(join -a1 <(echo "$before") <(echo "$after") \
     | jq -rRn "$DISK_JQ_HS"'[inputs | split(" ") | "\(.[0]) \(.[1] | tonumber | hs) → \(.[2] // null | if . then tonumber | hs else "?" end)"] | join(", ")')"
   [ "$kept" = 0 ] || { echo "$kept kept: disk shows them, with why" >&2; exit 1; }
 }
@@ -3467,9 +3534,15 @@ session_of() {
   local s; s="$(get "$1" .session)"
   [[ "$s" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] && echo "$s"
 }
+# As start: never while disk clean removes a worktree (#56).
 take_over() {
-  local sid t pid
   valid_id "$1"
+  lock "$STATE/disk.lock" || { echo "disk clean is removing a worktree: try again in a moment" >&2; return 1; }
+  take_over_now "$@"; local rc=$?
+  rm -rf "$STATE/disk.lock"; return "$rc"
+}
+take_over_now() {
+  local sid t pid
   sid="$(session_of "$1")" || { echo "$1 has no session to take over" >&2; return 1; }
   # --if-idle is the window's Open session, acting on its last read: a run started since goes on.
   case "$2:$(get "$1" .status)" in --if-idle:running|--if-idle:queued) echo "$1 is $(get "$1" .status): it goes on"; return 0 ;; esac
