@@ -61,7 +61,8 @@ a temp folder, each criterion without its item and with it, and with what else t
   never what it ignores or another branch's worktree. `git` runs without a hook's `GIT_*`
   environment, or the tests run by the pre-commit hook would read this repository.
 - **A git failure is said as what it is** (`git()` throws): `git isn't on your PATH`, `git took
-over a minute in <dir>`, or git's own last line. "isn't a git repository" is only that case, and
+over a minute in <dir>`, or git's own `fatal:` or `error:` line (not the hint it prints after one; else its last
+  line). "isn't a git repository" is only that case, and
   "over N files" only the count (or a listing over 64 MiB).
 - **The repository is someone else's content** (a cloned project; the security review of PR #50):
   - Only plain files count (`kind`, an `lstat` of each listed path): a link, which may point
@@ -94,8 +95,12 @@ over a minute in <dir>`, or git's own last line. "isn't a git repository" is onl
 - **Apps**: each folder with a manifest at most two folders down (`apps/web`), in
   JavaScript/TypeScript, Python, Rust, Go, Java or Ruby (`LANGUAGES`, the first whose manifest the
   folder holds). A workspace's root isn't one when the workspace has other apps (alone, it is the
-  app), and neither are fixtures, examples or vendored code. A `requirements.txt` makes a Python
-  app only in a folder that itself holds a `.py` file: any project's docs may list Python tools.
+  app), and neither are fixtures, examples, docs or vendored code (`NOT_AN_APP`). A
+  `requirements.txt` makes a Python app only with a `.py` file somewhere under its folder
+  (`app/main.py`). A folder another language's manifest holds stays that language's, but for
+  JavaScript, which is asked after Python: a `package.json` beside a `requirements.txt` with
+  Python code under it is a Python app (a Django project's asset build; **unverified** that this
+  is the commoner case).
   Seven criteria are checked per app (lint, types, tests, lockfile, formatter, runtime, logging):
   they pass when every app has the item and show the count ("3 / 4"), naming the apps that lack it,
   with each language's own fix. With no app at all they are n/a.
@@ -106,9 +111,16 @@ over a minute in <dir>`, or git's own last line. "isn't a git repository" is onl
   reason (a compiler checks types; `go.mod` pins versions).
   - A `requirements.txt` is a lockfile only when every requirement pins (`==` or `--hash=`, and at
     least one). An option line (`-r other.txt`) isn't followed.
-  - **Unit tests never pass on Integration tests' evidence** (`INTEGRATION`: an `e2e/`,
-    `integration/`, `cypress/` or `playwright/` folder, `*.e2e.spec.*`, Cargo's `tests/`). A
-    ruling of PR #50's review. Rust's unit tests are `#[test]` in its sources.
+  - **Unit tests never pass on Integration tests' evidence** (`Repo.endToEnd`), a ruling of PR
+    #50's review. A file is end-to-end by its path inside its own app (`E2E_FILE`): an `e2e/`,
+    `integration-tests/`, `acceptance/`, `cypress/` or `playwright/` folder, `*.e2e.spec.*`,
+    Cargo's `tests/`; a folder named just `integration` only at the app's top or in its tests
+    folder (`src/integration/slack.ts` is product code). So is every file of an app whose own
+    folder is named as one (`packages/e2e`, `apps/web-e2e`: `E2E_FOLDER`), and such an app is
+    left out of Unit tests, not counted and not failed. So are the specs a Playwright or Cypress
+    config runs: under its `testDir` when that is a plain string, else the `.spec.` and `.cy.`
+    files under its own folder (a `.test.` file there may be a unit test). Rust's unit tests are
+    `#[test]` in its sources.
   - Flaky-test detection is a retry option in a test config or in CI, not the word "flaky".
 - **The agent's runs** (L5): the engine's `usage.jsonl` ([[wiki/architecture/usage|Usage]]), read
   from `AUTOPILOT_STATE`, else the installed engine's `~/.local/state/blockodile/`. The

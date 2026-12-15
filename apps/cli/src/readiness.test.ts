@@ -763,3 +763,120 @@ describe('apps and their languages', () => {
     expect([runs(dir).result, runs(dir).reason]).toEqual(['n/a', `Can't read ${dir}: EISDIR`]);
   });
 });
+
+describe('round 2 of the review', () => {
+  const pass = (s: Score, ...ids: string[]) => ids.map((id) => result(s, id));
+  const go = { 'go.mod': 'module x\n\ngo 1.24\n', 'main.go': 'package main\n' };
+
+  it('a requirements.txt at the root with its code in a folder is a Python project', () => {
+    const s = scoreRepository(
+      repo({
+        'requirements.txt': 'fastapi==0.110\n',
+        'app/main.py': 'from fastapi import FastAPI\n',
+        'app/test_main.py': 'def test_it(): pass\n',
+      }),
+    );
+    expect(s.apps).toEqual(['.']);
+    expect(pass(s, 'unit-tests', 'lockfile', 'lint')).toEqual(['passed', 'passed', 'failed']);
+    expect(s.criteria.find((c) => c.id === 'lint')!.fix).toMatch(/Ruff/);
+  });
+
+  it("a Go repository's Read the Docs folder, with its conf.py, is not an app", () => {
+    const s = scoreRepository(
+      repo({
+        ...go,
+        'main_test.go': 'package main\n',
+        'docs/conf.py': "project = 'x'\n",
+        'docs/requirements.txt': 'sphinx\n',
+      }),
+    );
+    expect(s.apps).toEqual(['.']);
+    expect(pass(s, 'unit-tests', 'types')).toEqual(['passed', 'passed']);
+  });
+
+  it('an end-to-end package of a monorepo is left out of Unit tests: not counted, not failed', () => {
+    const s = scoreRepository(
+      repo({
+        'package.json': '{}',
+        'pnpm-workspace.yaml': 'packages:\n  - apps/*\n  - packages/*\n',
+        'apps/web/package.json': '{}',
+        'apps/web/src/a.test.ts': '',
+        'packages/e2e/package.json': '{}',
+        'packages/e2e/tests/login.spec.ts': '',
+        'apps/web-e2e/package.json': '{}', // named after the app it tests
+        'apps/web-e2e/src/login.spec.ts': '',
+      }),
+    );
+    expect(s.apps).toEqual(['apps/web', 'apps/web-e2e', 'packages/e2e']);
+    const unit = s.criteria.find((c) => c.id === 'unit-tests')!;
+    expect([unit.result, unit.count, unit.reason]).toEqual([
+      'passed',
+      [1, 1],
+      'apps/web/src/a.test.ts',
+    ]);
+    expect(result(s, 'integration-tests')).toBe('passed');
+    // Every other per-app criterion still counts it.
+    expect(s.criteria.find((c) => c.id === 'lint')!.count).toEqual([0, 3]);
+  });
+
+  it('with nothing but an end-to-end package, Unit tests is not applicable', () => {
+    const unit = one({ 'e2e/package.json': '{}', 'e2e/login.spec.ts': '' }, 'unit-tests');
+    expect([unit.result, unit.reason]).toEqual(['n/a', 'Only end-to-end tests found']);
+  });
+
+  it("Playwright's own layout is end-to-end: the specs beside its config, or under its testDir", () => {
+    const beside = scoreRepository(
+      repo({ ...JS, 'playwright.config.ts': 'export default {}', 'tests/example.spec.ts': '' }),
+    );
+    expect(pass(beside, 'unit-tests', 'integration-tests')).toEqual(['failed', 'passed']);
+    const config = "export default defineConfig({ testDir: './browser/' })";
+    const named = { ...JS, 'playwright.config.ts': config, 'browser/login.test.ts': '' };
+    expect(pass(scoreRepository(repo(named)), 'unit-tests')).toEqual(['failed']);
+    // A unit test beside them is still one: a spec outside testDir, a test beside the config.
+    expect(one({ ...named, 'src/a.spec.ts': '' }, 'unit-tests').reason).toBe('src/a.spec.ts');
+    const mixed = { ...JS, 'playwright.config.ts': '', 'tests/a.spec.ts': '', 'src/a.test.ts': '' };
+    expect(one(mixed, 'unit-tests').reason).toBe('src/a.test.ts');
+  });
+
+  it('product code in a folder named integration is not a test folder', () => {
+    const s = scoreRepository(
+      repo({ ...JS, 'src/integration/slack.ts': '', 'src/integration/slack.test.ts': '' }),
+    );
+    expect(pass(s, 'unit-tests', 'integration-tests')).toEqual(['passed', 'failed']);
+    // In a tests folder, or at an app's top, it is one.
+    const workspace = {
+      'package.json': '{"workspaces":["apps/*"]}',
+      'apps/api/package.json': '{}',
+    };
+    for (const files of [
+      { ...JS, 'tests/integration/api.test.ts': '' },
+      { ...workspace, 'apps/api/integration/api.test.ts': '' },
+    ])
+      expect(pass(scoreRepository(repo(files)), 'unit-tests', 'integration-tests')).toEqual([
+        'failed',
+        'passed',
+      ]);
+  });
+
+  it("git's error is its fatal line, not the hint that follows it", () => {
+    const dir = repo(JS);
+    const bin = mkdtempSync(join(tmpdir(), 'blockodile-readiness-bin-'));
+    made.push(bin);
+    const said = [
+      "fatal: detected dubious ownership in repository at '/p/shop'",
+      '',
+      '\tgit config --global --add safe.directory /p/shop',
+    ];
+    const script = `#!/bin/sh\ncat >&2 <<'END'\n${said.join('\n')}\nEND\nexit 128\n`;
+    writeFileSync(join(bin, 'git'), script, { mode: 0o755 });
+    const path = process.env.PATH;
+    process.env.PATH = `${bin}:/bin:/usr/bin`;
+    try {
+      expect(() => scoreRepository(dir)).toThrow(
+        /^fatal: detected dubious ownership in repository at '\/p\/shop'$/,
+      );
+    } finally {
+      process.env.PATH = path;
+    }
+  });
+});

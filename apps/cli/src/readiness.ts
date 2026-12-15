@@ -9,7 +9,7 @@ import {
   readSync,
   realpathSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import { z } from 'zod';
 
 /**
@@ -113,12 +113,17 @@ export function git(dir: string, args: string[]): string {
   });
   if (r.status === 0) return r.stdout;
   const code = (r.error as NodeJS.ErrnoException | undefined)?.code;
+  const said = (r.stderr ?? '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
   const why =
     code === 'ENOENT'
       ? "git isn't on your PATH"
       : code === 'ETIMEDOUT'
         ? `git took over a minute in ${dir}`
-        : (r.stderr ?? '').trim().split('\n').pop() ||
+        : // Its error, not the hint it prints after one (a blank line, then an indented command).
+          (said.find((line) => /^(fatal|error):/.test(line)) ?? said.at(-1)) ||
           r.error?.message ||
           `git ${args[0]} ended ${r.status ?? r.signal}`;
   throw new GitError(why, r.status, code);
@@ -386,7 +391,7 @@ const LANGUAGES: Record<string, Language> = {
 const LANGUAGE_NAMES = 'JavaScript/TypeScript, Python, Rust, Go, Java or Ruby';
 
 /** Folders that hold other projects' manifests: fixtures and examples, not this repository's apps. */
-const NOT_AN_APP = /(^|\/)(tests?|fixtures|testdata|examples?|vendor|third_party)\//;
+const NOT_AN_APP = /(^|\/)(tests?|fixtures|testdata|examples?|docs?|vendor|third_party)\//;
 // shortcut: an app is a manifest at most two folders down (apps/web), not a workspace's own list; read
 // pnpm-workspace.yaml, Cargo's members and go.work when a project nests them deeper.
 const APP_DEPTH = 3;
@@ -456,6 +461,11 @@ class Repo {
   /** The listed paths that are links: named in a reason, never read. */
   readonly links: string[];
   readonly apps: App[];
+  /**
+   * Where a Playwright or Cypress config's tests are, and what names them: its `testDir` when that
+   * is a plain string, else the specs under its own folder (a `.test.` file there may be a unit test).
+   */
+  private readonly specs: [dir: string, re: RegExp][];
   private texts = new Map<string, string>();
   private readonly listed: Set<string>;
   private used = 0;
@@ -485,6 +495,16 @@ class Repo {
     this.links = listed.filter((f) => kinds.get(f) === 'link');
     this.listed = new Set(this.files);
     this.apps = this.findApps();
+    this.specs = this.files
+      .filter((f) => E2E_CONFIG.test(f))
+      .map((config) => {
+        const testDir = /testDir\s*:\s*['"`]([^'"`$]+)['"`]/.exec(this.read(config))?.[1];
+        const dir = posix.join(dirname(config) || '.', testDir ?? '.').replace(/\/$/, '');
+        return [
+          dir === '.' ? '' : dir,
+          testDir ? /\.(test|spec)\.[cm]?[jt]sx?$/ : /\.(spec|cy)\.[cm]?[jt]sx?$/,
+        ];
+      });
   }
 
   /** A listed file's text, its first `READ_CAP` bytes; empty for any other path. */
@@ -528,9 +548,12 @@ class Repo {
       for (const f of this.files)
         if (
           language.manifest.test(basename(f)) &&
-          // Any project lists Python tools in a requirements.txt (its docs do): Python's only beside a .py file.
+          // Any project may list Python tools in a requirements.txt: Python's only with a .py file
+          // under it (app/main.py). A folder Rust, Go, Java or Ruby holds stays theirs (asked first).
           (basename(f) !== 'requirements.txt' ||
-            this.files.some((py) => py.endsWith('.py') && dirname(py) === dirname(f))) &&
+            this.files.some(
+              (py) => py.endsWith('.py') && py.startsWith(dirname(f) && `${dirname(f)}/`),
+            )) &&
           f.split('/').length <= APP_DEPTH &&
           !NOT_AN_APP.test(f) &&
           !dirs.has(dirname(f))
@@ -554,11 +577,26 @@ class Repo {
       }));
   }
 
-  /** Where `probe` finds its item for `app`, or undefined. A file matching `not` is another criterion's. */
-  find(app: App, probe: Probe, not?: RegExp): string | undefined {
+  /**
+   * A file of the end-to-end or integration tests: what Integration tests passes on, and Unit
+   * tests never does. Judged by its path inside its own app, so `packages/e2e` is one whole and
+   * `apps/api/integration/` is its app's.
+   */
+  endToEnd(path: string): boolean {
+    // The apps a path is in are each other's prefixes, and sorted: the last is its own.
+    const app = this.apps.findLast((a) => !a.dir || path.startsWith(`${a.dir}/`));
+    return (
+      E2E_FOLDER.test(app?.dir ?? '') ||
+      E2E_FILE.test(app?.dir ? path.slice(app.dir.length + 1) : path) ||
+      this.specs.some(([dir, re]) => (!dir || path.startsWith(`${dir}/`)) && re.test(path))
+    );
+  }
+
+  /** Where `probe` finds its item for `app`, or undefined: never in an end-to-end file when `unit`. */
+  find(app: App, probe: Probe, unit = false): string | undefined {
     if (probe.always) return probe.always;
     const at = (path: string) => (app.dir ? `${app.dir}/${path}` : path);
-    const mine = (f: string) => !not?.test(at(f));
+    const mine = (f: string) => !unit || !this.endToEnd(at(f));
     const top = (files: string[], re: RegExp) => files.find((f) => !f.includes('/') && re.test(f));
     if (probe.file) {
       const own = top(app.files, probe.file);
@@ -618,13 +656,18 @@ const orLink = (re: RegExp, missing: string) => (repo: Repo) => {
 
 const file = (re: RegExp) => (repo: Repo) => repo.files.find((f) => re.test(f));
 
-/** Checked in each app: passes when every one has it, and counts those that do. */
+/**
+ * Checked in each app: passes when every one has it, and counts those that do. `unit`: for unit
+ * tests, an end-to-end package isn't one of the apps and an end-to-end file isn't a test.
+ */
 const perApp =
-  (item: Item, not?: RegExp): Check =>
+  (item: Item, unit = false): Check =>
   (repo) => {
-    const { apps } = repo;
-    if (apps.length === 0) return { result: 'n/a', reason: `No ${LANGUAGE_NAMES} project found` };
-    const found = apps.map((app) => repo.find(app, app.language[item][0], not));
+    if (repo.apps.length === 0)
+      return { result: 'n/a', reason: `No ${LANGUAGE_NAMES} project found` };
+    const apps = unit ? repo.apps.filter((app) => !E2E_FOLDER.test(app.dir)) : repo.apps;
+    if (apps.length === 0) return { result: 'n/a', reason: 'Only end-to-end tests found' };
+    const found = apps.map((app) => repo.find(app, app.language[item][0], unit));
     const missing = apps.filter((_, i) => !found[i]);
     // Not found in an app whose sources weren't all read says how far it looked.
     const cut = (app: App) =>
@@ -651,9 +694,17 @@ const perApp =
 
 const README = /^readme(\.(md|rst|txt|adoc))?$/i;
 const AGENT_FILE = /^(\.claude\/)?(CLAUDE|AGENTS)\.md$/;
-/** What the Integration tests criterion passes on, and so what Unit tests doesn't. */
-const INTEGRATION =
-  /(^|\/)(e2e|integration|integration[-_]tests?|acceptance|cypress|playwright)\/.|[._](e2e|integration)[._-](test|spec)\.|_integration_test\.|(^|\/)(playwright|cypress)\.config\.|(^|\/)tests\/[^/]+\.rs$/;
+/** An app that is end-to-end or integration tests as a whole, by its folder's own name (e2e, web-e2e). */
+const E2E_FOLDER =
+  /(^|\/)(([^/]+[-_])?e2e|integration|integration[-_]tests?|acceptance|cypress|playwright)$/;
+/**
+ * An end-to-end or integration test, by its path inside its app: a folder or a file named as one,
+ * Cargo's tests/. A folder named just `integration` counts at the app's top or in its tests
+ * folder only: under src it is product code (src/integration/slack.ts).
+ */
+const E2E_FILE =
+  /(^|\/)(e2e|integration[-_]tests?|acceptance|cypress|playwright)\/.|^((tests?|__tests__|specs?)\/)?integration\/.|[._](e2e|integration)[._-](test|spec)\.|_integration_test\.|(^|\/)tests\/[^/]+\.rs$/;
+const E2E_CONFIG = /(^|\/)(playwright|cypress)\.config\.\w+$/;
 const NO_CI = 'No CI configuration';
 
 const RunLine = z.object({ project: z.string(), status: z.string() });
@@ -737,7 +788,7 @@ const CRITERIA: (Pick<Criterion, 'id' | 'name' | 'level' | 'pillar'> & { check: 
     name: 'Unit tests',
     level: 1,
     pillar: 'Testing',
-    check: perApp('tests', INTEGRATION),
+    check: perApp('tests', true),
   },
   { id: 'lockfile', name: 'Lockfile', level: 1, pillar: 'Build system', check: perApp('lock') },
   {
@@ -828,7 +879,7 @@ const CRITERIA: (Pick<Criterion, 'id' | 'name' | 'level' | 'pillar'> & { check: 
     level: 3,
     pillar: 'Testing',
     check: has(
-      file(INTEGRATION),
+      (repo) => repo.files.find((f) => E2E_CONFIG.test(f) || repo.endToEnd(f)),
       'No integration or end-to-end tests',
       'Add tests that run the parts together, in an e2e or integration folder',
     ),
