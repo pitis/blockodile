@@ -947,52 +947,38 @@ impl Desktop {
         self.changes_do(url, changes, run, cx);
     }
 
-    /// Merge, asked once in ⌘K: `gh pr merge` with a method the repository allows, as the board's,
-    /// of the commit `head` shown when it was asked. Refused unless the pull request as last read
-    /// is of that commit and can be merged.
+    /// Merge, asked once in ⌘K: of the commit `head` shown when it was asked, after the shared
+    /// check reads it and its base branch's tip again (`pr::merge_fresh`, #71): a push since, a
+    /// state that can't merge or a fork behind its base is refused; behind its base, the merge
+    /// waits and a sync of its branch starts (`autopilot.sh sync`), and merging it after is a new click.
     pub(crate) fn pr_merge(&mut self, url: String, head: String, cx: &mut Context<Self>) {
-        let (Some((repo, _)), Some(number)) = (pr::github(&url), pr::name(&url)) else {
+        if self.changes_url().as_deref() != Some(&url)
+            || pr::read_of(self.changes_pr(&url), &head).is_err()
+        {
             return self.show(
-                "Not merged: it isn't a GitHub pull request".into(),
+                "Not merged: review the current pull request first".into(),
                 true,
                 cx,
             );
-        };
-        // Asked from ⌘K before a pick or a QA run changed: refused unless it may merge now.
+        }
         if let Some(why) = self.merge_wait(&url, &head) {
             return self.show(format!("Not merged: {why}"), true, cx);
         }
-        // As read when it was asked: refused in the run unless it is of `head` and can be merged.
-        let (repo, read) = (repo.to_string(), self.changes_pr(&url).cloned());
+        let folder = self.qa_folder(&url);
+        let cli = self.cli.clone();
         let asked = url.clone();
         let run = move |dir: &Path| {
-            let allowed = "mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed";
-            let json = board::run_first("gh", &["repo", "view", &repo, "--json", allowed], dir)?;
-            let json = serde_json::from_str(&json).map_err(|e| format!("gh repo view: {e}"))?;
-            let flag = board::merge_flag(&json).ok_or("The repository allows no merge")?;
-            let args = pr::merge_args(read.as_ref(), &head, flag, &asked)?;
-            let args: Vec<&str> = args.iter().map(String::as_str).collect();
-            board::run_first("gh", &args, dir)?;
-            // gh is done: whatever the read after it says, it isn't a failed merge.
-            let view = [
-                "pr",
-                "view",
-                asked.as_str(),
-                "--json",
-                "state",
-                "-q",
-                ".state",
-            ];
-            Ok(match board::run_first("gh", &view, dir) {
-                Ok(state) => pr::merged_says(&state, &number),
-                Err(why) => format!("Merge sent for {number}; its state couldn't be read: {why}"),
-            })
+            let sync = |name: &str| cli.autopilot(&["sync".to_string(), name.to_string()]);
+            let qa = |oid: &str| {
+                crate::qa::merge_check(folder.as_deref().map(Path::new), &asked, &cli.state, oid)
+            };
+            pr::merge_fresh(&asked, Some(&head), dir, qa, sync).map(|(_, said)| said)
         };
         self.changes_do(url, None, run, cx);
     }
 
     /// ⌘K's rows for the selected ticket's pull request (its menu's too): the tab's own buttons,
-    /// under the same names. Merge only once the pull request is read and can be merged.
+    /// under the same names. Merge only once the pull request is read and can be merged, or synced (#71).
     pub(crate) fn changes_entries(&self) -> Vec<Entry> {
         let Some(url) = self.changes_url() else {
             return Vec::new();
@@ -1019,7 +1005,9 @@ impl Desktop {
                 Cmd::Rename(Naming::Changes(url.clone()), self.changes.draft_for(&url)),
             ));
         }
-        if pr::blocked(read).is_none() && self.merge_wait(&url, &head).is_none() {
+        if (pr::blocked(read).is_none() || pr::syncable(read))
+            && self.merge_wait(&url, &head).is_none()
+        {
             e.push(row(
                 format!("Merge pull request {n}"),
                 Cmd::PrMerge(url, head),
@@ -1078,8 +1066,15 @@ impl Desktop {
         };
         let blocked = pr::blocked(&read.pr);
         let head = read.pr.head_ref_oid.clone();
-        // Why Merge is off: GitHub's reason first, then a pick or QA it waits for.
-        let wait = blocked.clone().or_else(|| self.merge_wait(&url, &head));
+        let wait = if pr::syncable(&read.pr) {
+            self.merge_wait(&url, &head).or_else(|| {
+                blocked
+                    .as_ref()
+                    .map(|why| format!("{why}: Merge syncs it first"))
+            })
+        } else {
+            blocked.clone().or_else(|| self.merge_wait(&url, &head))
+        };
         let prs = self.selected_item().map(pr::all_of).unwrap_or_default();
         let tabs = (prs.len() > 1).then(|| {
             crate::qa::pr_tabs(&prs, &url, cx, |this: &mut Self, u, cx| this.pick_pr(u, cx))

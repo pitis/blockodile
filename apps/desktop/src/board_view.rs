@@ -535,7 +535,7 @@ impl Desktop {
         .detach();
     }
 
-    /// Merge (asked twice): `gh pr merge` with a method the repository allows; the card goes to Done.
+    /// Merge (asked twice): `pr::merge_fresh`, as the Changes tab's; the card goes to Done once merged.
     fn merge(&mut self, card: Card, task: Option<Task>, cx: &mut Context<Self>) {
         let pr = |t: &Task| t.pr.as_deref().and_then(board::pr_url).map(String::from);
         let Some((t, pr)) = task.and_then(|t| Some((t.clone(), pr(&t)?))) else {
@@ -547,29 +547,23 @@ impl Desktop {
         }
         self.busy(&t.id, true, cx);
         let dir = t.worktree.clone().unwrap_or(t.folder.clone());
-        let (id, merged, state) = (t.id.clone(), pr.clone(), self.cli.state.clone());
+        let (id, cli) = (t.id.clone(), self.cli.clone());
         cx.spawn(async move |this, cx| {
             let r = (cx.background_executor())
                 .spawn(async move {
+                    // The Changes tab's own check (#71): its head and base read again, a stale branch synced first.
+                    let sync = |name: &str| cli.autopilot(&["sync".to_string(), name.to_string()]);
                     let dir = Path::new(&dir);
-                    // QA its project requires (#73), on the head merged.
-                    let head = crate::qa::merge_check(dir, &pr, &state)?;
-                    let matched = head.map(|h| format!("--match-head-commit={h}"));
-                    let allowed = "mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed";
-                    let repo = board::run("gh", &["repo", "view", "--json", allowed], dir)?;
-                    let repo =
-                        serde_json::from_str(&repo).map_err(|e| format!("gh repo view: {e}"))?;
-                    let flag = board::merge_flag(&repo).ok_or("The repository allows no merge")?;
-                    let mut args = vec!["pr", "merge", flag];
-                    args.extend(matched.as_deref());
-                    board::run("gh", &[args, vec!["--", &pr]].concat(), dir)
+                    let qa = |head: &str| crate::qa::merge_check(Some(dir), &pr, &cli.state, head);
+                    crate::pr::merge_fresh(&pr, None, dir, qa, sync)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.busy(&id, false, cx);
                 match r {
-                    Ok(_) => {
-                        this.show(format!("Merged {merged}"), false, cx);
+                    Ok((false, said)) => this.show(said, false, cx),
+                    Ok((true, said)) => {
+                        this.show(said, false, cx);
                         // After: a save that fails says so over "Merged".
                         this.change_tasks(
                             |t| t.done.extend((!t.done.contains(&id)).then(|| id.clone())),

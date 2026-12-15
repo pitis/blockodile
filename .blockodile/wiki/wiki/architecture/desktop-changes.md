@@ -14,6 +14,7 @@ sources:
     apps/desktop/src/main.rs,
     apps/desktop/src/qa.rs,
     https://github.com/pitis/blockodile/pull/75,
+    https://github.com/pitis/blockodile/pull/72,
   ]
 ---
 
@@ -95,7 +96,12 @@ ticket's right-click menu has them too); a button runs as a click on its row (`m
   refused. Its text is kept for its field (`Changes::keep`, one pull request's at a time) when
   the field closes unposted (Esc, ⌘K, a click outside: `drop_palette`) or its post fails, and
   forgotten once posted.
-- **Merge**: risky, so ⌘K asks once. Only the person's click: no run calls it.
+- **Merge**: risky, so ⌘K asks once. Only the person's click: no run calls it. Since #71 the
+  click reads the pull request and its base branch's tip again and syncs a stale branch first
+  ([[wiki/architecture/sync-before-merge|Sync before merge]]). Sync can proceed while QA is
+  missing, stale or failed. It stops there. A new click on either the board or the tab goes
+  through `pr::merge_fresh` again. Before merging, it checks the saved required QA results
+  against the freshly read head, even if the tab expected a sync.
   `gh pr merge --match-head-commit=<oid>` (`pr::merge_args`, tested): a push since the read is
   refused by GitHub. Once gh is done, a failed read of its state says the merge was sent, never
   that it failed. It says Merged only once `gh pr view` says `MERGED` (gh exits 0 after queueing too).
@@ -104,8 +110,8 @@ ticket's right-click menu has them too); a button runs as a click on its row (`m
   (`pr::blocked`, tested): merged or closed, a draft, conflicts, a required check or review
   missing or failed (`BLOCKED`, its cause from `reviewDecision` first), behind its base, or GitHub still working it out (`UNKNOWN` is
   never a guess, and a state it doesn't know is named). `UNSTABLE` (a check that isn't required failed) can merge, as on GitHub. The
-  ⌘K row is there only once the pull request is read and can be merged, and `pr_merge` checks
-  again.
+  ⌘K row requires a pick when there are several pull requests. It stays available for a
+  syncable branch, and `pr_merge` checks the selection again on confirmation.
 - One write at a time; after each the pull request is read again (unless the selection moved
   on) and Autopilot's own snapshot refreshed. A gh that hangs keeps the tab busy: gh has no
   timeout here, as everywhere `board::run` is used.

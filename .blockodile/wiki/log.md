@@ -474,9 +474,43 @@ Added the Claude PR Review Toolkit and Codex native review choices to [[wiki/arc
 
 Opening [[wiki/architecture/desktop-wiki|Wiki]] keeps the existing session tabs and grid layout.
 
+## [2026-12-15 12:00] feature | One chat per pull request
+
+A ticket's run and the reviews and fix rounds on its pull request are one sidebar row and one chat
+(`#56 Show disk use · PR #67`), grouped by the PR's repository and number; its status is the active
+run's, and a ticket isn't "ready for you" while a round is pending (#68).
+[[wiki/architecture/desktop-sidebar|The sidebar]]. https://github.com/pitis/blockodile/pull/69
+
+## [2026-12-15 20:00] fix | One chat per pull request: review fixes
+
+A mention's `prs` no longer claim a ticket's rounds; GitLab subgroups keep their whole path in a
+PR's identity; the terminal block and Alt+↑/↓ follow the conversation's active run; a ticket says
+"under review" while a round is pending; the chat orders runs by their latest start and shows
+earlier runs while the live transcript is missing (#68).
+[[wiki/architecture/desktop-sidebar|The sidebar]]. https://github.com/pitis/blockodile/pull/69
+
+## [2026-12-15 19:40] feature | Disk use by project and ticket
+
+Added `disk` and `disk clean` to the engine and the CLI: [[wiki/architecture/disk-use|Disk use and a safe cleanup]] (#56, https://github.com/pitis/blockodile/pull/67).
+
+## [2026-12-15 21:30] fix | Disk cleanup after review
+
+[[wiki/architecture/disk-use|Disk use]]: worktrees found by every item using them (folder or branch), ownership checked against the clone's repository, `disk.lock` shared with starts, untracked files never hidden, and unknown or partial sizes kept as such (#67).
+
 ## [2026-12-15 20:25] config | Codex reviews Blockodile PRs
 
 Blockodile uses Codex `/review` alone. The Claude toolkit remains available in [[wiki/architecture/project-processes|Processes]] for projects that select Claude or Both.
+
+## [2026-12-15 21:00] fix | One chat per pull request: second review fixes
+
+A repository named `pull` keeps its PR's identity; a ticket with several PRs says "A PR is under
+review" rather than naming its first; Alt+↑/↓ moves the round picked on the Queue; a done ticket
+taken over stays its conversation's active run, its tab in the terminal block (#68).
+[[wiki/architecture/desktop-sidebar|The sidebar]]. https://github.com/pitis/blockodile/pull/69
+
+## [2026-12-15 22:10] feature | Sync before merge
+
+Merge in the Changes tab and on the board checks the head and the base branch's current tip at the click, and syncs a stale branch you own before a new click merges it. CLAUDE.md and the processes say the same for this repository. [[wiki/architecture/sync-before-merge|Sync before merge]] (#71, https://github.com/pitis/blockodile/pull/72).
 
 ## [2026-12-15 21:30] feature | QA and a human Merge on a ticket's pull request
 

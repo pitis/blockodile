@@ -169,27 +169,30 @@ pub fn gate(
     (!missing.is_empty()).then(|| format!("QA required on this head: {}", missing.join(", ")))
 }
 
-/// For a merge with no QA strip on screen (the task board's): refused while the project's required
-/// QA hasn't passed on the head GitHub has now, and that head is the one merged (`--match-head-commit`).
-/// Ok(None): the project has no QA.
-pub fn merge_check(folder: &Path, url: &str, state: &Path) -> Result<Option<String>, String> {
-    let Some(cfg) = config(folder)? else {
-        return Ok(None);
-    };
-    let view = [
-        "pr",
-        "view",
-        url,
-        "--json",
-        "headRefOid",
-        "-q",
-        ".headRefOid",
-    ];
-    let head = crate::board::run_first("gh", &view, folder)?;
+/// Removing a project from the window must not clear known required failures or stale results.
+fn without_project(results: Option<&Results>, head: &str) -> Option<String> {
+    let r = results?;
+    r.checks
+        .iter()
+        .any(|o| o.required && (r.head != head || o.state != State::Passed))
+        .then(|| "QA required on this head: add the project to the window to run it".into())
+}
+
+/// Recheck saved results for the exact head preflight will pass to --match-head-commit.
+pub fn merge_check(
+    folder: Option<&Path>,
+    url: &str,
+    state: &Path,
+    head: &str,
+) -> Result<(), String> {
     let kept = path(state, url).and_then(|p| read(&p));
-    match gate(Some(&Ok(Some(cfg))), kept.as_ref(), &head) {
+    let wait = match folder {
+        Some(dir) => gate(Some(&config(dir)), kept.as_ref(), head),
+        None => without_project(kept.as_ref(), head),
+    };
+    match wait {
         Some(why) => Err(format!("Not merged: {why}")),
-        None => Ok(Some(head)),
+        None => Ok(()),
     }
 }
 
@@ -218,11 +221,12 @@ fn default_branch(folder: &Path) -> String {
 
 /// The project's QA config on its default branch as last fetched: None when it has none.
 pub fn config(folder: &Path) -> Result<Option<Config>, String> {
-    let file = format!("{}:{CONFIG}", default_branch(folder));
-    if git(folder, &["cat-file", "-e", &file]).is_err() {
+    let base = default_branch(folder);
+    // Only a successful, empty listing means no QA. A missing ref or clone is an error.
+    if git(folder, &["ls-tree", "--full-tree", &base, "--", CONFIG])?.is_empty() {
         return Ok(None);
     }
-    parse(&git(folder, &["show", &file])?).map(Some)
+    parse(&git(folder, &["show", &format!("{base}:{CONFIG}")])?).map(Some)
 }
 
 /// Runs `url`'s QA on `head` in a disposable checkout of the project's clone at `folder`: its
@@ -424,7 +428,7 @@ pub fn pick_needed(prs: &[String], picked: Option<&str>, shown: &str) -> Option<
 
 impl Desktop {
     /// The project's clone for `url`'s repository: a project in the window whose folder's remote it is.
-    fn qa_folder(&self, url: &str) -> Option<String> {
+    pub(crate) fn qa_folder(&self, url: &str) -> Option<String> {
         let (repo, _) = crate::pr::github(url)?;
         (self.settings_projects().into_iter())
             .filter_map(|(w, _)| self.project_folder(&w).map(String::from))
@@ -436,8 +440,7 @@ impl Desktop {
         let kept = path(&self.cli.state, url).and_then(|p| read(&p));
         self.changes.qa = Some((url.to_string(), kept));
         let Some(folder) = self.qa_folder(url) else {
-            // shortcut: no clone in the window, so its config can't be read; Merge doesn't wait on
-            // what isn't known, and the strip says how to add it. Read it with gh if that's wanted.
+            // No clone in the window. Only requirements recorded in saved results are known.
             self.changes.qa_config = Some((url.to_string(), None));
             return cx.notify();
         };
@@ -478,8 +481,12 @@ impl Desktop {
         if let Some(why) = pick_needed(&prs, self.changes.pick.as_deref(), url) {
             return Some(why);
         }
+        // A sync still needs an explicit pick. Preflight checks QA if it can merge instead.
+        if self.changes_pr(url).is_some_and(crate::pr::syncable) {
+            return None;
+        }
         match self.qa_config_of(url) {
-            Some(None) => None,
+            Some(None) => without_project(self.qa_results_of(url), head),
             cfg => gate(cfg.flatten(), self.qa_results_of(url), head),
         }
     }
@@ -727,6 +734,28 @@ mod tests {
             timeout_minutes: 1,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn removing_the_project_cannot_bypass_known_required_qa() {
+        let mut r = Results {
+            head: "old".into(),
+            checks: vec![outcome("unit", State::Passed)],
+            ..Default::default()
+        };
+        assert_eq!(without_project(Some(&r), "old"), None);
+        assert!(without_project(Some(&r), "synced").is_some());
+        r.checks[0].state = State::Failed;
+        assert!(without_project(Some(&r), "old").is_some());
+        r.checks[0].required = false;
+        assert_eq!(without_project(Some(&r), "synced"), None);
+    }
+
+    #[test]
+    fn unreadable_default_branch_does_not_disable_required_qa() {
+        let missing = Path::new("missing-project-for-qa-test");
+        let url = "https://github.com/acme/app/pull/7";
+        assert!(merge_check(Some(missing), url, missing, "head").is_err());
     }
 
     #[test]
