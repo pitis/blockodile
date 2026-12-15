@@ -4,15 +4,15 @@
 //! oldest first; Now, what runs and what waits on you; Up next, numbered in the order Autopilot
 //! starts them, each queued row moved by its arrows, Alt+↑/↓ (the selected one) or a drag
 //! (`autopilot.sh order`). Drawn as #31's mock-up (#45): a gutter, a rail, quiet Earlier lines.
-//! Its top: Check GitHub, whether assigned tickets start by themselves and how many at once.
+//! Its top, one block: Check GitHub, whether assigned tickets start by themselves, how many at once.
 
 use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, AppContext, ClickEvent, Context, Div, InteractiveElement, IntoElement, Keystroke,
-    ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, px,
-    relative, rgba,
+    AnyElement, AppContext, ClickEvent, Context, Div, FontWeight, InteractiveElement, IntoElement,
+    Keystroke, ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
+    div, px, relative, rgba,
 };
 
 use crate::bar_panel::CARD;
@@ -204,9 +204,10 @@ impl Desktop {
             )
     }
 
-    /// Under the panel's header, as the mock-up has it: the start switch, what it does, and how
-    /// many tickets run at once (set in Settings → Runs).
-    fn queue_controls(&self, cx: &mut Context<Self>) -> Div {
+    /// The panel's top, as the mock-up has it, one block: Queue and Check GitHub, then the start
+    /// switch, what it does, and how many tickets run at once (set in Settings → Runs). No ✕:
+    /// the dock's own icon closes it.
+    fn queue_header(&self, cx: &mut Context<Self>) -> Div {
         let snap = self.autopilot.as_ref();
         let says = match snap {
             Some(s) if s.paused => "Starts nothing by itself",
@@ -217,23 +218,39 @@ impl Desktop {
             0 => "No tickets at once".to_string(),
             n => format!("{n} at once"),
         });
-        div()
+        let title = div()
             .flex()
-            .flex_none()
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(c(BRIGHT))
+                    .child("Queue"),
+            )
+            .child(self.action_button("Check GitHub", false, Action::Refresh, None, cx));
+        let controls = div()
+            .flex()
             .items_center()
             .gap(px(14.))
-            .px(px(14.))
-            .pt(px(8.))
-            .pb(px(10.))
-            .border_b_1()
-            .border_color(c(LINE))
+            .mt(px(8.))
             .text_size(px(12.))
             .text_color(c(DIM))
             // As of the last read that worked, while one fails.
             .when(self.autopilot_error.is_some(), |d| d.opacity(STALE))
             .child(self.start_switch(cx))
             .child(says)
-            .children(at_once)
+            .children(at_once);
+        div()
+            .flex_none()
+            .px(px(14.))
+            .pt(px(12.))
+            .pb(px(10.))
+            .border_b_1()
+            .border_color(c(LINE))
+            .child(title)
+            .child(controls)
     }
 
     /// One row of the line: its gutter (a time, a number, Now or Next), its rail with a mark,
@@ -365,13 +382,24 @@ impl Desktop {
     }
 
     /// A Now row's card: a run's (its time against its limit, what it's doing, how much of its
-    /// time is used) or one held on you (why, amber). Then its buttons: the one that opens it,
-    /// named for why (`model::queue_buttons`), and its actions.
+    /// time is used) or one held on you (why, amber). Then its buttons (`model::queue_buttons`):
+    /// what carries it on, lit; the one that opens it, named for why; then Skip, or a run's Pause.
     fn now_box(&self, i: &Item, s: &model::Snapshot, cx: &mut Context<Self>) -> Div {
         let running = i.status == "running";
         let time = running.then(|| model::run_time(i, model::now())).flatten();
         let (opens, actions) = model::queue_buttons(i);
-        let mut buttons = div().flex().flex_wrap().gap(px(6.)).mt(px(10.));
+        let lit = |a: &Action| {
+            matches!(
+                a,
+                Action::Approve | Action::Continue | Action::Run | Action::Unpause
+            )
+        };
+        let (mut first, mut rest) = (Vec::new(), Vec::new());
+        for a in actions {
+            let b = self.action_button(a.on_item(), lit(&a), a, Some(i.id.clone()), cx);
+            if lit(&a) { first.push(b) } else { rest.push(b) }
+        }
+        let mut buttons = (div().flex().flex_wrap().gap(px(6.)).mt(px(10.))).children(first);
         let label = opens.or(running.then_some("Open session"));
         if let Some(label) = label {
             let (id, review) = (i.id.clone(), label == model::Needs::Review.label());
@@ -390,11 +418,7 @@ impl Desktop {
                 })),
             );
         }
-        for action in actions {
-            let primary = matches!(action, Action::Continue | Action::Run | Action::Unpause);
-            let id = Some(i.id.clone());
-            buttons = buttons.child(self.action_button(action.on_item(), primary, action, id, cx));
-        }
+        let buttons = buttons.children(rest);
         let to = i.id.clone();
         let title = div()
             .id(SharedString::from(format!("q-{}", i.id)))
@@ -469,7 +493,7 @@ impl Desktop {
         let mark = match running {
             true => div()
                 .relative()
-                .mt(px(15.))
+                .mt(px(9.))
                 .size(px(14.))
                 .flex()
                 .items_center()
@@ -478,10 +502,10 @@ impl Desktop {
                 .bg(c(PANEL))
                 .child(div().size(px(8.)).rounded_full().bg(c(LIME)))
                 .into_any_element(),
-            false => Self::rail_mark("icons/circle-alert.svg", AMBER, 15.),
+            false => Self::rail_mark("icons/circle-alert.svg", AMBER, 9.),
         };
         self.tl_row(
-            div().pt(px(15.)).children(at),
+            div().pt(px(9.)).children(at),
             Some(mark),
             [false, false, false],
             self.now_box(i, s, cx),
@@ -525,8 +549,8 @@ impl Desktop {
             .child(div().flex().mt(px(10.)).child(open))
             .when(self.herdr_error.is_some(), |d| d.opacity(STALE));
         self.tl_row(
-            div().pt(px(15.)),
-            Some(Self::rail_mark("icons/circle-alert.svg", AMBER, 15.)),
+            div().pt(px(9.)),
+            Some(Self::rail_mark("icons/circle-alert.svg", AMBER, 9.)),
             [false, false, false],
             card,
         )
@@ -574,10 +598,15 @@ impl Desktop {
             }
         };
         let moves = div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .right(px(6.))
             .flex()
-            .flex_none()
             .items_center()
             .gap(px(2.))
+            .pl(px(10.))
+            .bg(c(HOVER))
             .opacity(0.)
             .group_hover(group.clone(), |s| s.opacity(1.))
             .when(queued, |d| {
@@ -608,7 +637,8 @@ impl Desktop {
             }));
         let row = div()
             .id(SharedString::from(format!("next-row-{}", item.id)))
-            .group(group)
+            .group(group.clone())
+            .relative()
             .flex()
             .items_center()
             .gap(px(6.))
@@ -618,7 +648,11 @@ impl Desktop {
             .py(px(6.))
             .rounded(px(6.))
             .hover(|s| s.bg(c(HOVER)))
-            .child(icon("icons/grip-vertical.svg", 13., LINE2).flex_none())
+            .child(
+                icon("icons/grip-vertical.svg", 13., LINE2)
+                    .flex_none()
+                    .group_hover(group, |s| s.text_color(c(DIM))),
+            )
             .child(text)
             .child(moves)
             .drag_over::<QueueDrag>(|s, _, _, _| s.bg(c(SEL)));
@@ -642,7 +676,7 @@ impl Desktop {
         };
         self.tl_row(
             div().pt(px(10.)).child(n.to_string()),
-            Some(Self::rail_mark("icons/circle-dashed.svg", DIM, 10.)),
+            Some(Self::rail_mark("icons/circle-dashed.svg", DIM, 9.)),
             [true, false, end],
             row,
         )
@@ -722,7 +756,9 @@ impl Desktop {
             if let Some(label) = fold {
                 let more = div()
                     .id("queue-earlier")
-                    .py(px(6.))
+                    .h(px(24.))
+                    .flex()
+                    .items_center()
                     .text_size(px(12.))
                     .text_color(c(DIM))
                     .cursor_pointer()
@@ -761,7 +797,7 @@ impl Desktop {
                 .into_any_element();
             list = list.child(
                 self.tl_row(
-                    div().text_color(c(LIME)).child("Now"),
+                    div().child("Now"),
                     Some(dot),
                     [false, rows.is_empty() && first, false],
                     clock,
@@ -815,7 +851,7 @@ impl Desktop {
             }
             if !s.paused && !next.is_empty() {
                 let join = Self::quiet("Tickets assigned to you join at the end.").pl(px(4.));
-                list = list.child(div().pl(px(78.)).child(join));
+                list = list.child(div().pl(px(80.)).child(join));
             }
         } else {
             list = list.children(asking.iter().map(|p| self.asking_row(p, cx)));
@@ -825,8 +861,7 @@ impl Desktop {
             .flex_col()
             .flex_1()
             .min_h_0()
-            .child(self.panel_header(Panel::Queue, cx))
-            .child(self.queue_controls(cx))
+            .child(self.queue_header(cx))
             .child(list)
     }
 }

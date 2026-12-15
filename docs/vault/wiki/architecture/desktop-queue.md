@@ -123,29 +123,28 @@ its buttons.
   why a queued one waits (`model::held`: first the engine's own wait, `engine_wait`, then an approval
   waiting, its lane's at-once limit, or "starting by itself is off"); a finished one's time, its cost when it has one, and what it said
   it did; else the sidebar row's (`row_says`). A review also says whose pull request it is.
-- **The buttons** (`model::queue_buttons`, tested): Reply, Review or Read it first, which opens
-  the ticket as its sidebar row does (its page has the reply box, the pull request, what was
-  flagged), then its actions, the one list (`model::item_actions`, ⌘K's): Continue, Retry, Skip,
-  Start now, Unpause, Pause, Take over. Each runs `Desktop::act`, once while it is in flight
-  (`action_button`).
-- **A flagged row has no Approve.** One click would approve it unread, and an approved text is
-  never screened again: Approve is on its page, under all that was flagged.
+- **A Now card's buttons** (`model::queue_buttons`, tested), in the mock-up's order: what carries
+  it on, lit (Approve, Continue); then Reply, Review or Read it, which opens the ticket as its
+  sidebar row does (a run: Open session); then Skip, or a run's Pause. Take over and Retry are on
+  its page and in ⌘K (`model::item_actions`); Retry stays on a card with no other way on. Each
+  runs `Desktop::act`, once while it is in flight (`action_button`).
+- **A flagged card has Approve** (#45, as the mock-up draws it; #33 had left it off so nothing was
+  approved unread). The card says why it was flagged, and the engine asks again in a macOS dialog
+  that shows the title and what was flagged, Cancel its default (`confirm_approval`).
 - **The left of a row opens it** (`select`). A session asking in its terminal has Open.
 - No ticket link in the browser from a row: its page and its chips have it.
 
 ## Its top
 
-What the title bar held, in plain words (`queue_controls`):
+One block, as the mock-up's (`queue_header`): Queue and **Check GitHub** (`autopilot.sh refresh`),
+then the start switch (`start_switch`: `autopilot.sh pause` and `resume`), "Starts work by itself"
+or "Starts nothing by itself", and the tickets at once. No ✕: the dock's icon closes the panel.
+While the Queue is in the dock the dock is 400 wide, the mock-up's panel, else 320 (`dock_view`).
 
-- **"Start my assigned tickets by itself"**, the title bar's Autopilot switch (`start_switch`:
-  `autopilot.sh pause` and `resume`), with "On · next check 12:05" or "Off: a ticket runs only when
-  you start it".
-- **Tickets at once / Reviews at once**, Off to 3, and ▶ Run now, as the Queue block's tabs had them
-  (`at_once_row`, unchanged: [[wiki/architecture/desktop-menu-bar|the window's controls]]). The card
-  draws one "At once"; there are two limits, one per lane.
-- **▶ Start copied ticket** (the header, `start_copied`) and **Check GitHub** (`autopilot.sh
-  refresh`). The card calls the first "Paste a ticket link"; it kept its name, since a click starts
-  a run and waits for no paste.
+- Tickets at once / Reviews at once, Off to 3, and ▶ Run now are in Settings → Runs
+  (`at_once_row`, `start_row`); ▶ Start copied ticket is ⌘K's (`start_copied`).
+- **Differs from the mock-up, on purpose:** the switch is the window's own (olive track, lime
+  knob), as Settings and the website's film draw it; the running dot doesn't pulse.
 - The Queue block's Log button is ⌘K's "Open Autopilot's log".
 
 ## What left

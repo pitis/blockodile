@@ -679,7 +679,12 @@ impl Desktop {
             });
             div()
                 .flex_none()
-                .w(px(320.))
+                // The Queue's mock-up is 400 wide: at 320 its titles are cut short.
+                .w(px(if self.dock.contains(&Panel::Queue) {
+                    400.
+                } else {
+                    320.
+                }))
                 .flex()
                 .flex_col()
                 .gap(px(6.))
@@ -720,19 +725,6 @@ impl Desktop {
             .bg(c(SIDE))
             .text_size(px(12.5))
             .child(div().flex_1().text_color(c(BRIGHT)).child(p.name()))
-            .when(p == Panel::Queue, |d| {
-                d.child(
-                    (self.action_button(
-                        "Check GitHub",
-                        false,
-                        crate::model::Action::Refresh,
-                        None,
-                        cx,
-                    ))
-                    .py(px(1.))
-                    .mr(px(4.)),
-                )
-            })
             .when(p == Panel::Todo, |d| {
                 d.child(button("add", "icons/plus.svg").on_click(
                     cx.listener(|this, _: &ClickEvent, window, cx| this.start_queueing(window, cx)),

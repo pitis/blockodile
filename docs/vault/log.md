@@ -6,7 +6,9 @@ The panel #33 built (rows as bordered cards with every button, the at-once chips
 cards with Take over, a second line that showed only "…") is redrawn as #31's mock-up: one rail
 with a gutter, quiet Earlier lines, Now cards, numbered Next rows with their moves on hover. A
 stopped run and a PR for your review moved from Now to Earlier, as the mock-up has them, and are
-never folded. [[wiki/architecture/desktop-queue|The Queue]].
+never folded. Checked against the mock-up's own source: one header block (no ✕), a flagged card
+has Approve, Read it, Skip, a Next row's moves lie over its end, the dock is 400 wide with the
+Queue in it. [[wiki/architecture/desktop-queue|The Queue]].
 
 ## [YYYY-MM-DD HH:MM] <op> | <title>`
 

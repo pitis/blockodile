@@ -1260,10 +1260,11 @@ pub fn queue_says(i: &Item, s: &Snapshot, now: i64) -> String {
     }
 }
 
-/// A Queue row's buttons: first the one that opens it, named for why you would (Reply, Review, or
-/// Read it for a flagged one), then its actions (`item_actions`). A flagged row has no Approve:
-/// one click would approve it unread, and an approved text is never screened again. Its page,
-/// which says all that was flagged, has it.
+/// A Now card's buttons, as #31's mock-up has them: the one that opens it, named for why you
+/// would (Reply, Review, or Read it for a flagged one), and of its actions (`item_actions`) what
+/// carries it on and Skip, or a run's Pause. Take over stays on its page and in ⌘K, and so does
+/// Retry unless it is the only way on. Approve is on a flagged card, beside why it was flagged:
+/// the engine then asks again, in a dialog that shows what was flagged (`confirm_approval`).
 pub fn queue_buttons(i: &Item) -> (Option<&'static str>, Vec<Action>) {
     let open = match row_needs(i) {
         Some(needs @ (Needs::Reply | Needs::Review)) => Some(needs.label()),
@@ -1271,7 +1272,18 @@ pub fn queue_buttons(i: &Item) -> (Option<&'static str>, Vec<Action>) {
         _ => None,
     };
     let mut actions = item_actions(i);
-    actions.retain(|a| *a != Action::Approve);
+    let on = [
+        Action::Approve,
+        Action::Continue,
+        Action::Run,
+        Action::Unpause,
+    ];
+    let way = open.is_some() || actions.iter().any(|a| on.contains(a));
+    actions.retain(|a| match a {
+        Action::TakeOver => false,
+        Action::Retry => !way,
+        _ => true,
+    });
     (open, actions)
 }
 
@@ -4924,20 +4936,27 @@ mod tests {
     }
 
     #[test]
-    fn a_queue_row_opens_what_must_be_read_before_it_is_approved() {
+    fn a_now_card_has_its_mock_ups_buttons_and_no_more() {
         let s = demo();
         let buttons = |id: &str| queue_buttons(s.items.iter().find(|i| i.id == id).unwrap());
         assert_eq!(
             buttons("pr-acme-storefront-61"),
-            (Some("Read it"), vec![Action::Retry, Action::Skip]),
-            "flagged: no Approve on the row, its page has it"
+            (Some("Read it"), vec![Action::Approve, Action::Skip]),
+            "flagged: Approve, Read it, Skip, as drawn; Retry is on its page"
         );
         assert_eq!(
             buttons("BLK-139"),
-            (
-                Some("Reply"),
-                vec![Action::Retry, Action::Skip, Action::TakeOver]
-            )
+            (Some("Reply"), vec![Action::Skip]),
+            "Retry and Take over are on its page"
+        );
+        let stopped = Item {
+            status: "blocked".into(),
+            ..Item::default()
+        };
+        assert!(
+            queue_buttons(&stopped).1.contains(&Action::Retry)
+                || queue_buttons(&stopped).0.is_some(),
+            "never a card with no way on"
         );
         assert_eq!(buttons("BLK-128").0, Some("Review"));
         assert_eq!(
@@ -4945,7 +4964,7 @@ mod tests {
             (None, vec![Action::Run, Action::Skip]),
             "the same list as ⌘K's"
         );
-        assert_eq!(buttons("BLK-142"), (None, item_actions(&s.items[0])));
+        assert_eq!(buttons("BLK-142"), (None, vec![Action::Pause]), "a run");
     }
 
     #[test]
