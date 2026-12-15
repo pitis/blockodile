@@ -13,18 +13,22 @@ use crate::grid::Grid;
 use crate::modules::{self, Module};
 use crate::{Block, Sel, chat_terminal_grid};
 
-/// The built-in template a session starts from while none is pinned, Pane's: the session's own
-/// terminal (Claude's real screen once it runs there), a plain shell in its folder folded to a bar
-/// under it (the owner, 2026-11-09: "the current chat is very slow").
-pub const DEFAULT: &str = "Terminal + shell";
+/// The built-in template a session starts from while none is pinned: the session's own terminal
+/// (Claude's real screen once it runs there) and nothing else (the owner, 2026-12-15: "remove the
+/// shell bar completely").
+pub const DEFAULT: &str = "Terminal only";
+/// The default before it, Pane's (the owner, 2026-11-09): the terminal over a plain shell in its
+/// folder, which folded to a bar. Still a layout to pick; its shell is a block like any other.
+pub const TERMINAL_SHELL: &str = "Terminal + shell";
 /// The default before it, ThinkRail's chat over the terminal (the owner, 2026-11-02).
 pub const CHAT_TERMINAL: &str = "Chat + terminal";
 /// A Claude session's start before it: its chat over a plain shell (the owner, 2026-11-02).
 pub const CHAT_SHELL: &str = "Chat + shell";
 /// `layouts.json`'s format: 1 since the default became Chat + terminal, 2 since a Claude session's
 /// became Chat + shell, 3 since every session's is Terminal + shell, 4 since Needs you and the
-/// Queue are a page and no block (#150; a file without it is older).
-const VERSION: u8 = 4;
+/// Queue are a page and no block (#150; a file without it is older), 5 since every session's is
+/// Terminal only.
+const VERSION: u8 = 5;
 /// The name the start layout saved before templates is read back as.
 const SAVED: &str = "Saved layout";
 
@@ -63,6 +67,11 @@ pub struct Layouts {
     /// The file's format (`VERSION`); 0: written before it had one.
     #[serde(default)]
     version: u8,
+    /// The sessions whose grid, in a file from before Terminal only, was still Terminal + shell:
+    /// the window closes each one's shell, the bar nobody asked for, once Herdr is read
+    /// (`Desktop::close_shell_bars`). Never saved.
+    #[serde(skip)]
+    pub bars: Vec<Sel>,
 }
 
 /// The docs' btop module (blockodile.dev/modules: "Needs btop installed").
@@ -109,13 +118,7 @@ pub fn builtins() -> Vec<Template> {
         },
     };
     vec![
-        t(
-            DEFAULT,
-            vec![
-                (Part::Terminal, r(0, 0, 12, 4)),
-                (Part::Shell(None), r(0, 4, 12, 2)),
-            ],
-        ),
+        t(DEFAULT, vec![(Part::Terminal, r(0, 0, 12, 6))]),
         Template {
             name: CHAT_TERMINAL.into(),
             grid: parts(&chat_terminal_grid(), &|_| None),
@@ -127,7 +130,13 @@ pub fn builtins() -> Vec<Template> {
                 (Part::Shell(None), r(0, 4, 12, 2)),
             ],
         ),
-        t("Terminal only", vec![(Part::Terminal, r(0, 0, 12, 6))]),
+        t(
+            TERMINAL_SHELL,
+            vec![
+                (Part::Terminal, r(0, 0, 12, 4)),
+                (Part::Shell(None), r(0, 4, 12, 2)),
+            ],
+        ),
         t(
             "Terminal + monitor",
             vec![
@@ -232,6 +241,7 @@ impl Default for Layouts {
             start: None,
             slots: 0,
             version: VERSION,
+            bars: Vec::new(),
         }
     }
 }
@@ -315,6 +325,25 @@ impl Layouts {
                 }
             }
         }
+        // From before Terminal only: a grid still exactly Terminal + shell loses its shell, which
+        // was a bar. Told to the window, which closes it in Herdr (left there, it would come back
+        // as a sidebar row).
+        if l.version < 5 && l.pinned.is_none() {
+            let old = (builtins().into_iter().find(|t| t.name == TERMINAL_SHELL))
+                .expect("built in")
+                .grid
+                .blocks;
+            let plain = |g: &Grid<Block>| {
+                matches!(
+                    g.blocks.get(1),
+                    Some((Block::Shell { module: None, .. }, _))
+                )
+            };
+            l.bars = (l.grids.iter())
+                .filter(|(_, g)| plain(g) && parts(g, &|_| None).blocks == old)
+                .map(|(s, _)| s.clone())
+                .collect();
+        }
         let moved = before - l.grids.len();
         l.version = VERSION;
         // A pin on a template that is no longer there (the built-in Terminal + Autopilot, gone with
@@ -336,7 +365,9 @@ impl Layouts {
     /// The layouts as saved: the stashed grids and the shown one, and the templates.
     pub fn to_json(&self, shown: Option<(&Sel, &Grid<Block>)>) -> String {
         let mut all = self.clone();
-        all.version = VERSION;
+        // While shells wait to be closed (`bars`), still the format they were found in: a window
+        // quit before Herdr was read finds them again.
+        all.version = if self.bars.is_empty() { VERSION } else { 4 };
         all.grids.extend(shown.map(|(s, g)| (s.clone(), g.clone())));
         serde_json::to_string_pretty(&all).expect("grids of strings and numbers serialize")
     }
@@ -645,10 +676,10 @@ mod tests {
         assert_eq!(
             names,
             [
-                "Terminal + shell",
+                "Terminal only",
                 "Chat + terminal",
                 "Chat + shell",
-                "Terminal only",
+                "Terminal + shell",
                 "Terminal + monitor",
                 "Terminal + two commands",
                 "Empty"
@@ -661,14 +692,10 @@ mod tests {
         let (g, _, open) = fit(&template(&Layouts::default(), DEFAULT), vec![], &mut || 3);
         assert_eq!(
             g.blocks.iter().map(|(b, _)| b.clone()).collect::<Vec<_>>(),
-            [Block::Session, Block::Opening(3)],
-            "ours, Pane's: the session's own terminal over a plain shell"
+            [Block::Session],
+            "ours: the session's own terminal and nothing under it (the owner, 2026-12-15)"
         );
-        assert_eq!(
-            (open, g.focus),
-            (vec![(3, None)], 0),
-            "the terminal has the keys"
-        );
+        assert_eq!((open, g.focus), (vec![], 0), "no shell is asked for");
         let mut n = 0;
         let (g, closed, open) = fit(
             &template(&Layouts::default(), CHAT_TERMINAL),
@@ -825,10 +852,10 @@ mod tests {
         let (g, open) = l.take(&pane("w1:p1"));
         assert_eq!(
             g.blocks.iter().map(|(b, _)| b.clone()).collect::<Vec<_>>(),
-            [Block::Session, Block::Opening(slots(&g)[0])],
+            [Block::Session],
             "nothing pinned: ours, every session's, a Claude's or not"
         );
-        assert_eq!(open, [(slots(&g)[0], None)], "a plain shell to open");
+        assert_eq!(open, [], "no shell to open");
         // Chat + terminal applied on purpose stays.
         l.put(pane("w1:p2"), chat_terminal_grid());
         assert_eq!(l.take(&pane("w1:p2")).0, chat_terminal_grid());
@@ -890,7 +917,7 @@ mod tests {
         let (g, _) = l.take(&pane("w1:p5"));
         assert_eq!(
             g.blocks.iter().map(|(b, _)| b.clone()).collect::<Vec<_>>(),
-            [Block::Session, Block::Opening(slots(&g)[0])],
+            [Block::Session],
             "ours again"
         );
     }
@@ -1158,7 +1185,7 @@ mod tests {
             "a saved template too"
         );
         assert!(
-            !l.to_json(None).contains("NeedsYou") && l.to_json(None).contains("\"version\": 4"),
+            !l.to_json(None).contains("NeedsYou") && l.to_json(None).contains("\"version\": 5"),
             "written back in this format"
         );
         // A pin on the built-in that showed them is a pin on nothing: ours.
@@ -1170,7 +1197,7 @@ mod tests {
         let (g, _) = pinned.take(&pane("w1:p9"));
         assert_eq!(
             g.blocks.iter().map(|(b, _)| b.clone()).collect::<Vec<_>>(),
-            [Block::Session, Block::Opening(slots(&g)[0])]
+            [Block::Session]
         );
         // One that doesn't tile can't give their places away: left out, the others kept.
         let broken = file(3, "null").replacen("\"w\":7,\"h\":6", "\"w\":6,\"h\":6", 1);
@@ -1201,7 +1228,7 @@ mod tests {
             "none kept empty, none pinned, none counted as unreadable"
         );
         let (g, _) = l.take(&pane("w1:p1"));
-        assert_eq!(g.blocks.len(), 2, "ours: the terminal over a shell");
+        assert_eq!(g.blocks.len(), 1, "ours: the terminal alone");
         // Focused and fullscreen on a block that went: the one that took its place has the keys.
         let focused = file(3, "null").replacen(
             "\"focus\": 0, \"full\": false",
@@ -1211,6 +1238,56 @@ mod tests {
         let (mut l, _) = Layouts::from_json(&focused).unwrap();
         let g = l.take(&pane("w1:p1")).0;
         assert_eq!((g.blocks.len(), g.focus, g.full), (1, 0, false));
+    }
+
+    #[test]
+    fn a_file_from_before_terminal_only_names_the_sessions_whose_shell_was_a_bar() {
+        let old_default = |s: &str| {
+            let mut g = fit(
+                &template(&Layouts::default(), TERMINAL_SHELL),
+                vec![],
+                &mut || 1,
+            )
+            .0;
+            g.blocks[1].0 = shell(s);
+            g
+        };
+        let mut old = Layouts::default();
+        old.put(pane("w1:p1"), old_default("2"));
+        let mut module = old_default("3");
+        module.blocks[1].0 = btop_shell("3");
+        old.put(pane("w1:p3"), module);
+        let mut mine = old_default("4");
+        mine.split(shell("5"));
+        old.put(pane("w1:p4"), mine);
+        old.put(pane("w1:p6"), chat_terminal_grid());
+        let from = |l: &Layouts, v: u8| {
+            let json = l.to_json(None).replace(
+                &format!("\"version\": {VERSION}"),
+                &format!("\"version\": {v}"),
+            );
+            Layouts::from_json(&json).unwrap().0
+        };
+        let mut l = from(&old, 4);
+        assert_eq!(
+            l.bars,
+            [pane("w1:p1")],
+            "only the one still exactly Terminal + shell: not a module's, not one laid out by hand"
+        );
+        assert_eq!(
+            l.take(&pane("w1:p1")).0,
+            old_default("2"),
+            "its grid is the window's to change: it closes the shell in Herdr too"
+        );
+        assert!(
+            l.to_json(None).contains("\"version\": 4"),
+            "not closed yet: written so the next window finds them again"
+        );
+        l.bars.clear();
+        assert!(l.to_json(None).contains("\"version\": 5"), "closed: moved");
+        assert_eq!(from(&old, VERSION).bars, [], "chosen since: kept");
+        old.pinned = Some("Terminal + monitor".into());
+        assert_eq!(from(&old, 4).bars, [], "with a pin nothing was the default");
     }
 
     #[test]
@@ -1229,7 +1306,7 @@ mod tests {
         let (g, _) = l.take(&pane("w1:p1"));
         assert_eq!(
             g.blocks.iter().map(|(b, _)| b.clone()).collect::<Vec<_>>(),
-            [Block::Session, Block::Opening(slots(&g)[0])],
+            [Block::Session],
             "the untouched one starts over from ours"
         );
         let mine = l.take(&pane("w1:p2")).0;
@@ -1280,7 +1357,7 @@ mod tests {
             let (g, _) = l.take(&pane("w1:p1"));
             assert_eq!(
                 g.blocks.iter().map(|(b, _)| b.clone()).collect::<Vec<_>>(),
-                [Block::Session, Block::Opening(slots(&g)[0])],
+                [Block::Session],
                 "an untouched Chat + terminal starts over from ours"
             );
             let g = l.take(&pane("w1:p3")).0;
@@ -1322,7 +1399,7 @@ mod tests {
         let (g, _) = stale.take(&pane("w1:p9"));
         assert_eq!(
             g.blocks.iter().map(|(b, _)| b.clone()).collect::<Vec<_>>(),
-            [Block::Session, Block::Opening(slots(&g)[0])]
+            [Block::Session]
         );
     }
 

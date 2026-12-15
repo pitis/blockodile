@@ -717,9 +717,9 @@ struct Desktop {
     /// Panes whose agent answered while another was shown (`herdr::answered`), and each pane's
     /// status at the last read it is worked out from.
     answered: HashSet<String>,
-    /// Each session's folds as last set by hand, by the bar's kind (true: a terminal under a block,
-    /// false: a shell under the terminal or the chat); none set: `folded_in`'s defaults.
-    folds: HashMap<(Sel, bool), bool>,
+    /// Each session's terminal, folded to a bar under the block above it or opened, as last set by
+    /// hand; none set: open (`folded_in`).
+    folds: HashMap<Sel, bool>,
     /// The panes this window typed `claude` into (New: Claude, or the chat's start of a launcher
     /// running it), an agent's before Herdr names it.
     started_claude: HashSet<String>,
@@ -1392,6 +1392,9 @@ impl Desktop {
             Sel::Pane(p) => !herdr_ok || herdr.panes.iter().any(|x| &x.pane_id == p),
             Sel::Item(id) => !autopilot_ok || items.is_some_and(|i| i.iter().any(|x| &x.id == id)),
         });
+        if herdr_ok {
+            self.close_shell_bars(cx);
+        }
         self.sync_grid(cx);
         self.sync_terminal(cx);
         self.sync_shells(cx);
@@ -2452,6 +2455,32 @@ impl Desktop {
         }
     }
 
+    /// Once, after a `layouts.json` from before Terminal only is read (`Layouts::bars`): each
+    /// session still on Terminal + shell loses its shell, the bar. Closed in Herdr only while
+    /// Herdr lists it as that very shell (`Snapshot::own_shell`: ids are handed out again, and one
+    /// that went may be someone else's now) and no other grid holds its tab.
+    fn close_shell_bars(&mut self, cx: &mut Context<Self>) {
+        for sel in std::mem::take(&mut self.layouts.bars) {
+            let grid = match self.grid_of.as_ref() == Some(&sel) {
+                true => Some(&mut self.grid),
+                false => self.layouts.grid_mut(&sel),
+            };
+            let shell = grid.and_then(|g| {
+                let i = (g.blocks.iter())
+                    .position(|(b, _)| matches!(b, Block::Shell { module: None, .. }))?;
+                g.remove_at(i)
+            });
+            let Some(Block::Shell { pane, tab, .. }) = &shell else {
+                continue;
+            };
+            let ours =
+                self.herdr.own_shell(pane, tab) && !self.shell_tabs().contains(&tab.as_str());
+            if let (true, Some(b)) = (ours, shell) {
+                self.drop_block(b, cx);
+            }
+        }
+    }
+
     /// New terminal (mod+n, ⌘K): a shell in the selected session's project.
     fn new_terminal(&mut self, cx: &mut Context<Self>) {
         match self.new_in() {
@@ -2517,9 +2546,8 @@ impl Desktop {
         }
     }
 
-    /// Reset layout (⌘K): the default layout (`layouts::DEFAULT`, not the pin: a plain shell kept for
-    /// its slot, or one opened; a chat goes), the other open shells (and those opening) split back
-    /// into it; one that finds no room closes.
+    /// Reset layout (⌘K): the default layout (`layouts::DEFAULT`, not the pin; a chat goes), the
+    /// open shells (and those opening) split back into it; one that finds no room closes.
     fn reset_grid(&mut self, cx: &mut Context<Self>) {
         let old: Vec<Block> = (std::mem::take(&mut self.grid.blocks).into_iter())
             .map(|(b, _)| b)
@@ -5478,28 +5506,15 @@ fn swap(g: &mut Grid<Block>, from: &Block, to: Block) -> Option<usize> {
     Some(i)
 }
 
-/// The block that folds to a bar and the block that takes its room, while the grid shows both: a
-/// plain shell (or one opening) on the grid's bottom edge right under the terminal or the chat (put
-/// there by the Chat tab, or Chat + shell's), Pane's Terminal bar; else the terminal under the one
-/// block above it. None under fullscreen or zoom.
+/// The block that folds to a bar and the block that takes its room, while the grid shows both: the
+/// terminal under the one block above it. None under fullscreen or zoom. A shell never folds (the
+/// owner, 2026-12-15: "remove the shell bar completely").
 fn fold_room(g: &Grid<Block>) -> Option<(usize, usize)> {
     if g.full || g.zoomed() {
         return None;
     }
-    let shell = (0..g.blocks.len()).find_map(|i| {
-        let plain = matches!(
-            g.blocks[i].0,
-            Block::Shell { module: None, .. } | Block::Opening(_)
-        );
-        let over = g
-            .above(i)
-            .filter(|&a| matches!(g.blocks[a].0, Block::Session | Block::Chat));
-        over.filter(|_| plain).map(|a| (i, a))
-    });
-    shell.or_else(|| {
-        let terminal = (g.blocks.iter()).position(|(b, _)| *b == Block::Session)?;
-        Some((terminal, g.above(terminal)?))
-    })
+    let terminal = (g.blocks.iter()).position(|(b, _)| *b == Block::Session)?;
+    Some((terminal, g.above(terminal)?))
 }
 
 /// Whether a header tab shows (`chat_tabs`): the terminal's (`tab` none), Chat (`Some(false)`) or
@@ -5529,18 +5544,10 @@ fn header_says(tabs: bool, status: bool, pane: bool, live: bool) -> (bool, bool)
     (chip, !(chip && pane && live))
 }
 
-/// `fold_room`, while its bar block is folded: as last `set` by hand for its kind (true: a terminal
-/// under a block, false: a shell under the terminal or the chat), else a shell folded (Pane's) and a
-/// terminal open. A terminal that `asks` (a prompt only it can answer: the chat can't) never is.
-fn folded_in(
-    g: &Grid<Block>,
-    set: impl Fn(bool) -> Option<bool>,
-    asks: bool,
-) -> Option<(usize, usize)> {
-    let (bar, over) = fold_room(g)?;
-    let terminal = g.blocks[bar].0 == Block::Session;
-    let folded = set(terminal).unwrap_or(!terminal) && !(terminal && asks);
-    folded.then_some((bar, over))
+/// `fold_room`, while its terminal is folded: as last `set` by hand, else open. A terminal that
+/// `asks` (a prompt only it can answer: the chat can't) never is.
+fn folded_in(g: &Grid<Block>, set: Option<bool>, asks: bool) -> Option<(usize, usize)> {
+    fold_room(g).filter(|_| set == Some(true) && !asks)
 }
 
 /// A small icon button: a 13 px dim icon in a 20 px square that lights on hover (a caller may
@@ -5773,7 +5780,7 @@ impl Desktop {
                     Block::Chat => self.chat_block(cx),
                     Block::Shell { pane, .. } => {
                         let command = self.block_command(&b);
-                        self.shell_block(pane, &self.block_name(&b), command, fold, cx)
+                        self.shell_block(pane, &self.block_name(&b), command, cx)
                     }
                     Block::Opening(_) => block(div().child("Shell"), empty("Opening a shell…")),
                     Block::Web { module, n } => self.web_block(module, *n, &self.block_name(&b)),
@@ -5828,8 +5835,7 @@ impl Desktop {
         let asks = self.session_pane().is_some_and(|p| {
             (self.herdr.panes.iter()).any(|x| x.pane_id == p && x.agent_status == "blocked")
         });
-        let s = self.selected.as_ref();
-        let set = |terminal| s.and_then(|s| self.folds.get(&(s.clone(), terminal)).copied());
+        let set = (self.selected.as_ref()).and_then(|s| self.folds.get(s).copied());
         folded_in(&self.grid, set, asks)
     }
 
@@ -5842,11 +5848,9 @@ impl Desktop {
 
     /// Folds the shown grid's bar block (`fold_room`), or opens it, for the shown session.
     fn set_folded(&mut self, folded: bool) {
-        let (Some(s), Some((bar, _))) = (self.selected.clone(), fold_room(&self.grid)) else {
-            return;
-        };
-        let terminal = self.grid.blocks[bar].0 == Block::Session;
-        self.folds.insert((s, terminal), folded);
+        if let (Some(s), Some(_)) = (self.selected.clone(), fold_room(&self.grid)) {
+            self.folds.insert(s, folded);
+        }
     }
 
     /// A corner grip pulled: the corner follows the pointer to the nearest grid point, as far as the
@@ -5903,13 +5907,11 @@ impl Desktop {
         block(header, body)
     }
 
-    /// `fold`: whether it's folded, when it's the fold's bar block (`fold_room`).
     fn shell_block(
         &self,
         pane: &str,
         title: &str,
         command: Option<String>,
-        fold: Option<bool>,
         cx: &mut Context<Self>,
     ) -> Div {
         let header = div()
@@ -5927,13 +5929,8 @@ impl Desktop {
                     .text_size(px(11.5))
                     .text_color(c(DIM))
                     .child(format!("herdr {pane}")),
-            )
-            .children(self.fold_button(fold, cx));
+            );
         let closed = self.shell_closed(pane, cx);
-        // Not drawn as a bar, as the terminal's (`terminal_block`).
-        if fold == Some(true) {
-            return block(header, div()).when(closed.is_some(), |d| d.border_color(c(DROPPED)));
-        }
         let body = div().flex().flex_col().flex_1().min_h_0();
         let body = match self.shells.get(pane) {
             Some((v, _)) => body.child(div().flex_1().min_h_0().child(v.clone())),
@@ -6757,7 +6754,7 @@ impl Desktop {
         block(header, body).border_color(c(if cut { DROPPED } else { LINE }))
     }
 
-    /// The fold's bar block's header button (`fold`, as `terminal_block` and `shell_block` get it):
+    /// The fold's bar block's header button (`fold`, as `terminal_block` gets it):
     /// down to a bar, its room going to the block above. On the bar it's only a sign: a click
     /// anywhere on the bar opens it (`blocks`).
     fn fold_button(&self, fold: Option<bool>, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
@@ -8318,81 +8315,48 @@ mod tests {
     }
 
     #[test]
-    fn a_plain_shell_under_the_terminal_is_folded_until_opened_a_terminal_under_a_block_until_folded()
-     {
+    fn a_shell_never_folds_to_a_bar_and_a_terminal_under_a_block_folds_by_hand() {
         let l = layouts::Layouts::default();
         let ours = layouts::fit(&l.find(layouts::DEFAULT).unwrap().grid, vec![], &mut || 1).0;
-        let none = |_: bool| None::<bool>;
-        assert_eq!(
-            fold_room(&ours),
-            Some((1, 0)),
-            "the shell folds, its room the terminal's"
-        );
-        assert_eq!(
-            folded_in(&ours, none, false),
-            Some((1, 0)),
-            "Pane's: folded at first"
-        );
-        assert_eq!(folded_in(&ours, |_| Some(false), false), None, "opened");
-        assert_eq!(
-            folded_in(&ours, none, true),
-            Some((1, 0)),
-            "a prompt is the terminal's"
-        );
-        let mut open = ours.clone();
-        open.blocks[1].0 = Block::Shell {
+        assert_eq!(fold_room(&ours), None, "the terminal alone: nothing folds");
+        let shell = (l.find(layouts::TERMINAL_SHELL).unwrap()).grid;
+        let mut shell = layouts::fit(&shell, vec![], &mut || 1).0;
+        assert_eq!(fold_room(&shell), None, "a shell opening is no bar");
+        shell.blocks[1].0 = Block::Shell {
             pane: "w1:p2".into(),
             tab: "w1:t2".into(),
             module: None,
             command: None,
         };
-        assert_eq!(
-            fold_room(&open),
-            Some((1, 0)),
-            "once its shell is there too"
-        );
-        let mut module = open.clone();
-        if let Block::Shell { module: m, .. } = &mut module.blocks[1].0 {
-            *m = Some("btop".into());
-        }
-        assert_eq!(fold_room(&module), None, "a module's shell isn't hidden");
-        let mut full = ours.clone();
-        full.toggle_full();
-        assert_eq!(fold_room(&full), None, "nor anything under fullscreen");
-        let mut zoomed = ours.clone();
-        assert!(zoomed.zoom_step(true) && zoomed.zoomed());
-        assert_eq!(fold_room(&zoomed), None, "or zoomed");
-        let mut chat = open.clone();
-        assert_eq!(swap(&mut chat, &Block::Session, Block::Chat), Some(0));
-        assert_eq!(
-            folded_in(&chat, none, false),
-            Some((1, 0)),
-            "the Chat tab in the terminal's place: the shell stays folded"
-        );
+        assert_eq!(fold_room(&shell), None, "nor once it's there");
+        assert_eq!(folded_in(&shell, Some(true), false), None);
+        assert_eq!(swap(&mut shell, &Block::Session, Block::Chat), Some(0));
+        assert_eq!(fold_room(&shell), None, "nor under the chat");
 
         let chat = chat_terminal_grid();
-        let by_hand = |terminal: bool| terminal.then_some(true);
         assert_eq!(
             fold_room(&chat),
             Some((1, 0)),
             "the terminal under the chat"
         );
-        assert_eq!(folded_in(&chat, none, false), None, "open at first");
+        assert_eq!(folded_in(&chat, None, false), None, "open at first");
+        assert_eq!(folded_in(&chat, Some(false), false), None, "opened");
         assert_eq!(
-            folded_in(&chat, by_hand, false),
+            folded_in(&chat, Some(true), false),
             Some((1, 0)),
             "folded by hand"
         );
         assert_eq!(
-            folded_in(&chat, by_hand, true),
+            folded_in(&chat, Some(true), true),
             None,
             "back for a prompt only it can answer"
         );
-        assert_eq!(
-            folded_in(&chat, |terminal| (!terminal).then_some(false), false),
-            None,
-            "a shell opened before never folds the terminal"
-        );
+        let mut full = chat.clone();
+        full.toggle_full();
+        assert_eq!(fold_room(&full), None, "nor anything under fullscreen");
+        let mut zoomed = chat.clone();
+        assert!(zoomed.zoom_step(true) && zoomed.zoomed());
+        assert_eq!(fold_room(&zoomed), None, "or zoomed");
     }
 
     #[test]

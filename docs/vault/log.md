@@ -333,3 +333,9 @@ Queue in it. [[wiki/architecture/desktop-queue|The Queue]].
 
 With no `githubMergedStatus` set nothing moved a card out of In Review once its PR merged; a refresh now
 moves it to Done. Jira and Linear stay opt-in. [[wiki/decisions/2026-11-11-merged-moves-ticket|A merged PR moves its ticket on]].
+
+## [2026-12-15 03:50] fix | No shell bar: a session starts as its terminal alone
+
+The default layout is Terminal only, a shell never folds to a bar, and a session still on the old
+default (Terminal + shell) has that shell closed once, at the first Herdr read after the upgrade.
+The owner: "remove the shell bar completely". [[wiki/architecture/desktop-layouts|The window's layouts]].

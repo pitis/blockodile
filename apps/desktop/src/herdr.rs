@@ -370,6 +370,13 @@ impl Snapshot {
                 .any(|p| p.pane_id == pane && p.tab_id != tab)
     }
 
+    /// Whether Herdr lists `pane` in `tab`, a block's shell: the very shell a grid named, safe to
+    /// close for it. (Not `!foreign`: one not listed at all isn't known to be it.)
+    pub fn own_shell(&self, pane: &str, tab: &str) -> bool {
+        (self.tabs.iter()).any(|t| t.tab_id == tab && t.label == BLOCK_TAB)
+            && (self.panes.iter()).any(|p| p.pane_id == pane && p.tab_id == tab)
+    }
+
     /// The tabs of every workspace labelled Autopilot as (item id, tab id, its first pane id), so a
     /// second such workspace can't hide a run's tab.
     pub fn autopilot_panes(&self) -> Vec<(&str, &str, &str)> {
@@ -527,6 +534,7 @@ mod tests {
             !s.foreign("w9:p1", "w9:t1"),
             "not listed: maybe just opened"
         );
+        assert!(!s.own_shell("w9:p1", "w9:t1"), "nor known to be it");
         s.tabs.push(Tab {
             tab_id: "w9:t1".into(),
             workspace_id: pane.workspace_id.clone(),
@@ -534,9 +542,12 @@ mod tests {
         });
         s.panes.push(pane);
         assert!(!s.foreign("w9:p1", "w9:t1"));
+        assert!(s.own_shell("w9:p1", "w9:t1"));
         assert!(s.foreign("w9:p1", "w9:t2"), "its pane is in another tab");
+        assert!(!s.own_shell("w9:p1", "w9:t2") && !s.own_shell("w9:p2", "w9:t1"));
         s.tabs.last_mut().unwrap().label = "1".into();
         assert!(s.foreign("w9:p1", "w9:t1"), "its tab is no shell");
+        assert!(!s.own_shell("w9:p1", "w9:t1"));
     }
 
     #[test]
