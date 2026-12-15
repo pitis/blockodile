@@ -192,6 +192,7 @@ impl Desktop {
         }
         self.show_tab(Some(false), window, cx);
         self.changes.shown = true;
+        self.wiki.shown = false;
         if let Some(url) = self.changes_url() {
             self.load_findings(&url, cx);
         }

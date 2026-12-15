@@ -61,6 +61,12 @@ fn header_tabs(
         .collect()
 }
 
+/// Where the Wiki tab goes among the header's tabs: before Chat (the owner's mock-up: Board, Wiki,
+/// Chat), last without it.
+fn wiki_at(shown: &[(&str, Option<bool>)]) -> usize {
+    (shown.iter().position(|&(_, b)| b == Some(false))).unwrap_or(shown.len())
+}
+
 /// A header tab: lit with a lime line under it while it's the one shown, a count in lime after it.
 fn tab(label: &'static str, count: Option<usize>, on: bool) -> gpui::Stateful<Div> {
     div()
@@ -101,7 +107,7 @@ pub struct TicketBoard {
     pub shown: bool,
     /// The Board's project's folder: a shown page's project's, else the selected session's or a
     /// picked ticket's project's; kept while a ticket of no project here is selected.
-    folder: Option<String>,
+    pub(crate) folder: Option<String>,
     /// Each folder's repository and whether it's on GitHub: none while it's read, then what git said,
     /// kept until Refresh (`reread_repos`). An error is why its tickets aren't under its project.
     repos: HashMap<String, Option<Repo>>,
@@ -503,12 +509,14 @@ impl Desktop {
         let beside = (self.grid.blocks.iter()).any(|(b, _)| *b == crate::Block::Session);
         // The Changes tab is the chat block's, in the chat's place: Chat isn't lit under it.
         let changes = self.changes.shown && !self.tickets.shown;
+        let wiki = self.wiki.shown && self.has_wiki_tab() && !self.tickets.shown && !changes;
         let shown = header_tabs(self.claude_shown(), terminal, beside, self.tickets.shown);
+        let wiki_at = wiki_at(&shown);
         let mut tabs: Vec<AnyElement> = (shown.into_iter())
             .map(|(label, board)| {
                 let on = match board {
                     None => terminal,
-                    Some(b) => !terminal && self.tickets.shown == b && !(changes && !b),
+                    Some(b) => !terminal && self.tickets.shown == b && !((changes || wiki) && !b),
                 };
                 let tab = match board {
                     Some(true) => self.board_tab(on),
@@ -520,6 +528,12 @@ impl Desktop {
                 .into_any_element()
             })
             .collect();
+        if !terminal && self.has_wiki_tab() {
+            let on_click =
+                cx.listener(|this, _: &ClickEvent, window, cx| this.show_wiki(window, cx));
+            let wiki_tab = tab("Wiki", None, wiki).on_click(on_click);
+            tabs.insert(wiki_at.min(tabs.len()), wiki_tab.into_any_element());
+        }
         // For a ticket with a pull request on GitHub, and a review of one: its files its count.
         if !terminal && self.changes_url().is_some() {
             let on_click =
@@ -554,8 +568,11 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         self.tickets.shown = on;
-        // Board or Chat picked: the Changes tab is left (`show_changes` picks it after this).
+        // Board or Chat picked: the Changes and Wiki tabs are left (`show_changes` and `show_wiki`
+        // pick theirs after this).
         self.changes.shown = false;
+        self.wiki.shown = false;
+        self.wiki.finding = false;
         self.tickets.finding = false;
         if let Some(i) = (self.grid.blocks.iter()).position(|(b, _)| *b == crate::Block::Chat) {
             self.grid.focus_at(i);
@@ -1372,6 +1389,15 @@ mod tests {
             "a chat laid out beside the terminal"
         );
         assert_eq!(reads(false, true, true), ["Board", "Chat"], "and its board");
+    }
+
+    #[test]
+    fn the_wiki_tab_goes_before_chat_else_last() {
+        let at = |claude, beside, board| wiki_at(&header_tabs(claude, false, beside, board));
+        assert_eq!(at(true, true, true), 1, "Board, Wiki, Chat");
+        assert_eq!(at(true, false, false), 1, "Terminal, Wiki, Chat");
+        assert_eq!(at(true, true, false), 0, "Wiki, Chat");
+        assert_eq!(at(false, false, true), 2, "Board, Terminal, Wiki");
     }
 
     #[test]

@@ -51,6 +51,10 @@ pub struct Snapshot {
     /// `=github`, `=off`), which the Board and a project's Settings page go by. None, as above.
     #[serde(default)]
     pub tracker_by_repo: Option<String>,
+    /// WIKI_DIR_BY_REPO as sourced: a project's wiki folder when it isn't `docs/wiki`
+    /// (`owner/repo=docs/vault`), which the Wiki tab reads (`wiki::dir_of`, #37).
+    #[serde(default)]
+    pub wiki_dir_by_repo: Option<String>,
     #[serde(default)]
     pub guards: Guards,
     /// What your own Claude Code sessions lack (autopilot.sh's `policy_warn`): a warning, never a
@@ -2785,11 +2789,12 @@ mod tests {
             serde_json::from_str(&json).unwrap()
         };
         let s = read(
-            r#","runMinutesByRepo":"a/b=60","reviewRulesByRepo":"a/b: brief","trackerByRepo":"a/b=jira:AB""#,
+            r#","runMinutesByRepo":"a/b=60","reviewRulesByRepo":"a/b: brief","trackerByRepo":"a/b=jira:AB","wikiDirByRepo":"a/b=docs/vault""#,
         );
         assert_eq!(s.run_minutes_by_repo.as_deref(), Some("a/b=60"));
         assert_eq!(s.tracker_by_repo.as_deref(), Some("a/b=jira:AB"));
         assert_eq!(s.review_rules_by_repo.as_deref(), Some("a/b: brief"));
+        assert_eq!(s.wiki_dir_by_repo.as_deref(), Some("a/b=docs/vault"));
         // An older autopilot.sh: not said, which isn't the same as none.
         assert_eq!(read("").run_minutes_by_repo, None);
     }
@@ -6195,6 +6200,7 @@ mod tests {
             run_minutes_by_repo: None,
             review_rules_by_repo: None,
             tracker_by_repo: None,
+            wiki_dir_by_repo: None,
             guards: Guards::default(),
             warn: None,
         };
