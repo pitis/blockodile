@@ -160,8 +160,15 @@ pub struct Inline {
 /// wiki's root, `.md` added when it has none), a web address, or nothing (an anchor alone).
 fn href(from: &str, h: &str) -> Option<Href> {
     let h = h.trim().trim_matches(['<', '>']);
-    if h.contains("://") || h.starts_with("mailto:") {
-        return Some(Href::Web(h.to_string()));
+    // Only the web's own schemes are opened: a page's `file://` or an app's scheme stays text.
+    if ["https://", "http://", "mailto:"]
+        .iter()
+        .any(|p| h.starts_with(p))
+    {
+        return (!h.contains(char::is_whitespace)).then(|| Href::Web(h.to_string()));
+    }
+    if h.contains(':') {
+        return None;
     }
     let h = h.split('#').next().unwrap_or("");
     if h.is_empty() {
@@ -627,6 +634,18 @@ mod tests {
         assert_eq!(i.text, "a `b and c * d [e");
         assert!(i.marks.is_empty());
         assert_eq!(inline("", "[[wiki/a/cli]]").text, "cli");
+        // Another scheme is text, never opened.
+        for odd in [
+            "file:///etc/passwd",
+            "vscode://x",
+            "javascript:alert(1)",
+            "https://a b",
+        ] {
+            assert!(
+                inline("a.md", &format!("[x]({odd})")).marks.is_empty(),
+                "{odd}"
+            );
+        }
     }
 
     #[test]
