@@ -38,7 +38,7 @@ create new tickets".
   tab's), the box, and Claude's last answer under it.
 - A second tab, **Readiness**, beside Board ([[wiki/architecture/readiness|Readiness]], #36): the
   project's level, criteria and fixes in place of the board and the box, Escape back to the Board.
-  The page always opens on the Board.
+  The page always opens on the Board. A failed read keeps the report it had, with why above it.
 - Its Board row is lit in the sidebar (its name instead, while the project is folded) and no other
   row is. The selection is kept: leaving the
   page (a row picked, Escape, ⌘1…9, anything that opens a session) shows it as it was, the Board

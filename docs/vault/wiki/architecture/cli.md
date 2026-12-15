@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [cli, hooks, agents, apply, traps]
 created: 2026-10-30
-updated: 2026-12-14
+updated: 2026-12-15
 sources:
   [
     apps/cli/src/main.ts,
