@@ -47,10 +47,27 @@ From the files alone (`scoreRepository`): no model, no network, so the same repo
 the same score. Tested on scratch repositories in a temp folder, each criterion without its item
 and with it (`readiness.test.ts`).
 
-- **The files** are what git tracks or would (`git ls-files --cached --others --exclude-standard`,
-  less the deleted): never `node_modules`, build output or another branch's worktree. A folder that
-  isn't a git repository is refused. `git` runs without a hook's `GIT_*` environment, or the tests
-  run by the pre-commit hook would read this repository.
+- **The files** are what git tracks or would (`git ls-files --cached --others --exclude-standard`):
+  never what it ignores or another branch's worktree. A folder that isn't a git repository is
+  refused. `git` runs without a hook's `GIT_*` environment, or the tests run by the pre-commit
+  hook would read this repository.
+- **The repository is someone else's content** (a cloned project), so (tested, each failing before
+  its fix; found by the security review of PR #50):
+  - Only plain files count (`plain`, an `lstat` of each listed path): a link, which may point
+    outside the repository or at `/dev/zero`, a folder or a pipe is as if absent, and so is a file
+    deleted but not committed. git lists a linked folder as the link, never what is behind it.
+  - `read` takes only a listed path, opens it without following a link put there since
+    (`O_NOFOLLOW`), and reads at most 1 MiB of it (`READ_CAP`).
+  - `node_modules`, `.git`, `dist`, `build`, `target`, `.next`, `.venv`, `venv` and `__pycache__`
+    are never looked into, even where git doesn't ignore them (`SKIPPED`).
+  - A repository listing over 100,000 files (`MAX_FILES`), whose listing takes git over a minute
+    or 64 MiB, or with more than 256 MiB to read in all (`MAX_BYTES`), is refused ("name a folder
+    inside it"), not half read.
+  - git is run with `core.fsmonitor=false`: the repository's own config can't name a program for
+    it to run.
+  - A reason holds names and counts, never a file's text, and a name's control characters are
+    replaced (`printable`): it is printed in a terminal.
+  - Not capped: the engine's `usage.jsonl`, your own state, read whole.
 - **Apps**: each folder with a manifest at most two folders down (`apps/web`), in
   JavaScript/TypeScript, Python, Rust, Go, Java or Ruby (`LANGUAGES`, the first whose manifest the
   folder holds); a workspace's root isn't one, and neither are fixtures, examples or vendored code.

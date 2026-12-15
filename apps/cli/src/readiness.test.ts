@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { git, LEVELS, PILLARS, scoreRepository } from './readiness.js';
+import { git, LEVELS, PILLARS, READ_CAP, scoreRepository } from './readiness.js';
 
 const made: string[] = [];
 afterEach(() => {
@@ -350,5 +350,92 @@ describe("the agent's own runs", () => {
     const c = runs(withOrigin('ssh://git@github.com/acme/shop'), ledger(lines));
     expect([c.result, c.reason]).toEqual(['failed', '1 of its last 2 runs ended done']);
     expect(c.fix).toMatch(/blockodile tail/);
+  });
+});
+
+// The repository is someone else's content: a cloned project.
+describe('a repository that reaches outside itself, or is too big', () => {
+  it('a link to a file outside it is never read: its criterion fails and its text is nowhere', () => {
+    const outside = mkdtempSync(join(tmpdir(), 'blockodile-readiness-outside-'));
+    made.push(outside);
+    writeFileSync(join(outside, 'notes.md'), 'OUTSIDE-TEXT\n```sh\nmake\n```\n[tool.ruff]\n');
+    const dir = repo(JS);
+    symlinkSync(join(outside, 'notes.md'), join(dir, 'README.md'));
+    symlinkSync(join(outside, 'notes.md'), join(dir, 'AGENTS.md'));
+    const score = scoreRepository(dir);
+    const result = (id: string) => score.criteria.find((c) => c.id === id)!.result;
+    expect(['readme', 'readme-commands', 'agent-instructions'].map(result)).toEqual([
+      'failed',
+      'failed',
+      'failed',
+    ]);
+    expect(JSON.stringify(score)).not.toContain('OUTSIDE-TEXT');
+  });
+
+  it("a linked manifest or config isn't read either, nor a folder", () => {
+    const outside = mkdtempSync(join(tmpdir(), 'blockodile-readiness-outside-'));
+    made.push(outside);
+    writeFileSync(join(outside, 'package.json'), '{"devDependencies":{"eslint":"^10"}}');
+    writeFileSync(join(outside, 'a.test.ts'), '');
+    const dir = repo({ 'src/a.ts': '' });
+    symlinkSync(join(outside, 'package.json'), join(dir, 'package.json'));
+    symlinkSync(outside, join(dir, 'tests'));
+    mkdirSync(join(dir, 'README.md')); // a folder where a file is expected
+    const score = scoreRepository(dir);
+    const result = (id: string) => score.criteria.find((c) => c.id === id)!.result;
+    expect(score.apps).toEqual([]);
+    expect(['lint', 'unit-tests', 'readme'].map(result)).toEqual(['n/a', 'n/a', 'failed']);
+  });
+
+  it('a link to something endless returns at once', () => {
+    const dir = repo(JS);
+    symlinkSync('/dev/zero', join(dir, 'README.md'));
+    symlinkSync('/dev/zero', join(dir, 'vitest.config.ts'));
+    const score = scoreRepository(dir);
+    expect(score.criteria.find((c) => c.id === 'readme')!.result).toBe('failed');
+    expect(score.criteria.find((c) => c.id === 'flaky-tests')!.result).toBe('failed');
+  });
+
+  it('no more of a file is read than the cap', () => {
+    const fence = '\n```sh\nmake\n```\n';
+    const commands = (readme: string) =>
+      one({ ...JS, 'README.md': readme }, 'readme-commands').result;
+    expect(READ_CAP).toBe(1024 * 1024);
+    expect(commands('# x\n' + 'a'.repeat(READ_CAP - 100) + fence)).toBe('passed');
+    expect(commands('# x\n' + 'a'.repeat(READ_CAP) + fence)).toBe('failed');
+  });
+
+  it("node_modules and build output aren't looked into, even where git doesn't ignore them", () => {
+    const score = scoreRepository(
+      repo({
+        ...JS,
+        'node_modules/dep/package.json': '{}',
+        'node_modules/dep/vitest.config.ts': 'export default { test: { retry: 2 } }',
+        'dist/e2e/a.spec.ts': '',
+        'target/debug/Cargo.toml': '[package]\n',
+      }),
+    );
+    expect(score.apps).toEqual(['.']);
+    const result = (id: string) => score.criteria.find((c) => c.id === id)!.result;
+    expect(['flaky-tests', 'integration-tests'].map(result)).toEqual(['failed', 'failed']);
+  });
+
+  it('a repository with more files than it will list is refused, not half read', () => {
+    const dir = repo({ ...JS, 'a.ts': '', 'b.ts': '' });
+    expect(() => scoreRepository(dir, { maxFiles: 2 })).toThrow(/has over 2 files/);
+    expect(scoreRepository(dir, { maxFiles: 3 }).apps).toEqual(['.']);
+  });
+
+  it('a repository with more to read than it will read is refused too', () => {
+    const dir = repo({ ...JS, 'README.md': '# a readme\n', 'AGENTS.md': 'Run the tests.\n' });
+    expect(() => scoreRepository(dir, { maxBytes: 5 })).toThrow(/has more than 5 bytes to read/);
+    expect(scoreRepository(dir, { maxBytes: 1000 }).passed).toBe(2);
+  });
+
+  it("a file's name can't write to your terminal: control characters are taken out of a reason", () => {
+    const esc = String.fromCharCode(27);
+    const c = one({ ...JS, [`e2e/${esc}[31mred.spec.ts`]: '' }, 'integration-tests');
+    expect(c.result).toBe('passed');
+    expect(c.reason).toBe('e2e/?[31mred.spec.ts');
   });
 });

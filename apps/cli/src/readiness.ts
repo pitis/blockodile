@@ -1,5 +1,13 @@
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  readSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 
@@ -66,15 +74,20 @@ export const Score = Rate.extend({
 });
 export type Score = z.infer<typeof Score>;
 
-/** `git -C dir`, whatever repository a git hook's environment names; undefined when it fails. */
+/**
+ * `git -C dir`, whatever repository a git hook's environment names; undefined when it fails, takes
+ * over a minute or says more than 64 MiB. The repository may be someone else's: its own config
+ * can't name a program for git to run while it lists files (`core.fsmonitor`).
+ */
 export function git(dir: string, args: string[]): string | undefined {
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')),
   );
-  const r = spawnSync('git', ['-C', dir, ...args], {
+  const r = spawnSync('git', ['-C', dir, '-c', 'core.fsmonitor=false', ...args], {
     encoding: 'utf8',
     env,
-    maxBuffer: 256 * 1024 * 1024,
+    maxBuffer: 64 * 1024 * 1024,
+    timeout: 60_000,
   });
   return r.status === 0 ? r.stdout : undefined;
 }
@@ -332,6 +345,24 @@ const APP_DEPTH = 3;
 // shortcut: an app's first 300 source files are read, in path order; index them if a criterion ever
 // needs every file of a large app.
 const SOURCES_READ = 300;
+/** The most of any file that is read: a config file, a README or a workflow is far smaller. */
+export const READ_CAP = 1024 * 1024;
+const buffer = Buffer.alloc(READ_CAP);
+/** The most files a repository may list, and the most bytes read of them all: past either, it is
+ * refused instead of half read. Many files at the cap would otherwise take minutes and the memory. */
+const MAX_FILES = 100_000;
+const MAX_BYTES = 256 * READ_CAP;
+/** Never looked into, even where git doesn't ignore them: dependencies and build output. */
+const SKIPPED = /(^|\/)(node_modules|\.git|dist|build|target|\.next|\.venv|venv|__pycache__)\//;
+
+/** A plain file: not a link (it may point outside the repository, or at /dev/zero), a folder or a pipe. */
+function plain(path: string): boolean {
+  try {
+    return lstatSync(path).isFile();
+  } catch {
+    return false; // deleted, not committed yet
+  }
+}
 
 type App = { dir: string; language: Language; files: string[] };
 
@@ -351,26 +382,53 @@ class Repo {
   readonly files: string[];
   readonly apps: App[];
   private texts = new Map<string, string>();
+  private readonly listed: Set<string>;
+  private used = 0;
 
   constructor(
     readonly dir: string,
     readonly ledger?: string,
+    maxFiles = MAX_FILES,
+    private readonly maxBytes = MAX_BYTES,
   ) {
-    // What git tracks or would: never node_modules, build output or a worktree of another branch.
-    const listed = git(dir, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']);
-    if (listed === undefined) throw new Error(`${dir} isn't a git repository`);
-    const deleted = new Set((git(dir, ['ls-files', '-z', '--deleted']) ?? '').split('\0'));
-    this.files = [...new Set(listed.split('\0'))].filter((f) => f && !deleted.has(f)).sort();
+    if (git(dir, ['rev-parse', '--is-inside-work-tree'])?.trim() !== 'true')
+      throw new Error(`${dir} isn't a git repository`);
+    // What git tracks or would: never what it ignores, and never through a linked folder (git
+    // lists the link, not what is behind it).
+    const listed = git(dir, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'])
+      ?.split('\0')
+      .filter((f) => f && !SKIPPED.test(f));
+    if (!listed || listed.length > maxFiles)
+      throw new Error(`${dir} has over ${maxFiles} files: name a folder inside it`);
+    this.files = [...new Set(listed)].filter((f) => plain(join(dir, f))).sort();
+    this.listed = new Set(this.files);
     this.apps = this.findApps();
   }
 
+  /** A listed file's text, its first `READ_CAP` bytes; empty for any other path. */
   read(path: string): string {
     let text = this.texts.get(path);
     if (text === undefined) {
-      try {
-        text = readFileSync(join(this.dir, path), 'utf8');
-      } catch {
-        text = '';
+      text = '';
+      if (this.listed.has(path)) {
+        if (this.used >= this.maxBytes)
+          throw new Error(
+            `${this.dir} has more than ${this.maxBytes} bytes to read: name a folder inside it`,
+          );
+        try {
+          // Not through a link put there since it was listed, and never waiting on a pipe.
+          const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+          const fd = openSync(join(this.dir, path), flags);
+          try {
+            if (fstatSync(fd).isFile())
+              text = buffer.toString('utf8', 0, readSync(fd, buffer, 0, READ_CAP, 0));
+            this.used += Buffer.byteLength(text);
+          } finally {
+            closeSync(fd);
+          }
+        } catch {
+          // gone since it was listed: as if it weren't there
+        }
       }
       this.texts.set(path, text);
     }
@@ -838,10 +896,24 @@ const rate = (criteria: Criterion[]): Rate => ({
   total: criteria.filter((c) => c.result !== 'n/a').length,
 });
 
-/** `ledger`: the engine's `usage.jsonl`, for the one criterion about the agent's own runs. */
-export function scoreRepository(dir: string, { ledger }: { ledger?: string } = {}): Score {
-  const repo = new Repo(dir, ledger);
-  const criteria = CRITERIA.map(({ check, ...c }): Criterion => ({ ...c, ...check(repo) }));
+/** A file's name is the repository's to choose: without the characters a terminal would obey. */
+const printable = (s: string) => s.replace(/\p{Cc}/gu, '?');
+
+/**
+ * `ledger`: the engine's `usage.jsonl`, for the one criterion about the agent's own runs.
+ * `maxFiles`, `maxBytes`: how many files it may list and bytes it may read (the tests' way to
+ * small limits).
+ * A reason holds names and counts, never a file's text.
+ */
+export function scoreRepository(
+  dir: string,
+  { ledger, maxFiles, maxBytes }: { ledger?: string; maxFiles?: number; maxBytes?: number } = {},
+): Score {
+  const repo = new Repo(dir, ledger, maxFiles, maxBytes);
+  const criteria = CRITERIA.map(({ check, ...c }): Criterion => {
+    const outcome = check(repo);
+    return { ...c, ...outcome, reason: printable(outcome.reason) };
+  });
   const levels = LEVELS.map((name, i) => ({
     level: i + 1,
     name,
@@ -855,7 +927,7 @@ export function scoreRepository(dir: string, { ledger }: { ledger?: string } = {
     level,
     name: now.name,
     ...rate(criteria),
-    apps: repo.apps.map((app) => app.dir || '.'),
+    apps: repo.apps.map((app) => printable(app.dir || '.')),
     levels,
     pillars: PILLARS.map((pillar) => ({
       pillar,
