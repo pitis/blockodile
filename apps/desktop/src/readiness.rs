@@ -54,6 +54,8 @@ pub struct Next {
     pub name: String,
     pub need: u32,
     pub criteria: Vec<String>,
+    /// This level's criteria pass and Level 5's own are what is missing: why.
+    pub why: Option<String>,
 }
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
@@ -78,18 +80,47 @@ pub struct Report {
     pub criteria: Vec<Criterion>,
     pub next: Option<Next>,
     pub history: Vec<Run>,
+    /// What the CLI couldn't read back or keep (its stderr's own words: a run that ends well has
+    /// its stderr dropped here).
+    pub note: Option<String>,
 }
 
 #[derive(Default)]
 pub struct State {
     /// A project's page shows its Readiness tab, not its Board.
     pub shown: bool,
-    /// Each project's folder's report as last read, or why it couldn't be.
-    reports: HashMap<String, Result<Report, String>>,
+    /// Each project's folder's report, as last read.
+    reports: HashMap<String, Report>,
+    /// Why a folder's last read failed: shown above the report it still holds, never in its place.
+    errors: HashMap<String, String>,
     /// The folders being read.
     reading: HashSet<String>,
-    /// The criteria opened to their reason and fix, by id.
-    open: HashSet<String>,
+    /// The criteria opened to their reason and fix, by folder and id.
+    open: HashSet<(String, String)>,
+}
+
+impl State {
+    /// A read of `folder` came back.
+    fn landed(&mut self, folder: String, read: Result<Report, String>) {
+        self.reading.remove(&folder);
+        match read {
+            Ok(report) => {
+                self.errors.remove(&folder);
+                self.reports.insert(folder, report);
+            }
+            Err(why) => {
+                self.errors.insert(folder, why);
+            }
+        }
+    }
+
+    /// Opens a criterion to its reason and fix, or closes it: `key` is its project's folder and
+    /// its id, so the same criterion of another project stays as it was.
+    fn toggle(&mut self, key: (String, String)) {
+        if !self.open.remove(&key) {
+            self.open.insert(key);
+        }
+    }
 }
 
 /// How many runs the level over time shows.
@@ -107,6 +138,18 @@ fn args(folder: &str, last: bool) -> Vec<String> {
     }
     args
 }
+
+/// `node` checked as Install checks it: the CLI needs Node 24 or newer, and an older one fails on
+/// its syntax with words that say nothing.
+fn node_checked(node: &Path, path: &str) -> Result<(), String> {
+    let said = (Command::new(node).arg("--version").env("PATH", path))
+        .output()
+        .map_err(|e| format!("{}: {e}", node.display()))?;
+    let version = String::from_utf8_lossy(&said.stdout);
+    install::node_ok(&version).map_err(|_| format!("{NEEDS_NODE}: yours is {}", version.trim()))
+}
+
+const NEEDS_NODE: &str = "Readiness needs Node 24 or newer on your PATH";
 
 /// `node <bundle> readiness …` on `path` (the login shell's): the report, or the CLI's last words.
 fn run(node: &Path, bundle: &Path, path: &str, folder: &str, last: bool) -> Result<Report, String> {
@@ -147,6 +190,9 @@ fn next_line(r: &Report) -> String {
     let Some(n) = &r.next else {
         return "Level 5 is the top".into();
     };
+    if let Some(why) = &n.why {
+        return format!("To reach Level {}, {}: {why}", n.level, n.name);
+    }
     let names: Vec<&str> = (n.criteria.iter())
         .filter_map(|id| r.criteria.iter().find(|c| c.id == *id))
         .map(|c| c.name.as_str())
@@ -174,10 +220,17 @@ fn bar(full: f32, color: u32) -> Div {
 
 impl Desktop {
     /// Reads `folder`'s report off the UI thread, with the CLI this app carries (a window run from
-    /// a checkout: the one it built) and the login shell's Node, as Install does.
+    /// a checkout: the one it built) and the login shell's Node, checked as Install checks it.
+    // shortcut: the CLI's run has no timeout here (it bounds its own git calls and reads); kill it
+    // after a while if a read is ever seen to hang.
     pub(crate) fn read_readiness(&mut self, folder: String, last: bool, cx: &mut Context<Self>) {
-        // The PATH's own read lands a moment after the window opens: the tab's click reads then.
+        // The PATH's own read lands a moment after the window opens. A page that opens before it
+        // waits for Refresh, and Refresh says why it did nothing.
         let Some(path) = self.agent_path.clone() else {
+            if !last {
+                let why = "Reading your shell's PATH: try again in a moment";
+                self.show(why.into(), false, cx);
+            }
             return;
         };
         if !self.readiness.reading.insert(folder.clone()) {
@@ -187,8 +240,8 @@ impl Desktop {
             let dir = folder.clone();
             let read = (cx.background_executor())
                 .spawn(async move {
-                    let node = install::on_path("node", &path)
-                        .ok_or("Readiness needs Node 24 or newer on your PATH")?;
+                    let node = install::on_path("node", &path).ok_or(NEEDS_NODE)?;
+                    node_checked(&node, &path)?;
                     let bundle = install::bundle();
                     if !bundle.exists() {
                         return Err(format!(
@@ -200,15 +253,14 @@ impl Desktop {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                this.readiness.reading.remove(&folder);
-                this.readiness.reports.insert(folder, read);
+                this.readiness.landed(folder, read);
                 cx.notify();
             });
         })
         .detach();
     }
 
-    /// A project's page opened, or its Readiness tab picked: its kept report, read once per window.
+    /// A project's page opened, or its Readiness tab picked: its kept report, read until one is held.
     pub(crate) fn readiness_once(&mut self, w: &str, cx: &mut Context<Self>) {
         let folder = self.project_folder(w).map(String::from);
         if let Some(folder) = folder.filter(|f| !self.readiness.reports.contains_key(f)) {
@@ -216,16 +268,13 @@ impl Desktop {
         }
     }
 
-    fn report(&self, w: &str) -> Option<&Result<Report, String>> {
+    fn report(&self, w: &str) -> Option<&Report> {
         self.readiness.reports.get(self.project_folder(w)?)
     }
 
     /// The page's Readiness tab, with the project's level once it is read.
     pub(crate) fn readiness_tab(&self, w: &str, cx: &mut Context<Self>) -> Stateful<Div> {
-        let level = match self.report(w) {
-            Some(Ok(r)) => Some(r.level),
-            _ => None,
-        };
+        let level = self.report(w).map(|r| r.level);
         let w = w.to_string();
         tab("Readiness", None, self.readiness.shown)
             .children(level.map(|l| div().text_color(c(LIME)).child(format!("L{l}"))))
@@ -241,10 +290,8 @@ impl Desktop {
     pub(crate) fn readiness_tools(&self, w: &str, cx: &mut Context<Self>) -> Div {
         let folder = self.project_folder(w).map(String::from);
         let reading = (folder.as_ref()).is_some_and(|f| self.readiness.reading.contains(f));
-        let checked = match self.report(w) {
-            Some(Ok(r)) => Some(format!("Checked {}", r.at.get(..10).unwrap_or(&r.at))),
-            _ => None,
-        };
+        let checked =
+            (self.report(w)).map(|r| format!("Checked {}", r.at.get(..10).unwrap_or(&r.at)));
         div()
             .flex()
             .items_center()
@@ -278,24 +325,22 @@ impl Desktop {
             .px(px(16.))
             .py(px(12.));
         let says = |text: &str, color: u32| div().text_color(c(color)).child(text.to_string());
-        let r = match self.report(w) {
-            Some(Ok(r)) => r,
-            Some(Err(e)) => return body.child(says(e, RED)).into_any_element(),
-            None if self.project_folder(w).is_none() => {
-                let why = "This project's folder isn't known yet";
-                return body.child(says(why, DIM)).into_any_element();
-            }
-            None => {
-                // No read in flight: the login shell's PATH hadn't landed when the page opened.
-                let reading =
-                    (self.project_folder(w)).is_some_and(|f| self.readiness.reading.contains(f));
-                let why = match reading {
-                    true => "Reading…",
-                    false => "Not read yet: Refresh reads it",
-                };
-                return body.child(says(why, DIM)).into_any_element();
-            }
+        let Some(folder) = self.project_folder(w) else {
+            let why = "This project's folder isn't known yet";
+            return body.child(says(why, DIM)).into_any_element();
         };
+        // Why the last read failed, above the report still held (a failed Refresh loses nothing).
+        let body = body.children((self.readiness.errors.get(folder)).map(|e| says(e, RED)));
+        let Some(r) = self.readiness.reports.get(folder) else {
+            let why = match self.readiness.reading.contains(folder) {
+                true => Some("Reading…"),
+                false if self.readiness.errors.contains_key(folder) => None,
+                // No read in flight: the login shell's PATH hadn't landed when the page opened.
+                false => Some("Not read yet: Refresh reads it"),
+            };
+            return body.children(why.map(|w| says(w, DIM))).into_any_element();
+        };
+        let folder = folder.to_string();
         let small = || div().text_size(px(12.)).text_color(c(DIM));
         let top = div()
             .flex()
@@ -350,6 +395,9 @@ impl Desktop {
                     .text_color(c(AMBER))
                     .child("This report is over 30 days old")
             }))
+            .children(
+                (r.note.clone()).map(|note| div().pt(px(4.)).text_color(c(AMBER)).child(note)),
+            )
             .child(
                 div()
                     .flex()
@@ -381,8 +429,8 @@ impl Desktop {
             );
             for (i, k) in (r.criteria.iter().enumerate()).filter(|(_, k)| k.pillar == p.pillar) {
                 let (says, color) = mark(k);
-                let open = self.readiness.open.contains(&k.id);
-                let id = k.id.clone();
+                let id = (folder.clone(), k.id.clone());
+                let open = self.readiness.open.contains(&id);
                 let fix =
                     (k.fix.as_ref()).map(|f| div().text_color(c(FG)).child(format!("Fix: {f}")));
                 body = body.child(
@@ -411,9 +459,7 @@ impl Desktop {
                                 .children(fix)
                         }))
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            if !this.readiness.open.remove(&id) {
-                                this.readiness.open.insert(id.clone());
-                            }
+                            this.readiness.toggle(id.clone());
                             cx.notify()
                         })),
                 );
@@ -458,22 +504,24 @@ impl Desktop {
 mod tests {
     use super::*;
 
-    const OUT: &str = r#"{"repo":"/p/shop","at":"2026-12-15T10:00:00.000+02:00","stale":true,"level":2,"name":"Documented",
-      "passed":3,"total":4,"apps":["apps/web","apps/api"],
-      "levels":[{"level":1,"name":"Functional","passed":2,"total":2},{"level":2,"name":"Documented","passed":1,"total":2},
-        {"level":3,"name":"Standardized","passed":0,"total":0}],
-      "pillars":[{"pillar":"Testing","passed":1,"total":2}],
-      "criteria":[{"id":"readme","name":"README","level":1,"pillar":"Documentation","result":"passed","reason":"README.md","count":[1,1]},
-        {"id":"unit-tests","name":"Unit tests","level":2,"pillar":"Testing","result":"failed","reason":"Missing in apps/api","fix":"Add tests","count":[1,2]},
-        {"id":"agent-runs","name":"The agent's runs end done","level":5,"pillar":"Testing","result":"n/a","reason":"No record"}],
-      "next":{"level":3,"name":"Standardized","need":1,"criteria":["unit-tests"]},
-      "history":[{"at":"2026-12-01T10:00:00.000+02:00","level":1,"passed":2,"total":4},{"at":"2026-12-15T10:00:00.000+02:00","level":2,"passed":3,"total":4}]}"#;
+    /// A real `blockodile readiness --json`, which the CLI's own test holds its output to
+    /// (`commands/readiness.test.ts`): the two can't drift apart unseen.
+    const OUT: &str = include_str!("../../cli/test/fixtures/readiness-report.json");
+
+    fn criterion<'a>(r: &'a Report, id: &str) -> &'a Criterion {
+        r.criteria.iter().find(|c| c.id == id).unwrap()
+    }
 
     #[test]
-    fn the_clis_report_reads_with_its_marks_bar_and_next_line() {
+    fn the_clis_report_reads_with_its_marks_and_next_line() {
         let r = parse(OUT).unwrap();
-        assert_eq!((r.level, r.name.as_str(), r.stale), (2, "Documented", true));
-        let marks: Vec<_> = r.criteria.iter().map(mark).collect();
+        assert_eq!(
+            (r.level, r.name.as_str(), r.stale),
+            (1, "Functional", false)
+        );
+        assert_eq!((r.passed, r.total, r.criteria.len()), (2, 26, 27));
+        assert_eq!((r.levels.len(), r.pillars.len()), (5, 9));
+        let marks = ["readme", "types", "agent-runs"].map(|id| mark(criterion(&r, id)));
         assert_eq!(
             marks,
             [
@@ -482,16 +530,36 @@ mod tests {
                 ("n/a".to_string(), DIM)
             ]
         );
-        assert_eq!(r.criteria[1].fix.as_deref(), Some("Add tests"));
-        // Each level's part of the bar and how full it is: three quarters of the bar is filled, as 3 of 4 pass.
-        assert_eq!(parts(&r.levels), [(0.5, 1.0), (0.5, 0.5), (0.0, 0.0)]);
         assert_eq!(
-            next_line(&r),
-            "To reach Level 3, Standardized: 1 more of Level 2's criteria, such as Unit tests"
+            criterion(&r, "types").fix.as_deref(),
+            Some("Add TypeScript: the package and a tsconfig.json")
         );
         assert_eq!(
-            r.history.iter().map(|h| h.level).collect::<Vec<_>>(),
-            [1, 2]
+            next_line(&r),
+            "To reach Level 2, Documented: 3 more of Level 1's criteria, such as Linter, Type checker, Unit tests"
+        );
+        assert_eq!(r.history.iter().map(|h| h.level).collect::<Vec<_>>(), [1]);
+        assert_eq!(
+            r.note.as_deref(),
+            Some(
+                "blockodile: the kept readiness of /repo couldn't be read (not JSON): its history starts again"
+            )
+        );
+        let why = "the agent has to have run here: No record of the agent's runs on this Mac";
+        let held = Next {
+            level: 5,
+            name: "Autonomous".into(),
+            need: 1,
+            criteria: vec!["agent-runs".into()],
+            why: Some(why.into()),
+        };
+        let held = Report {
+            next: Some(held),
+            ..r.clone()
+        };
+        assert_eq!(
+            next_line(&held),
+            format!("To reach Level 5, Autonomous: {why}")
         );
         let top = Report { next: None, ..r };
         assert_eq!(next_line(&top), "Level 5 is the top");
@@ -503,6 +571,47 @@ mod tests {
     }
 
     #[test]
+    fn the_bar_has_a_part_per_level_as_wide_as_its_share_and_as_full_as_it_passes() {
+        let level = |level, passed, total| Level {
+            level,
+            name: String::new(),
+            passed,
+            total,
+        };
+        // Three quarters of the bar is filled, as 3 of 4 pass.
+        let levels = [level(1, 2, 2), level(2, 1, 2), level(3, 0, 0)];
+        assert_eq!(parts(&levels), [(0.5, 1.0), (0.5, 0.5), (0.0, 0.0)]);
+    }
+
+    #[test]
+    fn a_failed_read_keeps_the_report_it_had_and_says_why_above_it() {
+        let mut s = State::default();
+        let folder = "/p/shop".to_string();
+        s.reading.insert(folder.clone());
+        s.landed(folder.clone(), parse(OUT));
+        s.landed(
+            folder.clone(),
+            Err("blockodile: git isn't on your PATH".into()),
+        );
+        assert!(s.reading.is_empty());
+        assert_eq!(s.reports[&folder].level, 1);
+        assert_eq!(s.errors[&folder], "blockodile: git isn't on your PATH");
+        // The next good read ends the error.
+        s.landed(folder.clone(), parse(OUT));
+        assert!(s.errors.is_empty() && s.reports.contains_key(&folder));
+    }
+
+    #[test]
+    fn a_criterion_opens_in_its_own_project_only() {
+        let mut s = State::default();
+        let key = |folder: &str| (folder.to_string(), "lint".to_string());
+        s.toggle(key("/p/shop"));
+        assert!(s.open.contains(&key("/p/shop")) && !s.open.contains(&key("/p/other")));
+        s.toggle(key("/p/shop"));
+        assert!(s.open.is_empty());
+    }
+
+    #[test]
     fn the_cli_is_asked_for_the_kept_report_or_a_new_one() {
         assert_eq!(
             args("/p/shop", true),
@@ -511,27 +620,47 @@ mod tests {
         assert_eq!(args("/p/shop", false), ["readiness", "/p/shop", "--json"]);
     }
 
+    /// A folder with a stand-in for node in it, which runs `script`.
+    fn stand_in(name: &str, script: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("bk-readiness-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let node = dir.join("node");
+        std::fs::write(&node, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&node, PermissionsExt::from_mode(0o755)).unwrap();
+        (dir, node)
+    }
+
     #[test]
     fn a_run_gives_the_report_or_the_clis_last_words() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("bk-readiness-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        // A stand-in for node: it prints the file it is given, or fails as the CLI does on a folder
-        // that isn't a repository.
-        let node = dir.join("node");
-        let script = "#!/bin/sh\n[ \"$3\" = /p/shop ] && exec cat \"$1\"\necho \"blockodile: $3 isn't a git repository\" >&2\nexit 1\n";
-        std::fs::write(&node, script).unwrap();
-        std::fs::set_permissions(&node, PermissionsExt::from_mode(0o755)).unwrap();
+        // It prints the file it is given, or fails as the CLI does on a folder that isn't a repository.
+        let script = "[ \"$3\" = /p/shop ] && exec cat \"$1\"\necho \"blockodile: $3 isn't a git repository\" >&2\nexit 1";
+        let (dir, node) = stand_in("run", script);
         let bundle = dir.join("blockodile.mjs");
         std::fs::write(&bundle, OUT).unwrap();
         let path = "/usr/bin:/bin";
         let read = run(&node, &bundle, path, "/p/shop", true);
         let refused = run(&node, &bundle, path, "/p/other", false);
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(read.unwrap().level, 2);
+        assert_eq!(read.unwrap().level, 1);
         assert_eq!(
             refused.unwrap_err(),
             "blockodile: /p/other isn't a git repository"
         );
+    }
+
+    #[test]
+    fn a_node_older_than_24_is_refused_before_the_cli_runs_on_it() {
+        let (old_dir, old) = stand_in("old", "echo v22.11.0");
+        let (new_dir, new) = stand_in("new", "echo v24.13.0");
+        let path = "/usr/bin:/bin";
+        let (refused, taken) = (node_checked(&old, path), node_checked(&new, path));
+        let _ = std::fs::remove_dir_all(&old_dir);
+        let _ = std::fs::remove_dir_all(&new_dir);
+        assert_eq!(
+            refused.unwrap_err(),
+            "Readiness needs Node 24 or newer on your PATH: yours is v22.11.0"
+        );
+        assert_eq!(taken, Ok(()));
     }
 }
