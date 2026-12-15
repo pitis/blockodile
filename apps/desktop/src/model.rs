@@ -1843,11 +1843,15 @@ pub fn places_to(next: &[&Item], from: &str, to: &str) -> i64 {
     at as i64 - a as i64
 }
 
-/// The Queue panel's line (#31), top to bottom: Earlier (what ran: finished, stopped or ready for
-/// your review, oldest first), Now (what runs, then what's held on you) and Up next (`up_next`).
+/// The Queue panel's line (#31's mock-up), top to bottom: Earlier (what ran, oldest first: over,
+/// stopped, or a PR for your review), Now (what runs, then what's held on you: a question, a
+/// flagged ticket, main moved, or a status the window doesn't know) and Up next (`up_next`).
 pub fn timeline(items: &[Item]) -> [Vec<&Item>; 3] {
-    // What waits on you is never folded into Earlier: a failed run's Retry, a review, an unknown status.
-    let now = |i: &Item| i.status == "flagged" || waits(i) || queue_group(i) == Group::Running;
+    let now = |i: &Item| match queue_group(i) {
+        Group::Running | Group::Answer => true,
+        Group::Stopped => i.status != "failed",
+        _ => false,
+    };
     let mut earlier: Vec<&Item> = (items.iter())
         .filter(|i| !now(i) && queue_group(i) != Group::Next)
         .collect();
@@ -1855,6 +1859,90 @@ pub fn timeline(items: &[Item]) -> [Vec<&Item>; 3] {
     let mut held: Vec<&Item> = items.iter().filter(|i| now(i)).collect();
     held.sort_by_key(|i| i.status != "running");
     [earlier, held, up_next(items)]
+}
+
+/// Earlier's rows: the newest `shown` that are over, and every one that waits on you (a stopped
+/// run, a PR for your review) however old, so none is folded away; and how many are folded.
+pub fn earlier_shown<'a>(earlier: &[&'a Item], shown: usize) -> (Vec<&'a Item>, usize) {
+    let folded = (earlier.iter().filter(|i| !waits(i)).count()).saturating_sub(shown);
+    let mut fold = folded;
+    let rows = (earlier.iter().copied())
+        .filter(|i| match fold > 0 && !waits(i) {
+            true => {
+                fold -= 1;
+                false
+            }
+            false => true,
+        })
+        .collect();
+    (rows, folded)
+}
+
+/// What came of an Earlier row, which colors its mark and its words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Came {
+    Over,
+    Stopped,
+    Yours,
+}
+
+/// An Earlier row's result, as the mock-up says it: "merged as PR #49", "PR #55 waits for your
+/// review", "stopped: its tests failed twice", or what the run said it did.
+pub fn earlier_says(i: &Item) -> (String, Came) {
+    let pr = i.prs().first().map(|p| pr_label(p));
+    let (says, came) = match (i.status.as_str(), i.pr_ended.as_deref(), pr) {
+        ("failed", ..) => (row_says(i, 0), Came::Stopped),
+        ("done", Some("merged"), Some(pr)) => (format!("merged as {pr}"), Came::Over),
+        ("done", Some(ended), Some(pr)) => (format!("{pr} {ended}"), Came::Over),
+        (_, _, Some(pr)) if ready_for_you(i) => {
+            (format!("{pr} waits for your review"), Came::Yours)
+        }
+        ("done", ..) => (i.summary().unwrap_or_else(|| row_says(i, 0)), Came::Over),
+        _ => (row_says(i, 0), Came::Over),
+    };
+    // "Stopped: …" reads as "stopped: …" after the key; "PR #49" keeps its capitals.
+    let mut c = says.chars();
+    let lower =
+        matches!((c.next(), c.next()), (Some(a), Some(b)) if a.is_uppercase() && b.is_lowercase());
+    match lower {
+        true => (says[..1].to_lowercase() + &says[1..], came),
+        false => (says, came),
+    }
+}
+
+/// An item's key as a Queue row's small line says it: "storefront #41" for `acme/storefront#41`.
+pub fn short_key(i: &Item) -> String {
+    let key = i.label();
+    match key.split_once('#') {
+        Some((repo, n)) if repo.contains('/') => {
+            format!("{} #{n}", repo.rsplit('/').next().unwrap_or(repo))
+        }
+        _ => key,
+    }
+}
+
+/// A run's minutes against its limit ("12 of 30 min") and how much of it is used, none without a
+/// limit; None before it started.
+pub fn run_time(i: &Item, now: i64) -> Option<(String, Option<f32>)> {
+    let m = (now - epoch(i.started.as_deref()?)?).max(0) / 60;
+    Some(match i.limit.filter(|l| *l > 0) {
+        Some(l) => (
+            format!("{m} of {l} min"),
+            Some((m as f32 / l as f32).min(1.)),
+        ),
+        None => (format!("{m} min"), None),
+    })
+}
+
+/// When a row's run finished or started, in the line's gutter: `14:02` today, else its date.
+pub fn gut_time(iso: &str, today: (i32, i32, i32)) -> String {
+    match when(iso, today) {
+        Some((at, true)) => at,
+        Some((at, false)) => at
+            .rsplit_once(' ')
+            .map_or(at.clone(), |(day, _)| day.to_string()),
+        None => String::new(),
+    }
 }
 
 /// Newest first; ISO 8601 UTC times sort as text, and an item without a finish time goes last.
@@ -4458,21 +4546,136 @@ mod tests {
         let [earlier, now, next] = timeline(&s.items);
         assert_eq!(
             ids(earlier),
-            ["BLK-118", "BLK-120", "pr-acme-shop-55"],
-            "what ran, oldest first: only what's over"
+            [
+                "BLK-118",
+                "BLK-120",
+                "BLK-128",
+                "pr-acme-shop-55",
+                "BLK-131"
+            ],
+            "what ran, oldest first: a stopped run and a PR for your review too, as the mock-up has them"
         );
         assert_eq!(
             ids(now),
-            [
-                "BLK-142",
-                "pr-acme-storefront-61",
-                "BLK-139",
-                "BLK-131",
-                "BLK-128"
-            ],
-            "what runs, then what waits on you (held, ready for review, stopped), as the snapshot lists them"
+            ["BLK-142", "pr-acme-storefront-61", "BLK-139"],
+            "what runs, then what's held on you"
         );
         assert_eq!(ids(next), ids(up_next(&s.items)));
+    }
+
+    #[test]
+    fn what_waits_on_you_is_never_folded_behind_show_earlier() {
+        let at = |id: &str, status: &str, finished: Option<&str>| Item {
+            id: id.into(),
+            status: status.into(),
+            finished: finished.map(Into::into),
+            ..Item::default()
+        };
+        let items = [
+            at("failed-early", "failed", Some("2026-11-01T09:00:00Z")),
+            at("d1", "done", Some("2026-11-01T10:00:00Z")),
+            at("d2", "done", Some("2026-11-01T11:00:00Z")),
+            at("d3", "done", Some("2026-11-01T12:00:00Z")),
+            at("flag", "flagged", None),
+            at("odd", "a-status-the-window-doesnt-know", None),
+        ];
+        let [earlier, now, _] = timeline(&items);
+        assert_eq!(ids(earlier.clone()), ["failed-early", "d1", "d2", "d3"]);
+        assert_eq!(
+            ids(now),
+            ["flag", "odd"],
+            "held, or a status it doesn't know: in sight"
+        );
+        let (rows, folded) = earlier_shown(&earlier, 2);
+        assert_eq!(
+            (ids(rows), folded),
+            (vec!["failed-early", "d2", "d3"], 1),
+            "the oldest that's over folds; the stopped run stays, however old"
+        );
+        let (rows, folded) = earlier_shown(&earlier, 30);
+        assert_eq!((rows.len(), folded), (4, 0));
+    }
+
+    #[test]
+    fn an_earlier_row_says_what_came_of_it_in_its_tone() {
+        let at = |status: &str, ended: Option<&str>, kind: &str| Item {
+            id: "x".into(),
+            kind: kind.into(),
+            status: status.into(),
+            pr_ended: ended.map(Into::into),
+            prs: Some(vec!["https://github.com/acme/shop/pull/49".into()]),
+            note: Some("DONE https://x — 2 findings posted".into()),
+            ..Item::default()
+        };
+        let says = |i: Item| earlier_says(&i);
+        assert_eq!(
+            says(at("done", Some("merged"), "ticket")),
+            ("merged as PR #49".into(), Came::Over)
+        );
+        assert_eq!(
+            says(at("done", Some("closed"), "ticket")),
+            ("PR #49 closed".into(), Came::Over)
+        );
+        assert_eq!(
+            says(at("done", None, "ticket")),
+            ("PR #49 waits for your review".into(), Came::Yours)
+        );
+        assert_eq!(
+            says(at("done", None, "review")),
+            ("2 findings posted".into(), Came::Over)
+        );
+        let failed = Item {
+            note: Some("FAILED its tests failed twice".into()),
+            ..at("failed", None, "ticket")
+        };
+        assert_eq!(
+            says(failed),
+            ("stopped: its tests failed twice".into(), Came::Stopped)
+        );
+        assert_eq!(
+            says(at("cancelled", None, "ticket")),
+            ("cancelled".into(), Came::Over)
+        );
+    }
+
+    #[test]
+    fn a_queue_row_names_its_ticket_short_and_its_run_by_minutes() {
+        let i = |key: &str| Item {
+            key: Some(key.into()),
+            ..Item::default()
+        };
+        assert_eq!(short_key(&i("acme/storefront#41")), "storefront #41");
+        assert_eq!(short_key(&i("MAY-1155")), "MAY-1155");
+        let start = epoch("2026-11-01T10:00:00Z").unwrap();
+        let run = |limit: Option<u64>| Item {
+            started: Some("2026-11-01T10:00:00Z".into()),
+            limit,
+            ..Item::default()
+        };
+        assert_eq!(
+            run_time(&run(Some(30)), start + 12 * 60),
+            Some(("12 of 30 min".into(), Some(0.4)))
+        );
+        assert_eq!(
+            run_time(&run(Some(0)), start + 12 * 60),
+            Some(("12 min".into(), None))
+        );
+        assert_eq!(
+            run_time(&run(Some(30)), start + 45 * 60).unwrap().1,
+            Some(1.),
+            "full, not past it"
+        );
+        assert_eq!(run_time(&Item::default(), start), None);
+        let today = local(start).0;
+        assert_eq!(
+            gut_time("2026-11-01T10:00:00Z", today).len(),
+            5,
+            "today: HH:MM"
+        );
+        assert!(
+            !gut_time("2026-10-02T10:00:00Z", today).contains(':'),
+            "another day: its date"
+        );
     }
 
     #[test]
@@ -4485,30 +4688,6 @@ mod tests {
         };
         let items = [q("pr-b"), q("pr-a"), q("pr-c")];
         assert_eq!(ids(up_next(&items)), ["pr-a", "pr-b", "pr-c"]);
-    }
-
-    #[test]
-    fn what_waits_on_you_is_in_now_never_folded_into_earlier() {
-        let at = |id: &str, status: &str, finished: Option<&str>| Item {
-            id: id.into(),
-            status: status.into(),
-            finished: finished.map(Into::into),
-            ..Item::default()
-        };
-        let items = [
-            at("failed-early", "failed", Some("2026-11-01T09:00:00Z")),
-            at("d1", "done", Some("2026-11-01T10:00:00Z")),
-            at("d2", "done", Some("2026-11-01T11:00:00Z")),
-            at("d3", "done", Some("2026-11-01T12:00:00Z")),
-            at("odd", "a-status-the-window-doesnt-know", None),
-        ];
-        let [earlier, now, _] = timeline(&items);
-        assert_eq!(ids(earlier), ["d1", "d2", "d3"], "only what's over");
-        assert_eq!(
-            ids(now),
-            ["failed-early", "odd"],
-            "Retry, Skip, or an unknown status: in sight"
-        );
     }
 
     #[test]

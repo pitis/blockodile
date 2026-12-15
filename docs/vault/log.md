@@ -1,6 +1,14 @@
 # Log
 
-Append-only. `## [YYYY-MM-DD HH:MM] <op> | <title>`
+Append-only. `## [2026-12-15 02:10] fix | The Queue panel is drawn as its mock-up
+
+The panel #33 built (rows as bordered cards with every button, the at-once chips on top, Earlier
+cards with Take over, a second line that showed only "…") is redrawn as #31's mock-up: one rail
+with a gutter, quiet Earlier lines, Now cards, numbered Next rows with their moves on hover. A
+stopped run and a PR for your review moved from Now to Earlier, as the mock-up has them, and are
+never folded. [[wiki/architecture/desktop-queue|The Queue]].
+
+## [YYYY-MM-DD HH:MM] <op> | <title>`
 
 ## [2026-12-03 09:00] init | Blockodile, a local agentic IDE
 

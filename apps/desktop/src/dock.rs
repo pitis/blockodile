@@ -67,7 +67,11 @@ impl Panel {
     }
 }
 
-const ICONS: [(&str, &[u8]); 32] = [
+const ICONS: [(&str, &[u8]); 33] = [
+    (
+        "icons/grip-vertical.svg",
+        include_bytes!("../assets/icons/grip-vertical.svg"),
+    ),
     (
         "icons/list-todo.svg",
         include_bytes!("../assets/icons/list-todo.svg"),
@@ -716,6 +720,19 @@ impl Desktop {
             .bg(c(SIDE))
             .text_size(px(12.5))
             .child(div().flex_1().text_color(c(BRIGHT)).child(p.name()))
+            .when(p == Panel::Queue, |d| {
+                d.child(
+                    (self.action_button(
+                        "Check GitHub",
+                        false,
+                        crate::model::Action::Refresh,
+                        None,
+                        cx,
+                    ))
+                    .py(px(1.))
+                    .mr(px(4.)),
+                )
+            })
             .when(p == Panel::Todo, |d| {
                 d.child(button("add", "icons/plus.svg").on_click(
                     cx.listener(|this, _: &ClickEvent, window, cx| this.start_queueing(window, cx)),

@@ -3,8 +3,8 @@
 //! tasks". Since #31 it is one line, time running down it (`model::timeline`): Earlier, what ran,
 //! oldest first; Now, what runs and what waits on you; Up next, numbered in the order Autopilot
 //! starts them, each queued row moved by its arrows, Alt+↑/↓ (the selected one) or a drag
-//! (`autopilot.sh order`). Its top holds what the title bar held: whether assigned tickets start by
-//! themselves, how many run at once, the copied ticket and Check GitHub.
+//! (`autopilot.sh order`). Drawn as #31's mock-up (#45): a gutter, a rail, quiet Earlier lines.
+//! Its top: Check GitHub, whether assigned tickets start by themselves and how many at once.
 
 use std::time::Duration;
 
@@ -12,12 +12,15 @@ use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, AppContext, ClickEvent, Context, Div, InteractiveElement, IntoElement, Keystroke,
     ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, px,
+    relative, rgba,
 };
 
-use crate::dock::{self, Panel, icon};
+use crate::bar_panel::CARD;
+use crate::dock::{Panel, icon};
 use crate::model::{self, Action, Item};
 use crate::{
-    AMBER, BRIGHT, DIM, Desktop, FG, HOVER, LIME, LINE, SEL, STALE, Sel, button, c, empty, mark,
+    AMBER, BRIGHT, DIM, Desktop, FG, HOVER, LIME, LINE, LINE2, PANEL, RED, SEL, STALE, Sel, button,
+    c, empty,
 };
 
 /// Earlier shows this many, the newest; "Show N earlier" opens the rest.
@@ -201,106 +204,177 @@ impl Desktop {
             )
     }
 
-    /// The page's top: the start switch, then each lane's at-once limit and Run now
-    /// (`at_once_row`, the Queue block's).
+    /// Under the panel's header, as the mock-up has it: the start switch, what it does, and how
+    /// many tickets run at once (set in Settings → Runs).
     fn queue_controls(&self, cx: &mut Context<Self>) -> Div {
-        let lanes = (self.autopilot.as_ref())
-            .map(|s| [0, 1].map(|lane| self.at_once_row(lane, s, lane == 0, cx)));
+        let snap = self.autopilot.as_ref();
+        let says = match snap {
+            Some(s) if s.paused => "Starts nothing by itself",
+            Some(_) => "Starts work by itself",
+            None => "…",
+        };
+        let at_once = snap.map(|s| match s.at_once[0] {
+            0 => "No tickets at once".to_string(),
+            n => format!("{n} at once"),
+        });
         div()
             .flex()
-            .flex_col()
             .flex_none()
-            .px(px(12.))
-            .py(px(4.))
+            .items_center()
+            .gap(px(14.))
+            .px(px(14.))
+            .pt(px(8.))
+            .pb(px(10.))
             .border_b_1()
             .border_color(c(LINE))
+            .text_size(px(12.))
+            .text_color(c(DIM))
             // As of the last read that worked, while one fails.
             .when(self.autopilot_error.is_some(), |d| d.opacity(STALE))
-            .child(self.start_row(cx))
-            .children(lanes.into_iter().flatten())
+            .child(self.start_switch(cx))
+            .child(says)
+            .children(at_once)
     }
 
-    /// A row of the Queue: its mark and name, then its project and why it is there (`says`), then
-    /// what can be done with it. Its text opens it, as its sidebar row does.
-    fn queue_row(
+    /// One row of the line: its gutter (a time, a number, Now or Next), its rail with a mark,
+    /// then what it holds. The rail is dashed below Now; `ends`: the line starts or stops here.
+    fn tl_row(
         &self,
-        mark: AnyElement,
-        [project, name, says]: [String; 3],
-        open: Sel,
-        buttons: Div,
-        cx: &mut Context<Self>,
+        gut: Div,
+        mark: Option<AnyElement>,
+        [dashed, first, last]: [bool; 3],
+        body: impl IntoElement,
     ) -> Div {
-        let (Sel::Pane(id) | Sel::Item(id)) = &open;
-        let says = match project.is_empty() {
-            true => says,
-            false => format!("{project} · {says}"),
-        };
-        let text = div()
-            .id(SharedString::from(format!("q-{id}")))
+        let line = div()
+            .absolute()
+            .top(px(if first { 14. } else { 0. }))
+            .when(last, |d| d.h(px(14.)))
+            .when(!last, |d| d.bottom_0())
+            .left(px(10.))
+            .border_l_1()
+            .border_color(c(LINE2))
+            .when(dashed, |d| d.border_dashed());
+        let rail = div()
+            .relative()
             .flex()
             .flex_col()
+            .items_center()
+            .w(px(22.))
+            .flex_none()
+            .child(line)
+            .children(mark);
+        div()
+            .flex()
+            .gap(px(6.))
+            .child(
+                gut.w(px(46.))
+                    .flex_none()
+                    .flex()
+                    .justify_end()
+                    .text_size(px(11.))
+                    .font_family(self.font.clone())
+                    .text_color(c(DIM)),
+            )
+            .child(rail)
+            .child(div().flex_1().min_w_0().child(body))
+    }
+
+    /// A mark on the rail: an icon in a disc of the panel's own color, so the line stops at it.
+    fn rail_mark(path: &'static str, color: u32, top: f32) -> AnyElement {
+        div()
+            .relative()
+            .mt(px(top))
+            .size(px(14.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(c(PANEL))
+            .child(icon(path, 13., color))
+            .into_any_element()
+    }
+
+    /// The small grey line under a row's title.
+    fn meta(text: String) -> Div {
+        div()
+            .mt(px(2.))
+            .truncate()
+            .text_size(px(12.))
+            .text_color(c(DIM))
+            .child(text)
+    }
+
+    /// An Earlier row: when it finished, a ✓ or ✕, its title, then its key and what came of it
+    /// in its color. Quiet: no buttons; a click opens it, where its actions are.
+    fn earlier_row(&self, i: &Item, first: bool, cx: &mut Context<Self>) -> Div {
+        let (says, came) = model::earlier_says(i);
+        let (path, color) = match came {
+            model::Came::Stopped => ("icons/circle-x.svg", RED),
+            model::Came::Yours => ("icons/circle-check.svg", LIME),
+            model::Came::Over if i.status != "done" => ("icons/circle-x.svg", DIM),
+            model::Came::Over => ("icons/circle-check.svg", DIM),
+        };
+        let at = (i.finished.as_deref()).map(|f| model::gut_time(f, model::today()));
+        let id = i.id.clone();
+        let body = div()
+            .id(SharedString::from(format!("q-{}", i.id)))
             .min_w_0()
+            .pt(px(7.))
+            .pb(px(9.))
             .cursor_pointer()
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .min_w_0()
-                    .child(mark)
-                    .child(div().min_w_0().truncate().text_color(c(BRIGHT)).child(name)),
+                    .truncate()
+                    .text_color(c(FG))
+                    .child(model::row_name(i, false)),
             )
             .child(
                 div()
-                    .truncate()
-                    .text_size(px(11.5))
+                    .flex()
+                    .min_w_0()
+                    .mt(px(2.))
+                    .text_size(px(12.))
                     .text_color(c(DIM))
-                    .child(says),
+                    .child(
+                        div()
+                            .flex_none()
+                            .child(format!("{}, ", model::short_key(i))),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .when(came != model::Came::Over, |d| d.text_color(c(color)))
+                            .child(says),
+                    ),
             )
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                this.select(open.clone(), window, cx)
+                this.select(Sel::Item(id.clone()), window, cx)
             }));
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .gap(px(6.))
-            .mt(px(6.))
-            .px(px(8.))
-            .py(px(6.))
-            .rounded(px(6.))
-            .border_1()
-            .border_color(c(LINE))
-            .hover(|s| s.bg(c(HOVER)))
-            .child(text)
-            .child(buttons.flex().flex_wrap().gap(px(6.)))
+        self.tl_row(
+            div().pt(px(9.)).children(at),
+            Some(Self::rail_mark(path, color, 9.)),
+            [false, first, false],
+            body,
+        )
     }
 
-    /// An item's row: Reply, Review or Read it opens it (its page has the box, the pull request,
-    /// what was flagged), then its actions, ⌘K's list (`model::queue_buttons`). `home`: its project's name, if
-    /// an open project has its repository.
-    fn item_row(
-        &self,
-        item: &Item,
-        home: Option<String>,
-        s: &model::Snapshot,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let project = (home.clone())
-            .or_else(|| Some(model::item_repo(item)?.rsplit('/').next()?.to_string()))
-            .unwrap_or_default();
-        let open = Sel::Item(item.id.clone());
-        let mut buttons = div();
-        let (opens, actions) = model::queue_buttons(item);
-        if let Some(label) = opens {
-            // Review opens its pull request's Changes tab; Reply and Read it, the ticket.
-            let (id, review) = (item.id.clone(), label == model::Needs::Review.label());
+    /// A Now row's card: a run's (its time against its limit, what it's doing, how much of its
+    /// time is used) or one held on you (why, amber). Then its buttons: the one that opens it,
+    /// named for why (`model::queue_buttons`), and its actions.
+    fn now_box(&self, i: &Item, s: &model::Snapshot, cx: &mut Context<Self>) -> Div {
+        let running = i.status == "running";
+        let time = running.then(|| model::run_time(i, model::now())).flatten();
+        let (opens, actions) = model::queue_buttons(i);
+        let mut buttons = div().flex().flex_wrap().gap(px(6.)).mt(px(10.));
+        let label = opens.or(running.then_some("Open session"));
+        if let Some(label) = label {
+            let (id, review) = (i.id.clone(), label == model::Needs::Review.label());
             buttons = buttons.child(
                 button(
-                    SharedString::from(format!("q-open-{}", item.id)),
+                    SharedString::from(format!("q-open-{}", i.id)),
                     label,
-                    true,
+                    false,
                     true,
                 )
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -313,148 +387,229 @@ impl Desktop {
         }
         for action in actions {
             let primary = matches!(action, Action::Continue | Action::Run | Action::Unpause);
-            let id = Some(item.id.clone());
+            let id = Some(i.id.clone());
             buttons = buttons.child(self.action_button(action.on_item(), primary, action, id, cx));
         }
-        let says = [
-            project,
-            model::row_name(item, home.is_some()),
-            model::queue_says(item, s, model::now()),
-        ];
-        self.queue_row(
-            mark(model::row_mark(item), self.frame),
-            says,
-            open,
-            buttons,
-            cx,
-        )
-        .when(self.autopilot_error.is_some(), |d| d.opacity(STALE))
+        let title = div()
+            .flex()
+            .justify_between()
+            .gap(px(10.))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(c(BRIGHT))
+                    .child(model::row_name(i, false)),
+            )
+            .children(time.as_ref().map(|(t, _)| {
+                div()
+                    .flex_none()
+                    .pt(px(2.))
+                    .text_size(px(11.))
+                    .font_family(self.font.clone())
+                    .text_color(c(DIM))
+                    .child(t.clone())
+            }));
+        let says = match running {
+            true => i.doing.clone().filter(|d| !d.is_empty()),
+            false => Some(model::queue_says(i, s, model::now())),
+        };
+        let bar = time.and_then(|(_, used)| used).map(|used| {
+            div()
+                .mt(px(8.))
+                .h(px(2.))
+                .rounded(px(1.))
+                .bg(c(LINE))
+                .child(div().h(px(2.)).w(relative(used)).bg(c(LIME)))
+        });
+        div()
+            .my(px(4.))
+            .px(px(12.))
+            .py(px(10.))
+            .rounded(px(8.))
+            .border_1()
+            .when(running, |d| d.border_color(c(LINE)).bg(c(CARD)))
+            .when(!running, |d| {
+                d.border_color(rgba(0xf2c1_4e59)).bg(rgba(0xf2c1_4e0f))
+            })
+            .child(title)
+            .child(Self::meta(format!("{}, {}", model::short_key(i), i.noun())))
+            .children(says.map(|t| {
+                div()
+                    .mt(px(if running { 10. } else { 8. }))
+                    .text_size(px(12.))
+                    .text_color(c(if running { FG } else { AMBER }))
+                    .child(t)
+            }))
+            .children(bar)
+            .child(buttons)
+            .when(self.autopilot_error.is_some(), |d| d.opacity(STALE))
     }
 
-    /// A session whose agent asks in its terminal: answered there, so its row opens it.
+    /// A Now row: when it started (or was queued), its mark, its card.
+    fn now_row(&self, i: &Item, s: &model::Snapshot, cx: &mut Context<Self>) -> Div {
+        let running = i.status == "running";
+        let at = (i
+            .started
+            .as_deref()
+            .filter(|_| running)
+            .or(i.queued.as_deref()))
+        .map(|t| model::gut_time(t, model::today()));
+        let mark = match running {
+            true => div()
+                .relative()
+                .mt(px(15.))
+                .size(px(14.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(c(PANEL))
+                .child(div().size(px(8.)).rounded_full().bg(c(LIME)))
+                .into_any_element(),
+            false => Self::rail_mark("icons/circle-alert.svg", AMBER, 15.),
+        };
+        self.tl_row(
+            div().pt(px(15.)).children(at),
+            Some(mark),
+            [false, false, false],
+            self.now_box(i, s, cx),
+        )
+    }
+
+    /// A session whose agent asks in its terminal: answered there, so its card opens it.
     fn asking_row(&self, p: &crate::herdr::Pane, cx: &mut Context<Self>) -> Div {
         let project = (self.herdr.workspaces.iter())
             .find(|w| w.workspace_id == p.workspace_id)
             .map(|w| w.label.clone())
             .unwrap_or_default();
-        let open = Sel::Pane(p.pane_id.clone());
-        let to = open.clone();
-        let buttons = div().child(
+        let to = Sel::Pane(p.pane_id.clone());
+        let open =
             button(
                 SharedString::from(format!("q-open-{}", p.pane_id)),
                 "Open",
-                true,
+                false,
                 true,
             )
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.select(to.clone(), window, cx)
-            })),
-        );
-        let says = "Waiting for your answer in its terminal".to_string();
-        self.queue_row(
-            mark(p.mark(), self.frame),
-            [project, p.name(), says],
-            open,
-            buttons,
-            cx,
-        )
-        .when(self.herdr_error.is_some(), |d| d.opacity(STALE))
-    }
-
-    /// A part of the line: its name, what it says beside it, then its rows on the line, solid
-    /// up to Now and dashed below it.
-    fn line_part(
-        &self,
-        name: &str,
-        aside: Option<String>,
-        dashed: bool,
-        rows: Vec<AnyElement>,
-    ) -> Div {
-        div()
-            .flex()
-            .flex_col()
+            }));
+        let card = div()
+            .my(px(4.))
+            .px(px(12.))
+            .py(px(10.))
+            .rounded(px(8.))
+            .border_1()
+            .border_color(rgba(0xf2c1_4e59))
+            .bg(rgba(0xf2c1_4e0f))
+            .child(div().truncate().text_color(c(BRIGHT)).child(p.name()))
+            .child(Self::meta(format!("{project}, session")))
             .child(
                 div()
-                    .flex()
-                    .gap(px(8.))
-                    .mt(px(12.))
+                    .mt(px(8.))
                     .text_size(px(12.))
-                    .text_color(c(DIM))
-                    .child(
-                        div()
-                            .text_color(c(if name == "Now" { LIME } else { BRIGHT }))
-                            .child(name.to_string()),
-                    )
-                    .children(aside),
+                    .text_color(c(AMBER))
+                    .child("Waiting for your answer in its terminal"),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .ml(px(4.))
-                    .pl(px(8.))
-                    .border_l_2()
-                    .border_color(c(if name == "Now" { LIME } else { LINE }))
-                    .when(dashed, |d| d.border_dashed())
-                    .children(rows),
-            )
+            .child(div().flex().mt(px(10.)).child(open))
+            .when(self.herdr_error.is_some(), |d| d.opacity(STALE));
+        self.tl_row(
+            div().pt(px(15.)),
+            Some(Self::rail_mark("icons/circle-alert.svg", AMBER, 15.)),
+            [false, false, false],
+            card,
+        )
     }
 
-    /// An Up next row: its place, the item's row, then its arrows (dim until the row is hovered).
-    /// A queued one can be dragged onto another; a paused one keeps its place and shows Unpause.
+    /// An Up next row: its place, a dashed mark, a grip, its title and key, then on hover its
+    /// arrows and Start now (Unpause, lit, for a paused one, which keeps its place). A queued one
+    /// can be dragged onto another.
     fn next_row(
         &self,
         n: usize,
         item: &Item,
-        [first, last]: [bool; 2],
-        home: Option<String>,
+        [first, last, end]: [bool; 3],
         s: &model::Snapshot,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let queued = item.status == "queued";
+        let paused = item.status == "paused";
         let group = SharedString::from(format!("next-{}", item.id));
-        let arrow =
-            |action: Action, by: i64, off: bool| {
-                let id = item.id.clone();
-                let key = SharedString::from(format!("{action:?}-{}", item.id));
-                let busy = self.pending.contains(Action::MoveUp, Some(&item.id))
-                    || self.pending.contains(Action::MoveDown, Some(&item.id));
-                let b = button(key, action.label(), false, !off && !busy);
-                match off || busy {
-                    true => b,
-                    false => b.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.reorder(id.clone(), by, cx)
-                    })),
-                }
-            };
-        let arrows = queued.then(|| {
-            div()
+        let busy = self.pending.contains(Action::MoveUp, Some(&item.id))
+            || self.pending.contains(Action::MoveDown, Some(&item.id));
+        let go = model::queue_actions(item)
+            .into_iter()
+            .find(|a| matches!(a, Action::Run | Action::Unpause))
+            .map(|a| self.action_button(a.on_item(), paused, a, Some(item.id.clone()), cx));
+        let arrow = |action: Action, path: &'static str, by: i64, off: bool| {
+            let id = item.id.clone();
+            let b = div()
+                .id(SharedString::from(format!("{action:?}-{}", item.id)))
+                .size(px(22.))
                 .flex()
-                .flex_col()
-                .gap(px(4.))
-                .mt(px(6.))
-                .opacity(0.35)
-                .group_hover(group.clone(), |s| s.opacity(1.))
-                .child(arrow(Action::MoveUp, -1, first))
-                .child(arrow(Action::MoveDown, 1, last))
-        });
+                .items_center()
+                .justify_center()
+                .rounded(px(5.))
+                .child(icon(path, 13., if off || busy { LINE2 } else { DIM }));
+            match off || busy {
+                true => b,
+                false => {
+                    b.cursor_pointer()
+                        .hover(|s| s.bg(c(LINE)))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.reorder(id.clone(), by, cx)
+                        }))
+                }
+            }
+        };
+        let moves = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(2.))
+            .opacity(0.)
+            .group_hover(group.clone(), |s| s.opacity(1.))
+            .when(queued, |d| {
+                d.child(arrow(Action::MoveUp, "icons/chevron-up.svg", -1, first))
+                    .child(arrow(Action::MoveDown, "icons/chevron-down.svg", 1, last))
+            })
+            .children(go);
+        let meta = match model::held(item, s) {
+            Some(why) => format!("{}, {why}", model::short_key(item)),
+            None if paused => format!("{}, paused by you", model::short_key(item)),
+            None => format!("{}, {}", model::short_key(item), item.noun()),
+        };
+        let id = item.id.clone();
+        let text = div()
+            .id(SharedString::from(format!("q-{}", item.id)))
+            .flex_1()
+            .min_w_0()
+            .cursor_pointer()
+            .child(
+                div()
+                    .truncate()
+                    .text_color(c(if paused { DIM } else { BRIGHT }))
+                    .child(model::row_name(item, false)),
+            )
+            .child(Self::meta(meta))
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.select(Sel::Item(id.clone()), window, cx)
+            }));
         let row = div()
             .id(SharedString::from(format!("next-row-{}", item.id)))
             .group(group)
             .flex()
-            .items_start()
+            .items_center()
             .gap(px(6.))
-            .child(
-                div()
-                    .w(px(14.))
-                    .flex_none()
-                    .mt(px(12.))
-                    .text_size(px(11.))
-                    .text_color(c(DIM))
-                    .child(n.to_string()),
-            )
-            .child(self.item_row(item, home, s, cx))
-            .children(arrows)
+            .my(px(1.))
+            .pl(px(4.))
+            .pr(px(6.))
+            .py(px(6.))
+            .rounded(px(6.))
+            .hover(|s| s.bg(c(HOVER)))
+            .child(icon("icons/grip-vertical.svg", 13., LINE2).flex_none())
+            .child(text)
+            .child(moves)
             .drag_over::<QueueDrag>(|s, _, _, _| s.bg(c(SEL)));
         let to = item.id.clone();
         let row = row.on_drop(cx.listener(move |this, d: &QueueDrag, _, cx| {
@@ -463,7 +618,7 @@ impl Desktop {
             });
             this.reorder(d.id.clone(), by, cx)
         }));
-        match queued {
+        let row = match queued {
             true => {
                 let drag = QueueDrag {
                     id: item.id.clone(),
@@ -473,32 +628,31 @@ impl Desktop {
                     .into_any_element()
             }
             false => row.into_any_element(),
-        }
+        };
+        self.tl_row(
+            div().pt(px(10.)).child(n.to_string()),
+            Some(Self::rail_mark("icons/circle-dashed.svg", DIM, 10.)),
+            [true, false, end],
+            row,
+        )
+        .when(self.autopilot_error.is_some(), |d| d.opacity(STALE))
+        .into_any_element()
     }
 
-    /// The right panel's Queue (#31): its controls, then the line, top to bottom: Earlier, Now and
-    /// Up next (`model::timeline`).
+    /// A quiet line in the line's body column: what a part says when it holds nothing.
+    fn quiet(text: &str) -> Div {
+        div()
+            .pt(px(9.))
+            .pb(px(6.))
+            .text_size(px(12.))
+            .text_color(c(DIM))
+            .child(text.to_string())
+    }
+
+    /// The right panel's Queue (#31's mock-up): its switch, then one line, top to bottom: Earlier
+    /// (the newest few, what waits on you always), the Now line and what runs or waits on you,
+    /// then Next, numbered in the order Autopilot starts them (`model::timeline`).
     pub(crate) fn queue_panel(&self, cx: &mut Context<Self>) -> Div {
-        let actions = div()
-            .flex()
-            .flex_wrap()
-            .gap(px(6.))
-            .py(px(4.))
-            .child(
-                // Named for what a click does: it starts a run, it doesn't wait for a paste.
-                button("paste-ticket", "▶ Start copied ticket", false, true)
-                    .whitespace_nowrap()
-                    .tooltip(|_, cx| {
-                        let tip =
-                            "Copy a ticket's link (Jira, Linear, GitHub), then click: it starts";
-                        cx.new(|_| dock::Tip(tip.into())).into()
-                    })
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.start_copied(cx))),
-            )
-            .child(
-                self.action_button("Check GitHub", false, Action::Refresh, None, cx)
-                    .whitespace_nowrap(),
-            );
         let mut list = div()
             .id("queue-list")
             .flex()
@@ -506,18 +660,13 @@ impl Desktop {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .px(px(10.))
-            .pb(px(10.));
+            .pt(px(4.))
+            .pl(px(4.))
+            .pr(px(14.))
+            .pb(px(16.));
         let asking: Vec<_> = (self.herdr.blocked(&self.shell_tabs()).into_iter())
             .cloned()
             .collect();
-        // Each project's repository once, not once a row.
-        let repos = self.project_repos();
-        let home = |i: &Item| {
-            let id = model::item_project(i, &repos)?;
-            let w = (self.herdr.workspaces.iter()).find(|w| w.workspace_id == id)?;
-            Some(w.label.clone())
-        };
         let snap = self.autopilot.as_ref();
         match (snap, &self.autopilot_error) {
             // Never read: why, not a "Reading…" that never ends. The sessions asking still show.
@@ -535,86 +684,124 @@ impl Desktop {
                 v.retain(|i| !model::hidden(i, &self.projects.hidden));
                 v
             });
-            let stale = |d: Div| d.when(self.autopilot_error.is_some(), |d| d.opacity(STALE));
-            // Earlier: the newest few, oldest at the top; the rest behind a button.
-            let hidden = match self.queue_all_earlier {
-                true => earlier.len().saturating_sub(EARLIER_MOST),
-                false => earlier.len().saturating_sub(EARLIER_SHOWN),
+            let shown = if self.queue_all_earlier {
+                EARLIER_MOST
+            } else {
+                EARLIER_SHOWN
             };
-            let today = |i: &&Item| {
+            let (rows, folded) = model::earlier_shown(&earlier, shown);
+            let today = |i: &&&Item| {
                 (i.finished.as_deref())
                     .and_then(|f| model::when(f, model::today()))
                     .is_some_and(|w| w.1)
             };
-            let more = (hidden > 0 && !self.queue_all_earlier).then(|| {
-                let when = if earlier[..hidden].iter().all(today) {
-                    " today"
-                } else {
-                    ""
-                };
-                button(
-                    "queue-earlier",
-                    &format!("Show {hidden} earlier{when}"),
-                    false,
-                    true,
-                )
-                .mt(px(6.))
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.queue_all_earlier = true;
-                    cx.notify();
-                }))
-                .into_any_element()
-            });
-            let (n, cost) = model::today_done(&s.items, model::today());
-            let mut rows: Vec<AnyElement> = more.into_iter().collect();
-            for i in &earlier[hidden..] {
-                rows.push(stale(self.item_row(i, home(i), s, cx)).into_any_element());
+            let fold = match (self.queue_all_earlier, folded) {
+                (true, _) => Some("Show less".to_string()),
+                (false, 0) => None,
+                (false, n) => {
+                    let over: Vec<_> = earlier.iter().filter(|i| !model::waits(i)).collect();
+                    let today = over[..n].iter().all(today);
+                    Some(format!(
+                        "Show {n} earlier{}",
+                        if today { " today" } else { "" }
+                    ))
+                }
+            };
+            let first = fold.is_none();
+            if let Some(label) = fold {
+                let more = div()
+                    .id("queue-earlier")
+                    .py(px(6.))
+                    .text_size(px(12.))
+                    .text_color(c(DIM))
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(c(BRIGHT)))
+                    .child(label)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.queue_all_earlier = !this.queue_all_earlier;
+                        cx.notify();
+                    }));
+                list = list.child(self.tl_row(div(), None, [false, true, false], more));
             }
-            list = list.child(self.line_part(
-                "Earlier",
-                Some(format!("Today · {n} done · ${cost:.2}")),
-                false,
-                rows,
-            ));
-            // Now: what runs, the sessions asking in their terminals, then what's held on you.
+            for (n, i) in rows.iter().enumerate() {
+                list = list.child(self.earlier_row(i, first && n == 0, cx));
+            }
+            // The Now line: the time, on a hairline.
+            let (_, (h, m)) = model::local(model::now());
+            let clock = div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .h(px(16.))
+                .child(div().flex_1().h(px(1.)).bg(rgba(0xb4ee_3559)))
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .font_family(self.font.clone())
+                        .text_color(c(LIME))
+                        .child(format!("{h:02}:{m:02}")),
+                );
+            let dot = div()
+                .relative()
+                .mt(px(5.))
+                .size(px(6.))
+                .rounded_full()
+                .bg(c(LIME))
+                .into_any_element();
+            list = list.child(
+                self.tl_row(
+                    div().text_color(c(LIME)).child("Now"),
+                    Some(dot),
+                    [false, rows.is_empty() && first, false],
+                    clock,
+                )
+                .my(px(6.)),
+            );
             let (running, held): (Vec<&Item>, Vec<&Item>) =
                 now.into_iter().partition(|i| i.status == "running");
-            let mut rows: Vec<AnyElement> = Vec::new();
             for i in &running {
-                rows.push(stale(self.item_row(i, home(i), s, cx)).into_any_element());
+                list = list.child(self.now_row(i, s, cx));
             }
             for p in &asking {
-                rows.push(self.asking_row(p, cx).into_any_element());
+                list = list.child(self.asking_row(p, cx));
             }
             for i in &held {
-                rows.push(stale(self.item_row(i, home(i), s, cx)).into_any_element());
+                list = list.child(self.now_row(i, s, cx));
             }
-            let rows = match rows.is_empty() {
-                true => vec![empty("Nothing runs, nothing waits on you ✓").into_any_element()],
-                false => rows,
+            if running.is_empty() && held.is_empty() && asking.is_empty() {
+                let quiet = Self::quiet("Nothing runs, nothing waits on you");
+                list = list.child(self.tl_row(div(), None, [false, false, false], quiet));
+            }
+            // Next, numbered in the order Autopilot starts them.
+            let hint = match next.is_empty() {
+                true => "Nothing queued",
+                false => "Drag a row, or Alt ↑ ↓, to change what starts first",
             };
-            let (_, (h, m)) = model::local(model::now());
-            let clock = format!("{h:02}:{m:02}");
-            list = list.child(self.line_part("Now", Some(clock), false, rows));
-            // Up next, numbered in the order Autopilot starts them.
+            list = list.child(
+                self.tl_row(
+                    div().pt(px(1.)).child("Next"),
+                    None,
+                    [true, false, next.is_empty()],
+                    div().text_size(px(12.)).text_color(c(DIM)).child(hint),
+                )
+                .mt(px(8.)),
+            );
             let queued: Vec<&str> = (next.iter())
                 .filter(|i| i.status == "queued")
                 .map(|i| i.id.as_str())
                 .collect();
-            let ends = |i: &Item| {
-                [
+            for (n, i) in next.iter().enumerate() {
+                let ends = [
                     queued.first() == Some(&i.id.as_str()),
                     queued.last() == Some(&i.id.as_str()),
-                ]
-            };
-            let mut rows: Vec<AnyElement> = Vec::new();
-            for (n, i) in next.iter().enumerate() {
-                rows.push(self.next_row(n + 1, i, ends(i), home(i), s, cx));
+                    n + 1 == next.len(),
+                ];
+                list = list.child(self.next_row(n + 1, i, ends, s, cx));
             }
-            if rows.is_empty() {
-                rows.push(empty("Nothing queued").into_any_element());
+            if !s.paused && !next.is_empty() {
+                let join = Self::quiet("Tickets assigned to you join at the end.").pl(px(4.));
+                list = list.child(self.tl_row(div(), None, [false, false, false], join));
             }
-            list = list.child(self.line_part("Up next", Some(next.len().to_string()), true, rows));
         } else {
             list = list.children(asking.iter().map(|p| self.asking_row(p, cx)));
         }
@@ -624,7 +811,7 @@ impl Desktop {
             .flex_1()
             .min_h_0()
             .child(self.panel_header(Panel::Queue, cx))
-            .child(self.queue_controls(cx).child(actions))
+            .child(self.queue_controls(cx))
             .child(list)
     }
 }

@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [desktop, queue, autopilot, tickets]
 created: 2026-11-11
-updated: 2026-12-14
+updated: 2026-12-15
 sources:
   [
     apps/desktop/src/queue_page.rs,
@@ -23,16 +23,26 @@ icon, first on the rail and first in the column; `queue_panel`). The sidebar's Q
 footer's count and ⌘K's Open queue open it (`open_queue`); its ✕ or rail icon closes it. It is one
 line, time running down it (`model::timeline`, tested on the demo data):
 
-- **Earlier**: what's over (done, cancelled, skipped), oldest at the top, each with its result; the
-  newest 3 show (`EARLIER_SHOWN`), "Show N earlier today" opens up to 30 (`EARLIER_MOST`, a
-  `shortcut:`: every item ever, redrawn as terminals print, would stutter). Today's count and cost
-  beside its name.
-- **Now** (lime, with the clock): what runs, the sessions asking in their terminals, then everything
-  that waits on you (`model::waits`: blocked, flagged, ready for your review, stopped or a status
-  the window doesn't know), so nothing the sidebar counts is ever folded away (review of #33).
-- **Up next** (a dashed line): queued and paused by `[queued, rank, id]`, the order `ids_where` starts
-  them (id breaks a tie: a scan's reviews share a second and have no rank) (`model::up_next`; a paused one keeps its place), numbered. A queued row moves by its ↑/↓
-  (bright on hover), Alt+↑/↓ on the selected item, or a drag onto another row
+Since #45 it is drawn as the mock-up linked from #31 ("The Queue as a timeline"), element by element
+(the owner, 2026-12-15, on the panel #33 built: "how tf did it get to this?"). Each row is a gutter
+(a time, a place number, Now or Next), a rail with its mark, then the row (`tl_row`). Under the
+header (Queue, Check GitHub): the start switch, "Starts work by itself" or "Starts nothing by
+itself", and the tickets at once. The at-once chips, Run now and ▶ Start copied ticket left the
+panel: they are in Settings → Runs and ⌘K.
+
+- **Earlier**: what ran, oldest at the top: over (done, cancelled, skipped), stopped (✕, red) or a
+  PR waiting for your review (lime). Quiet lines, no buttons: its finish time, its title, then its
+  key and what came of it ("merged as PR #49", "stopped: …"; `model::earlier_says`, tested); a click
+  opens it. The newest 3 that are over show (`EARLIER_SHOWN`), "Show N earlier today" opens up to 30
+  (`EARLIER_MOST`, a `shortcut:`), "Show less" folds them. **A stopped run or a PR for your review is
+  never folded** (`model::earlier_shown`, tested), so nothing the sidebar counts goes out of sight.
+- **Now** (lime, the clock on a hairline): what runs, as a card (its minutes against its limit,
+  what it's doing, a bar of the time used: `model::run_time`, tested; Open session and its
+  actions), then the sessions asking in their terminals, then what's held on you (amber card: why,
+  and its buttons): a question, a flagged ticket, main moved, or a status the window doesn't know.
+- **Next** (a dashed line; "Drag a row, or Alt ↑ ↓, to change what starts first"): queued and paused by `[queued, rank, id]`, the order `ids_where` starts
+  them (id breaks a tie: a scan's reviews share a second and have no rank) (`model::up_next`; a paused one keeps its place), numbered, each a quiet row (a grip, its title, its key and kind or why it's held). A queued row moves by its ↑/↓
+  (shown on hover, with Start now, or Unpause on a paused one), Alt+↑/↓ on the selected item, or a drag onto another row
   (`model::places_to`, tested), each one `autopilot.sh order <id> up|down <places>` (`reorder`, one
   at a time per row, 30 s at most), so the next start goes by the new order (`test/run.sh` "# up
   next, reordered"). The engine takes one lock for the whole move and gives every queued item the
