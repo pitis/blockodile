@@ -12,6 +12,8 @@ sources:
     apps/desktop/src/chat_view.rs,
     apps/desktop/src/files.rs,
     apps/desktop/src/main.rs,
+    apps/desktop/src/qa.rs,
+    https://github.com/pitis/blockodile/pull/75,
     https://github.com/pitis/blockodile/pull/72,
   ]
 ---
@@ -26,7 +28,7 @@ was opened).
 
 - **A Changes tab in the chat block's header**, after Board, the terminal's and Chat
   (`chat_tabs`), while the selected ticket has a pull request on GitHub or the selected review or
-  fix round is of one (`pr::of`: a ticket's first, as its chip has it). Its count is the pull
+  fix round is of one (`pr::of`: a ticket's first, as its chip has it; a ticket with several shows chips to pick another, [[wiki/architecture/qa|QA]]). Its count is the pull
   request's files, once read. Picking Board or Chat leaves it (`show_ticket_board`), a selection
   with no pull request leaves it for the chat (`sync_changes`), and while it shows, keys don't
   reach the chat's draft under it.
@@ -38,6 +40,7 @@ was opened).
   pane scrolling both ways (its lines `items_start`, as wide as they are: stretched to the pane,
   the sideways range was zero). One file at a time, styled when picked (`files::styled`, the Files
   panel's own, cut at its 2,000 lines).
+- **Under the review strip:** the QA strip, with Run QA and each check's result on the head shown ([[wiki/architecture/qa|QA]]). Merge also waits for required QA and for a pick among a ticket's pull requests.
 - **Bottom:** Open on GitHub, then Request changes, Approve and Merge, with why Merge is off
   beside it.
 
@@ -95,7 +98,10 @@ ticket's right-click menu has them too); a button runs as a click on its row (`m
   forgotten once posted.
 - **Merge**: risky, so ⌘K asks once. Only the person's click: no run calls it. Since #71 the
   click reads the pull request and its base branch's tip again and syncs a stale branch first
-  ([[wiki/architecture/sync-before-merge|Sync before merge]]): what follows is the merge itself.
+  ([[wiki/architecture/sync-before-merge|Sync before merge]]). Sync can proceed while QA is
+  missing, stale or failed. It stops there. A new click on either the board or the tab goes
+  through `pr::merge_fresh` again. Before merging, it checks the saved required QA results
+  against the freshly read head, even if the tab expected a sync.
   `gh pr merge --match-head-commit=<oid>` (`pr::merge_args`, tested): a push since the read is
   refused by GitHub. Once gh is done, a failed read of its state says the merge was sent, never
   that it failed. It says Merged only once `gh pr view` says `MERGED` (gh exits 0 after queueing too).
@@ -104,8 +110,8 @@ ticket's right-click menu has them too); a button runs as a click on its row (`m
   (`pr::blocked`, tested): merged or closed, a draft, conflicts, a required check or review
   missing or failed (`BLOCKED`, its cause from `reviewDecision` first), behind its base, or GitHub still working it out (`UNKNOWN` is
   never a guess, and a state it doesn't know is named). `UNSTABLE` (a check that isn't required failed) can merge, as on GitHub. The
-  ⌘K row is there only once the pull request is read and can be merged, and `pr_merge` checks
-  again.
+  ⌘K row requires a pick when there are several pull requests. It stays available for a
+  syncable branch, and `pr_merge` checks the selection again on confirmation.
 - One write at a time; after each the pull request is read again (unless the selection moved
   on) and Autopilot's own snapshot refreshed. A gh that hangs keeps the tab busy: gh has no
   timeout here, as everywhere `board::run` is used.

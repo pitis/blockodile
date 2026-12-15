@@ -126,7 +126,9 @@ pub fn state(f: &Findings, review: Option<&str>, fix: Option<&str>) -> String {
             format!("{left} left: the fix round didn't finish")
         }
         _ if f.at.is_empty() => "No review yet".into(),
-        _ if !f.auto && automated + yours > 0 => format!("{} open", count(automated + yours, "finding")),
+        _ if !f.auto && automated + yours > 0 => {
+            format!("{} open", count(automated + yours, "finding"))
+        }
         _ => {
             let found = f.findings.iter().any(|x| x.is_review());
             let said = match (automated, found) {
@@ -142,7 +144,9 @@ pub fn state(f: &Findings, review: Option<&str>, fix: Option<&str>) -> String {
     };
     // autopilot.sh's `postFailed`: the PR's summary comment doesn't say this yet.
     match f.rest.get("postFailed").and_then(|v| v.as_bool()) {
-        Some(true) => format!("{said} · its summary couldn't be posted on the PR: tried again at each check"),
+        Some(true) => {
+            format!("{said} · its summary couldn't be posted on the PR: tried again at each check")
+        }
         _ => said,
     }
 }
@@ -468,7 +472,11 @@ mod tests {
             "Clean · its summary couldn't be posted on the PR: tried again at each check"
         );
         f.rest.remove("postFailed");
-        assert_eq!(state(&f, Some("done"), None), "Clean", "once a post went through");
+        assert_eq!(
+            state(&f, Some("done"), None),
+            "Clean",
+            "once a post went through"
+        );
     }
 
     #[test]

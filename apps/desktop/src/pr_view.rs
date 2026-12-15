@@ -75,6 +75,17 @@ pub(crate) struct Changes {
     arm: Option<(String, Finding)>,
     /// A post is on its way.
     posting: bool,
+    /// The pull request picked among its ticket's several (`qa::pr_tabs`): Merge needs it picked.
+    pub(crate) pick: Option<String>,
+    /// QA (#73): the kept results of the pull request on screen, by its link.
+    pub(crate) qa: Option<(String, Option<crate::qa::Results>)>,
+    pub(crate) qa_generation: u64,
+    /// Its project's QA config from the default branch, by its link: None inside when its project
+    /// isn't in the window.
+    pub(crate) qa_config: Option<(String, Option<crate::qa::ConfigRead>)>,
+    /// The link QA is running on, and why the last run of a link couldn't run.
+    pub(crate) qa_running: Option<String>,
+    pub(crate) qa_error: Option<(String, String)>,
 }
 
 impl Changes {
@@ -172,7 +183,17 @@ fn read_by(
 impl Desktop {
     /// The pull request the Changes tab is of: the selected ticket's, or the one its review is of.
     pub(crate) fn changes_url(&self) -> Option<String> {
-        self.selected_item().and_then(pr::of)
+        let all = pr::all_of(self.selected_item()?);
+        (self.changes.pick.clone())
+            .filter(|u| all.contains(u))
+            .or_else(|| all.into_iter().next())
+    }
+
+    /// A pull request picked among the ticket's: the tab shows it, and Merge may act on it.
+    fn pick_pr(&mut self, url: String, cx: &mut Context<Self>) {
+        self.changes.pick = Some(url);
+        self.sync_changes(cx);
+        cx.notify();
     }
 
     /// The Changes tab's count: the pull request's files, once it is read.
@@ -197,6 +218,7 @@ impl Desktop {
         self.wiki.shown = false;
         if let Some(url) = self.changes_url() {
             self.load_findings(&url, cx);
+            self.load_qa(&url, cx);
         }
         // Read again each time it is picked: what Merge goes by is never older than that. One
         // already on its way (the selection just moved to it) is that read.
@@ -228,6 +250,9 @@ impl Desktop {
         let have = self.changes.read.as_ref().is_some_and(|(u, _)| *u == url);
         if self.changes.shown {
             self.load_findings(&url, cx);
+            if self.changes.qa.as_ref().is_none_or(|(u, _)| *u != url) {
+                self.load_qa(&url, cx);
+            }
         }
         // An armed Post is of the pull request it was armed on.
         if self.changes.arm.as_ref().is_some_and(|(u, _)| *u != url) {
@@ -846,7 +871,7 @@ impl Desktop {
     }
 
     /// What GitHub said of `url` when it was read: what a write goes by (`pr::read_of`).
-    fn changes_pr(&self, url: &str) -> Option<&Pr> {
+    pub(crate) fn changes_pr(&self, url: &str) -> Option<&Pr> {
         self.changes_read(url).map(|r| &r.pr)
     }
 
@@ -928,11 +953,27 @@ impl Desktop {
     /// state that can't merge or a fork behind its base is refused; behind its base, the merge
     /// waits and a sync of its branch starts (`autopilot.sh sync`), and merging it after is a new click.
     pub(crate) fn pr_merge(&mut self, url: String, head: String, cx: &mut Context<Self>) {
+        if self.changes_url().as_deref() != Some(&url)
+            || pr::read_of(self.changes_pr(&url), &head).is_err()
+        {
+            return self.show(
+                "Not merged: review the current pull request first".into(),
+                true,
+                cx,
+            );
+        }
+        if let Some(why) = self.merge_wait(&url, &head) {
+            return self.show(format!("Not merged: {why}"), true, cx);
+        }
+        let folder = self.qa_folder(&url);
         let cli = self.cli.clone();
         let asked = url.clone();
         let run = move |dir: &Path| {
             let sync = |name: &str| cli.autopilot(&["sync".to_string(), name.to_string()]);
-            pr::merge_fresh(&asked, Some(&head), dir, sync).map(|(_, said)| said)
+            let qa = |oid: &str| {
+                crate::qa::merge_check(folder.as_deref().map(Path::new), &asked, &cli.state, oid)
+            };
+            pr::merge_fresh(&asked, Some(&head), dir, qa, sync).map(|(_, said)| said)
         };
         self.changes_do(url, None, run, cx);
     }
@@ -965,7 +1006,9 @@ impl Desktop {
                 Cmd::Rename(Naming::Changes(url.clone()), self.changes.draft_for(&url)),
             ));
         }
-        if pr::blocked(read).is_none() || pr::syncable(read) {
+        if (pr::blocked(read).is_none() || pr::syncable(read))
+            && self.merge_wait(&url, &head).is_none()
+        {
             e.push(row(
                 format!("Merge pull request {n}"),
                 Cmd::PrMerge(url, head),
@@ -1002,28 +1045,36 @@ impl Desktop {
         };
         let refresh = button("changes-refresh", "Refresh", false, true).on_click(cx.listener({
             let url = url.clone();
-            move |this, _: &ClickEvent, _, cx| this.read_changes(url.clone(), cx)
-        }));
-        let read = match self.changes.read.as_ref().filter(|(u, _)| *u == url) {
-            Some((_, Ok(read))) => read,
-            Some((_, Err(why))) => {
-                return div()
-                    .flex()
-                    .flex_col()
-                    .items_start()
-                    .gap(px(8.))
-                    .p(px(12.))
-                    .child(div().text_color(c(RED)).child(why.clone()))
-                    .child(refresh)
-                    .into_any_element();
+            move |this, _: &ClickEvent, _, cx| {
+                this.read_changes(url.clone(), cx);
+                this.load_qa(&url, cx);
             }
-            None => return says("Reading the pull request…"),
-        };
-        // Behind or conflicting with its base: Merge is on, and syncs its branch first (#71).
-        let blocked = pr::blocked(&read.pr).map(|why| match pr::syncable(&read.pr) {
-            true => format!("{why}: Merge syncs it first"),
-            false => why,
+        }));
+        let prs = self.selected_item().map(pr::all_of).unwrap_or_default();
+        let tabs = (prs.len() > 1).then(|| {
+            crate::qa::pr_tabs(&prs, &url, cx, |this: &mut Self, u, cx| this.pick_pr(u, cx))
         });
+        let result = self
+            .changes
+            .read
+            .as_ref()
+            .filter(|(u, _)| *u == url)
+            .map(|(_, r)| r);
+        let (panel, read, refresh) = match changes_panel::<_, _, Box<Div>>(tabs, result, refresh) {
+            Ok(ready) => ready,
+            Err(placeholder) => return (*placeholder).into_any_element(),
+        };
+        let blocked = pr::blocked(&read.pr);
+        let head = read.pr.head_ref_oid.clone();
+        let wait = if pr::syncable(&read.pr) {
+            self.merge_wait(&url, &head).or_else(|| {
+                blocked
+                    .as_ref()
+                    .map(|why| format!("{why}: Merge syncs it first"))
+            })
+        } else {
+            blocked.clone().or_else(|| self.merge_wait(&url, &head))
+        };
         // What its ticket's work cost, as This run says it (`ticket_spec.rs`).
         let spent = self.spec_ticket().and_then(|t| self.ticket_cost(t));
         let reading = self.changes.reading.is_some();
@@ -1219,7 +1270,7 @@ impl Desktop {
             .child(self.findings_bar(&url, &open_findings, mine, cx))
             .child(div().flex_1())
             // Why Merge is off, beside it.
-            .children(blocked.map(|why| {
+            .children(wait.map(|why| {
                 div()
                     .min_w_0()
                     .truncate()
@@ -1248,16 +1299,37 @@ impl Desktop {
                 row(|c| matches!(c, Cmd::PrMerge(..))),
                 cx,
             ));
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
+        panel
             .child(top)
             .child(self.review_strip(&url, all, cx))
+            .child(self.qa_strip(&url, &head, cx))
             .child(body)
             .child(bar)
             .into_any_element()
+    }
+}
+
+/// Keep navigation above the selected PR even while it loads or after a failed read.
+/// The desktop boxes the placeholder while the QA picker returns it directly.
+pub(crate) fn changes_panel<T, R: IntoElement, E: From<Div>>(
+    tabs: Option<Div>,
+    result: Option<&Result<T, String>>,
+    refresh: R,
+) -> Result<(Div, &T, R), E> {
+    let panel = div().flex().flex_col().flex_1().min_h_0().children(tabs);
+    match result {
+        Some(Ok(read)) => Ok((panel, read, refresh)),
+        Some(Err(why)) => Err(E::from(panel.child(
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap(px(8.))
+                .p(px(12.))
+                .child(div().text_color(c(RED)).child(why.clone()))
+                .child(refresh),
+        ))),
+        None => Err(E::from(panel.child(empty("Reading the pull request…")))),
     }
 }
 

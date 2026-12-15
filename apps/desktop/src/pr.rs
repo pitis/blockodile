@@ -6,7 +6,7 @@ use serde::Deserialize;
 
 /// What `gh pr view --json` is asked for: one GraphQL query, whatever the pull request's size.
 pub const FIELDS: &str = "title,url,number,state,isDraft,additions,deletions,changedFiles,mergeable,\
-                          mergeStateStatus,reviewDecision,statusCheckRollup,headRefOid";
+                          mergeStateStatus,reviewDecision,statusCheckRollup,headRefOid,isCrossRepository";
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -29,6 +29,8 @@ pub struct Pr {
     pub status_check_rollup: Vec<Check>,
     /// The commit read: Merge passes it to `--match-head-commit`, so a later push isn't merged unseen.
     pub head_ref_oid: String,
+    /// From a fork: QA, which runs its code here, refuses it.
+    pub is_cross_repository: bool,
 }
 
 /// A check run (`status`, `conclusion`) or a commit status (`state`), as GitHub rolls them up.
@@ -73,13 +75,27 @@ pub fn posts_on(shown: Option<&str>, asked: &str) -> Result<(), String> {
     }
 }
 
-/// The pull request an item's Changes tab shows: the one a review or a fix round is of (its own
-/// link: its summary can name another), a ticket's first GitHub one. None for one that isn't GitHub's.
+/// The pull request an item's Changes tab shows first: the one a review or a fix round is of (its
+/// own link: its summary can name another), a ticket's first GitHub one. None for one that isn't GitHub's.
 pub fn of(i: &crate::model::Item) -> Option<String> {
+    all_of(i).into_iter().next()
+}
+
+/// Every pull request the item's Changes tab can show: a review's own, a ticket's GitHub ones, in
+/// its order. With more than one, the tab asks which (`qa::pr_tabs`).
+pub fn all_of(i: &crate::model::Item) -> Vec<String> {
     if i.is_review() {
-        return i.url.clone().filter(|u| github(u).is_some());
+        return i
+            .url
+            .clone()
+            .filter(|u| github(u).is_some())
+            .into_iter()
+            .collect();
     }
-    i.prs().iter().find(|u| github(u).is_some()).cloned()
+    (i.prs().iter())
+        .filter(|u| github(u).is_some())
+        .cloned()
+        .collect()
 }
 
 /// What a write goes by: the read on screen, of the head commit shown when it was asked (`head`).
@@ -235,7 +251,6 @@ pub struct Fresh {
     #[serde(flatten)]
     pub pr: Pr,
     pub base_ref_name: String,
-    pub is_cross_repository: bool,
 }
 
 /// What a merge click does once the pull request and its base were read again.
@@ -254,7 +269,12 @@ pub enum Preflight {
 /// saw when they clicked (none on the board, which shows none), `behind`, how many commits the head
 /// lacks of its base branch's tip as GitHub has it now. A changed head, a stale branch or one GitHub
 /// says can't be merged is never merged.
-pub fn preflight(fresh: &Fresh, head: Option<&str>, behind: u64) -> Preflight {
+pub fn preflight(
+    fresh: &Fresh,
+    head: Option<&str>,
+    behind: u64,
+    qa: impl FnOnce(&str) -> Result<(), String>,
+) -> Preflight {
     let (pr, base) = (&fresh.pr, &fresh.base_ref_name);
     if pr.head_ref_oid.is_empty() {
         return Preflight::Refuse("Not merged: its head commit wasn't read: Refresh".into());
@@ -265,7 +285,7 @@ pub fn preflight(fresh: &Fresh, head: Option<&str>, behind: u64) -> Preflight {
         );
     }
     if behind > 0 && pr.state == "OPEN" && !pr.is_draft {
-        return match fresh.is_cross_repository {
+        return match pr.is_cross_repository {
             true => Preflight::Refuse(format!(
                 "Not merged: it is {behind} commits behind {base}, and its branch is in a fork: merge {base} in there first"
             )),
@@ -277,7 +297,11 @@ pub fn preflight(fresh: &Fresh, head: Option<&str>, behind: u64) -> Preflight {
     }
     match blocked(pr) {
         Some(why) => Preflight::Refuse(format!("Not merged: {why}")),
-        None => Preflight::Merge,
+        // Sync changes the head. Only an actual merge needs QA, even if the UI expected a sync.
+        None => match qa(&pr.head_ref_oid) {
+            Ok(()) => Preflight::Merge,
+            Err(why) => Preflight::Refuse(why),
+        },
     }
 }
 
@@ -318,6 +342,7 @@ pub fn merge_fresh(
     url: &str,
     head: Option<&str>,
     dir: &std::path::Path,
+    qa: impl FnOnce(&str) -> Result<(), String>,
     sync: impl FnOnce(&str) -> Result<String, String>,
 ) -> Result<(bool, String), String> {
     let run = crate::board::run_first;
@@ -336,7 +361,7 @@ pub fn merge_fresh(
         .trim()
         .parse()
         .map_err(|_| format!("Not merged: GitHub's compare with its base said {behind:?}"))?;
-    match preflight(&fresh, head, behind) {
+    match preflight(&fresh, head, behind, qa) {
         Preflight::Refuse(why) => Err(why),
         Preflight::Sync { base, behind } => match sync(&name) {
             Ok(said) => Ok((
@@ -770,7 +795,7 @@ diff --git \"a/\\303\\251.png\" \"b/\\303\\251.png\"\nBinary files differ\n";
     fn gh_pr_views_json_reads_as_a_pull_request() {
         let json = r#"{"additions":138,"changedFiles":6,"deletions":14,"isDraft":false,
             "mergeStateStatus":"CLEAN","mergeable":"MERGEABLE","number":30,"reviewDecision":"",
-            "state":"OPEN","title":"Cards resize","url":"https://github.com/pitis/perch/pull/30","headRefOid":"abc123",
+            "state":"OPEN","title":"Cards resize","url":"https://github.com/pitis/perch/pull/30","headRefOid":"abc123","isCrossRepository":false,
             "statusCheckRollup":[{"__typename":"CheckRun","name":"test","workflowName":"CI","startedAt":"2026-11-11T10:00:00Z","status":"COMPLETED","conclusion":"SUCCESS"},
                                  {"__typename":"StatusContext","context":"ci","state":"PENDING"}]}"#;
         let p: Pr = serde_json::from_str(json).unwrap();
@@ -859,12 +884,38 @@ diff --git \"a/\\303\\251.png\" \"b/\\303\\251.png\"\nBinary files differ\n";
         Fresh {
             pr: p,
             base_ref_name: "main".into(),
-            is_cross_repository: false,
+        }
+    }
+
+    #[test]
+    fn qa_only_gates_the_merge_even_when_a_sync_was_expected() {
+        let mut f = fresh("OPEN", "MERGEABLE", "CLEAN");
+        for shown in [None, Some("abc")] {
+            assert!(matches!(
+                preflight(&f, shown, 1, |_| panic!("sync must not wait for QA")),
+                Preflight::Sync { .. }
+            ));
+            assert_eq!(
+                preflight(&f, shown, 0, |_| Err("QA failed".into())),
+                Preflight::Refuse("QA failed".into())
+            );
+        }
+        f.pr.head_ref_oid = "synced".into();
+        for shown in [None, Some("synced")] {
+            assert_eq!(
+                preflight(&f, shown, 0, |head| {
+                    assert_eq!(head, "synced");
+                    Err("QA stale".into())
+                }),
+                Preflight::Refuse("QA stale".into())
+            );
         }
     }
 
     #[test]
     fn a_merge_goes_by_the_head_and_the_base_tip_read_at_the_click() {
+        let preflight =
+            |f: &Fresh, head: Option<&str>, behind| super::preflight(f, head, behind, |_| Ok(()));
         let clean = fresh("OPEN", "MERGEABLE", "CLEAN");
         assert_eq!(preflight(&clean, Some("abc"), 0), Preflight::Merge, "clean");
         assert_eq!(
@@ -901,7 +952,7 @@ diff --git \"a/\\303\\251.png\" \"b/\\303\\251.png\"\nBinary files differ\n";
             "a changed head first"
         );
         let mut fork = clean.clone();
-        fork.is_cross_repository = true;
+        fork.pr.is_cross_repository = true;
         assert!(
             refused(&fork, Some("abc"), 2).contains("fork"),
             "a fork's branch isn't synced"
@@ -956,7 +1007,7 @@ diff --git \"a/\\303\\251.png\" \"b/\\303\\251.png\"\nBinary files differ\n";
             (
                 f.pr.head_ref_oid.as_str(),
                 f.base_ref_name.as_str(),
-                f.is_cross_repository
+                f.pr.is_cross_repository
             ),
             ("abc", "release/1.2", true)
         );

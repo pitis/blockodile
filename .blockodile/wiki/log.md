@@ -511,3 +511,13 @@ taken over stays its conversation's active run, its tab in the terminal block (#
 ## [2026-12-15 22:10] feature | Sync before merge
 
 Merge in the Changes tab and on the board checks the head and the base branch's current tip at the click, and syncs a stale branch you own before a new click merges it. CLAUDE.md and the processes say the same for this repository. [[wiki/architecture/sync-before-merge|Sync before merge]] (#71, https://github.com/pitis/blockodile/pull/72).
+
+## [2026-12-15 21:30] feature | QA and a human Merge on a ticket's pull request
+
+The Changes tab gets Run QA. The checks come from the default branch's `.blockodile/qa.json` and
+run on the PR's head in a disposable checkout, with scratch state. Each result is passed, failed,
+unavailable or stale, tied to that head, with its log and evidence kept on this Mac. Merge waits
+for required checks and, on a ticket with several PRs, for a pick. Blockodile's own QA:
+`test/run.sh` and the window's `cargo test`, now with a GPUI test-harness scenario.
+[[wiki/architecture/qa|QA]] (#73, https://github.com/pitis/blockodile/pull/75).
+

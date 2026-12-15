@@ -553,7 +553,9 @@ impl Desktop {
                 .spawn(async move {
                     // The Changes tab's own check (#71): its head and base read again, a stale branch synced first.
                     let sync = |name: &str| cli.autopilot(&["sync".to_string(), name.to_string()]);
-                    crate::pr::merge_fresh(&pr, None, Path::new(&dir), sync)
+                    let dir = Path::new(&dir);
+                    let qa = |head: &str| crate::qa::merge_check(Some(dir), &pr, &cli.state, head);
+                    crate::pr::merge_fresh(&pr, None, dir, qa, sync)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
