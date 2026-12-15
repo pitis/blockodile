@@ -46,7 +46,7 @@ The layout templates, the grid each sidebar session keeps, and how they're saved
   of the agent's tab, which would stop the session moving in the sidebar: `SharesTab`), opened in
   the session's folder. Every plain shell opens there (`shell_args` passes `--cwd`), Add Shell
   command's included (a folder gone, as a removed worktree's, is left out: Herdr's default then).
-  **Tabs** (Pane's, `chat_tabs`, `show_tab`, `header_tabs`): the terminal's header has one, Chat
+  **Tabs** (Pane's, `chat_tabs`, `show_tab`, `header_tabs`): the terminal's header has Wiki for a project and Chat
   for a Claude (Terminal for another agent or a shell: `claude_shown`), while the chat block isn't
   on the grid, and the chat's header the terminal's tab while the terminal isn't (named Terminal
   while the chat view's own Chat tab is beside it); a tab's block takes the shown one's place (`swap`), and

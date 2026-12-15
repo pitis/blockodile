@@ -101,6 +101,8 @@ enum Kind {
     Efforts,
     /// `owner/repo=tracker` pairs, space separated: a project's own (`model::tracker_pair`).
     Trackers,
+    /// `owner/repo=<folder>` pairs, space separated: a project's wiki folder (`wiki::pair`).
+    WikiDirs,
     /// `kind=model` pairs, space separated: one of `RUN_KINDS` and a model's name (`MODEL_WORD`).
     Models,
     /// `owner/repo=skill,skill` pairs, space separated: a project's review skills (`skills::named`).
@@ -120,6 +122,7 @@ impl Kind {
             Kind::List => "list",
             Kind::Efforts => "efforts",
             Kind::Trackers => "trackers",
+            Kind::WikiDirs => "wikidirs",
             Kind::Models => "models",
             Kind::Skills => "skills",
         }
@@ -144,8 +147,8 @@ fn model_word(m: &str) -> bool {
 }
 
 /// The kinds of run `runEffortByKind` and `runModelByKind` name (autopilot.sh's `by_kind`); `bug`: a Bug ticket.
-const RUN_KINDS: [&str; 7] = [
-    "ticket", "bug", "review", "fix", "ci", "mention", "findings",
+const RUN_KINDS: [&str; 8] = [
+    "ticket", "bug", "review", "fix", "ci", "mention", "findings", "wiki",
 ];
 
 /// One of Autopilot's settings: its key, what it does, what it is.
@@ -154,7 +157,7 @@ type Setting = (&'static str, &'static str, Kind);
 /// Autopilot's settings in settings.json's "autopilot" object (#38), as `autopilot.sh` reads them (a
 /// test holds the two to the same keys and kinds), what each does (config.example.env), and the
 /// page it is on, in the page's order (#153).
-const AUTOPILOT: [(&str, &str, Kind, Tab); 48] = [
+const AUTOPILOT: [(&str, &str, Kind, Tab); 49] = [
     (
         "tickets",
         "Where the tickets are",
@@ -327,6 +330,12 @@ const AUTOPILOT: [(&str, &str, Kind, Tab); 48] = [
         "runMinutesByRepo",
         "A project's own limit (owner/repo=60, space separated)",
         Kind::Word,
+        Tab::Runs,
+    ),
+    (
+        "wikiDirByRepo",
+        "A project's wiki folder when it isn't docs/wiki (owner/repo=docs/vault, space separated)",
+        Kind::WikiDirs,
         Tab::Runs,
     ),
     (
@@ -556,6 +565,14 @@ fn autopilot_value(kind: Kind, typed: &str) -> Result<serde_json::Value, String>
         Kind::Trackers if t.split(' ').filter(|p| !p.is_empty()).all(crate::model::tracker_pair) => {
             Ok(t.into())
         }
+        Kind::WikiDirs if t.split(' ').filter(|p| !p.is_empty()).all(crate::wiki::pair) => {
+            Ok(t.into())
+        }
+        Kind::WikiDirs => Err(
+            "owner/repo=<folder> pairs, space separated: a folder inside the repository, as \
+             docs/vault (no / at either end, no .., no dot folder)"
+                .into(),
+        ),
         Kind::Trackers => Err(
             "owner/repo=tracker pairs, space separated: github, off, jira:KEY or linear:KEY (KEY in \
              capitals, as in ABC-12)"
@@ -2842,7 +2859,7 @@ mod tests {
             AUTOPILOT.len(),
             "none left on no page"
         );
-        assert_eq!(on, [23, 11, 10, 4]);
+        assert_eq!(on, [23, 12, 10, 4]);
         for t in TABS {
             assert_eq!(t.autopilot(), pages.contains(&t), "{t:?}");
             assert_eq!(settings_of(t).is_empty(), !t.autopilot(), "{t:?}");
@@ -3090,6 +3107,20 @@ mod tests {
             "ABC=tidy",
         ] {
             assert!(autopilot_value(Kind::Skills, bad).is_err(), "{bad}");
+        }
+        assert_eq!(
+            autopilot_value(Kind::WikiDirs, " a/b=docs/vault  c.d/e=wiki "),
+            Ok(json!("a/b=docs/vault  c.d/e=wiki"))
+        );
+        for bad in [
+            "a/b=docs/vault/",
+            "a/b=../up",
+            "a/b=/etc",
+            "a/b=docs/.git",
+            "a=docs",
+            "a/b",
+        ] {
+            assert!(autopilot_value(Kind::WikiDirs, bad).is_err(), "{bad}");
         }
         assert_eq!(
             autopilot_value(Kind::Efforts, " fix=high  bug=medium "),

@@ -52,6 +52,8 @@ mod ticket_spec;
 mod usage;
 mod web;
 mod welcome;
+mod wiki;
+mod wiki_view;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -803,6 +805,7 @@ struct Desktop {
     tickets: ticket_board::TicketBoard,
     /// The Changes tab: the selected ticket's pull request (`pr_view.rs`).
     changes: pr_view::Changes,
+    wiki: wiki_view::WikiTab,
     /// Each ticket's text as its tracker gave it, by its key, for the Specs panel
     /// (`ticket_spec.rs`). And whether the panel was opened for a ticket once this run.
     ticket_specs: HashMap<String, model::SpecRead>,
@@ -1145,6 +1148,7 @@ impl Desktop {
             approving: None,
             tickets: ticket_board::TicketBoard::default(),
             changes: pr_view::Changes::default(),
+            wiki: wiki_view::WikiTab::default(),
             chat: None,
             chat_shown: Vec::new(),
             chat_drafts: HashMap::new(),
@@ -3980,7 +3984,11 @@ impl Desktop {
                 false => self.queue_key(k, window, cx),
             };
         }
-        if self.queue_move_key(k, cx) || self.page_key(k, cx) || self.ticket_key(k, cx) {
+        if self.queue_move_key(k, cx)
+            || self.wiki_key(k, cx)
+            || self.page_key(k, cx)
+            || self.ticket_key(k, cx)
+        {
             return cx.stop_propagation();
         }
         if self.keys.is_mod_digit(k) {
@@ -4000,8 +4008,9 @@ impl Desktop {
         } else if (self.page.is_none()
             && self.chat_focused()
             && !self.tickets.shown
-            // Not into the chat's draft from under the Changes tab.
+            // Not into the chat's draft from under the Changes tab or the Wiki tab.
             && !self.changes.shown
+            && !(self.wiki.shown && self.has_wiki_tab())
             && self.chat_key(k, cx))
             || self.reply_key(k, cx)
         {
@@ -7747,6 +7756,7 @@ mod tests {
             review_rules_by_repo: None,
             review_skills_by_repo: None,
             tracker_by_repo: None,
+            wiki_dir_by_repo: None,
             guards: model::Guards::default(),
             warn: None,
         };

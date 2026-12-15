@@ -14,6 +14,7 @@ use gpui::{
 };
 use serde::Deserialize;
 
+use crate::project_page::ProjectTab;
 use crate::ticket_board::tab;
 use crate::{
     AMBER, BRIGHT, DIM, Desktop, FG, INK, LIME, LINE, RED, button, c, cli, install, model,
@@ -87,8 +88,6 @@ pub struct Report {
 
 #[derive(Default)]
 pub struct State {
-    /// A project's page shows its Readiness tab, not its Board.
-    pub shown: bool,
     /// Each project's folder's report, as last read.
     reports: HashMap<String, Report>,
     /// Why a folder's last read failed: shown above the report it still holds, never in its place.
@@ -276,10 +275,11 @@ impl Desktop {
     pub(crate) fn readiness_tab(&self, w: &str, cx: &mut Context<Self>) -> Stateful<Div> {
         let level = self.report(w).map(|r| r.level);
         let w = w.to_string();
-        tab("Readiness", None, self.readiness.shown)
+        tab("Readiness", None, self.start.tab == ProjectTab::Readiness)
             .children(level.map(|l| div().text_color(c(LIME)).child(format!("L{l}"))))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.readiness.shown = true;
+                this.start.tab = ProjectTab::Readiness;
+                this.wiki.finding = false;
                 this.tickets.finding = false;
                 this.readiness_once(&w, cx);
                 cx.notify()

@@ -16,6 +16,7 @@ case "${1:-}" in
   pr-state)
     safe_repo "$2" "$3"
     mr "$2" "$3" | jq -r '.state | if . == "opened" or . == "locked" then "OPEN" elif . == "merged" then "MERGED" else "CLOSED" end' ;;
+  pr-head) safe_repo "$2" "$3"; mr "$2" "$3" | jq -c '{branch: .source_branch}' ;;
   pr-text)
     safe_repo "$2" "$3"
     me="$(api GET "$base/api/v4/user" 2>/dev/null | jq -r '.username // empty')"
@@ -27,5 +28,5 @@ case "${1:-}" in
   mentions|replied) ;;  # @mentions are read on GitHub only so far
   merged) ;;  # so are my merged ones
   clone-url) echo "$base/$2.git" ;;
-  *) die "usage: review-requests | pr-state <repo> <n> | pr-text <repo> <n> | clone-url <repo>" ;;
+  *) die "usage: review-requests | pr-state <repo> <n> | pr-head <repo> <n> | pr-text <repo> <n> | clone-url <repo>" ;;
 esac
