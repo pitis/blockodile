@@ -38,6 +38,9 @@ pub enum Who {
     Thinking,
     /// What Blockodile's rules said of the tool call above it (#157).
     Rule,
+    /// Where a run of the conversation starts (a ticket's, a review's, a fix round's) and how it
+    /// went: the window's, between the runs' own transcripts (#68).
+    Step,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -249,7 +252,7 @@ fn said(t: &str) -> Option<&str> {
     (!t.is_empty() && !own).then_some(t)
 }
 
-fn line(who: Who, text: &str) -> Line {
+pub fn line(who: Who, text: &str) -> Line {
     Line {
         who,
         text: text.to_string().into(),

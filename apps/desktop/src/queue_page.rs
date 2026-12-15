@@ -93,12 +93,21 @@ impl Desktop {
         if !m.alt || m.platform || m.control || m.shift || !self.dock.contains(&Panel::Queue) {
             return false;
         }
-        let Some(Sel::Item(id)) = self.selected.clone() else {
+        // The run picked in the Queue while its conversation is selected, else the conversation's
+        // active run (a queued review or fix round), not its ticket's id.
+        let Some(Sel::Item(head)) = &self.selected else {
             return false;
         };
-        if !(self.items().iter()).any(|i| i.id == id && i.status == "queued") {
+        let picked = (self.picked.as_deref())
+            .filter(|p| model::thread_of(self.items(), p).is_some_and(|t| t[0].id == *head))
+            .and_then(|p| self.item(p))
+            .filter(|i| i.status == "queued");
+        let Some(id) = (picked.or_else(|| self.selected_item()))
+            .filter(|i| i.status == "queued")
+            .map(|i| i.id.clone())
+        else {
             return false;
-        }
+        };
         self.reorder(id, by, cx);
         true
     }

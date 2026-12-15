@@ -29,12 +29,12 @@ case "$1 $2" in
     case "$*" in
       # pr-head's read: FAKE_GH_HEAD its head commit, FAKE_GH_DRAFT=true a draft, FAKE_GH_AUTHOR who opened it (me),
       # FAKE_GH_FORK=true from a fork, FAKE_GH_BRANCH its branch, FAKE_GH_BASE its base (main).
-      *headRefName*) echo "{\"headRefOid\": \"${FAKE_GH_HEAD:-sha12}\", \"headRefName\": \"${FAKE_GH_BRANCH:-autopilot/acme-web-5-export}\", \"baseRefName\": \"${FAKE_GH_BASE:-main}\", \"isDraft\": ${FAKE_GH_DRAFT:-false}, \"state\": \"${FAKE_GH_STATE:-OPEN}\", \"title\": \"Export\", \"url\": \"https://github.com/acme/web/pull/9\", \"author\": {\"login\": \"${FAKE_GH_AUTHOR:-me}\"}, \"isCrossRepository\": ${FAKE_GH_FORK:-false}}" | out ;;
+      *headRefName*) echo "{${FAKE_BASE_SHA:+\"baseRefOid\": \"$FAKE_BASE_SHA\", }\"headRefOid\": \"${FAKE_GH_HEAD:-sha12}\", \"headRefName\": \"${FAKE_GH_BRANCH:-autopilot/acme-web-5-export}\", \"baseRefName\": \"${FAKE_GH_BASE:-main}\", \"isDraft\": ${FAKE_GH_DRAFT:-false}, \"state\": \"${FAKE_GH_STATE:-OPEN}\", \"title\": \"Export\", \"url\": \"https://github.com/acme/web/pull/9\", \"author\": {\"login\": \"${FAKE_GH_AUTHOR:-me}\"}, \"isCrossRepository\": ${FAKE_GH_FORK:-false}}" | out ;;
       *headRefOid*) echo '{"headRefOid": "sha12"}' | out ;;
       *state*) echo "{\"state\": \"${FAKE_GH_STATE:-OPEN}\"}" | out ;;
       *) echo "fake gh: unexpected $*" >&2; exit 1 ;;
     esac ;;
-  "api graphql") case "$*" in *author:@me*) cat "${FAKE_GH_MINE:-$F/gh-mine.json}" ;; *ReviewText*) cat "${FAKE_GH_REVIEWS:-$F/gh-review-text.json}" ;;
+  "api graphql") case "$*" in *DefaultReviewBase*) echo "${FAKE_DEFAULT_BASE:-}"; exit "${FAKE_DEFAULT_RC:-0}" ;; *author:@me*) cat "${FAKE_GH_MINE:-$F/gh-mine.json}" ;; *ReviewText*) cat "${FAKE_GH_REVIEWS:-$F/gh-review-text.json}" ;;
     *"issue(number:"*) cat "${FAKE_GH_ISSUE:-$F/gh-issue-text.json}" ;; *) cat "$F/gh-pr-text.json" ;; esac ;;
   "issue view") jq --arg s "${FAKE_ISSUE_STATE:-OPEN}" '. + {state: $s}' "$F/gh-issue.json" | out ;;
   "issue list") out < "${FAKE_ISSUES:-$F/gh-issue-list.json}" ;;
