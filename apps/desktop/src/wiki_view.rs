@@ -115,6 +115,9 @@ impl Desktop {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 let w = &mut this.wiki;
+                if !wiki::keep(w.asked.borrow().as_ref(), &place) {
+                    return;
+                }
                 // The page shown stays when it's still there; else the index, the tree's root.
                 let was = (w.read.as_ref())
                     .and_then(|(_, r)| r.as_ref().ok())
@@ -214,7 +217,10 @@ impl Desktop {
         let says = |t: &str| empty(t).into_any_element();
         let ((folder, dir), repo) = match self.wiki_place() {
             Where::NoProject => return says("Pick a project: the wiki is its own"),
-            Where::Unknown => return says("Reading…"),
+            Where::Unknown => {
+                let error = self.autopilot_error.as_deref();
+                return says(wiki::waiting(self.autopilot.is_some(), error));
+            }
             Where::Known(place, repo) => (place, repo),
         };
         let snap = self.autopilot.as_ref();

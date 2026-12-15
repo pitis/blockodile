@@ -690,9 +690,37 @@ pub fn written_in(items: &[model::Item], open: &[&str], repo: &str) -> Option<(S
     Some((url, still))
 }
 
+/// A read that lands is kept only for the place last asked: switched from a large wiki to a small
+/// one, the large one's read landing last would cover the shown project's, and nothing asks again.
+pub fn keep<P: PartialEq>(asked: Option<&P>, landed: &P) -> bool {
+    asked == Some(landed)
+}
+
+/// What the tab says while the wiki's folder isn't known: the engine's error when its snapshot
+/// was never read, else that it's reading.
+pub fn waiting(snapshot: bool, error: Option<&str>) -> &str {
+    error.filter(|_| !snapshot).unwrap_or("Reading…")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_read_for_a_place_no_longer_asked_is_dropped() {
+        let (a, b) = ("A", "B");
+        assert!(keep(Some(&b), &b));
+        assert!(!keep(Some(&b), &a), "A's read landing after B was asked");
+        assert!(!keep(None, &a));
+    }
+
+    #[test]
+    fn a_snapshot_never_read_says_its_error_not_reading() {
+        assert_eq!(waiting(false, Some("Autopilot: no engine")), "Autopilot: no engine");
+        assert_eq!(waiting(false, None), "Reading…");
+        // A snapshot read once stays: the folder is what's still unknown.
+        assert_eq!(waiting(true, Some("Autopilot: no engine")), "Reading…");
+    }
 
     fn pg(path: &str, text: &str) -> Page {
         Page {
