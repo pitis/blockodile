@@ -363,3 +363,10 @@ the same way). A review that ends without a result is said on the PR and in the 
 once more; "being fixed" is read from the fix item; a round that pushed nothing is said; a later
 review reads the branch's own commits only; a reworded finding near a dismissed one stays out.
 [[wiki/architecture/auto-review|The automatic review]].
+
+## [2026-12-15 12:00] fix | The automatic review's summary is posted by one check at a time
+
+PR #52's second review round: a finishing review, a tick and a Refresh could each post a first
+summary comment at once; a per-PR lock now covers the read of `comment` and `posted` to their
+write. A failed post is kept in the findings file (`postFailed`), not the review item's note,
+so the "did not finish" line quotes only the run's words. [[wiki/architecture/auto-review|The automatic review]].

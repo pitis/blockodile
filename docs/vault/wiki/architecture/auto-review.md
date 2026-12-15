@@ -136,7 +136,12 @@ and in the findings as they are kept, so the window's Post on the PR can't carry
 
 It is posted only when what it says changed since the last post that went through (the file's
 `posted`, a hash), so `reviews_check` can call it at every tick: a failed post is tried again
-(and said in the review item's note), and nothing is posted twice. The provider edits the
+(the file's `postFailed`, which the window's bar says and the next post that works clears; never
+the review item's note, which the "did not finish" line quotes), and nothing is posted twice.
+One poster at a time per PR (`lock` on `<findings file>.post`, from reading `comment` and
+`posted` to writing them back): a finishing review, a tick and a Refresh can overlap, and two
+first posts would make two comments. One that finds it taken skips it; the next check posts
+whatever changed meanwhile (PR #52's second review round). The provider edits the
 comment; only when GitHub answers 404 for it does it post a new one, and any other failed edit
 fails. Each post writes its own line in `RUNS`, so comment steering doesn't take it for your
 reply.
