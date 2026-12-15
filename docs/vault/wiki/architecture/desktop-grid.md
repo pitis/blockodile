@@ -238,7 +238,7 @@ grid each session keeps. The rest of the window: [[wiki/architecture/desktop|Des
   typed before it opens is written once it does. A block that isn't drawn (behind a fullscreen or
   zoomed one, or the board) doesn't stream at all. What's already on a pane's screen stays until it's cleared. Tested: `Glide`, `between`,
   `placed`, `Size`. On screen **unverified**.
-- **Layouts** (templates, a grid per session, saved layouts, the default Terminal + shell, its tabs and fold): [[wiki/architecture/desktop-layouts|The window's layouts]].
+- **Layouts** (templates, a grid per session, saved layouts, the default Terminal only, its tabs and fold): [[wiki/architecture/desktop-layouts|The window's layouts]].
 - **Checked by tests** otherwise: the keys and clicks on screen are **unverified** (no screen
   capture on this laptop), and so is whether gpui reports each chord's key as `settings.rs` expects (read from gpui's source).
 

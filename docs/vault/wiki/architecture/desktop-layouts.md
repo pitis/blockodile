@@ -101,16 +101,19 @@ The layout templates, the grid each sidebar session keeps, and how they're saved
   isn't drawn (it would tell Herdr that size).
   Once, reading a `layouts.json` from before it (no `version`) with nothing pinned, a grid still
   exactly the old default was never laid out by hand: it goes, and the session starts over from
-  the default (Terminal + shell since 2026-11-09; `from_json`; not counted as left out). Once more, from a file before `version: 3`
-  with nothing pinned: a grid still exactly Chat + terminal starts over from Terminal + shell, and
+  the default (Terminal only since 2026-12-15; `from_json`; not counted as left out). Once more, from a file before `version: 3`
+  with nothing pinned: a grid still exactly Chat + terminal starts over from the default, and
   in one still exactly Chat + shell (its plain shell open) the terminal takes the chat's place, the
-  shell kept (closing it would leave its Herdr tab behind). Files are written with the current
+  shell kept there (that is Terminal + shell, so the `version: 5` rule below then closes it). Files are written with the current
   `version`, so a layout applied on purpose later stays (left at the old version, every take would
   check it again and undo it). **`version: 5`** (2026-12-15): with nothing pinned, a
   grid still exactly Terminal + shell in an older file was the default nobody chose: `from_json`
   names its session (`Layouts::bars`, tested, never saved), and at the first Herdr read the window
   takes the shell off the grid and closes its tab (`close_shell_bars`), only while Herdr lists
-  that tab as a block's shell (`Snapshot::foreign`: ids are handed out again). A command running
+  that pane in that tab as a block's shell (`Snapshot::own_shell`, tested: ids are handed out
+  again) and no other grid holds the tab. Until that read the file is still written as
+  `version: 4`, so a window quit before Herdr answered finds them again. Each closed tab shows as
+  a sidebar row for a poll, as any closed block's does. A command running
   in that shell ends with it. A module's shell, a grid laid out by hand and one made after the
   file was written at version 5 are kept. **`version: 4`:** Needs you and the Queue are
   [[wiki/architecture/desktop-queue|a page]], no block. A file that still names them is read without

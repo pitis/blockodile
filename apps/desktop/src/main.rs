@@ -2457,8 +2457,8 @@ impl Desktop {
 
     /// Once, after a `layouts.json` from before Terminal only is read (`Layouts::bars`): each
     /// session still on Terminal + shell loses its shell, the bar. Closed in Herdr only while
-    /// Herdr lists its tab as a block's shell: ids are handed out again, and one that went may be
-    /// someone else's now (`Snapshot::foreign`).
+    /// Herdr lists it as that very shell (`Snapshot::own_shell`: ids are handed out again, and one
+    /// that went may be someone else's now) and no other grid holds its tab.
     fn close_shell_bars(&mut self, cx: &mut Context<Self>) {
         for sel in std::mem::take(&mut self.layouts.bars) {
             let grid = match self.grid_of.as_ref() == Some(&sel) {
@@ -2474,7 +2474,7 @@ impl Desktop {
                 continue;
             };
             let ours =
-                !self.herdr.foreign(pane, tab) && self.herdr.tabs.iter().any(|t| &t.tab_id == tab);
+                self.herdr.own_shell(pane, tab) && !self.shell_tabs().contains(&tab.as_str());
             if let (true, Some(b)) = (ours, shell) {
                 self.drop_block(b, cx);
             }

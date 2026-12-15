@@ -365,7 +365,9 @@ impl Layouts {
     /// The layouts as saved: the stashed grids and the shown one, and the templates.
     pub fn to_json(&self, shown: Option<(&Sel, &Grid<Block>)>) -> String {
         let mut all = self.clone();
-        all.version = VERSION;
+        // While shells wait to be closed (`bars`), still the format they were found in: a window
+        // quit before Herdr was read finds them again.
+        all.version = if self.bars.is_empty() { VERSION } else { 4 };
         all.grids.extend(shown.map(|(s, g)| (s.clone(), g.clone())));
         serde_json::to_string_pretty(&all).expect("grids of strings and numbers serialize")
     }
@@ -1277,6 +1279,12 @@ mod tests {
             old_default("2"),
             "its grid is the window's to change: it closes the shell in Herdr too"
         );
+        assert!(
+            l.to_json(None).contains("\"version\": 4"),
+            "not closed yet: written so the next window finds them again"
+        );
+        l.bars.clear();
+        assert!(l.to_json(None).contains("\"version\": 5"), "closed: moved");
         assert_eq!(from(&old, VERSION).bars, [], "chosen since: kept");
         old.pinned = Some("Terminal + monitor".into());
         assert_eq!(from(&old, 4).bars, [], "with a pin nothing was the default");
