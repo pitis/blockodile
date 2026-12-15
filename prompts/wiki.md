@@ -13,14 +13,17 @@ The project's wiki lives in the repository, in `{{WIKI_DIR}}/`, as markdown comm
 {{TEXT}}
 WIKI>>>
 
-**Its shape** (a wiki already in the folder keeps its own layout and rules, a `CLAUDE.md` or `README.md` in the folder: follow them, and add only what is missing):
+**Never a second wiki.** Before a first generation, look for a wiki of this kind elsewhere in the repository: a folder with an `index.md`, a log and pages, or one the repository's `CLAUDE.md` or `README.md` names. If there is one, write nothing and end with `AUTOPILOT: FAILED the repository keeps its wiki in <folder>: set wikiDirByRepo`.
 
-- `{{WIKI_DIR}}/index.md`, the root: links every page, grouped by kind. A page nothing links to won't be found, so every page is linked from here (or from a page linked from here).
+**Its shape** (a wiki already in the folder keeps its own layout and rules, a `CLAUDE.md` or `README.md` in the folder: follow them; add only what is missing, each new page where the wiki's own layout puts such a page):
+
+- `{{WIKI_DIR}}/index.md`, the root: a list that links every page itself, grouped by kind; a module's page is an indented item under its group. A page the index doesn't list won't be found.
 - `{{WIKI_DIR}}/log.md`, the log: one entry per change, newest last, `## [YYYY-MM-DD HH:MM] <op> | <title>` and a line or two on what changed, with the PR.
 - Pages by kind, each short (a reader finishes it in a few minutes):
   - `overview.md`: what the project is and does, who uses it, its main parts.
   - `architecture.md`: how the parts fit, how a request or a run goes through them, then a **Modules** section: each module's path and job in a line.
-  - `modules/<name>.md`: one page per module that needs more than a few lines.
+  - `modules/<name>.md`: one page per module that needs one.
+  - `features.md`: what the project does for its users, each feature and where it lives in the code.
   - `apis.md`: the interfaces others call (HTTP routes, CLI commands, exported functions, events), where they are defined.
   - `conventions.md`: how code is written here (layout, naming, errors, tests, commits), as the code and its config show it.
   - `setup.md`: how to install, run, build, test and check it, as the repository really does it (its scripts, Makefile, CI).
@@ -32,7 +35,7 @@ WIKI>>>
   title: <title>
   created: <YYYY-MM-DD>
   updated: <YYYY-MM-DD>
-  sources: [<the PR, and the files it is written from>]
+  sources: [<the files it is written from, and the PR once it is open>]
   status: current | superseded | unverified
   ---
   ```
@@ -64,8 +67,9 @@ Write only what the source, its configuration, its tests, its docs and its git h
 3. Run the repository's formatter or docs checks on the pages if it has them. Fix what fails.
 4. Commit with a clear message (the repository's convention), push the branch. Never force-push, never skip hooks (`--no-verify`).
 5. Open a pull request against the default branch: title `Wiki: the project's wiki in {{WIKI_DIR}}`, a body that lists the pages written or changed and says what each is from.
-6. Read your pages once more against the code, as a strict reviewer would: a claim the code doesn't back, a path that doesn't exist, a step that wouldn't run, a page the index doesn't reach. Fix what you find and push.
-7. Request reviewers: {{REVIEWERS}}.
+6. Once the PR is open, put its URL into `sources` of each page you wrote or changed and into the log entry, commit and push.
+7. Read your pages once more against the code, as a strict reviewer would: a claim the code doesn't back, a path that doesn't exist, a step that wouldn't run, a page the index doesn't reach. Fix what you find and push.
+8. Request reviewers: {{REVIEWERS}}.
 
 Never merge, never deploy: people do that.
 

@@ -111,6 +111,8 @@ settings_shell() {
       then . else error("not kind=effort pairs") end;
     def models: if type == "string" and all(splits(" +"); . == "" or test("\\A(ticket|bug|review|fix|ci|mention|findings|wiki)=[A-Za-z0-9][A-Za-z0-9._:@/-]{0,99}(\\[1m\\])?\\z"))
       then . else error("not kind=model pairs") end;
+    def wikidirs: if type == "string" and all(splits(" +"); . == "" or test("\\A[A-Za-z0-9._-]+/[A-Za-z0-9._-]+=[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*\\z"))
+      then . else error("not owner/repo=<folder in the repository> pairs") end;
     def trackers: if type == "string" and all(splits(" +"); . == "" or test("\\A[A-Za-z0-9._-]+/[A-Za-z0-9._-]+=(github|off|(jira|linear):[A-Z][A-Z0-9_]{0,19})\\z"))
       then . else error("not owner/repo=tracker pairs") end;
     . as $a
@@ -118,7 +120,7 @@ settings_shell() {
        repos: ["REPOS", "word"], reviewAuthors: ["REVIEW_AUTHORS", "word"], reviewers: ["REVIEWERS", "word"],
        branchPrefix: ["BRANCH_PREFIX", "word"], maxTickets: ["MAX_TICKETS", "count0"],
        maxReviews: ["MAX_REVIEWS", "count0"], tickEvery: ["TICK_EVERY", "count60"], runModel: ["RUN_MODEL", "word"],
-       runModelByKind: ["RUN_MODEL_BY_KIND", "models"], runEffort: ["RUN_EFFORT", "word"], runEffortByKind: ["RUN_EFFORT_BY_KIND", "efforts"], runMinutes: ["RUN_MINUTES", "count0"], runMinutesByRepo: ["RUN_MINUTES_BY_REPO", "word"], wikiDirByRepo: ["WIKI_DIR_BY_REPO", "word"],
+       runModelByKind: ["RUN_MODEL_BY_KIND", "models"], runEffort: ["RUN_EFFORT", "word"], runEffortByKind: ["RUN_EFFORT_BY_KIND", "efforts"], runMinutes: ["RUN_MINUTES", "count0"], runMinutesByRepo: ["RUN_MINUTES_BY_REPO", "word"], wikiDirByRepo: ["WIKI_DIR_BY_REPO", "wikidirs"],
        prScreenshots: ["PR_SCREENSHOTS", "flag"], reviewRules: ["REVIEW_RULES", "word"], reviewRulesByRepo: ["REVIEW_RULES_BY_REPO", "word"],
        permissionMode: ["PERMISSION_MODE", "word"],
        contextWindowTokens: ["CONTEXT_WINDOW_TOKENS", "count0"], screenWithClaude: ["SCREEN_WITH_CLAUDE", "flag"],
@@ -134,7 +136,7 @@ settings_shell() {
     | to_entries[] | .key as $k | .value[0] as $var | .value[1] as $kind | select($a[$k] != null) | $a[$k]
     | if $kind == "list" then "\($var)=(\(list))"
       else (if $kind == "count0" then count(0) elif $kind == "count60" then count(60) elif $kind == "flag" then flag
-            elif $kind == "path" then path elif $kind == "efforts" then efforts elif $kind == "models" then models elif $kind == "trackers" then trackers else word end) as $v | "\($var)=\($v | @sh)" end' <<<"$1"
+            elif $kind == "path" then path elif $kind == "efforts" then efforts elif $kind == "models" then models elif $kind == "trackers" then trackers elif $kind == "wikidirs" then wikidirs else word end) as $v | "\($var)=\($v | @sh)" end' <<<"$1"
 }
 if [ -z "$CONFIG_UNTRUSTED" ]; then
   if ! auto="$(settings_autopilot)"; then auto=""; [ -f "$SETTINGS" ] && SETTINGS_UNTRUSTED="can't be read"; fi
@@ -1060,19 +1062,32 @@ wiki_dirs() {
   echo "\`docs/wiki\`$own"
 }
 # What a wiki run does (#37): the whole wiki; or, with the last generation's record in its index's frontmatter
-# (generatedCommit), only the pages what changed since that commit touched. Read from the clone's default branch as
-# last fetched (the run fetches and checks it again). Only a commit's hex reaches the prompt.
+# (generatedCommit), only the pages what changed since that commit touched. Read from the clone's default branch, fetched
+# first (a merged wiki not yet fetched isn't "no wiki"); a read that fails says so to the run, never "no wiki here". Only a
+# commit's hex, and only one on the default branch, reaches the prompt: wiki runs aren't screened.
+WIKI_READ_IT="After fetching, read %s/index.md on the default branch and follow its record."
 wiki_since() {
-  local repo="$1" dir clone index commit
+  local repo="$1" dir clone index commit read_it
   dir="$(wiki_dir "$repo")"; clone="$WORKSPACE/${repo##*/}"
-  index="$(git -C "$clone" show "origin/HEAD:$dir/index.md" 2>/dev/null || cat "$clone/$dir/index.md" 2>/dev/null)"
+  # shellcheck disable=SC2059
+  read_it="$(printf "$WIKI_READ_IT" "$dir")"
+  perl -e 'alarm shift; exec @ARGV' 60 git -C "$clone" fetch -q origin 2>/dev/null || log "wiki of $repo: couldn't fetch $clone: its last fetch is read"
+  if ! git -C "$clone" rev-parse -q --verify origin/HEAD >/dev/null 2>&1; then
+    log "wiki of $repo: $clone has no origin/HEAD: its wiki couldn't be read"
+    echo "Its wiki couldn't be read here (the clone has no default branch). $read_it If there is none, write it in full, with its index, its log and the record."
+    return
+  fi
+  if ! git -C "$clone" cat-file -e "origin/HEAD:$dir/index.md" 2>/dev/null; then
+    echo "First generation: there is no wiki in $dir yet. Write it in full, with its index, its log and the record. $read_it"
+    return
+  fi
+  index="$(git -C "$clone" show "origin/HEAD:$dir/index.md" 2>&1)" || { log "wiki of $repo: couldn't read $dir/index.md: $index"; index=""; }
   commit="$(awk 'NR == 1 && $0 != "---" {exit} NR > 1 && $0 == "---" {exit} /^generatedCommit:/ {gsub(/["\047]/, "", $2); print $2; exit}' <<<"$index")"
-  if [[ "$commit" =~ ^[0-9a-f]{7,40}$ ]]; then
-    echo "Incremental: the wiki in $dir was last generated at commit $commit. Update only the pages affected by what changed since then (git diff --stat $commit origin/<default branch>, and git log $commit..origin/<default branch>), leave the others as they are, add the log entry, and move the record forward to the commit you wrote from. (After fetching, read the record on the default branch: if it names a newer commit, start from that one.)"
-  elif [ -n "$index" ]; then
-    echo "Bring it current: a wiki is in $dir already, with no record of a generation. Keep its layout and rules, check its pages against the code, correct what is stale, add what is missing, add the log entry and the record."
+  if [[ "$commit" =~ ^[0-9a-f]{7,40}$ ]] && git -C "$clone" merge-base --is-ancestor "$commit" origin/HEAD 2>/dev/null; then
+    echo "Incremental: the wiki in $dir was last generated at commit $commit. Update only the pages affected by what changed since then (git diff --stat $commit origin/<default branch>, and git log $commit..origin/<default branch>), leave the others as they are, add the log entry, and move the record forward to the commit you wrote from. $read_it If it names a newer commit, start from that one."
   else
-    echo "First generation: there is no wiki in $dir yet. Write it in full, with its index, its log and the record."
+    [ -n "$commit" ] && log "wiki of $repo: its record names $commit, not a commit of the default branch: brought current"
+    echo "Bring it current: a wiki is in $dir already, with no record of a generation on the default branch. Keep its layout and rules, check its pages against the code, correct what is stale, add what is missing, add the log entry and the record. $read_it"
   fi
 }
 
@@ -1406,7 +1421,7 @@ work() {
   resume_msg="$(get "$id" .resumeMsg)"
   if [ -n "$resume_msg" ] && [ -n "$(get "$id" .session)" ]; then sid="$(get "$id" .session)"; else sid="$(new_uuid)"; resume_msg=""; fi
   if [ -z "$resume_msg" ]; then
-    put "$id" --arg t "$(now)" '.status="running" | .started=$t | del(.note,.finished,.noteAt,.thread,.wikiAsked)'
+    put "$id" --arg t "$(now)" '.status="running" | .started=$t | del(.note,.finished,.noteAt,.thread,.wikiAsked,.wikiDone,.costSoFar)'
     mkdir -p "$STATE/text"
     text="$(source_text "$id")" || text=""
     [ -n "$text" ] || { put "$id" --arg t "$(now)" --arg n "$(case "$kind" in fix) echo "no review findings on the PR, or its reviews couldn't be read (see autopilot.log)" ;;
@@ -1581,20 +1596,33 @@ finalize() {
   note="${marker#AUTOPILOT: }"; [ -n "$note" ] || note="no result marker (rc=$rc)"
   [ -n "$marker" ] || [ -z "$out_of_time" ] || note="out of time, and it didn't finish up: its worktree has what it got to"
   prs="$(grep -oE 'https?://[^ )>"]+' <<<"$marker" | sed 's/[,.;]*$//' | jq -Rsc 'split("\n") | map(select(. != ""))')"
-  # A ticket's PR that changed code in a repository with a wiki, and nothing in the wiki's folder, isn't finished (#37):
-  # sent back once with one line, as this repo's own Stop hook blocks once per branch. A second miss ends as usual, in its note.
+  # A ticket run that ended done, whose PR changed files in a repository with a wiki and nothing in the wiki's folder, isn't
+  # finished (#37): sent back once with one line, as this repo's own Stop hook blocks once per branch. Its DONE line, PRs and
+  # cost are kept: a second miss, or a follow-up turn that doesn't end done, ends it done with that line and why.
+  local first_done; first_done="$(get "$id" .wikiDone)"
   if [ "$status" = done ] && [ "$(get "$id" .kind)" = ticket ]; then
     local missed; missed="$(wiki_missed "$id")"
     if [ -n "$missed" ] && [ "$(get "$id" .wikiAsked)" != true ]; then
-      put "$id" --arg c "${cost:-0}" --arg m "$WIKI_MSG" '.status="queued" | .manual=true | .wikiAsked=true | .resumeMsg=$m
-        | .cost=((.cost // 0) + ($c|tonumber)) | del(.pid)'
+      put "$id" --arg c "${cost:-0}" --arg m "$WIKI_MSG" --arg n "$note" --argjson p "$prs" '.status="queued" | .manual=true | .wikiAsked=true | .resumeMsg=$m
+        | .wikiDone=$n | .costSoFar=((.costSoFar // 0) + ($c|tonumber)) | .prs=(if ($p|length) > 0 then $p else .prs end) | del(.pid)'
+      ledger "$id" wiki-sent-back "${cost:-0}"
       log "$id: its PR didn't update the wiki ($missed): sent back once"
       continue_after; return 0
     fi
     [ -n "$missed" ] && note="$note (the wiki wasn't updated: $missed)"
+  elif [ -n "$first_done" ] && [ "$status" != cancelled ]; then
+    local why="$note"; case "$why" in FAILED\ *|BLOCKED\ *|BEHIND\ *) why="${why#* }" ;; esac
+    note="$first_done (the wiki wasn't updated: its follow-up turn ended $status: $why)"; status=done
+    prs="$(jq -c '.prs // []' "$(item "$id")")"
+  fi
+  # A wiki run is done only with its PR and a record of what it was written from (#37): a wrong record would have every
+  # later incremental run skip what changed.
+  if [ "$status" = done ] && [ "$(get "$id" .kind)" = wiki ]; then
+    local unfinished; unfinished="$(wiki_unfinished "$id" "$prs")"
+    [ -n "$unfinished" ] && { status=failed; note="FAILED it said DONE, but $unfinished"; log "$id: $note"; }
   fi
   put "$id" --arg s "$status" --arg n "$note" --arg c "${cost:-0}" --arg t "$(now)" --argjson p "$prs" \
-    '.status=$s | .note=$n | .cost=($c|tonumber) | .finished=$t | .prs=(if ($p|length) > 0 then $p else .prs end) | del(.pid, .apiRetries, .prEnded, .ticketClosed)'
+    '.status=$s | .note=$n | .cost=((.costSoFar // 0) + ($c|tonumber)) | .finished=$t | .prs=(if ($p|length) > 0 then $p else .prs end) | del(.pid, .apiRetries, .prEnded, .ticketClosed, .wikiDone, .costSoFar)'
   log "$id $status: $note (\$$cost)"
   ledger "$id" "$status" "${cost:-0}"
   if [ "$(get "$id" .kind)" = ticket ]; then
@@ -1648,20 +1676,39 @@ finalize() {
   continue_after
 }
 
-WIKI_MSG="The wiki wasn't updated: update the pages your change touched and add the log entry, or say in the PR why this change needs none. Then end with the AUTOPILOT line."
+WIKI_MSG="The wiki wasn't updated: update the pages your change touched and add the log entry, or say in the PR why this change needs none. Commit and push it to the PR's branch, then end with the AUTOPILOT line."
 # The repositories a ticket run's PR left the wiki out of (#37), by clone name: each of its worktrees (the ticket prompt's
-# .worktrees/<id>-<clone>) whose repository has a wiki on its default branch (its folder's index.md), and whose branch
-# changed files there but none in the wiki's folder.
+# .worktrees/<id>-<clone>, on a branch <prefix><id>-…) whose repository has a wiki on its default branch (its folder's
+# index.md), and whose pushed branch changed files there but none in the wiki's folder. Changes never pushed are missed.
 wiki_missed() {
-  local wt name dir out=()
+  local wt branch name dir base changed out=()
   for wt in "$WORKSPACE/.worktrees/$1"-*/; do
     wt="${wt%/}"; [ -e "$wt/.git" ] || continue
-    name="${wt##*/"$1"-}"; dir="$(wiki_dir "$name")"
+    branch="$(git -C "$wt" symbolic-ref -q --short HEAD 2>&1)" || { log "$1: the wiki check couldn't read $wt's branch: not checked"; continue; }
+    [[ "$branch" == "$BRANCH_PREFIX$1-"* ]] || continue
+    name="$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || { log "$1: the wiki check couldn't read $wt: not checked"; continue; }
+    name="${name%/.git}"; name="${name##*/}"; dir="$(wiki_dir "$name")"
+    git -C "$wt" rev-parse -q --verify origin/HEAD >/dev/null 2>&1 || { log "$1: $wt has no origin/HEAD: the wiki check couldn't run"; continue; }
     git -C "$wt" cat-file -e "origin/HEAD:$dir/index.md" 2>/dev/null || continue
-    git -C "$wt" diff --name-only origin/HEAD...HEAD 2>/dev/null | awk -v d="$dir/" 'NF {n++} index($0, d) == 1 {w=1} END {exit !(n && !w)}' \
-      && out+=("$name")
+    base="@{u}"; git -C "$wt" rev-parse -q --verify "@{u}" >/dev/null 2>&1 || base=HEAD
+    changed="$(git -C "$wt" diff --name-only "origin/HEAD...$base" 2>&1)" || { log "$1: the wiki check couldn't diff $wt: $changed"; continue; }
+    [ -n "$changed" ] || continue
+    if [ "$base" = HEAD ] || ! awk -v d="$dir/" 'index($0, d) == 1 {w=1} END {exit !w}' <<<"$changed"; then out+=("$name"); fi
   done
   echo "${out[*]}"
+}
+# What a wiki run that said DONE hasn't done (#37), or nothing: its PR, and on its branch (<prefix><id>-pages, in the
+# clone) the index's record of the full commit it wrote from, on the default branch and under its own.
+wiki_unfinished() {
+  local id="$1" repo clone dir branch commit
+  [ "$2" != "[]" ] || { echo "it named no PR"; return; }
+  repo="$(get "$id" .repo)"; clone="$WORKSPACE/${repo##*/}"; dir="$(wiki_dir "$repo")"; branch="$BRANCH_PREFIX$id-pages"
+  git -C "$clone" rev-parse -q --verify "refs/heads/$branch" >/dev/null 2>&1 || { echo "its branch $branch isn't in $clone"; return; }
+  commit="$(git -C "$clone" show "$branch:$dir/index.md" 2>/dev/null \
+    | awk 'NR == 1 && $0 != "---" {exit} NR > 1 && $0 == "---" {exit} /^generatedCommit:/ {gsub(/["\047]/, "", $2); print $2; exit}')"
+  [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "$dir/index.md on $branch has no full generatedCommit"; return; }
+  git -C "$clone" merge-base --is-ancestor "$commit" origin/HEAD 2>/dev/null && git -C "$clone" merge-base --is-ancestor "$commit" "$branch" 2>/dev/null \
+    || echo "its record $commit isn't a commit of the default branch under $branch"
 }
 
 # Text a run wrote that could be posted under your name hides nothing: no control, bidi or zero-width character.
@@ -1804,6 +1851,9 @@ json() {
     policy_tell "$policy"; wait="$(policy_why "$policy")"
   fi
   local warn; warn="$(cat "$STATE/once/policy-warn" 2>/dev/null)"
+  local pair; for pair in $WIKI_DIR_BY_REPO; do
+    [ -z "$REPOS" ] || in_list "${pair%%=*}" "$REPOS" || warn="${warn:+$warn. }wikiDirByRepo names ${pair%%=*}, which isn't in REPOS"
+  done
   local items='[]' live='{}' id logf kind steps next
   ls "$ITEMS"/*.json >/dev/null 2>&1 && items="$(jq -s 'sort_by(.started // .queued) | reverse' "$ITEMS"/*.json)"
   for id in $(ids_where '.status=="running"'); do
@@ -2069,10 +2119,16 @@ main() {
       log "$id queued: Review now"
       if [ -f "$STATE/PAUSED" ]; then echo "queued a review of $2 (Autopilot is off: it starts as you asked)"; detach "$BASH" "$SELF" _continue
       else detach "$BASH" "$SELF" _continue; echo "queued a review of $2"; fi ;;
-    # A project's wiki (#37): a run writes it into the repository, docs/wiki, and opens its PR; ticket runs keep it current.
-    wiki) [[ "${2:-}" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || { echo "usage: wiki <owner/repo>" >&2; exit 1; }
+    # A project's wiki (#37): a run writes it into the repository, in its wiki folder (wiki_dir), and opens its PR; ticket
+    # runs keep it current. Any project when REPOS is empty, as elsewhere. Never from a run, however it spells the command.
+    wiki) [ -z "${BLOCKODILE_RUN:-}" ] || { echo "a run can't start a wiki" >&2; exit 1; }
+      [[ "${2:-}" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || { echo "usage: wiki <owner/repo>" >&2; exit 1; }
       in_list "$2" "$REPOS" || { echo "$2 isn't in REPOS" >&2; exit 1; }
       id="wiki-$(id_for "$2")"
+      # Its last PR still open: a second run would write a second PR of the same pages.
+      open="$(jq -r --argjson p "$(jq -c '.prs // []' "$(item "$id")" 2>/dev/null || echo '[]')" \
+        'first(.[] | select(.url as $u | any($p[]; . == $u)) | .url) // empty' "$STATE/mine.json" 2>/dev/null)"
+      [ -z "$open" ] || { echo "its PR $open is still open: merge or close it first" >&2; exit 1; }
       case "$(get "$id" .status)" in running|queued|paused|blocked) echo "$id is already $(get "$id" .status)" >&2; exit 1 ;; esac
       alive "$id" && { echo "$id is in a session you took over" >&2; exit 1; }
       tmp="$(mktemp "$ITEMS/$id.json.XXXXXX")" || exit 1
