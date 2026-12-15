@@ -1922,7 +1922,9 @@ usage() {
 # shortcut: APFS clones (pnpm's import on macOS) share blocks no link count shows, so "reclaimable" can overstate;
 # `disk clean` reports the volumes' free space before and after, the real number.
 DISK_KEPT="$STATE/disk-kept.json"
-disk_repo() { git -C "$1" remote get-url origin 2>/dev/null | sed -E 's#\.git$##; s#^.*[:/]([^/:]+/[^/]+)$#\1#'; }
+# A clone's config could name a command git runs on status (core.fsmonitor): never here.
+disk_git() { git -c core.fsmonitor=false "$@"; }
+disk_repo() { disk_git -C "$1" remote get-url origin 2>/dev/null | sed -E 's#\.git$##; s#^.*[:/]([^/:]+/[^/]+)$#\1#'; }
 disk_blocks() { if [ "$(uname)" = Darwin ]; then xargs -0 stat -f %b; else xargs -0 stat -c %b; fi; }
 # Why an entry must stay (empty: it may go), checked again right before `disk clean` removes it. $1 kind, $2 path,
 # $3 the item's id. A worktree: Blockodile's (under .worktrees, a worktree of a clone in WORKSPACE, its item's or on a
@@ -1938,16 +1940,16 @@ disk_why() {
   [ "$kind" = worktree ] || return 0
   [ -d "$p" ] && [ ! -L "$p" ] && [ "$(cd "$p/.." 2>/dev/null && pwd -P)" = "$(cd "$WORKSPACE/.worktrees" 2>/dev/null && pwd -P)" ] \
     || { echo "not under $WORKSPACE/.worktrees"; return; }
-  common="$(git -C "$p" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" && [ -e "$p/.git" ] \
+  common="$(disk_git -C "$p" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" && [ -e "$p/.git" ] \
     || { echo "git couldn't read it"; return; }
   [ "$(cd "${common%/.git}/.." 2>/dev/null && pwd -P)" = "$(cd "$WORKSPACE" && pwd -P)" ] || { echo "not a worktree of a clone in $WORKSPACE"; return; }
-  br="$(git -C "$p" symbolic-ref --short -q HEAD)"
+  br="$(disk_git -C "$p" symbolic-ref --short -q HEAD)"
   [ -f "$(item "$id")" ] || { [ -n "$BRANCH_PREFIX" ] && [[ "$br" == "$BRANCH_PREFIX"* ]]; } \
     || { echo "not Blockodile's: no item $id, and its branch ${br:-(none)} isn't $BRANCH_PREFIX…"; return; }
-  n="$(git -C "$p" status --porcelain 2>/dev/null | wc -l | tr -d ' ')" && git -C "$p" status --porcelain >/dev/null 2>&1 \
-    || { echo "git couldn't read its changes"; return; }
+  n="$(disk_git -C "$p" status --porcelain 2>/dev/null)" || { echo "git couldn't read its changes"; return; }
+  n="$(grep -c . <<<"$n")"
   [ "$n" = 0 ] || { echo "$n uncommitted change$([ "$n" = 1 ] || echo s)"; return; }
-  n="$(git -C "$p" rev-list --count HEAD --not --remotes 2>/dev/null)" || { echo "git couldn't read its commits"; return; }
+  n="$(disk_git -C "$p" rev-list --count HEAD --not --remotes 2>/dev/null)" || { echo "git couldn't read its commits"; return; }
   [ "$n" = 0 ] || echo "$n commit$([ "$n" = 1 ] || echo s) not on a remote"
 }
 # The entries as a JSON array: {kind, project, ticket, path, files, kb, exact, build, reclaimable, why, clone, failed}.
@@ -1959,7 +1961,7 @@ disk_scan() {
     printf '%s\t%s\t%s\t\t%s\t%s\n' "$k" clone "$(disk_repo "$d")" "$d" "$d" >> "$tmp/e"; printf '%s\t%s\n' "$k" "$d" >> "$tmp/o"; k=$((k + 1))
   done
   for d in "$WORKSPACE"/.worktrees/*/; do d="${d%/}"; [ -d "$d" ] || continue
-    name="${d##*/}"; clone="$(git -C "$d" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"; clone="${clone%/.git}"
+    name="${d##*/}"; clone="$(disk_git -C "$d" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"; clone="${clone%/.git}"
     id="$name"; [ -z "$clone" ] || id="${name%-"${clone##*/}"}"
     printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$k" worktree "$( { [ -f "$(item "$id")" ] && project_of "$id"; } || disk_repo "${clone:-$d}")" "$id" "$d" "$clone" >> "$tmp/e"
     printf '%s\t%s\n' "$k" "$d" >> "$tmp/o"; k=$((k + 1))
@@ -1979,7 +1981,9 @@ disk_scan() {
   # What git ignores (build outputs, dependencies, caches) in each clone and worktree, and what a worktree alone holds.
   while IFS=$'\t' read -r k kind _ _ d _; do
     case "$kind" in clone|worktree) ;; *) continue ;; esac
-    ( cd "$d" 2>/dev/null && git ls-files -z --others --ignored --exclude-standard --directory 2>/dev/null | xargs -0 du -skc 2>/dev/null | tail -1 | cut -f1 ) \
+    # Read first: xargs with nothing to pass runs du on the whole folder (GNU) or not at all (BSD).
+    ( cd "$d" 2>/dev/null && mapfile -d '' -t ig < <(disk_git ls-files -z --others --ignored --exclude-standard --directory 2>/dev/null) \
+      && if [ "${#ig[@]}" = 0 ]; then echo 0; else du -skc -- "${ig[@]}" 2>/dev/null | tail -1 | cut -f1; fi ) \
       | sed "s/^/$k	build	/" >> "$tmp/x"
     [ "$kind" = worktree ] || continue
     { find "$d" -type f -links 1 -print0 2>/dev/null | disk_blocks | awk '{s += $1} END {print int(s / 2)}'; [ "${PIPESTATUS[0]}" = 0 ] || echo partial; } \
@@ -2061,7 +2065,7 @@ disk_clean() {
     fi
     if [ -z "$why" ]; then
       kb="$(jq -r 'if .kind == "worktree" then .own else .kb end // 0' <<<"$e")"  # what it alone holds: shared files stay
-      if [ "$kind" = worktree ]; then out="$(git -C "$(jq -r .clone <<<"$e")" worktree remove "$p" 2>&1)" || why="git: ${out//$'\n'/ }"
+      if [ "$kind" = worktree ]; then out="$(disk_git -C "$(jq -r .clone <<<"$e")" worktree remove "$p" 2>&1)" || why="git: ${out//$'\n'/ }"
       else out="$(jq -r '.files[]' <<<"$e" | tr '\n' '\0' | xargs -0 rm -f -- 2>&1)" || why="rm: ${out//$'\n'/ }"; fi
       [ -n "$why" ] || ! jq -r '.files // [.path] | .[]' <<<"$e" | while read -r f; do [ -e "$f" ] && exit 0; done || why="still there after removing"
     fi

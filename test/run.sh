@@ -3640,6 +3640,7 @@ eq "the clone is the project's, shared by its worktrees, never offered" "clone|a
 eq "a file linked into several worktrees counts once in all" "true" \
   "$(jq '[.[] | select(.kind == "worktree") | .kb] | add < 1024 + 6 * 700' <<<"$j")"
 eq "what git ignores (dependencies, build outputs) is shown per worktree" "true" "$(w "$W/T-1-app" '.build >= 1536')"
+eq "and nothing ignored is 0, not the whole clone" "0" "$(w "$T/dws/app" .build)"
 eq "reclaimable is what removing it alone frees: not the shared file" "true" "$(w "$W/T-1-app" '.reclaimable >= 512 and .reclaimable < 1024')"
 eq "a clean, pushed worktree of an ended ticket may go" "null" "$(w "$W/T-1-app" .why)"
 eq "one with changes stays, saying so" "1 uncommitted change" "$(w "$W/T-2-app" .why)"
