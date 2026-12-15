@@ -1780,14 +1780,30 @@ cancel() { valid_id "$1"; put "$1" '.status="cancelled"'; stop_run "$1"; log "ca
 # that aren't done are deleted, one with a run stopped first; done ones stay, as usage counts them. Worktrees stay on disk.
 forget_repo() {
   [[ "${1:-}" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || { echo "usage: forget-repo <owner/repo>" >&2; exit 1; }
-  local r="${1,,}" id n=0 stopped=""
-  for id in $(ids_where "(.status != \"done\") and (((.repo // \"\") | ascii_downcase) == \"$r\" or ((.key // \"\") | ascii_downcase | startswith(\"$r#\")))"); do
+  local r="${1,,}" id ids="" f n=0 k=0 stopped="" failed=0
+  # A check of the trackers on its way read the repo as listed, and would queue its tickets again: wait for it.
+  until lock "$STATE/tick.lock"; do sleep 0.5; k=$((k + 1))
+    [ "$k" -lt 240 ] || { echo "Autopilot is still checking the trackers: try again in a moment" >&2; exit 1; }; done
+  trap 'rm -rf "$STATE/tick.lock"' EXIT
+  # Not ids_where: a list that can't be read must not read as none of its tickets.
+  if compgen -G "$ITEMS/*.json" >/dev/null; then
+    ids="$(jq -rs "map(select((.status != \"done\") and (((.repo // \"\") | ascii_downcase) == \"$r\" or ((.key // \"\") | ascii_downcase | startswith(\"$r#\"))))) | .[].id" "$ITEMS"/*.json)" \
+      || { echo "couldn't read Autopilot's tickets: nothing deleted" >&2; exit 1; }
+  fi
+  for id in $ids; do
+    valid_id "$id"
     if [ -n "$(get "$id" .pid)" ] || [ "$(get "$id" .status)" = running ]; then stop_run "$id"; stopped=1; fi
-    rm -f "$(item "$id")" "$STATE/text/$id.txt"
-    log "forgot $id ($1's project was removed)"; n=$((n + 1))
+    # Under its lock, as put writes it: a write already on its way can't put it back.
+    f="$(item "$id")"; k=0
+    until mkdir "$f.lock" 2>/dev/null; do sleep 0.1; k=$((k + 1)); [ "$k" -gt 100 ] && rm -rf "$f.lock"; done
+    if rm -f "$f" "$STATE/text/$id.txt"; then log "forgot $id ($1's project was removed)"; n=$((n + 1))
+    else log "couldn't delete $id"; failed=$((failed + 1)); fi
+    rmdir "$f.lock" 2>/dev/null
   done
-  echo "forgot $n of $1's tickets"
+  rm -rf "$STATE/tick.lock"; trap - EXIT
   [ -z "$stopped" ] || continue_after
+  [ "$failed" = 0 ] || { echo "forgot $n of $1's tickets; $failed couldn't be deleted (see autopilot.log)" >&2; exit 1; }
+  echo "forgot $n of $1's tickets"
 }
 
 # Pause one item: stop it but keep its session; it stays out of the queue until unpaused.
@@ -1918,11 +1934,12 @@ EOF
 }
 
 main() {
-  # Untrusted, nothing that starts or shapes a run goes; reading state and stopping runs still do, so a run
+  # Untrusted, nothing that starts or shapes a run goes; reading state and stopping runs (deleting a removed project's
+  # tickets too: the window writes the settings that wait, then deletes them) still do, so a run
   # that changes the config or the settings can't keep the owner's Cancel or Pause from working.
   if [ -n "$CONFIG_UNTRUSTED" ]; then
     case "${1:-}" in
-      trust-guards|json|status|doctor|cancel|pause|skip|focus|tail|mentions-off) ;;
+      trust-guards|json|status|doctor|cancel|pause|skip|forget-repo|focus|tail|mentions-off) ;;
       *) touch "$STATE/PAUSED"; log "config.env not trusted: not sourced, autopilot paused"
          echo "config.env isn't trusted (new, or changed since trust-guards). Review it, then: autopilot.sh trust-guards && autopilot.sh resume" >&2
          exit 1 ;;
@@ -1930,7 +1947,7 @@ main() {
   fi
   if [ -n "$SETTINGS_UNTRUSTED" ]; then
     case "${1:-}" in
-      trust-guards|json|status|doctor|cancel|pause|skip|focus|tail|mentions-off) ;;
+      trust-guards|json|status|doctor|cancel|pause|skip|forget-repo|focus|tail|mentions-off) ;;
       *) touch "$STATE/PAUSED"; log "settings.json's autopilot settings $SETTINGS_UNTRUSTED: ignored, autopilot paused"
          echo "settings.json's autopilot settings $SETTINGS_UNTRUSTED ($SETTINGS). Review them, then: autopilot.sh trust-guards && autopilot.sh resume" >&2
          exit 1 ;;

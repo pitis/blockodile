@@ -696,7 +696,16 @@ sleep 0.3; fails_ok "a running one is stopped first" kill -0 "$gon5"
 fails_ok "its text goes too" test -e "$T/state/text/GON-1.txt"
 has "and the log says so" "forgot GON-5 (gone/shop's project was removed)" "$(cat "$T/state/autopilot.log")"
 eq "none left says so" "forgot 0 of gone/shop's tickets" "$("$A" forget-repo gone/shop)"
+jq -n '{id: "GON-7", kind: "ticket", key: "GON-7", status: "queued", repo: "gone/shop"}' > "$T/state/items/GON-7.json"
+sleep 30 & mkdir "$T/state/tick.lock" && echo "$!" > "$T/state/tick.lock/pid"; ticking=$!
+"$A" forget-repo gone/shop >/dev/null & forgetting=$!
+sleep 1; eq "waits for a check of the trackers on its way, which would queue them again" "GON-7.json" "$(ls "$T/state/items" | grep '^GON-7')"
+kill "$ticking"; wait "$forgetting"
+fails_ok "then deletes them" test -e "$T/state/items/GON-7.json"
+fails_ok "and leaves no lock" test -e "$T/state/tick.lock"
 fails_ok "a name that isn't owner/repo is refused" "$A" forget-repo 'gone/shop" or true'
+echo '{"id": "cut sho' > "$T/state/items/GON-6.json"
+fails_ok "a ticket that can't be read fails it, not \"forgot 0\"" "$A" forget-repo gone/shop
 rm -f "$T/state/items"/GON-*.json
 has "and on ticket's model, not RUN_MODEL" "--model sonnet" "$(calls)"
 hasnt "and only that one" "--model opus" "$(calls)"
@@ -982,6 +991,7 @@ has "a list that isn't one is refused, not read" "FAIL settings.json's autopilot
 fails_ok "and stops commands" S scan
 edit '.autopilot.extraAllowedTools = []'; S trust-guards >/dev/null
 hasnt "a stop button still works while the section isn't trusted" "Review them" "$(edit '.autopilot.maxTickets = 1'; S cancel ABC-404 2>&1)"
+eq "and so does deleting a removed project's tickets, which writes the section that then waits" "forgot 0 of gone/shop's tickets" "$(S forget-repo gone/shop 2>&1)"
 edit ".autopilot.maxTickets = 2 | .autopilot.branchPrefix = \"x\$(touch $T/pwned)\""; S trust-guards >/dev/null
 S json >/dev/null 2>&1; S doctor >/dev/null 2>&1
 [ ! -e "$T/pwned" ] && ok "a trusted value is a string, never run" || bad "a trusted value is a string, never run"

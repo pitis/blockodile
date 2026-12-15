@@ -2121,6 +2121,15 @@ impl Desktop {
             let name = format!("Open on GitHub · {repo}");
             e.push(Entry::new(name, "Workspace", None, Cmd::OpenLink(url)));
         }
+        // A repository another project in the sidebar has too: its tickets are that one's as well, so
+        // they aren't offered for deleting.
+        let shared = |repo: &str| {
+            let same = |r: Option<&str>| r.is_some_and(|r| r.eq_ignore_ascii_case(repo));
+            let live = (self.project_repos().into_iter()).filter(|(_, r)| same(*r));
+            let kept = (self.projects.kept.iter())
+                .filter(|k| same(self.repo_of(&k.folder).map(|(r, _)| r.as_str())));
+            live.count() + kept.count() > 1
+        };
         // The selected session's project, and any Herdr has whose folder is in the Trash or deleted:
         // its sessions close with it, and its row says how many.
         let sessions = self.herdr.projects(&self.shell_tabs());
@@ -2143,7 +2152,7 @@ impl Desktop {
                     None,
                     close.clone(),
                 ));
-                if let Some(repo) = self.project_repo(w) {
+                if let Some(repo) = self.project_repo(w).filter(|r| !shared(r)) {
                     let name = format!("Remove project and delete its tickets: {}", p.label);
                     let forget = Cmd::ForgetProject(repo.into(), Box::new(close));
                     e.push(Entry::new(name, "Workspace", None, forget));
@@ -2158,7 +2167,7 @@ impl Desktop {
                 true => format!("Remove project: {} · {}", k.label, k.folder),
                 false => format!("Remove project: {}", k.label),
             };
-            if let Some((repo, _)) = self.repo_of(&k.folder) {
+            if let Some((repo, _)) = self.repo_of(&k.folder).filter(|(r, _)| !shared(r)) {
                 let name =
                     label.replacen("Remove project", "Remove project and delete its tickets", 1);
                 let forget =
@@ -3056,7 +3065,15 @@ impl Desktop {
     /// sessions (`herdr workspace close`), and the project is forgotten, not kept. Only while Herdr
     /// still has it under `label` (an id handed out again is another project). Since #151 any
     /// project, not only one whose folder is gone: its row says how many sessions close with it.
-    fn close_project(&mut self, w: String, label: String, cx: &mut Context<Self>) {
+    /// `forget`: Remove project and delete its tickets, the repository whose tickets go once it's
+    /// closed (`forget_project`), never when it isn't.
+    fn close_project(
+        &mut self,
+        w: String,
+        label: String,
+        forget: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         let named = (self.herdr.workspaces.iter()).any(|x| x.workspace_id == w && x.label == label);
         let saved = self.projects.folders.get(&w).cloned();
         if !named {
@@ -3083,7 +3100,10 @@ impl Desktop {
                         if this.selected.as_ref().is_some_and(mine) {
                             this.selected = None;
                         }
-                        this.show(format!("Removed {label}"), false, cx);
+                        match forget {
+                            Some(repo) => this.forget_project(repo, label, cx),
+                            None => this.show(format!("Removed {label}"), false, cx),
+                        }
                     }
                     Err(e) => this.show(format!("Couldn't close {label}: {e}"), true, cx),
                 }
@@ -4651,18 +4671,16 @@ impl Desktop {
                 self.projects.remove(&p);
                 self.save_projects(cx);
             }
-            Some(Cmd::CloseProject(w, label)) => self.close_project(w, label, cx),
-            Some(Cmd::ForgetProject(repo, then)) => {
-                match *then {
-                    Cmd::CloseProject(w, label) => self.close_project(w, label, cx),
-                    Cmd::RemoveProject(p) => {
-                        self.projects.remove(&p);
-                        self.save_projects(cx);
-                    }
-                    _ => {}
+            Some(Cmd::CloseProject(w, label)) => self.close_project(w, label, None, cx),
+            Some(Cmd::ForgetProject(repo, then)) => match *then {
+                Cmd::CloseProject(w, label) => self.close_project(w, label, Some(repo), cx),
+                Cmd::RemoveProject(p) => {
+                    self.projects.remove(&p);
+                    self.save_projects(cx);
+                    self.forget_project(repo, p.label, cx);
                 }
-                self.forget_project(repo, cx);
-            }
+                _ => {}
+            },
             Some(Cmd::AddModule(m)) => {
                 let added = if m.entry.is_some() {
                     self.add_web(m, cx)
