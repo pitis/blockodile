@@ -2228,6 +2228,8 @@ hasnt "main guidance is not PR prose" "Verify each finding" "$(cat "$FAKE_LOG.sc
 has "main guidance still reaches the review" "Verify each finding" "$(cat "$AUTOPILOT_STATE/text/findings-acme-web-21.rules.txt")"
 screen_review "main@$review_base" "$bad_rules"
 eq "explicit injection in main guidance still holds" flagged "$(jq -r .status "$FI21")"
+FAKE_DEFAULT_RC=1 screen_review "main@$review_base" "Check failed lookup."
+has "a failed default lookup never authenticates its output" "Check failed lookup." "$(cat "$FAKE_LOG.screen")"
 screen_review "main@old" "Check stale rules."
 has "unverified guidance stays screened" "Check stale rules." "$(cat "$FAKE_LOG.screen")"
 screen_review "release@$review_base" "Check branch rules."

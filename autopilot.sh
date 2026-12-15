@@ -1723,10 +1723,11 @@ work() {
       [[ "$kind" =~ ^(ticket|review|mention|findings)$ ]] && screened="$(awk '/^--- your comment:$/ {mine=1; next} /^--- / {mine=0} !mine' <<<"$text")"
       # Keep pattern checks on all text. The model checks PR prose for instructions, so
       # only separate project guidance when its exact source matches the live default ref.
-      local guidance=""
+      local guidance="" default_ref
       if [ -n "$rules" ]; then
         if [[ "$base" =~ ^[0-9a-f]{40}$ ]] && [ "$(jq -r '.baseSha' <<<"$pr")" = "$base" ] &&
-          [ "$(provider code default-review-base "$repo" 2>>"$STATE/autopilot.log")" = "$(jq -r '.base' <<<"$pr")@$base" ]; then
+          default_ref="$(provider code default-review-base "$repo" 2>>"$STATE/autopilot.log")" &&
+          [ "$default_ref" = "$(jq -r '.base' <<<"$pr")@$base" ]; then
           guidance="$rules"
         else
           screened="$screened"$'\n'"$rules"
