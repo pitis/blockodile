@@ -50,9 +50,10 @@ outside `docs/wiki/`.
 - The run makes a worktree `.worktrees/wiki-<owner>-<repo>` on `BRANCH_PREFIX` + its id, writes
   the pages, opens a PR titled `Wiki: the project's wiki in docs/wiki`, reviews its pages once
   against the code and asks `REVIEWERS`. A wiki that is there already is brought current.
-- A run may not start one: `Bash(*autopilot.sh wiki*)` and `Bash(*blockodile wiki*)` are in
-  `DENIED_TOOLS` (a paid run is the owner's to start). The protect hook doesn't refuse the
-  words, as it doesn't for `findings` and `fix-pr`.
+- A run may not start one (a paid run is the owner's to start): `Bash(*autopilot.sh wiki*)` and
+  `Bash(*blockodile wiki*)` are in `DENIED_TOOLS`, and `hooks/protect-autopilot.sh` refuses
+  `wiki` after either name as it refuses `run` and `start`. **Trap:** so a run's command or PR
+  body that names the command that way is refused too; say "the wiki command" instead.
 
 ## Kept current by every ticket run
 

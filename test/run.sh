@@ -1538,6 +1538,8 @@ eq "a PR body naming one is refused too" 2 "$(hook Bash 'gh pr create --title t 
 eq "but prose about a Blockodile run is fine" 0 "$(hook Bash 'git commit -m "fix: every Blockodile run waits for the policy"')"
 eq "a run setting the agent up (agent trust trusts the guards) is refused" 2 "$(hook Bash "blockodile agent trust")"
 eq "or replying as you through blockodile" 2 "$(hook Bash "echo hi | blockodile reply ABC-1")"
+eq "or starting a project's wiki, a run of its own" 2 "$(hook Bash "$ROOT/autopilot.sh wiki acme/web")"
+eq "through blockodile too" 2 "$(hook Bash "blockodile wiki acme/web")"
 mkdir -p "$T/st/items"
 eq "a Write into the agent's state, wherever it lives, is refused" 2 "$(AUTOPILOT_STATE="$T/st" hook Write "$T/st/items/A.json")"
 eq "so is a shell write there" 2 "$(AUTOPILOT_STATE="$T/st" hook Bash "echo '{}' > $T/st/items/A.json")"

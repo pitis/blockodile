@@ -43,7 +43,7 @@ case "$tool" in
     grep -qiE '\b(chflags|trust-guards)\b' <<<"$cmd" && block "change file flags or trust guard files"
     # Anywhere in the command, strict on purpose: text naming them is refused too (a run rewords it or uses a file).
     # Case-sensitive, as the commands are written, so prose about "a Blockodile run" is fine.
-    grep -qE "(autopilot\.sh|blockodile)[\"']?[[:space:]]+(approve|continue|retry|run|start|next|unpause|_work|_continue|reply|agent)\b" <<<"$cmd" \
+    grep -qE "(autopilot\.sh|blockodile)[\"']?[[:space:]]+(approve|continue|retry|run|start|next|unpause|_work|_continue|reply|agent|wiki)\b" <<<"$cmd" \
       && block "approve, start or continue an item: that's the owner's"
     grep -qF -e "$(basename "$config")" -e "$config_real" <<<"$cmd" && block "touch autopilot's config (it holds tokens)"
     # Any mention of autopilot's folder or its state (the trusted manifest, the limits, the item records)
