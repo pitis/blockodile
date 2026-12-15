@@ -113,14 +113,12 @@ settings_shell() {
       then . else error("not kind=model pairs") end;
     def trackers: if type == "string" and all(splits(" +"); . == "" or test("\\A[A-Za-z0-9._-]+/[A-Za-z0-9._-]+=(github|off|(jira|linear):[A-Z][A-Z0-9_]{0,19})\\z"))
       then . else error("not owner/repo=tracker pairs") end;
-    def wikidirs: if type == "string" and all(splits(" +"); . == "" or test("\\A[A-Za-z0-9._-]+/[A-Za-z0-9._-]+=[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*\\z"))
-      then . else error("not owner/repo=folder pairs") end;
     . as $a
     | {tickets: ["TICKETS", "word"], trackerByRepo: ["TRACKER_BY_REPO", "trackers"], codeHost: ["CODE_HOST", "word"], workspace: ["WORKSPACE", "path"],
        repos: ["REPOS", "word"], reviewAuthors: ["REVIEW_AUTHORS", "word"], reviewers: ["REVIEWERS", "word"],
        branchPrefix: ["BRANCH_PREFIX", "word"], maxTickets: ["MAX_TICKETS", "count0"],
        maxReviews: ["MAX_REVIEWS", "count0"], tickEvery: ["TICK_EVERY", "count60"], runModel: ["RUN_MODEL", "word"],
-       runModelByKind: ["RUN_MODEL_BY_KIND", "models"], runEffort: ["RUN_EFFORT", "word"], runEffortByKind: ["RUN_EFFORT_BY_KIND", "efforts"], runMinutes: ["RUN_MINUTES", "count0"], runMinutesByRepo: ["RUN_MINUTES_BY_REPO", "word"], wikiDirByRepo: ["WIKI_DIR_BY_REPO", "wikidirs"],
+       runModelByKind: ["RUN_MODEL_BY_KIND", "models"], runEffort: ["RUN_EFFORT", "word"], runEffortByKind: ["RUN_EFFORT_BY_KIND", "efforts"], runMinutes: ["RUN_MINUTES", "count0"], runMinutesByRepo: ["RUN_MINUTES_BY_REPO", "word"], wikiDirByRepo: ["WIKI_DIR_BY_REPO", "word"],
        prScreenshots: ["PR_SCREENSHOTS", "flag"], reviewRules: ["REVIEW_RULES", "word"], reviewRulesByRepo: ["REVIEW_RULES_BY_REPO", "word"],
        permissionMode: ["PERMISSION_MODE", "word"],
        contextWindowTokens: ["CONTEXT_WINDOW_TOKENS", "count0"], screenWithClaude: ["SCREEN_WITH_CLAUDE", "flag"],
@@ -136,7 +134,7 @@ settings_shell() {
     | to_entries[] | .key as $k | .value[0] as $var | .value[1] as $kind | select($a[$k] != null) | $a[$k]
     | if $kind == "list" then "\($var)=(\(list))"
       else (if $kind == "count0" then count(0) elif $kind == "count60" then count(60) elif $kind == "flag" then flag
-            elif $kind == "path" then path elif $kind == "efforts" then efforts elif $kind == "models" then models elif $kind == "trackers" then trackers elif $kind == "wikidirs" then wikidirs else word end) as $v | "\($var)=\($v | @sh)" end' <<<"$1"
+            elif $kind == "path" then path elif $kind == "efforts" then efforts elif $kind == "models" then models elif $kind == "trackers" then trackers else word end) as $v | "\($var)=\($v | @sh)" end' <<<"$1"
 }
 if [ -z "$CONFIG_UNTRUSTED" ]; then
   if ! auto="$(settings_autopilot)"; then auto=""; [ -f "$SETTINGS" ] && SETTINGS_UNTRUSTED="can't be read"; fi
@@ -1044,7 +1042,7 @@ review_rules() {
 }
 
 # A project's wiki folder (#37): its own in WIKI_DIR_BY_REPO (by owner/repo, or by its clone's name), else docs/wiki.
-# A folder inside the repository only: no absolute path, no "..". The config's pairs are checked here, as settings.json's are.
+# A folder inside the repository only: no absolute path, no "..". Each pair is checked here, wherever it was set.
 WIKI_DIR_PAIR='^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+=[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$'
 wiki_dir() {
   local pair r dir=docs/wiki

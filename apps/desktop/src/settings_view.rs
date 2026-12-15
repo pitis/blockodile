@@ -141,8 +141,8 @@ fn model_word(m: &str) -> bool {
 }
 
 /// The kinds of run `runEffortByKind` and `runModelByKind` name (autopilot.sh's `by_kind`); `bug`: a Bug ticket.
-const RUN_KINDS: [&str; 7] = [
-    "ticket", "bug", "review", "fix", "ci", "mention", "findings",
+const RUN_KINDS: [&str; 8] = [
+    "ticket", "bug", "review", "fix", "ci", "mention", "findings", "wiki",
 ];
 
 /// One of Autopilot's settings: its key, what it does, what it is.
@@ -151,7 +151,7 @@ type Setting = (&'static str, &'static str, Kind);
 /// Autopilot's settings in settings.json's "autopilot" object (#38), as `autopilot.sh` reads them (a
 /// test holds the two to the same keys and kinds), what each does (config.example.env), and the
 /// page it is on, in the page's order (#153).
-const AUTOPILOT: [(&str, &str, Kind, Tab); 45] = [
+const AUTOPILOT: [(&str, &str, Kind, Tab); 46] = [
     (
         "tickets",
         "Where the tickets are",
@@ -323,6 +323,12 @@ const AUTOPILOT: [(&str, &str, Kind, Tab); 45] = [
     (
         "runMinutesByRepo",
         "A project's own limit (owner/repo=60, space separated)",
+        Kind::Word,
+        Tab::Runs,
+    ),
+    (
+        "wikiDirByRepo",
+        "A project's wiki folder when it isn't docs/wiki (owner/repo=docs/vault, space separated)",
         Kind::Word,
         Tab::Runs,
     ),
@@ -2794,7 +2800,7 @@ mod tests {
             AUTOPILOT.len(),
             "none left on no page"
         );
-        assert_eq!(on, [23, 11, 7, 4]);
+        assert_eq!(on, [23, 12, 7, 4]);
         for t in TABS {
             assert_eq!(t.autopilot(), pages.contains(&t), "{t:?}");
             assert_eq!(settings_of(t).is_empty(), !t.autopilot(), "{t:?}");
