@@ -1,5 +1,6 @@
 import { DateTime, Settings } from 'luxon';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -355,4 +356,32 @@ it('blockodile readiness runs it', async () => {
   const out = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
   expect(await main(['readiness', dir, '--json'])).toBe(0);
   expect(JSON.parse(out.mock.calls.join('')).repo).toBe(dir);
+});
+
+it("a name can't write to your terminal from an error or a note either", () => {
+  const esc = String.fromCharCode(27);
+  // The repository's folder, and a file in it that is there and can't be read.
+  const named = join(dir, `shop${esc}[31m`);
+  const workflow = `.github/workflows/${esc}[31mci.yml`;
+  mkdirSync(dirname(join(named, workflow)), { recursive: true });
+  writeFileSync(join(named, 'package.json'), '{}');
+  git(named, ['init', '-q']);
+  const shown = `${dir}/shop?[31m`;
+
+  expect(run(named).out).toContain(`Readiness of ${shown}: Level 1`);
+  rmSync(paths().dir, { recursive: true, force: true });
+  writeFileSync(paths().dir, ''); // nothing can be kept: a note names the repository
+  const { out, err } = run(named, '--json');
+  expect(err).not.toContain(esc);
+  expect(err).toContain(`blockodile: the kept readiness of ${shown} couldn't be read`);
+  expect(JSON.parse(out).note).not.toContain(esc);
+
+  writeFileSync(join(named, workflow), 'steps: []\n');
+  chmodSync(join(named, workflow), 0);
+  const refused = run(named);
+  expect([refused.code, refused.out, refused.err]).toEqual([
+    1,
+    '',
+    "blockodile: can't read .github/workflows/?[31mci.yml: EACCES\n",
+  ]);
 });

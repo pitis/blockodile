@@ -79,10 +79,13 @@ over a minute in <dir>`, or git's own last line. "isn't a git repository" is onl
   - git is run with `core.fsmonitor=false`: the repository's own config can't name a program for
     it to run. Without the flag, opening a cloned project's page would run that program.
   - A reason holds names and counts, never a file's text, and a name's control characters are
-    replaced (`printable`): it is printed in a terminal.
+    replaced (`printable`): it is printed in a terminal. So is every line the command writes to
+    stderr and its `note` (one place, `say`: a path, the repository's folder, git's last line),
+    and the folder in the report's first line. The window shows stderr's last line and the note.
   - Not capped: the engine's `usage.jsonl`, your own state, read whole.
   - **What of this is tested.** Seen failing before its fix: a README and an agent file linked
-    outside, a linked manifest and folder, `node_modules`, the control character. Seen failing
+    outside, a linked manifest and folder, `node_modules`, the control character in a reason, in
+    an error, in a note and in the folder's name. Seen failing
     with the guard taken out: `core.fsmonitor=false` (a scratch repository whose config names a
     program: it must not run), the file and byte limits, `GIT_*`, what git ignores. Tested, never
     seen failing: a link to `/dev/zero`, the 1 MiB cap. **Untested**: `read`'s own `O_NOFOLLOW` (it

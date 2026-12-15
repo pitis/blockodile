@@ -1017,8 +1017,11 @@ const rate = (criteria: Criterion[]): Rate => ({
   total: criteria.filter((c) => c.result !== 'n/a').length,
 });
 
-/** A file's name is the repository's to choose: without the characters a terminal would obey. */
-const printable = (s: string) => s.replace(/\p{Cc}/gu, '?');
+/**
+ * A file's name, a folder's and git's own words are the repository's to choose: without the
+ * characters a terminal would obey. One line in, one line out (a line break is one of them).
+ */
+export const printable = (s: string) => s.replace(/\p{Cc}/gu, '?');
 
 /**
  * `ledger`: the engine's `usage.jsonl`, for the one criterion about the agent's own runs.

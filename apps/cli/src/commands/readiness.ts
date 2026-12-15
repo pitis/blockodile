@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { z } from 'zod';
 import { ensureDir, paths } from '../home.js';
-import { Level, Rate, repositoryTop, Score, scoreRepository } from '../readiness.js';
+import { Level, printable, Rate, repositoryTop, Score, scoreRepository } from '../readiness.js';
 import { agentPaths } from './agent.js';
 
 const Report = Score.extend({ repo: z.string(), at: z.string() });
@@ -17,7 +17,7 @@ type Run = z.infer<typeof Run>;
 const KeptFile = z.object({ last: z.unknown(), history: z.array(z.unknown()) });
 
 const KEEP = 200;
-const USAGE = 'usage: blockodile readiness [<folder>] [--json] [--last]\n';
+const USAGE = 'usage: blockodile readiness [<folder>] [--json] [--last]';
 
 type Io = { write: (s: string) => void };
 
@@ -58,7 +58,7 @@ function text(last: Report, history: Run[], stale: boolean): string {
   // A kept report may name a criterion this build no longer has.
   const name = (id: string) => last.criteria.find((c) => c.id === id)?.name ?? id;
   return [
-    `Readiness of ${last.repo}: Level ${last.level}, ${last.name}`,
+    `Readiness of ${printable(last.repo)}: Level ${last.level}, ${last.name}`,
     `${last.passed} of ${last.total} criteria pass (${Math.round((last.passed / last.total) * 100)}%)${na ? `, ${na} not applicable` : ''}`,
     ...(stale
       ? [
@@ -102,8 +102,15 @@ export function readinessCommand(
   argv: string[],
   io: Io = { write: (s) => void process.stdout.write(s) },
 ): number {
+  // Every line for stderr, and so for the JSON's note, goes through here: a path, the repository's
+  // folder and git's last line are the repository's to choose (`printable`), and no thrower has to
+  // remember it.
+  const say = (line: string) => {
+    process.stderr.write(printable(line) + '\n');
+    return printable(line);
+  };
   const fail = (why: string) => {
-    process.stderr.write(why);
+    say(why);
     return 1;
   };
   let args;
@@ -118,8 +125,8 @@ export function readinessCommand(
   }
   if (args.positionals.length > 1) return fail(USAGE);
   const asked = resolve(args.positionals[0] ?? process.cwd());
-  if (!existsSync(asked)) return fail(`blockodile: no folder at ${asked}\n`);
-  const error = (e: unknown) => fail(`blockodile: ${e instanceof Error ? e.message : String(e)}\n`);
+  if (!existsSync(asked)) return fail(`blockodile: no folder at ${asked}`);
+  const error = (e: unknown) => fail(`blockodile: ${e instanceof Error ? e.message : String(e)}`);
   let repo: string;
   try {
     // The repository's top, by its real path: a folder inside it, a link to it and another letter
@@ -167,16 +174,11 @@ export function readinessCommand(
       );
     }
   }
-  for (const note of notes) process.stderr.write(note + '\n');
+  const note = notes.map(say).join('\n') || undefined;
   const stale = DateTime.fromISO(last.at) < DateTime.now().minus({ days: 30 });
   io.write(
     args.values.json
-      ? JSON.stringify({
-          ...last,
-          stale,
-          history,
-          note: notes.join('\n') || undefined,
-        }) + '\n'
+      ? JSON.stringify({ ...last, stale, history, note }) + '\n'
       : text(last, history, stale),
   );
   return 0;
