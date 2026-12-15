@@ -33,6 +33,12 @@ case "${1:-}" in
     pr="$(gh pr view "$3" --repo "$2" --json headRefOid,headRefName,baseRefName,isDraft,state,title,url,author,isCrossRepository,baseRefOid)" || exit 1
     jq -c --arg me "$me" '{sha: .headRefOid, branch: .headRefName, base: .baseRefName, baseSha: .baseRefOid, draft: .isDraft, state, title, url,
         mine: (.author.login == $me), fork: (.isCrossRepository != false)}' <<<"$pr" ;;
+  # How far a PR's head ($4) is behind its base branch ($5) as GitHub has that branch now: compare reads the branch's
+  # current tip, never the PR's cached baseRefOid (#71: a PR showed an old base after another merged). A stacked or
+  # non-main base is just another branch here.
+  pr-behind) safe_repo "$2" "$3"; [[ "${4:-}" =~ ^[A-Za-z0-9]{4,64}$ ]] && git check-ref-format "refs/heads/${5:-}" || die "pr-behind needs a head commit and a base branch"
+    base="$(urlenc "$5")" || exit 1
+    api "repos/$2/compare/$base...$4" -q '{behind: .behind_by, ahead: .ahead_by, baseTip: .base_commit.sha}' ;;
   default-review-base)
     safe_repo "$2" 0
     api graphql -f o="${2%%/*}" -f r="${2#*/}" -f query='query DefaultReviewBase($o: String!, $r: String!) {

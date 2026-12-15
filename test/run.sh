@@ -2675,6 +2675,59 @@ touch "$AUTOPILOT_STATE/PAUSED"; rm "$F/fix-acme-web-88.json"; chmod a-w "$F"
 out="$("$A" fix-pr acme/web#88 2>&1)"; rc=$?; chmod u+w "$F"
 eq "a round it couldn't write fails" 1 "$rc"
 has "saying so" "couldn't write $F/fix-acme-web-88.json" "$out"
+echo "# sync before merge (#71)"
+bash "$ROOT/test/sync.sh" && ok "sync decisions and review handoff" || bad "sync decisions and review handoff"
+S="$F/fix-acme-web-9.json"
+eq "sync wants owner/repo#number" "usage: sync <owner/repo>#<number>" "$("$A" sync 'acme/web#1;x' 2>&1)"
+: > "$FAKE_LOG"
+eq "a PR up to date with its base's tip needs no sync" "acme/web#9 is up to date with main at base99: nothing to sync|0|no" \
+  "$("$A" sync acme/web#9 2>&1)|$?|$([ -e "$S" ] && echo yes || echo no)"
+has "behind is read from the base branch's current tip, not the PR's cached base commit" "api repos/acme/web/compare/main...sha12" "$(calls)"
+eq "a fork's branch is never synced" "acme/web#9's branch is in a fork: not synced, merge its base in by hand|1" \
+  "$(FAKE_GH_FORK=true FAKE_GH_BEHIND=2 "$A" sync acme/web#9 2>&1)|$?"
+eq "nor someone else's" "acme/web#9 isn't yours: not synced, ask its author to merge its base in|1" \
+  "$(FAKE_GH_AUTHOR=ana FAKE_GH_BEHIND=2 "$A" sync acme/web#9 2>&1)|$?"
+eq "nor one whose owner can't be read" "acme/web#9 couldn't be read, so whose branch it is isn't known: not synced|1" \
+  "$(FAKE_GH_FAIL="pr view" FAKE_GH_BEHIND=2 "$A" sync acme/web#9 2>&1)|$?"
+eq "nor one GitHub can't compare" "acme/web#9 couldn't be compared with main: not synced|1|no" \
+  "$(FAKE_GH_FAIL="compare" "$A" sync acme/web#9 2>&1)|$?|$([ -e "$S" ] && echo yes || echo no)"
+eq "a merged one has nothing to sync" "acme/web#9 is merged: nothing to sync|1" "$(FAKE_GH_STATE=MERGED "$A" sync acme/web#9 2>&1)|$?"
+# The PR's worktree in the workspace's clone, with a change nobody committed.
+git init -q -b main "$T/ws/web" && git -C "$T/ws/web" commit -q --allow-empty -m base \
+  && git -C "$T/ws/web" worktree add -q -b autopilot/acme-web-5-export "$T/ws/.worktrees/web-9" && touch "$T/ws/.worktrees/web-9/half-done.txt"
+out="$(FAKE_GH_BEHIND=3 "$A" sync acme/web#9 2>&1)"; rc=$?
+has "a worktree with uncommitted changes is left alone" "web-9 has uncommitted changes: not synced, finish or put them away first" "$out"
+eq "and nothing is queued" "1|no" "$rc|$([ -e "$S" ] && echo yes || echo no)"
+rm "$T/ws/.worktrees/web-9/half-done.txt"
+: > "$FAKE_LOG"
+eq "behind with Autopilot paused: the merge waits and a sync is queued, as you asked" \
+  "acme/web#9 is 3 commits behind main: the merge waits, and a sync is queued|fix|sync|queued|true|main|base77|sha12|3|autopilot/acme-web-5-export" \
+  "$(FAKE_GH_BEHIND=3 FAKE_GH_BASE_TIP=base77 "$A" sync acme/web#9 2>&1)|$(jq -r '[.kind, .followup, .status, .manual, .base, .baseTip, .sha, .behind, .branch] | map(tostring) | join("|")' "$S")"
+has "and it starts though Autopilot is off" "autopilot.sh _continue" "$(calls)"
+eq "a second click while it waits starts nothing more" "acme/web#9 is busy: its round fix-acme-web-9 is queued|1|1" \
+  "$(FAKE_GH_BEHIND=3 "$A" sync acme/web#9 2>&1)|$?|$(jq -r .round "$S")"
+prompt="$("$A" prompt fix-acme-web-9)"
+has "its prompt is the sync's" "Sync acme/web #9 with its base before it is merged" "$prompt"
+has "merging, never rebasing" "Merge the base in, never rebase" "$prompt"
+has "keeping both sides" "keep both sides" "$prompt"
+has "aborting on a conflict of intent" "Leave the branch as it was (\`git merge --abort\`)" "$prompt"
+has "pushing without force, once more after a race" "refused again, stop and end with the BLOCKED line" "$prompt"
+has "never merging" "Never merge the PR" "$prompt"
+has "and saying on the PR what failed" "comment on the PR what failed" "$prompt"
+hasnt "and leave no placeholder" "{{" "$prompt"
+: > "$FAKE_LOG"; "$A" _work fix-acme-web-9 >/dev/null 2>&1
+eq "the sync runs, unscreened: its text is Autopilot's own line" "done|0" "$(jq -r .status "$S")|$(calls | grep -c -- '--model haiku')"
+has "naming the base and its tip" "is 3 commits behind main at base77" "$(cat "$AUTOPILOT_STATE/text/fix-acme-web-9.txt")"
+eq "and the new head gets the project's review" "queued" "$(jq -r .status "$F/findings-acme-web-9.json")"
+jq '.status = "queued"' "$S" > "$T/f.json" && mv "$T/f.json" "$S"
+FAKE_MARKER="AUTOPILOT: FAILED the tests fail after the merge" "$A" _work fix-acme-web-9 >/dev/null 2>&1
+eq "a sync whose checks fail ends failed, and the merge stays paused" "failed" "$(jq -r .status "$S")"
+rm -f "$F/findings-acme-web-9.json"
+: > "$FAKE_LOG"
+eq "a stacked PR is compared with its own base" "acme/web#9 is 1 commits behind feat/x: the merge waits, and a sync is queued" \
+  "$(FAKE_GH_BASE=feat/x FAKE_GH_BEHIND=1 "$A" sync acme/web#9 2>&1)"
+has "its current tip" "api repos/acme/web/compare/feat%2Fx...sha12" "$(calls)"
+rm -f "$S"
 echo "# CI and conflict rounds"
 heads() { jq --arg a "$1" --arg b "$2" --argjson draft "${3:-false}" --arg pre "${4-autopilot/}" '.data.search.nodes[0].headRefOid = $a | .data.search.nodes[1].headRefOid = $b
   | .data.search.nodes[0].headRefName |= $pre + . | .data.search.nodes[1].headRefName |= $pre + .

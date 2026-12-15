@@ -535,7 +535,7 @@ impl Desktop {
         .detach();
     }
 
-    /// Merge (asked twice): `gh pr merge` with a method the repository allows; the card goes to Done.
+    /// Merge (asked twice): `pr::merge_fresh`, as the Changes tab's; the card goes to Done once merged.
     fn merge(&mut self, card: Card, task: Option<Task>, cx: &mut Context<Self>) {
         let pr = |t: &Task| t.pr.as_deref().and_then(board::pr_url).map(String::from);
         let Some((t, pr)) = task.and_then(|t| Some((t.clone(), pr(&t)?))) else {
@@ -547,24 +547,21 @@ impl Desktop {
         }
         self.busy(&t.id, true, cx);
         let dir = t.worktree.clone().unwrap_or(t.folder.clone());
-        let (id, merged) = (t.id.clone(), pr.clone());
+        let (id, cli) = (t.id.clone(), self.cli.clone());
         cx.spawn(async move |this, cx| {
             let r = (cx.background_executor())
                 .spawn(async move {
-                    let dir = Path::new(&dir);
-                    let allowed = "mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed";
-                    let repo = board::run("gh", &["repo", "view", "--json", allowed], dir)?;
-                    let repo =
-                        serde_json::from_str(&repo).map_err(|e| format!("gh repo view: {e}"))?;
-                    let flag = board::merge_flag(&repo).ok_or("The repository allows no merge")?;
-                    board::run("gh", &["pr", "merge", flag, "--", &pr], dir)
+                    // The Changes tab's own check (#71): its head and base read again, a stale branch synced first.
+                    let sync = |name: &str| cli.autopilot(&["sync".to_string(), name.to_string()]);
+                    crate::pr::merge_fresh(&pr, None, Path::new(&dir), sync)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.busy(&id, false, cx);
                 match r {
-                    Ok(_) => {
-                        this.show(format!("Merged {merged}"), false, cx);
+                    Ok((false, said)) => this.show(said, false, cx),
+                    Ok((true, said)) => {
+                        this.show(said, false, cx);
                         // After: a save that fails says so over "Merged".
                         this.change_tasks(
                             |t| t.done.extend((!t.done.contains(&id)).then(|| id.clone())),

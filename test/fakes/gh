@@ -42,6 +42,8 @@ case "$1 $2" in
   "api user") echo '{"login": "me"}' | out ;;
   "api search/issues"*) out < "${FAKE_GH_SEARCH:-$F/gh-mention-search.json}" ;;
   # The project's rules file on a branch: FAKE_GH_RULES its text; without it there is none, which is a 404.
+  # pr-behind's compare: FAKE_GH_BEHIND commits behind the base's tip FAKE_GH_BASE_TIP.
+  "api repos/"*/compare/*) echo "{\"behind_by\": ${FAKE_GH_BEHIND:-0}, \"ahead_by\": 1, \"base_commit\": {\"sha\": \"${FAKE_GH_BASE_TIP:-base99}\"}}" | out ;;
   "api repos/"*/contents/.blockodile/processes/review.md*) [ -n "${FAKE_GH_PROCESS:-}" ] && echo "$FAKE_GH_PROCESS" || http_error 404 "Not Found" ;;
   "api repos/"*/contents/.blockodile/config.json*) [ -n "${FAKE_GH_CONFIG:-}" ] && echo "$FAKE_GH_CONFIG" || http_error 404 "Not Found" ;;
   "api repos/"*/contents/.blockodile/instructions.md*) http_error 404 "Not Found" ;;

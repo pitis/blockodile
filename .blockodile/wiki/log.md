@@ -499,3 +499,7 @@ A repository named `pull` keeps its PR's identity; a ticket with several PRs say
 review" rather than naming its first; Alt+↑/↓ moves the round picked on the Queue; a done ticket
 taken over stays its conversation's active run, its tab in the terminal block (#68).
 [[wiki/architecture/desktop-sidebar|The sidebar]]. https://github.com/pitis/blockodile/pull/69
+
+## [2026-12-15 22:10] feature | Sync before merge
+
+Merge in the Changes tab and on the board checks the head and the base branch's current tip at the click, and syncs a stale branch you own before a new click merges it. CLAUDE.md and the processes say the same for this repository. [[wiki/architecture/sync-before-merge|Sync before merge]] (#71, https://github.com/pitis/blockodile/pull/72).

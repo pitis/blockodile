@@ -109,7 +109,7 @@ mechanics.
    listing each finding and its fix; declining a finding is a stated ruling, not silence. A
    finding that needs a product decision stays unfixed and goes to the owner. Then report the
    same in chat. The PR is ready for the owner only after this step.
-8. **Merge only on the owner's go.**
+8. **Merge only on the owner's go**, and only a fresh head (below, "Before a merge").
 
 ## Worktrees
 
@@ -134,6 +134,15 @@ The website: `pnpm --filter @blockodile/web dev`, at
 - **Never force-push, never rebase a pushed branch.** To catch up: `git fetch origin main &&
 git merge origin/main`. Same for `commit --amend` or `reset --hard` on pushed commits.
 - One feature = one PR; review fixes go on the same branch.
+- **Before a merge, sync with the target's actual tip** (#71: #67 conflicted in the wiki's
+  `log.md` after #70 merged, while GitHub still showed #67's old base commit, and a PR GitHub calls
+  mergeable can still be behind). `git fetch origin`, then compare the PR's head with the remote
+  target ref itself (`git rev-list --count HEAD..origin/<base>`: `main`, or the stacked base),
+  never the PR page's cached base or its mergeability. Behind: `make update` in the PR's own
+  worktree, resolve conflicts there keeping both sides (appended logs keep every entry), rerun
+  `make check`, push normally, review the new head, then check freshness again before the merge.
+  Never rewrite published history. The window's Merge does the same check
+  (`.blockodile/wiki/wiki/architecture/sync-before-merge.md`).
 - No AI attribution anywhere (no `Co-Authored-By`, no "Generated with").
 - Screenshots and test evidence stay out of the repo.
 - **Before/after screenshots in every PR that changes the UI:** the same states from `origin/main` and the
