@@ -894,12 +894,13 @@ TITLE_KEY_JQ='def title_key: "[A-Z][A-Z0-9_]*-[0-9]+|[A-Za-z0-9_.-]+/[A-Za-z0-9_
 # shortcut: a ticket waiting on a PR that is then closed unmerged is past the search by then and never moves; keep the
 # waiting keys if that is seen.
 merged_status() {
-  local v="${1^^}_MERGED_STATUS" unset=""; v="${v//-/_}"
-  [ "$1" != github ] || unset=Done
-  [[ "$v" =~ ^[A-Z0-9_]+$ ]] && echo "${!v:-$unset}"
+  local v="${1^^}_MERGED_STATUS" default=""; v="${v//-/_}"
+  # Only with a board: an issue on none has no card, and its merged PRs aren't worth a search at every check.
+  [ "$1" != github ] || [ -z "${GITHUB_PROJECT:-}" ] || default=Done
+  [[ "$v" =~ ^[A-Z0-9_]+$ ]] && echo "${!v:-$default}"
 }
 sync_merged() {
-  local name any="" status since week today merged open key url out
+  local name any="" status since week today merged open key url out cards
   for name in $(ticket_sources | cut -d' ' -f1); do [ -n "$(merged_status "$name")" ] && any=1; done
   [ -n "$any" ] && [ -f "$STATE/mine.json" ] || return 0
   week="$(date -u -v-7d +%F 2>/dev/null || date -u -d '7 days ago' +%F)"
@@ -914,6 +915,9 @@ sync_merged() {
     || { log "merged: my merged PRs couldn't be read"; return 0; }
   open="$(jq -r "$TITLE_KEY_JQ"'.[] | title_key' "$STATE/mine.json")" || { log "merged: mine.json unreadable"; return 0; }
   touch "$STATE/merged-done"
+  # A board's cards are read once a check, not once a ticket (PROJECT_ITEMS_CACHE, the GitHub provider's): the first
+  # check goes through a week of merged PRs.
+  cards="$(mktemp -d)" || return 0
   while read -r key url <&3; do
     [ -n "$url" ] || continue
     grep -qxF -- "$url" "$STATE/merged-done" && continue
@@ -922,7 +926,7 @@ sync_merged() {
     read -r name _ <<<"$(tracker_of "$key")"
     if [ "$name" = github ]; then [[ "$key" == *#* ]]; else [[ "$key" != *#* ]]; fi || continue
     status="$(merged_status "$name")"; [ -n "$status" ] || continue
-    if ! out="$(provider tickets merged "$key" "$status" </dev/null)"; then
+    if ! out="$(PROJECT_ITEMS_CACHE="$cards" provider tickets merged "$key" "$status" </dev/null)"; then
       log "merged: $key couldn't be moved (autopilot.log says why): tried again at the next check"
       # Told once a PR: a status the workflow doesn't have would say it at every check.
       grep -qxF -- "$url" "$STATE/merged-failed" 2>/dev/null || {
@@ -935,6 +939,7 @@ sync_merged() {
     log "merged: $key $out"
     case "$out" in moved*) notify "$key → $status" "All its PRs are merged." ;; esac
   done 3<<<"$merged"
+  rm -rf "$cards"
   echo "$today" > "$STATE/merged-since"
 }
 
