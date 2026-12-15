@@ -348,15 +348,20 @@ impl Desktop {
                             .child(says),
                     ),
             )
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                this.select(Sel::Item(id.clone()), window, cx)
-            }));
+            .on_click(
+                cx.listener(move |this, _: &ClickEvent, window, cx| match came {
+                    // A PR for your review opens its Changes tab, as its Review button did.
+                    model::Came::Yours => this.review_item(id.clone(), window, cx),
+                    _ => this.select(Sel::Item(id.clone()), window, cx),
+                }),
+            );
         self.tl_row(
             div().pt(px(9.)).children(at),
             Some(Self::rail_mark(path, color, 9.)),
             [false, first, false],
             body,
         )
+        .when(self.autopilot_error.is_some(), |d| d.opacity(STALE))
     }
 
     /// A Now row's card: a run's (its time against its limit, what it's doing, how much of its
@@ -390,7 +395,13 @@ impl Desktop {
             let id = Some(i.id.clone());
             buttons = buttons.child(self.action_button(action.on_item(), primary, action, id, cx));
         }
+        let to = i.id.clone();
         let title = div()
+            .id(SharedString::from(format!("q-{}", i.id)))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.select(Sel::Item(to.clone()), window, cx)
+            }))
             .flex()
             .justify_between()
             .gap(px(10.))
@@ -769,7 +780,11 @@ impl Desktop {
                 list = list.child(self.now_row(i, s, cx));
             }
             if running.is_empty() && held.is_empty() && asking.is_empty() {
-                let quiet = Self::quiet("Nothing runs, nothing waits on you");
+                // A stopped run or a PR for your review is under Earlier, and still waits on you.
+                let quiet = match earlier.iter().any(|i| model::waits(i)) {
+                    true => Self::quiet("Nothing runs"),
+                    false => Self::quiet("Nothing runs, nothing waits on you"),
+                };
                 list = list.child(self.tl_row(div(), None, [false, false, false], quiet));
             }
             // Next, numbered in the order Autopilot starts them.
@@ -800,7 +815,7 @@ impl Desktop {
             }
             if !s.paused && !next.is_empty() {
                 let join = Self::quiet("Tickets assigned to you join at the end.").pl(px(4.));
-                list = list.child(self.tl_row(div(), None, [false, false, false], join));
+                list = list.child(div().pl(px(78.)).child(join));
             }
         } else {
             list = list.children(asking.iter().map(|p| self.asking_row(p, cx)));

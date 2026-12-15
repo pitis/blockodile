@@ -1892,7 +1892,9 @@ pub fn earlier_says(i: &Item) -> (String, Came) {
     let pr = i.prs().first().map(|p| pr_label(p));
     let (says, came) = match (i.status.as_str(), i.pr_ended.as_deref(), pr) {
         ("failed", ..) => (row_says(i, 0), Came::Stopped),
-        ("done", Some("merged"), Some(pr)) => (format!("merged as {pr}"), Came::Over),
+        ("done", Some("merged"), Some(pr)) if !i.is_review() => {
+            (format!("merged as {pr}"), Came::Over)
+        }
         ("done", Some(ended), Some(pr)) => (format!("{pr} {ended}"), Came::Over),
         (_, _, Some(pr)) if ready_for_you(i) => {
             (format!("{pr} waits for your review"), Came::Yours)
@@ -4619,6 +4621,11 @@ mod tests {
         assert_eq!(
             says(at("done", None, "ticket")),
             ("PR #49 waits for your review".into(), Came::Yours)
+        );
+        assert_eq!(
+            says(at("done", Some("merged"), "review")).0,
+            "PR #49 merged",
+            "a review's PR is someone else's: it merged, not \"as\" it"
         );
         assert_eq!(
             says(at("done", None, "review")),
