@@ -360,6 +360,12 @@ fn lane_room(i: &Item, s: &Snapshot) -> (usize, usize) {
     (running.count(), max)
 }
 
+/// Whether the menu bar panel lists `i` on tab `tab` (Tickets 0, Reviews 1): its lane's, and on
+/// Tickets an automation's run too, which is in neither lane but must show somewhere.
+pub fn on_tab(i: &Item, tab: usize) -> bool {
+    in_lane(i, tab) || (tab == 0 && i.kind == "automation")
+}
+
 /// Whether `i` is done with: done, cancelled or skipped.
 pub fn finished(i: &Item) -> bool {
     FINISHED.contains(&i.status.as_str())
@@ -6255,6 +6261,9 @@ mod tests {
         ];
         // The tickets' lane doesn't count it: the ticket starts beside it.
         assert!(!in_lane(&s.items[0], 0) && !in_lane(&s.items[0], 1));
+        // The menu bar panel lists it on Tickets all the same.
+        assert!(on_tab(&s.items[0], 0) && !on_tab(&s.items[0], 1));
+        assert!(on_tab(&s.items[1], 0) && !on_tab(&s.items[1], 1));
         assert_eq!(held(&s.items[1], &s), None);
         assert!(next_fits(&s), "no ticket runs");
         // A second automation waits for the first, whatever Tickets at once says, on neither tab.

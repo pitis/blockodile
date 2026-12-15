@@ -192,11 +192,30 @@ fn read_error(e: String) -> String {
     }
 }
 
+/// Whether Run now may start one: the engine starts no run of one whose run is going, waits for
+/// your answer or is paused in the Queue, or that can't be read.
+fn can_run(a: &Automation) -> bool {
+    !a.running && !matches!(a.state.as_str(), "blocked" | "broken" | "held")
+}
+
+/// Its Pause or Resume (the engine's word): Resume only for the automation's own pause, not for a run
+/// paused in the Queue (resuming the record would reset its count and drop a due time); none for a
+/// record the engine can't read.
+fn turn(a: &Automation) -> Option<&'static str> {
+    match a.state.as_str() {
+        "broken" => None,
+        "paused" => Some("resume"),
+        _ => Some("pause"),
+    }
+}
+
 /// Its state's word and colour.
 fn state_of(a: &Automation) -> (&'static str, u32) {
     match a.state.as_str() {
         "paused" => ("Paused", AMBER),
         "blocked" => ("Blocked", AMBER),
+        // Its run is paused in the Queue: the automation itself isn't, and the Queue resumes the run.
+        "held" => ("Paused", AMBER),
         "failed" => ("Failed", RED),
         "broken" => ("Broken", RED),
         _ => ("Active", LIME),
@@ -538,11 +557,9 @@ impl Desktop {
 
     /// Run now, Pause or Resume, and Delete, for a row and for one automation's page.
     fn automation_buttons(&self, a: &Automation, at: usize, cx: &mut Context<Self>) -> Div {
-        let (id, paused) = (a.id.clone(), a.state == "paused");
+        let id = a.id.clone();
         let asked = self.automations.deleting.as_deref() == Some(a.id.as_str());
-        let turn = if paused { "resume" } else { "pause" };
-        // The engine starts no run of one that runs, waits for your answer or can't be read.
-        let runs = !a.running && !matches!(a.state.as_str(), "blocked" | "broken");
+        let runs = can_run(a);
         div()
             .flex()
             .flex_none()
@@ -555,10 +572,10 @@ impl Desktop {
                     }))
                 }),
             )
-            .children((a.state != "broken").then(|| {
+            .children(turn(a).map(|turn| {
                 button(
                     ("auto-turn", at),
-                    if paused { "Resume" } else { "Pause" },
+                    if turn == "resume" { "Resume" } else { "Pause" },
                     false,
                     true,
                 )
@@ -992,6 +1009,7 @@ mod tests {
       {"id":"nightly","name":"Nightly","description":"","project":"acme/api","schedule":"0 2 * * *","cron":"0 2 * * *","model":"sonnet","state":"paused","why":"Paused itself after 5 failed runs in a row","nextAt":"","running":false,"last":null,"folder":"/c/automations/nightly"},
       {"id":"ci","name":"CI","project":"acme/api","schedule":"hourly","state":"failed","running":true,"last":{"status":"failed","at":"Tue 15 Dec 10:00"},"folder":"/c/automations/ci"},
       {"id":"asks","name":"Asks","project":"acme/api","schedule":"hourly","state":"blocked","why":"Its last run waits for your answer","folder":"/c/automations/asks"},
+      {"id":"held","name":"Held","project":"acme/api","schedule":"hourly","state":"held","why":"Its last run is paused in the Queue: unpause or cancel it there","folder":"/c/automations/held"},
       {"id":"garbled","name":"garbled","description":"","project":"","schedule":"","cron":"","model":"","state":"broken","why":"its record can't be read: /c/automations/garbled/automation.json","nextAt":"","running":false,"last":null,"folder":"/c/automations/garbled"}]"#;
 
     #[test]
@@ -1005,7 +1023,20 @@ mod tests {
                 ("Paused", AMBER),
                 ("Failed", RED),
                 ("Blocked", AMBER),
+                ("Paused", AMBER),
                 ("Broken", RED)
+            ]
+        );
+        // Run now only where the engine would start one; Resume only for the automation's own pause.
+        assert_eq!(
+            list.iter().map(|a| (can_run(a), turn(a))).collect::<Vec<_>>(),
+            vec![
+                (true, Some("pause")),
+                (true, Some("resume")),
+                (false, Some("pause")),
+                (false, Some("pause")),
+                (false, Some("pause")),
+                (false, None)
             ]
         );
         assert_eq!(
