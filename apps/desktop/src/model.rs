@@ -1902,11 +1902,11 @@ pub fn earlier_says(i: &Item) -> (String, Came) {
     };
     // "Stopped: …" reads as "stopped: …" after the key; "PR #49" keeps its capitals.
     let mut c = says.chars();
-    let lower =
-        matches!((c.next(), c.next()), (Some(a), Some(b)) if a.is_uppercase() && b.is_lowercase());
-    match lower {
-        true => (says[..1].to_lowercase() + &says[1..], came),
-        false => (says, came),
+    match (c.next(), c.clone().next()) {
+        (Some(a), Some(b)) if a.is_uppercase() && b.is_lowercase() => {
+            (a.to_lowercase().chain(c).collect(), came)
+        }
+        _ => (says, came),
     }
 }
 
@@ -4636,6 +4636,21 @@ mod tests {
             says(at("cancelled", None, "ticket")),
             ("cancelled".into(), Came::Over)
         );
+        let accented = Item {
+            note: Some("DONE Éxported the CSV".into()),
+            ..at("done", None, "review")
+        };
+        assert_eq!(
+            says(accented).0,
+            "éxported the CSV",
+            "no byte slicing of a wide first letter"
+        );
+        let wide = Item {
+            kind: "ticket".into(),
+            status: "skipped".into(),
+            ..Item::default()
+        };
+        assert_eq!(says(wide).0, "skipped");
     }
 
     #[test]
