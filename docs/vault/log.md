@@ -340,6 +340,12 @@ The default layout is Terminal only, a shell never folds to a bar, and a session
 default (Terminal + shell) has that shell closed once, at the first Herdr read after the upgrade.
 The owner: "remove the shell bar completely". [[wiki/architecture/desktop-layouts|The window's layouts]].
 
+## [2026-12-15 04:06] feat | Each project gets a living wiki in its repository
+
+`autopilot.sh wiki <owner/repo>` (and `blockodile wiki`) queues a run, in the tickets' lane, that writes the
+repository's wiki into `docs/wiki/` and opens its PR; every ticket run's PR updates the pages its change touched.
+The window's Wiki tab waits for the owner's yes on the mock-up (#37). [[wiki/architecture/project-wiki|A project's wiki]].
+
 ## [2026-12-15 04:20] feature | A readiness score per project
 
 `blockodile readiness [<folder>]` scores a repository from its files: a level of five (80% of a
@@ -361,6 +367,14 @@ Ticket #48. The engine keeps each automation in a folder of its own beside its c
 when a scheduled time has passed (missed ones made up once), and a run is an item of kind `automation` in its
 own lane. `blockodile automation …` and the window's Automations page are the engine's commands.
 [[wiki/architecture/automations|Automations]].
+
+## [2026-12-15 05:10] feat | The wiki is an autowiki, and the window has its Wiki tab
+
+The wiki's shape (index, log, pages by kind, frontmatter, traps), the record of each generation in the
+index, incremental runs from the recorded commit, a ticket run sent back once when its PR left the wiki
+alone, and a per-project folder (`wikiDirByRepo`; this repository's is `docs/vault`). The window's Wiki tab
+reads it from the checkout. [[wiki/architecture/project-wiki|A project's wiki]],
+[[wiki/architecture/desktop-wiki|The Wiki tab]].
 
 ## [2026-12-15 05:40] fix | The automatic review only reaches the agent's own PRs, and screens what it is given
 
@@ -402,6 +416,14 @@ summary comment at once; a per-PR lock now covers the read of `comment` and `pos
 write. A failed post is kept in the findings file (`postFailed`), not the review item's note,
 so the "did not finish" line quotes only the run's words. [[wiki/architecture/auto-review|The automatic review]].
 
+## [2026-12-15 12:05] fix | The wiki's review round: checked runs, a send-back that keeps its turn, a tab that reads once
+
+A wiki run is done only with its PR and a record on the default branch; none starts from a run or over an open wiki PR;
+the engine never fetches a run-writable clone; the ticket check reads the pushed branch of the run's own worktrees and
+keeps the first turn's DONE line, PRs and cost. The Wiki tab stays inside the checkout, says what it couldn't read, works
+the tree out once per read and names a PR only when a page made the last change. Every PR adds a log line (the owner's
+ruling, `docs/vault/CLAUDE.md`). [[wiki/architecture/project-wiki|A project's wiki]], [[wiki/architecture/desktop-wiki|The Wiki tab]].
+
 ## [2026-12-15 12:30] fix | Automations: the after-the-run check covers state and memory
 
 A security review of PR #51: the check that pauses an automation changed during a run now also
@@ -409,6 +431,14 @@ compares its state and another automation's `memory/`, with the engine's own pau
 noted as they happen; the run hook lets only `automation list|log|starters|check` through and
 refuses a command that unsets or sets `BLOCKODILE_RUN`. Text checks narrow, the check after the
 run is the backstop. [[wiki/architecture/automations|Automations]].
+
+## [2026-12-15 12:42] fix | The wiki checks read the branch of the PR the run named
+
+The wiki run's check and the ticket run's check read the branch of the PR named in the DONE line, from the code host
+(`pr-head` in each code provider), so a stale `-pages` branch or an earlier run's worktree is never read in its place.
+The ticket check reads the branch as pushed (`origin/<branch>`), whatever its upstream. The Wiki tab drops a read that
+lands for another project and shows the engine's error when its snapshot never loaded. [[wiki/architecture/project-wiki|A project's wiki]],
+[[wiki/architecture/desktop-wiki|The Wiki tab]].
 
 ## [2026-12-15 14:00] fix | Automations: the engine knows a run by its callers, and each run keeps its own note
 
@@ -419,3 +449,11 @@ own note of the automations (`autosums.d/<run id>`), leaving out memory of autom
 overlapped it; a queued run doesn't start on a definition that changed; a link in `memory/` keeps an
 automation from running; the menu bar panel lists automation runs on Tickets; a run held in the Queue
 is `held`, with no Resume. [[wiki/architecture/automations|Automations]].
+
+## [2026-12-15 14:25] fix | Claude terminal header
+
+A connected Claude pane no longer repeats its name and LIVE while waiting for model data or beside Chat. [[wiki/architecture/desktop-layouts|Window layouts]].
+
+## [2026-12-15 15:30] fix | Wiki on the project page and in default sessions
+
+Open [[wiki/architecture/desktop-wiki|Wiki]] without changing layouts or starting a session. Hidden Board commands stay inactive.

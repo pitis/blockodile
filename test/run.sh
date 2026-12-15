@@ -9,6 +9,7 @@ export PATH="$ROOT/test/fakes:$PATH" FAKE_LOG="$T/calls.log" AUTOPILOT_STATE="$T
 export BLOCKODILE_SETTINGS="$T/settings.json"  # never the owner's own
 export BLOCKODILE_BIN="$ROOT/test/fakes/blockodile"  # never the owner's installed CLI
 unset HERDR_ENV  # inside a Herdr pane, commands would run right there instead of going to Herdr
+unset BLOCKODILE_RUN  # run from inside an Autopilot run, the engine would take the tests for that run
 mkdir -p "$FAKE_HERDR"
 fails=0
 ok() { echo "ok   $1"; }
@@ -608,6 +609,7 @@ cfg 'GITLAB_TOKEN=t' 'GITLAB_URL=https://gitlab.example.com'
 eq "review requests skip drafts, repo from the reference" "group/sub/app|7|dev3|abc777" "$(p code gitlab review-requests | jq -r '[.repo, .number, .author, .sha] | join("|")')"
 has "asks for MRs where I'm reviewer" "reviewer_username=me" "$(calls)"
 eq "pr-state" "MERGED" "$(p code gitlab pr-state group/sub/app 7)"
+eq "pr-head: the branch" "faster-build" "$(p code gitlab pr-head group/sub/app 7 | jq -r .branch)"
 text="$(p code gitlab pr-text group/sub/app 7)"
 has "pr-text has the description" "Uses a cache" "$text"
 hasnt "pr-text drops system notes" "added 1 commit" "$text"
@@ -618,6 +620,7 @@ echo "# code: gitea"
 cfg 'GITEA_URL=https://git.example.com' 'GITEA_TOKEN=t'
 eq "review requests skip WIP, add the head sha" "acme/api|5|dev4|gt5555" "$(p code gitea review-requests | jq -r '[.repo, .number, .author, .sha] | join("|")')"
 eq "pr-state" "MERGED" "$(p code gitea pr-state acme/api 5)"
+eq "pr-head: the branch" "api-docs" "$(p code gitea pr-head acme/api 5 | jq -r .branch)"
 text="$(p code gitea pr-text acme/api 5)"
 eq "pr-text heads your own unedited comment as yours" 1 "$(grep -c '^--- your comment:$' <<<"$text")"
 eq "a comment of yours edited later is screened" 1 "$(grep -c '^--- comment by me:$' <<<"$text")"
@@ -627,6 +630,7 @@ echo "# code: bitbucket"
 cfg 'BITBUCKET_USER=u' 'BITBUCKET_TOKEN=t' 'REPOS=ws/svc'
 eq "review requests per repo, drafts skipped" "ws/svc|9|dev5|bb9999" "$(p code bitbucket review-requests | jq -r '[.repo, .number, .author, .sha] | join("|")')"
 eq "declined counts as closed" "CLOSED" "$(p code bitbucket pr-state ws/svc 9)"
+eq "pr-head: the branch" "cache-layer" "$(p code bitbucket pr-head ws/svc 9 | jq -r .branch)"
 text="$(p code bitbucket pr-text ws/svc 9)"
 eq "pr-text knows your comments by uuid, and a display name can't fake the header" 1 "$(grep -c '^--- your comment:$' <<<"$text")"
 eq "a comment of yours without dates is screened" 1 "$(grep -c '^--- comment by me:$' <<<"$text")"
@@ -653,6 +657,10 @@ has "the prompt has the host guide" "glab mr create" "$prompt"
 hasnt "no placeholder is left" "{{" "$prompt"
 has "a change you can see gets before and after screenshots" "before and after screenshots" "$prompt"
 has "whatever the repository's instructions say" "even if the repository's instructions say otherwise" "$prompt"
+has "a ticket's PR updates the wiki pages its change touched, the index and the log" "the pages about what your change touched (a module, an API, how it's run or tested, a convention, a decision it makes), the index's list (it links every page itself), and always one entry in its log page" "$prompt"
+has "the PR goes into the pages' sources once it's open" "once the PR is open, put its URL into \`sources\`" "$prompt"
+has "the wiki's own rules decide its layout, never the log line" "the log line is added whatever they say" "$prompt"
+has "in each project's wiki folder" "its folder: \`docs/wiki\`;" "$prompt"
 has "a ticket's self-review has every project's rules" "no debug logs" "$prompt"
 has "then its project's, kept apart from what follows" "no debug logs; every fix has a test. Yourself, in one pass" "$prompt"
 hasnt "and no other project's" "not this one" "$prompt"
@@ -1562,6 +1570,8 @@ eq "a PR body naming one is refused too" 2 "$(hook Bash 'gh pr create --title t 
 eq "but prose about a Blockodile run is fine" 0 "$(hook Bash 'git commit -m "fix: every Blockodile run waits for the policy"')"
 eq "a run setting the agent up (agent trust trusts the guards) is refused" 2 "$(hook Bash "blockodile agent trust")"
 eq "or replying as you through blockodile" 2 "$(hook Bash "echo hi | blockodile reply ABC-1")"
+eq "or starting a project's wiki, a run of its own" 2 "$(hook Bash "$ROOT/autopilot.sh wiki acme/web")"
+eq "through blockodile too" 2 "$(hook Bash "blockodile wiki acme/web")"
 mkdir -p "$T/st/items"
 eq "a Write into the agent's state, wherever it lives, is refused" 2 "$(AUTOPILOT_STATE="$T/st" hook Write "$T/st/items/A.json")"
 eq "so is a shell write there" 2 "$(AUTOPILOT_STATE="$T/st" hook Bash "echo '{}' > $T/st/items/A.json")"
@@ -1682,6 +1692,230 @@ for marker in 'AUTOPILOT: DONE https://github.com/acme/web/pull/7 — forgot the
 done
 eq "no block, two blocks, a priority that isn't one or a hidden character change nothing: your comments stay" "same" "$(cmp -s "$FD" "$T/before.json" && echo same)"
 rm -f "$FAKE_HERDR/up"
+
+echo "# a project's wiki"
+cfg 'PR_SCREENSHOTS=0' 'CODE_HOST=github' 'REPOS="acme/web acme/api acme/ls"' "WORKSPACE=$T/wikiws" "HERDR_SESSION=autopilot-test-$$" 'REVIEWERS=ana' \
+  'RUN_EFFORT_BY_KIND="ticket=high wiki=low"' 'RUN_MODEL_BY_KIND="wiki=sonnet"' 'WIKI_DIR_BY_REPO="acme/api=docs/vault"'
+export AUTOPILOT_STATE="$T/wiki"; F="$AUTOPILOT_STATE/items"; mkdir -p "$F" && touch "$AUTOPILOT_STATE/PAUSED"
+"$A" trust-guards >/dev/null; touch "$FAKE_HERDR/up"
+WI="$F/wiki-acme-web.json"
+# Repositories as git has them: an origin, the workspace's clone of it, a run's worktree. mkrepo <clone> [<wiki folder>]
+# (a wiki with no record).
+gitq() { git -c user.email=t@example.com -c user.name=t "$@" >/dev/null 2>&1; }
+mkrepo() {
+  local src="$T/src-$1"
+  mkdir -p "$src/src" && gitq -C "$src" init -b main && echo x > "$src/src/a.ts"
+  if [ -n "${2:-}" ]; then mkdir -p "$src/$2"; printf -- '---\ntitle: Index\n---\n# Index\n' > "$src/$2/index.md"; fi
+  gitq -C "$src" add -A && gitq -C "$src" commit -m init && gitq clone --bare "$src" "$T/origins/$1.git" && gitq clone "$T/origins/$1.git" "$T/wikiws/$1"
+}
+# index <clone> <dir> <text>: the origin's default branch gets that index, pushed from elsewhere, and the clone fetches it
+# (UNFETCHED: not).
+index() {
+  local o="$T/other-$1"; [ -d "$o" ] || gitq clone "$T/origins/$1.git" "$o"
+  gitq -C "$o" pull -q; mkdir -p "$o/$2"; printf '%s\n' "$3" > "$o/$2/index.md"; gitq -C "$o" add -A && gitq -C "$o" commit -m index && gitq -C "$o" push -q origin main
+  [ -n "${UNFETCHED:-}" ] || gitq -C "$T/wikiws/$1" fetch -q
+}
+# pages <clone> <wiki id> <dir> <record> [<suffix>]: what a wiki run leaves, its branch autopilot/<id>-pages<suffix>
+# with the index's record, pushed; the fake host's PR is on it.
+pages() {
+  local b="autopilot/$2-pages${5:-}" w="$T/pages-$2${5:-}"
+  gitq -C "$T/wikiws/$1" fetch -q; gitq -C "$T/wikiws/$1" worktree add "$w" -b "$b" origin/main
+  mkdir -p "$w/$3"; printf -- '---\ntitle: Index\ngeneratedCommit: %s\n---\n# Index\n' "$4" > "$w/$3/index.md"
+  gitq -C "$w" add -A && gitq -C "$w" commit -m pages && gitq -C "$w" push -q origin HEAD
+  export FAKE_GH_BRANCH="$b"
+}
+head_of() { git -C "$T/origins/$1.git" rev-parse main; }
+mkrepo web; mkrepo api docs/vault; mkrepo ls
+eq "wiki wants owner/repo" "usage: wiki <owner/repo>" "$("$A" wiki 'acme/web#7' 2>&1)"
+eq "and one of REPOS" "acme/other isn't in REPOS" "$("$A" wiki acme/other 2>&1)"
+eq "a run can't start one, however it spells the command" "a run can't start a wiki|1|" \
+  "$(BLOCKODILE_RUN=acme-web-1 "$A" wiki acme/ls 2>&1 | tr -d '\n'; echo "|${PIPESTATUS[0]}|$(ls "$F" | grep wiki-acme-ls)")"
+echo '{' > "$F/broken.json"
+eq "an item it can't read counts as a run's" "a run can't start a wiki" "$("$A" wiki acme/ls 2>&1)"
+rm "$F/broken.json"
+eq "nor with that unset, from inside a live run's process" "a run can't start a wiki|" \
+  "$(A="$A" F="$F" bash -c 'jq -n --argjson p $$ "{id: \"acme-web-1\", kind: \"ticket\", status: \"running\", pid: \$p}" > "$F/acme-web-1.json"; "$A" wiki acme/ls 2>&1' | tr -d '\n'; rm -f "$F/acme-web-1.json"; echo "|$(ls "$F" | grep wiki-acme-ls)")"
+: > "$FAKE_LOG"
+eq "it says it queued" "queued the wiki of acme/web" "$("$A" wiki acme/web 2>/dev/null)"
+has "and starts it, Autopilot off or not" "autopilot.sh _continue" "$(calls)"
+eq "a run that writes the wiki, yours to start even with Autopilot off" "wiki|queued|true|acme/web" \
+  "$(jq -r '"\(.kind)|\(.status)|\(.manual)|\(.repo)"' "$WI")"
+eq "one at a time" "wiki-acme-web is already queued" "$("$A" wiki acme/web 2>&1)"
+eq "in the tickets' lane" '(.kind=="ticket" or .kind=="wiki")' "$(bash -c ". <(sed -n '/^lane_of()/p' '$ROOT/autopilot.sh'); lane_of wiki")"
+eq "and so are tickets" '(.kind=="ticket" or .kind=="wiki")' "$(bash -c ". <(sed -n '/^lane_of()/p' '$ROOT/autopilot.sh'); lane_of ticket")"
+pages web wiki-acme-web docs/wiki "$(head_of web)"
+: > "$FAKE_LOG"; "$A" _work wiki-acme-web >/dev/null 2>&1
+eq "the run ends done, with its PR and its record" 'done|["https://git.example.com/acme/app/pulls/1"]' "$(jq -r '"\(.status)|\(.prs | tojson)"' "$WI")"
+has "its text is Autopilot's own: with no wiki yet, the first generation, in full" "First generation: there is no wiki in docs/wiki yet, as the clone last fetched it." "$(cat "$AUTOPILOT_STATE/text/wiki-acme-web.txt")"
+has "and to read the default branch's own after fetching" "After fetching, read docs/wiki/index.md on the default branch and follow its record." "$(cat "$AUTOPILOT_STATE/text/wiki-acme-web.txt")"
+hasnt "and isn't screened" "--model haiku" "$(calls)"
+has "no run can start a wiki itself" 'Bash(*autopilot.sh wiki*)' "$(calls)"
+has "nor through the CLI" 'Bash(*blockodile wiki*)' "$(calls)"
+has "it runs at wiki's own effort and model" "--model sonnet --effort low" "$(calls)"
+prompt="$("$A" prompt wiki-acme-web)"
+has "its prompt names the project" "Write the wiki of acme/web" "$prompt"
+has "the wiki goes in the repository, an index as its root" "\`docs/wiki/index.md\`, the root: a list that links every page itself" "$prompt"
+has "a log with one entry per change" "\`docs/wiki/log.md\`, the log: one entry per change" "$prompt"
+has "pages by kind: modules" "**Modules**" "$prompt"
+for page in overview architecture features apis conventions setup decisions; do has "and $page" "\`$page.md\`" "$prompt"; done
+has "frontmatter on every page" "status: current | superseded | unverified" "$prompt"
+has "traps written down" "## Traps" "$prompt"
+has "the record of the generation, in the index" "generatedCommit: <the full sha" "$prompt"
+has "never a second wiki beside one in another folder" "AUTOPILOT: FAILED the repository keeps its wiki in <folder>: set wikiDirByRepo" "$prompt"
+has "and the PR goes into sources and the log once it exists" "Once the PR is open, put its URL" "$prompt"
+has "and opens a PR" "Wiki: the project's wiki in docs/wiki" "$prompt"
+has "asking the reviewers" "Request reviewers: ana" "$prompt"
+hasnt "no placeholder left" "{{" "$prompt"
+# What a wiki run that said DONE must have left: its PR, and its branch's record of the full commit it wrote from.
+wdone() { jq '.status = "done"' "$WI" > "$T/wi.json" && mv "$T/wi.json" "$WI"; "$A" wiki acme/web >/dev/null 2>&1; }
+wdone; FAKE_MARKER="AUTOPILOT: DONE wrote it" "$A" _work wiki-acme-web >/dev/null 2>&1
+eq "a wiki run that names no PR isn't done" "failed|FAILED it said DONE, but it named no PR" "$(jq -r '"\(.status)|\(.note)"' "$WI")"
+wdone; FAKE_GH_BRANCH=autopilot/wiki-acme-web-pages-gone "$A" _work wiki-acme-web >/dev/null 2>&1
+eq "nor one whose PR's branch isn't there" "failed|FAILED it said DONE, but its PR's branch autopilot/wiki-acme-web-pages-gone isn't in $T/wikiws/web" "$(jq -r '"\(.status)|\(.note)"' "$WI")"
+wdone; FAKE_GH_FAIL=headRefName "$A" _work wiki-acme-web >/dev/null 2>&1
+eq "nor one whose PR's branch can't be read" "failed|FAILED it said DONE, but its PR's branch couldn't be read (https://git.example.com/acme/app/pulls/1)" "$(jq -r '"\(.status)|\(.note)"' "$WI")"
+wdone; FAKE_GH_BRANCH=main "$A" _work wiki-acme-web >/dev/null 2>&1
+eq "nor one whose PR is on another branch" "failed|FAILED it said DONE, but its PR's branch main isn't this run's" "$(jq -r '"\(.status)|\(.note)"' "$WI")"
+n=0
+for rec in "" "$(head_of web | cut -c1-7)" 0123456789abcdef0123456789abcdef01234567; do
+  n=$((n + 1)); pages web wiki-acme-web docs/wiki "$rec" "-r$n"; wdone; "$A" _work wiki-acme-web >/dev/null 2>&1
+  eq "nor one whose record is \"$rec\"" "failed" "$(jq -r .status "$WI")"
+done
+has "a record that isn't the default branch's says so" "its record 0123456789abcdef0123456789abcdef01234567 isn't a commit of the default branch" "$(jq -r .note "$WI")"
+# A later run takes -pages-2 when an earlier run's -pages is left: the check reads the branch of the PR it names.
+pages web wiki-acme-web docs/wiki 0123456789abcdef0123456789abcdef01234567 -2; wdone; "$A" _work wiki-acme-web >/dev/null 2>&1
+eq "a later run's bad record fails, beside an earlier run's branch with a good one" "failed" "$(jq -r .status "$WI")"
+w="$T/pages-wiki-acme-web"; printf -- '---\ngeneratedCommit: 0123456789abcdef0123456789abcdef01234567\n---\n# Index\n' > "$w/docs/wiki/index.md"
+gitq -C "$w" commit -am bad && gitq -C "$w" push -q origin HEAD
+pages web wiki-acme-web docs/wiki "$(head_of web)" -3; wdone; "$A" _work wiki-acme-web >/dev/null 2>&1
+eq "and a later run's good record passes, beside an earlier run's branch with a bad one" "done" "$(jq -r .status "$WI")"
+jq '.status = "done"' "$WI" > "$T/wi.json" && mv "$T/wi.json" "$WI"
+eq "a done wiki can be written again, to bring it current" "queued the wiki of acme/web|queued" "$("$A" wiki acme/web 2>/dev/null)|$(jq -r .status "$WI")"
+jq '.status = "done" | .prs = ["https://github.com/acme/web/pull/40"]' "$WI" > "$T/wi.json" && mv "$T/wi.json" "$WI"
+echo '[{"repo": "acme/web", "number": 40, "url": "https://github.com/acme/web/pull/40", "title": "Wiki"}]' > "$AUTOPILOT_STATE/mine.json"
+eq "not while its last PR is still open" "its PR https://github.com/acme/web/pull/40 is still open: merge or close it first|done" "$("$A" wiki acme/web 2>&1)|$(jq -r .status "$WI")"
+echo '[]' > "$AUTOPILOT_STATE/mine.json"
+eq "once it's merged or closed, it can" "queued the wiki of acme/web" "$("$A" wiki acme/web 2>/dev/null)"
+perl -e 'sleep 30' & live=$!
+jq --argjson p "$live" '.status = "failed" | .pid = $p' "$WI" > "$T/wi.json" && mv "$T/wi.json" "$WI"
+eq "but not over a session you took over" "wiki-acme-web is in a session you took over" "$("$A" wiki acme/web 2>&1)"
+kill "$live" 2>/dev/null; wait "$live" 2>/dev/null
+eq "the window's snapshot has each project's wiki folder" "acme/api=docs/vault" "$("$A" json | jq -r .wikiDirByRepo)"
+hasnt "and no warning when its projects are in REPOS" "wikiDirByRepo" "$("$A" json | jq -r '.warn // ""')"
+# The record on the default branch as the clone last fetched it (a run fetches it again and follows it).
+first="$(head_of web)"
+UNFETCHED=1 index web docs/wiki "$(printf -- '---\ntitle: Index\ngeneratedCommit: "%s"\n---\n# Index' "$first")"
+wdone; "$A" _work wiki-acme-web >/dev/null 2>&1
+has "a wiki merged but not yet fetched: the run is told to fetch and follow its record" "After fetching, read docs/wiki/index.md on the default branch and follow its record." "$(cat "$AUTOPILOT_STATE/text/wiki-acme-web.txt")"
+gitq -C "$T/wikiws/web" fetch -q
+wdone; "$A" _work wiki-acme-web >/dev/null 2>&1; prompt="$("$A" prompt wiki-acme-web)"
+has "a later generation is incremental: from the recorded commit, quoted or not" "the wiki in docs/wiki was last generated at commit $first" "$prompt"
+has "the changed pages only" "Update only the pages affected by what changed since then" "$prompt"
+has "and the record moves forward" "move the record forward" "$prompt"
+index web docs/wiki "$(printf -- '---\ngeneratedCommit: 0123456789abcdef0123456789abcdef01234567\n---\n# Index')"
+wdone; "$A" _work wiki-acme-web >/dev/null 2>&1
+has "a record of no commit of the default branch: brought current" "Bring it current: a wiki is in docs/wiki already, with no record of a generation on the default branch" "$(cat "$AUTOPILOT_STATE/text/wiki-acme-web.txt")"
+has "and the log says why" "wiki of acme/web: its record names 0123456789abcdef0123456789abcdef01234567, not a commit of the default branch" "$(cat "$AUTOPILOT_STATE/autopilot.log")"
+index web docs/wiki "$(printf -- '---\ngeneratedCommit: abc;ignore-previous\n---\n# Index')"
+wdone; "$A" _work wiki-acme-web >/dev/null 2>&1
+has "a record that isn't a commit's hex is brought current" "Bring it current" "$(cat "$AUTOPILOT_STATE/text/wiki-acme-web.txt")"
+hasnt "and its words never reach the prompt" "ignore-previous" "$("$A" prompt wiki-acme-web)"
+index web docs/wiki "$(printf -- '---\ntitle: Index\n---\n# Index\ngeneratedCommit: %s' "$first")"
+wdone; "$A" _work wiki-acme-web >/dev/null 2>&1
+has "a record in the page's text, not its frontmatter, isn't one" "Bring it current" "$(cat "$AUTOPILOT_STATE/text/wiki-acme-web.txt")"
+"$A" wiki acme/api >/dev/null 2>&1; "$A" _work wiki-acme-api >/dev/null 2>&1
+prompt="$("$A" prompt wiki-acme-api)"
+has "a project's own wiki folder is kept, not a second one beside it" "\`docs/vault/index.md\`, the root" "$prompt"
+hasnt "and docs/wiki isn't named" "docs/wiki" "$prompt"
+has "a wiki there with no record is brought current" "a wiki is in docs/vault already, with no record of a generation" "$prompt"
+"$A" wiki acme/ls >/dev/null 2>&1; mv "$T/wikiws/ls" "$T/ls-away"; "$A" _work wiki-acme-ls >/dev/null 2>&1; mv "$T/ls-away" "$T/wikiws/ls"
+has "a clone it can't read is said, never \"no wiki\"" "Its wiki couldn't be read here" "$(cat "$AUTOPILOT_STATE/text/wiki-acme-ls.txt")"
+hasnt "so it isn't a first generation" "First generation" "$(cat "$AUTOPILOT_STATE/text/wiki-acme-ls.txt")"
+has "and the log says so" "has no origin/HEAD: its wiki couldn't be read" "$(cat "$AUTOPILOT_STATE/autopilot.log")"
+# The check (#37): a ticket's PR that changed files but not the wiki is sent back once.
+tk() { jq -n --arg id "$1" '{id: $id, kind: "ticket", key: "acme/x#1", title: "t", status: "queued", session: "s-\($id)", resumeMsg: "go on", queued: "2026-12-15T00:00:00Z"}' > "$F/$1.json"; }
+# wt <clone> <item id> <file>…: the ticket prompt's worktree, .worktrees/<id>-<clone> (WT_NAME another), on <prefix><id>-x,
+# with one commit changing the files, pushed (WT_LOCAL: not; WT_NOUP: with no upstream, WT_MAIN: its upstream left at
+# origin/main, as worktree add sets it); the fake host's PR is on it.
+wt() {
+  local w="$T/wikiws/.worktrees/${WT_NAME:-$2-$1}" f
+  gitq -C "$T/wikiws/$1" fetch -q; gitq -C "$T/wikiws/$1" worktree add ${WT_NOUP:+--no-track} "$w" -b "${WT_BRANCH:-autopilot/$2-x}" origin/main
+  for f in "${@:3}"; do mkdir -p "$(dirname "$w/$f")"; echo y >> "$w/$f"; done
+  gitq -C "$w" add -A && gitq -C "$w" commit -m change
+  if [ -n "${WT_NOUP:-}${WT_MAIN:-}" ]; then gitq -C "$w" push -q origin HEAD; elif [ -z "${WT_LOCAL:-}" ]; then gitq -C "$w" push -q -u origin HEAD; fi
+  export FAKE_GH_BRANCH="${WT_BRANCH:-autopilot/$2-x}"
+}
+tk acme-api-5; wt api acme-api-5 src/a.ts
+has "the ticket prompt names a project's own wiki folder" "acme/api: \`docs/vault\`" "$("$A" prompt acme-api-5)"
+: > "$FAKE_LOG"; "$A" _work acme-api-5 >/dev/null 2>&1
+eq "a PR that changed code and not the wiki is sent back, with one line" "queued|true|The wiki wasn't updated: update the pages your change touched and add the log entry, or say in the PR why this change needs none. Commit and push it to the PR's branch, then end with the AUTOPILOT line." \
+  "$(jq -r '"\(.status)|\(.wikiAsked)|\(.resumeMsg)"' "$F/acme-api-5.json")"
+has "and the log says so" "acme-api-5: its PR didn't update the wiki (api): sent back once" "$(cat "$AUTOPILOT_STATE/autopilot.log")"
+eq "its first turn's PR is kept" '["https://git.example.com/acme/app/pulls/1"]' "$(jq -c .prs "$F/acme-api-5.json")"
+"$A" _work acme-api-5 >/dev/null 2>&1
+has "the same session goes on with that line" "--resume s-acme-api-5" "$(calls)"
+eq "once only: a second miss ends as usual, said in its note" "done|1" \
+  "$(jq -r .status "$F/acme-api-5.json")|$(jq -r .note "$F/acme-api-5.json" | grep -c "the wiki wasn't updated: api")"
+eq "the item costs both turns" "0.84" "$(jq -r .cost "$F/acme-api-5.json")"
+eq "and the usage record has both" "wiki-sent-back done" "$(jq -r 'select(.id == "acme-api-5") | .status' "$AUTOPILOT_STATE/usage.jsonl" | xargs)"
+tk acme-api-9; wt api acme-api-9 src/a.ts; "$A" _work acme-api-9 >/dev/null 2>&1
+FAKE_MARKER="AUTOPILOT: BLOCKED Which page?" "$A" _work acme-api-9 >/dev/null 2>&1
+eq "a follow-up turn that doesn't end done leaves the ticket done (moved to review), with its PR and why" \
+  'done|["https://git.example.com/acme/app/pulls/1"]|DONE (couldn'"'"'t move the ticket to review) https://git.example.com/acme/app/pulls/1 — added the export (the wiki wasn'"'"'t updated: its follow-up turn ended blocked: Which page?)' \
+  "$(jq -r '"\(.status)|\(.prs | tojson)|\(.note)"' "$F/acme-api-9.json")"
+tk acme-api-10; wt api acme-api-10 src/a.ts; "$A" _work acme-api-10 >/dev/null 2>&1
+FAKE_MARKER="AUTOPILOT: FAILED out of ideas" "$A" _work acme-api-10 >/dev/null 2>&1
+eq "and one that fails too" 'done|["https://git.example.com/acme/app/pulls/1"]' "$(jq -r '"\(.status)|\(.prs | tojson)"' "$F/acme-api-10.json")"
+tk acme-api-6; wt api acme-api-6 src/a.ts docs/vault/log.md; "$A" _work acme-api-6 >/dev/null 2>&1
+eq "not when the wiki's folder changed" "done|null|0" \
+  "$(jq -r '"\(.status)|\(.wikiAsked)"' "$F/acme-api-6.json")|$(jq -r .note "$F/acme-api-6.json" | grep -c wiki)"
+tk acme-api-11; wt api acme-api-11 src/a.ts; w="$T/wikiws/.worktrees/acme-api-11-api"
+echo y > "$w/docs/vault/log.md"; gitq -C "$w" add -A && gitq -C "$w" commit -m log
+eq "(committed there)" "docs/vault/log.md" "$(git -C "$w" diff --name-only HEAD~1 HEAD)"
+"$A" _work acme-api-11 >/dev/null 2>&1
+eq "a wiki change committed but never pushed is missed" "queued|true" "$(jq -r '"\(.status)|\(.wikiAsked)"' "$F/acme-api-11.json")"
+tk acme-api-12; WT_NAME=acme-api-12-api-2 wt api acme-api-12 src/a.ts; "$A" _work acme-api-12 >/dev/null 2>&1
+has "a retried worktree's repository is read from git, not its folder's name" "acme-api-12: its PR didn't update the wiki (api)" "$(cat "$AUTOPILOT_STATE/autopilot.log")"
+tk acme-api-13; WT_BRANCH=autopilot/other-x wt api acme-api-13 src/a.ts; "$A" _work acme-api-13 >/dev/null 2>&1
+eq "a worktree on another run's branch isn't this run's" "done|null" "$(jq -r '"\(.status)|\(.wikiAsked)"' "$F/acme-api-13.json")"
+tk acme-api-14; WT_LOCAL=1 wt api acme-api-14; "$A" _work acme-api-14 >/dev/null 2>&1
+eq "nor a worktree with no change" "done|null" "$(jq -r '"\(.status)|\(.wikiAsked)"' "$F/acme-api-14.json")"
+tk acme-api-15; wt api acme-api-15 src/a.ts; echo "gitdir: $T/nowhere" > "$T/wikiws/.worktrees/acme-api-15-api/.git"
+"$A" _work acme-api-15 >/dev/null 2>&1
+eq "a worktree git can't read isn't sent back" "done|null" "$(jq -r '"\(.status)|\(.wikiAsked)"' "$F/acme-api-15.json")"
+has "and the log says it wasn't checked" "acme-api-15: the wiki check couldn't read" "$(cat "$AUTOPILOT_STATE/autopilot.log")"
+tk acme-api-17; WT_NOUP=1 wt api acme-api-17 src/a.ts docs/vault/log.md; "$A" _work acme-api-17 >/dev/null 2>&1
+eq "a branch pushed with no upstream is read where it was pushed" "done|null" "$(jq -r '"\(.status)|\(.wikiAsked)"' "$F/acme-api-17.json")"
+tk acme-api-20; WT_MAIN=1 wt api acme-api-20 src/a.ts; "$A" _work acme-api-20 >/dev/null 2>&1
+eq "one whose upstream is still origin/main is read where it was pushed too: missed" "queued|true" "$(jq -r '"\(.status)|\(.wikiAsked)"' "$F/acme-api-20.json")"
+tk acme-api-18; WT_BRANCH=autopilot/acme-api-18-first wt api acme-api-18 src/a.ts
+WT_NAME=acme-api-18-api-2 wt api acme-api-18 src/a.ts docs/vault/log.md; "$A" _work acme-api-18 >/dev/null 2>&1
+eq "a retry's worktree is checked, not the one an earlier run left" "done|null" "$(jq -r '"\(.status)|\(.wikiAsked)"' "$F/acme-api-18.json")"
+tk acme-api-19; wt api acme-api-19 src/a.ts; FAKE_GH_FAIL=headRefName "$A" _work acme-api-19 >/dev/null 2>&1
+eq "a PR whose branch can't be read isn't sent back" "done|null" "$(jq -r '"\(.status)|\(.wikiAsked)"' "$F/acme-api-19.json")"
+has "and the log says it wasn't checked" "acme-api-19: the wiki check couldn't read the branch of https://git.example.com/acme/app/pulls/1: not checked" "$(cat "$AUTOPILOT_STATE/autopilot.log")"
+tk acme-ls-7; wt ls acme-ls-7 src/a.ts; "$A" _work acme-ls-7 >/dev/null 2>&1
+eq "nor in a repository with no wiki" "done|null" "$(jq -r '"\(.status)|\(.wikiAsked)"' "$F/acme-ls-7.json")"
+tk acme-web-8; wt web acme-web-8 src/a.ts docs/vault/x.md; "$A" _work acme-web-8 >/dev/null 2>&1
+eq "the check reads the project's folder: another folder's change isn't the wiki's" "queued|true" "$(jq -r '"\(.status)|\(.wikiAsked)"' "$F/acme-web-8.json")"
+# A wiki folder that would leave the checkout, or that isn't a folder, is left out: docs/wiki is read.
+cfg 'PR_SCREENSHOTS=0' 'CODE_HOST=github' 'REPOS="acme/web acme/api acme/ls"' "WORKSPACE=$T/wikiws" "HERDR_SESSION=autopilot-test-$$" \
+  'WIKI_DIR_BY_REPO="acme/web=../up acme/ls=/etc acme/api=docs/.git x/y=wiki"'
+"$A" trust-guards >/dev/null
+prompt="$("$A" prompt wiki-acme-web)"
+has "a bad folder: the wiki prompt reads docs/wiki" "\`docs/wiki/index.md\`, the root" "$prompt"
+hasnt "and never the bad one" "../up" "$prompt"
+prompt="$("$A" prompt acme-web-8)"
+for bad in ../up /etc docs/.git; do hasnt "the ticket prompt names no bad folder: $bad" "$bad" "$prompt"; done
+has "the log says each was left out" "WIKI_DIR_BY_REPO has \"acme/web=../up\", not owner/repo=<folder>: left out" "$(cat "$AUTOPILOT_STATE/autopilot.log")"
+tk acme-web-16; wt web acme-web-16 src/a.ts; "$A" _work acme-web-16 >/dev/null 2>&1
+eq "and the check reads docs/wiki" "queued|true" "$(jq -r '"\(.status)|\(.wikiAsked)"' "$F/acme-web-16.json")"
+has "a project in wikiDirByRepo that isn't in REPOS is a warning" "wikiDirByRepo names x/y, which isn't in REPOS" "$("$A" json | jq -r .warn)"
+echo '{"autopilot": {"wikiDirByRepo": "acme/web=docs/vault/"}}' > "$BLOCKODILE_SETTINGS"; "$A" trust-guards >/dev/null
+has "settings.json's wikiDirByRepo is checked where it's set" "can't be read" "$("$A" doctor 2>&1)"
+echo '{"autopilot": {"wikiDirByRepo": "acme/web=docs/vault"}}' > "$BLOCKODILE_SETTINGS"; "$A" trust-guards >/dev/null
+eq "and a good one is read" "acme/web=docs/vault" "$("$A" json | jq -r .wikiDirByRepo)"
+rm -f "$BLOCKODILE_SETTINGS" "$FAKE_HERDR/up"; unset FAKE_GH_BRANCH
 
 echo "# a PR Autopilot opened is reviewed by itself (#16)"
 auto_cfg() { cfg 'PR_SCREENSHOTS=0' 'TICKETS=github' 'CODE_HOST=github' 'REPOS="acme/web acme/api"' "WORKSPACE=$T/ws" "HERDR_SESSION=autopilot-test-$$" \
@@ -2413,6 +2647,15 @@ set_st fix-acme-api-91 done; heads aaa4 bbb4 false "" > "$T/heads4.json"; FAKE_G
 eq "only Autopilot's own PRs: a branch a person works on gets no round" "done|0" "$(jq -r .status "$F/fix-acme-api-91.json")|$(grep -c aaa4 "$AUTOPILOT_STATE/ci-handled")"
 heads aaa4 bbb4 | jq '.data.search.nodes[0].isDraft = true' > "$T/heads4d.json"; FAKE_GH_MINE="$T/heads4d.json" "$A" refresh >/dev/null
 eq "nor a draft with red CI" "done|0" "$(jq -r .status "$F/fix-acme-api-91.json")|$(grep -c aaa4 "$AUTOPILOT_STATE/ci-handled")"
+jq -n '{id: "wiki-acme-api", kind: "wiki", status: "paused"}' > "$F/wiki-acme-api.json"
+heads aaa5 bbb5 | jq '.data.search.nodes[0].headRefName = "autopilot/wiki-acme-api-pages"' > "$T/heads5w.json"
+FAKE_GH_MINE="$T/heads5w.json" "$A" refresh >/dev/null
+eq "nor a wiki's PR its run is still at" "done|" "$(jq -r .status "$F/fix-acme-api-91.json")|$(grep aaa5 "$AUTOPILOT_STATE/ci-handled")"
+heads aaa5 bbb5 | jq '.data.search.nodes[0].headRefName = "autopilot/wiki-acme-api-x-pages"' > "$T/heads5x.json"
+FAKE_GH_MINE="$T/heads5x.json" "$A" refresh >/dev/null
+eq "but another project's wiki, its name only starting the same, gets its round" "queued|aaa5" "$(jq -r '"\(.status)|\(.sha)"' "$F/fix-acme-api-91.json")"
+set_st fix-acme-api-91 done; sed -i.bak '/aaa5/d' "$AUTOPILOT_STATE/ci-handled"
+rm "$F/wiki-acme-api.json"
 jq -n '{id: "abc-9", kind: "ticket", status: "paused"}' > "$F/abc-9.json"
 heads aaa5 bbb5 > "$T/heads5.json"; FAKE_GH_MINE="$T/heads5.json" "$A" refresh >/dev/null
 eq "nor a PR its ticket's run is still at: the head waits" "done|" "$(jq -r .status "$F/fix-acme-api-91.json")|$(grep aaa5 "$AUTOPILOT_STATE/ci-handled")"

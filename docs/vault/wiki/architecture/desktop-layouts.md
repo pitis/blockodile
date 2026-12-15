@@ -46,7 +46,7 @@ The layout templates, the grid each sidebar session keeps, and how they're saved
   of the agent's tab, which would stop the session moving in the sidebar: `SharesTab`), opened in
   the session's folder. Every plain shell opens there (`shell_args` passes `--cwd`), Add Shell
   command's included (a folder gone, as a removed worktree's, is left out: Herdr's default then).
-  **Tabs** (Pane's, `chat_tabs`, `show_tab`, `header_tabs`): the terminal's header has one, Chat
+  **Tabs** (Pane's, `chat_tabs`, `show_tab`, `header_tabs`): the terminal's header has Wiki for a project and Chat
   for a Claude (Terminal for another agent or a shell: `claude_shown`), while the chat block isn't
   on the grid, and the chat's header the terminal's tab while the terminal isn't (named Terminal
   while the chat view's own Chat tab is beside it); a tab's block takes the shown one's place (`swap`), and
@@ -54,12 +54,11 @@ The layout templates, the grid each sidebar session keeps, and how they're saved
   **No Board tab on a session** (the owner, 2026-12-07: "you already have a board button in the
   project", over 2026-11-11's "the board should be the first tab in any new session"): the
   sidebar's Board row is the way to it. ⌘K Team board still shows it in the chat block, its tab
-  there only as its own label (`tab_shown`). After its Chat tab a running Claude's own pane has its
-  model chip (`claude_chip`: the message box's, with its menu) in place of its name and LIVE ("it
-  already says claude live… i would have imagined you can see faster the model and effort"), once
-  its model or effort is read (`header_status`): before a session's first reply, after `/clear`,
-  and without Herdr's Claude hook, the name and LIVE stay. A ticket's run and a DISCONNECTED pane
-  keep theirs beside the chip; another agent and a shell have no chip (`header_says`). A pane the
+  there only as its own label (`tab_shown`). A connected Claude pane omits its name and LIVE from
+  the terminal header, including before the first reply and after `/clear`. Once the model or
+  effort is available (`header_status`), the chip appears after the Chat tab or in the message
+  box when Chat is beside the terminal. Ticket runs, disconnected panes, shells and other agents
+  keep their titles and states (`header_says`). A pane the
   window started Claude in counts as a Claude's only until Herdr names an agent there
   (`started_claude`), so a Claude quit is a Terminal again. For the chip the transcript is read
   while a Claude runs in the session shown, chat block or not (`sync_chat`), each time one is

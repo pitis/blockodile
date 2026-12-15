@@ -597,6 +597,9 @@ impl Desktop {
         if self.changes.shown {
             return block(header, self.changes_view(cx));
         }
+        if self.wiki.shown && self.has_wiki_tab() {
+            return block(header, self.wiki_view(cx));
+        }
         let says = |t: &str| empty(t).into_any_element();
         // A ticket's conversation doesn't wait for its tab or for Herdr (`chat_session`).
         let known = self.selected_item().is_some_and(|i| i.session.is_some());

@@ -35,8 +35,17 @@ pub enum Page {
     Automations,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum ProjectTab {
+    #[default]
+    Board,
+    Wiki,
+    Readiness,
+}
+
 #[derive(Default)]
 pub struct Start {
+    pub tab: ProjectTab,
     /// What's typed in each project's box, by its workspace, and whether the keys are the box's
     /// (else the board's).
     drafts: HashMap<String, String>,
@@ -283,13 +292,10 @@ pub fn type_key(draft: &mut String, k: &Keystroke) -> Typed {
     Typed::Edited
 }
 
-/// Whether the keys are the board's: on a project's page unless its Readiness tab shows
-/// (`readiness`); with no page, on the Board tab while its block is focused (`tab`). Never on the
-/// welcome guide: the grid under it is hidden, and ⌘↵ on its Board tab would start the picked
-/// card's run unseen.
-pub fn board_has_keys(page: Option<&Page>, tab: bool, readiness: bool) -> bool {
+/// Only the visible Board can act on its picked ticket. In the grid it also needs focus.
+pub fn board_has_keys(page: Option<&Page>, tab: bool, active: ProjectTab) -> bool {
     match page {
-        Some(Page::Project(_)) => !readiness,
+        Some(Page::Project(_)) => active == ProjectTab::Board,
         Some(Page::Welcome | Page::Usage | Page::Automations) => false,
         None => tab,
     }
@@ -344,7 +350,7 @@ impl Desktop {
         if self.page == Some(Page::Welcome) {
             self.welcome_seen();
         }
-        self.readiness.shown = false;
+        self.start.tab = ProjectTab::Board;
         self.readiness_once(&w, cx);
         self.page = Some(Page::Project(w));
         self.start.typing = false;
@@ -441,11 +447,11 @@ impl Desktop {
         let Some(w) = self.page_project().map(String::from) else {
             return false;
         };
-        // The Readiness tab's own key is Escape, back to the Board; what's typed isn't the hidden box's.
-        if self.readiness.shown {
+        // Search gets Escape first. Other tabs must never type into the hidden ticket box.
+        if self.start.tab != ProjectTab::Board {
             let back = k.key == "escape" && !k.modifiers.modified();
             if back {
-                self.readiness.shown = false;
+                self.start.tab = ProjectTab::Board;
                 cx.notify();
             }
             return back;
@@ -605,30 +611,62 @@ impl Desktop {
             .map_or_else(|| w.to_string(), |x| x.label.clone())
     }
 
-    /// In place of the blocks: the Board's tab and tools, a line saying what the page is for, the
-    /// project's board, the box, and Claude's last answer there; or, on its Readiness tab, the
-    /// project's readiness (`readiness.rs`).
+    /// Board, Wiki and Readiness share the project page without changing the selected session.
     pub(crate) fn page_view(&self, w: &str, cx: &mut Context<Self>) -> AnyElement {
         let name = self.project_name(w);
-        let readiness = self.readiness.shown;
+        let active = self.start.tab;
         let header = div()
             .flex()
             .flex_1()
             .min_w_0()
             .items_center()
             .gap(px(8.))
-            .child(self.board_tab(!readiness).on_click(cx.listener(
-                |this, _: &ClickEvent, _, cx| {
-                    this.readiness.shown = false;
-                    cx.notify()
-                },
-            )))
+            .child(
+                self.board_tab(active == ProjectTab::Board)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.start.tab = ProjectTab::Board;
+                        this.wiki.finding = false;
+                        cx.notify()
+                    })),
+            )
+            .when(self.has_wiki_tab(), |d| {
+                d.child(
+                    crate::ticket_board::tab("Wiki", None, active == ProjectTab::Wiki).on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.start.tab = ProjectTab::Wiki;
+                            this.tickets.finding = false;
+                            this.start.typing = false;
+                            this.wiki.finding = false;
+                            this.read_wiki(cx);
+                            cx.notify();
+                        }),
+                    ),
+                )
+            })
             .child(self.readiness_tab(w, cx))
             .child(div().flex_1())
-            .child(match readiness {
-                true => self.readiness_tools(w, cx),
-                false => self.board_tools(false, cx),
+            .when(active == ProjectTab::Readiness, |d| {
+                d.child(self.readiness_tools(w, cx))
+            })
+            .when(active == ProjectTab::Board, |d| {
+                d.child(self.board_tools(false, cx))
             });
+        let body = match active {
+            ProjectTab::Wiki => self.wiki_view(cx),
+            ProjectTab::Readiness => self.readiness_view(w, cx),
+            ProjectTab::Board => self.project_board(w, &name, cx),
+        };
+        div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .p(px(3.))
+            .child(block(header, body).flex_1())
+            .into_any_element()
+    }
+
+    fn project_board(&self, w: &str, name: &str, cx: &mut Context<Self>) -> AnyElement {
         let says = div()
             .flex()
             .flex_none()
@@ -653,19 +691,7 @@ impl Desktop {
             .child(self.ticket_board(cx))
             .child(self.start_box(w, cx))
             .children(self.talk_answer(w));
-        let body = match readiness {
-            true => self.readiness_view(w, cx),
-            false => body.into_any_element(),
-        };
-        // The blocks' own inset, so the page sits where they do.
-        div()
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .p(px(3.))
-            .child(block(header, body).flex_1())
-            .into_any_element()
+        body.into_any_element()
     }
 
     /// Whether the box shows its caret: its keys aren't the Find field's, a dock panel's line's, the
@@ -795,7 +821,10 @@ impl Desktop {
             _ if self.page == Some(Page::Welcome) => "click a step's button to do it · Esc back",
             _ if self.page == Some(Page::Usage) => "Esc back",
             _ if self.page == Some(Page::Automations) => self.automations_keys_line(),
-            _ if self.readiness.shown => "click a criterion for its reason and fix · Esc board",
+            _ if self.start.tab == ProjectTab::Wiki => "/ search · Esc board",
+            _ if self.start.tab == ProjectTab::Readiness => {
+                "click a criterion for its reason and fix · Esc board"
+            }
             true => "↵ send · ⇧↵ new line · Tab board · Esc clear, then board",
             false => "←→↑↓ pick · ↵ details · ⌘↵ start · / find · type to write · Esc back",
         }
@@ -811,16 +840,20 @@ mod tests {
     fn the_board_under_the_queue_takes_no_key() {
         let project = Page::Project("w1".into());
         assert!(
-            board_has_keys(Some(&project), false, false),
+            board_has_keys(Some(&project), false, ProjectTab::Board),
             "its page is its board"
         );
         assert!(
-            !board_has_keys(Some(&project), false, true),
+            !board_has_keys(Some(&project), false, ProjectTab::Readiness),
             "nor under its page's Readiness tab"
         );
-        assert!(board_has_keys(None, true, true) && !board_has_keys(None, false, false));
+        assert!(!board_has_keys(Some(&project), true, ProjectTab::Wiki));
         assert!(
-            !board_has_keys(Some(&Page::Welcome), true, false),
+            board_has_keys(None, true, ProjectTab::Wiki)
+                && !board_has_keys(None, false, ProjectTab::Board)
+        );
+        assert!(
+            !board_has_keys(Some(&Page::Welcome), true, ProjectTab::Board),
             "nor under the welcome guide, on the very first launch"
         );
     }

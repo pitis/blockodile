@@ -52,6 +52,8 @@ mod ticket_spec;
 mod usage;
 mod web;
 mod welcome;
+mod wiki;
+mod wiki_view;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -803,6 +805,7 @@ struct Desktop {
     tickets: ticket_board::TicketBoard,
     /// The Changes tab: the selected ticket's pull request (`pr_view.rs`).
     changes: pr_view::Changes,
+    wiki: wiki_view::WikiTab,
     /// Each ticket's text as its tracker gave it, by its key, for the Specs panel
     /// (`ticket_spec.rs`). And whether the panel was opened for a ticket once this run.
     ticket_specs: HashMap<String, model::SpecRead>,
@@ -1145,6 +1148,7 @@ impl Desktop {
             approving: None,
             tickets: ticket_board::TicketBoard::default(),
             changes: pr_view::Changes::default(),
+            wiki: wiki_view::WikiTab::default(),
             chat: None,
             chat_shown: Vec::new(),
             chat_drafts: HashMap::new(),
@@ -3980,7 +3984,11 @@ impl Desktop {
                 false => self.queue_key(k, window, cx),
             };
         }
-        if self.queue_move_key(k, cx) || self.page_key(k, cx) || self.ticket_key(k, cx) {
+        if self.queue_move_key(k, cx)
+            || self.wiki_key(k, cx)
+            || self.page_key(k, cx)
+            || self.ticket_key(k, cx)
+        {
             return cx.stop_propagation();
         }
         if self.keys.is_mod_digit(k) {
@@ -4000,8 +4008,9 @@ impl Desktop {
         } else if (self.page.is_none()
             && self.chat_focused()
             && !self.tickets.shown
-            // Not into the chat's draft from under the Changes tab.
+            // Not into the chat's draft from under the Changes tab or the Wiki tab.
             && !self.changes.shown
+            && !(self.wiki.shown && self.has_wiki_tab())
             && self.chat_key(k, cx))
             || self.reply_key(k, cx)
         {
@@ -5632,15 +5641,10 @@ fn tab_shown(tab: Option<bool>, terminal: bool, beside: bool, board: bool) -> bo
     }
 }
 
-/// What the terminal's header says after its tabs (`terminal_block`): a Claude's model chip, and
-/// whether its session's name and state. The chip is for a running Claude whose model is read
-/// (`status`: `header_status`), with no chat block on the grid (`tabs`: its message box has the chip
-/// then, and two would share an id). Beside it its own `live` `pane` isn't named again: its row
-/// names it and LIVE is every connected pane's (the owner, 2026-12-07: "it already says claude
-/// live… i would have imagined you can see faster the model and effort").
-fn header_says(tabs: bool, status: bool, pane: bool, live: bool) -> (bool, bool) {
-    let chip = tabs && status;
-    (chip, !(chip && pane && live))
+/// The sidebar already names a connected Claude pane, even before its first reply.
+/// When Chat is beside the terminal, the message box owns the model chip.
+fn header_says(tabs: bool, status: bool, claude_pane: bool, live: bool) -> (bool, bool) {
+    (tabs && status, !(claude_pane && live))
 }
 
 /// `fold_room`, while its terminal is folded: as last `set` by hand, else open. A terminal that
@@ -6789,8 +6793,8 @@ impl Desktop {
         // Pane's tabs, unless the chat is on the grid beside it (its header has Chat then; the
         // terminal keeps its icon).
         let tabs = !(self.grid.blocks.iter()).any(|(b, _)| *b == Block::Chat);
-        let pane = matches!(self.selected, Some(Sel::Pane(_)));
-        let (chip, named) = header_says(tabs, self.header_status().is_some(), pane, live);
+        let claude_pane = self.selected.as_ref().is_some_and(|sel| self.is_agent(sel));
+        let (chip, named) = header_says(tabs, self.header_status().is_some(), claude_pane, live);
         let header = div()
             .flex()
             .flex_1()
@@ -7752,6 +7756,7 @@ mod tests {
             review_rules_by_repo: None,
             review_skills_by_repo: None,
             tracker_by_repo: None,
+            wiki_dir_by_repo: None,
             guards: model::Guards::default(),
             warn: None,
         };
@@ -8530,16 +8535,21 @@ mod tests {
 
     #[test]
     fn a_claude_s_own_pane_says_its_model_in_its_header_not_its_name_and_live_again() {
-        // (tabs, a running Claude's model read, its own pane, live) -> (the chip, name and state)
+        // (tabs, a running Claude's model read, Claude pane, live) -> (the chip, name and state)
         assert_eq!(header_says(true, true, true, true), (true, false));
         assert_eq!(
             header_says(true, false, true, true),
+            (false, false),
+            "before the first reply or after /clear"
+        );
+        assert_eq!(
+            header_says(true, false, false, true),
             (false, true),
-            "no model read yet, a Claude quit there, a shell: as before"
+            "a shell or another agent keeps its name and state"
         );
         assert_eq!(
             header_says(false, true, true, true),
-            (false, true),
+            (false, false),
             "beside the chat block, whose message box has the chip"
         );
         assert_eq!(

@@ -31,7 +31,9 @@ five efforts, as it reaches claude's command line ([[wiki/decisions/2026-12-02-r
 `runModelByKind` likewise `kind=model` pairs, a model's name starting with a letter or digit (#39: `MODEL_PAIR`, the
 window's `MODEL_WORD`, held to the same text by a test; `:` and `@` for Bedrock and Vertex ids, a trailing `[1m]`); a run's
 model is its kind's (a Bug ticket's `bug=`, a red CI's fix round's `ci=` first), else `runModel`; by default `ci=sonnet
-mention=sonnet` (#39); the kinds, `ci` included, are effort's too;
+mention=sonnet` (#39); the kinds, `ci` included, are effort's too, and `wiki` (a project's wiki run, #37) is one of them;
+`wikiDirByRepo` `owner/repo=<folder>` pairs, the folder inside the repository (`wikidirs`, the engine's `WIKI_DIR_PAIR`; the
+window's `Kind::WikiDirs`; a pair whose project isn't in `REPOS` is a warning in the snapshot);
 other keys strings or arrays of them; the tool lists arrays), `null` keeping the default; anything
 else fails the whole read and stops commands. Found in review: without the checks a trusted string
 `tickEvery` reached bash arithmetic, which runs a subscript as a command, `2.0` slipped past the
@@ -43,7 +45,7 @@ the owner from stopping one. The menu bar's `limits.env` still wins over the lim
 
 Keys: `tickets`, `trackerByRepo` (each project's own tracker: `owner/repo=github`, `=off`,
 `=jira:KEY` or `=linear:KEY`, checked as its own kind, `trackers`), `codeHost`, `workspace`, `repos`, `reviewAuthors`, `reviewers`, `branchPrefix`,
-`maxTickets`, `maxReviews`, `tickEvery`, `runModel`, `runModelByKind`, `runEffort`, `runEffortByKind`, `runMinutes`, `runMinutesByRepo`, `prScreenshots`, `reviewRules`, `reviewRulesByRepo`, `reviewSkillsByRepo`, `reviewRounds`, `reviewPriority`, `permissionMode`,
+`maxTickets`, `maxReviews`, `tickEvery`, `runModel`, `runModelByKind`, `runEffort`, `runEffortByKind`, `runMinutes`, `runMinutesByRepo`, `wikiDirByRepo`, `prScreenshots`, `reviewRules`, `reviewRulesByRepo`, `reviewSkillsByRepo`, `reviewRounds`, `reviewPriority`, `permissionMode`,
 `contextWindowTokens`, `screenWithClaude` (a boolean becomes 1 or 0, an array space-joined words),
 the lists `extraAllowedTools` and `extraDeniedTools` (bash arrays), and the trackers' (words):
 `jiraJql`, `jiraBoard`, `jiraStartStatus`, `jiraReviewStatus`, `jiraMergedStatus`, `linearFilter` (its JSON as a

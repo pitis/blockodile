@@ -8,7 +8,7 @@ use std::path::Path;
 use gpui::SharedString;
 
 /// What a file shows at most: 512 KiB, 2,000 lines.
-const MAX_BYTES: u64 = 512 << 10;
+pub const MAX_BYTES: u64 = 512 << 10;
 const MAX_LINES: usize = 2000;
 
 /// A spec as drawn: its lines, styled once (not each frame), or why it can't be shown.

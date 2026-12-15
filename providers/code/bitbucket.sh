@@ -19,6 +19,7 @@ case "${1:-}" in
   pr-state)
     safe_repo "$2" "$3"
     api GET "$base/repositories/$2/pullrequests/$3" | jq -r 'if .state == "OPEN" then "OPEN" elif .state == "MERGED" then "MERGED" else "CLOSED" end' ;;
+  pr-head) safe_repo "$2" "$3"; api GET "$base/repositories/$2/pullrequests/$3" | jq -c '{branch: .source.branch.name}' ;;
   pr-text)
     safe_repo "$2" "$3"
     me="$(api GET "$base/user" 2>/dev/null | jq -r '.uuid // empty')"
@@ -30,5 +31,5 @@ case "${1:-}" in
   mentions|replied) ;;  # @mentions are read on GitHub only so far
   merged) ;;  # so are my merged ones
   clone-url) echo "https://bitbucket.org/$2.git" ;;
-  *) die "usage: review-requests | pr-state <repo> <n> | pr-text <repo> <n> | clone-url <repo>" ;;
+  *) die "usage: review-requests | pr-state <repo> <n> | pr-head <repo> <n> | pr-text <repo> <n> | clone-url <repo>" ;;
 esac

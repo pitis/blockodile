@@ -23,6 +23,7 @@ const COMMANDS: Record<string, string> = {
   resume: 'Turn the agent back on',
   tail: "Follow an item's run",
   usage: 'Runs, PRs and cost per project: [week|month|all] [--json|--csv]',
+  wiki: "Write a project's wiki into its repository (owner/repo)",
   automation:
     'A prompt of yours on a schedule: list, add, edit, run, pause, resume, remove, log (starters, check)',
   readiness: 'How ready a repository is for an agent: [<folder>] [--json] [--last]',

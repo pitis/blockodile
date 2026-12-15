@@ -17,10 +17,11 @@ Read `index.md` first.
 ## Updated with every ticket
 
 Before opening the PR, on the PR's own branch (a note written in the main checkout is never
-committed): a feature page in `wiki/architecture/` or a dated decision note, its `[[wikilink]]`
-in `index.md`, a line in `log.md` (`## [YYYY-MM-DD HH:MM] <op> | <title>`). Only when the change
-alters how the system works, settles a decision, records a measurement, or documents a trap.
-Correct stale pages you notice.
+committed): **every PR adds a line to `log.md`** (`## [YYYY-MM-DD HH:MM] <op> | <title>`). Pages
+change only when the change alters how the system works, settles a decision, records a
+measurement, or documents a trap: then a feature page in `wiki/architecture/` or a dated decision
+note, and its `[[wikilink]]` in `index.md`. Correct stale pages you notice. (The owner's ruling on
+#37; theirs to change.)
 
 A Stop hook (`scripts/vault-check.sh`) blocks once per branch when code changed and the vault
 did not.
