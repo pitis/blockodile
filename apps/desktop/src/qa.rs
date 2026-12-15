@@ -4,6 +4,7 @@
 //! included, makes it stale. Merge waits for the required ones (`gate`); nothing here merges.
 
 use std::fs;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -14,6 +15,8 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, div, px,
 };
 use serde::{Deserialize, Serialize};
+
+use sha2::{Digest, Sha256};
 
 use crate::{AMBER, BRIGHT, DIM, Desktop, FG, LIME, LINE, RED, button, c};
 
@@ -34,7 +37,7 @@ pub struct Config {
     pub checks: Vec<Spec>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Spec {
     pub name: String,
@@ -50,6 +53,13 @@ pub struct Spec {
     pub timeout_minutes: u64,
 }
 
+impl Spec {
+    fn fingerprint(&self) -> String {
+        let bytes = serde_json::to_vec(self).expect("a check has only JSON fields");
+        format!("{:x}", Sha256::digest(bytes))
+    }
+}
+
 fn minutes() -> u64 {
     20
 }
@@ -62,10 +72,14 @@ pub fn parse(text: &str) -> Result<Config, String> {
         return Err(format!("{CONFIG}: list 1 to 20 checks"));
     }
     for (i, s) in cfg.checks.iter().enumerate() {
-        let named = !s.name.is_empty()
+        let named = !matches!(s.name.as_str(), "" | "." | "..")
             && s.name.len() <= 40
             && (s.name.chars()).all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
-        if !named || cfg.checks[..i].iter().any(|o| o.name == s.name) {
+        if !named
+            || cfg.checks[..i]
+                .iter()
+                .any(|o| o.name.eq_ignore_ascii_case(&s.name))
+        {
             return Err(format!(
                 "{CONFIG}: check {} needs a unique plain name",
                 i + 1
@@ -87,7 +101,7 @@ pub enum State {
     Passed,
     Failed,
     Unavailable,
-    /// Shown only: it ran on another head.
+    /// Shown only: the head or check definition changed.
     Stale,
     /// Shown only: no run of it is kept.
     NotRun,
@@ -119,6 +133,8 @@ pub struct Results {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Outcome {
+    #[serde(default)]
+    pub fingerprint: String,
     pub name: String,
     pub required: bool,
     pub state: State,
@@ -130,7 +146,7 @@ pub struct Outcome {
     pub seconds: u64,
 }
 
-/// Each configured check as shown for `head`: its kept outcome, stale when of another head.
+/// Each configured check as shown for `head`: its kept outcome, stale on a head or definition change.
 pub fn shown<'a>(
     cfg: &'a Config,
     results: Option<&'a Results>,
@@ -140,7 +156,9 @@ pub fn shown<'a>(
         .map(|s| {
             let o = results.and_then(|r| r.checks.iter().find(|o| o.name == s.name));
             let state = match (o, results) {
-                (Some(_), Some(r)) if r.head != head => State::Stale,
+                (Some(o), Some(r)) if r.head != head || o.fingerprint != s.fingerprint() => {
+                    State::Stale
+                }
                 (Some(o), _) => o.state,
                 _ => State::NotRun,
             };
@@ -219,11 +237,31 @@ fn default_branch(folder: &Path) -> String {
     .unwrap_or_else(|_| "origin/main".into())
 }
 
-/// The project's QA config on its default branch as last fetched: None when it has none.
-pub fn config(folder: &Path) -> Result<Option<Config>, String> {
+/// Pin the freshly fetched default tip. Background strip reads must leave the PR's FETCH_HEAD alone.
+fn fetch_base(folder: &Path) -> Result<String, String> {
     let base = default_branch(folder);
+    let short = base.strip_prefix("origin/").unwrap_or(&base);
+    let refspec = format!("+refs/heads/{short}:refs/remotes/origin/{short}");
+    git(
+        folder,
+        &[
+            "fetch",
+            "--quiet",
+            "--no-write-fetch-head",
+            "origin",
+            &refspec,
+        ],
+    )?;
+    git(folder, &["rev-parse", &base])
+}
+
+pub fn config(folder: &Path) -> ConfigRead {
+    config_at(folder, &fetch_base(folder)?)
+}
+
+fn config_at(folder: &Path, base: &str) -> ConfigRead {
     // Only a successful, empty listing means no QA. A missing ref or clone is an error.
-    if git(folder, &["ls-tree", "--full-tree", &base, "--", CONFIG])?.is_empty() {
+    if git(folder, &["ls-tree", "--full-tree", base, "--", CONFIG])?.is_empty() {
         return Ok(None);
     }
     parse(&git(folder, &["show", &format!("{base}:{CONFIG}")])?).map(Some)
@@ -243,9 +281,7 @@ pub fn run(
 ) -> Result<Results, String> {
     let (_, n) = crate::pr::github(url).ok_or("QA runs on GitHub pull requests only")?;
     let kept = self::path(state, url).ok_or("QA runs on GitHub pull requests only")?;
-    let base = default_branch(folder);
-    let short = base.strip_prefix("origin/").unwrap_or(&base);
-    git(folder, &["fetch", "--quiet", "origin", short])?;
+    let base_sha = fetch_base(folder)?;
     git(
         folder,
         &["fetch", "--quiet", "origin", &format!("refs/pull/{n}/head")],
@@ -253,32 +289,33 @@ pub fn run(
     if git(folder, &["rev-parse", "FETCH_HEAD"])? != head {
         return Err("Commits were pushed since: Refresh, then run QA again".into());
     }
-    let cfg = config(folder)?.ok_or_else(|| {
+    let cfg = config_at(folder, &base_sha)?.ok_or_else(|| {
         format!(
             "No QA configured: add {CONFIG} on its default branch (.blockodile/processes/qa.md)"
         )
     })?;
-    let base_sha = git(folder, &["rev-parse", &base])?;
-    let stem = kept
-        .file_stem()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .to_string();
-    let scratch =
-        std::env::temp_dir().join(format!("blockodile-qa-{stem}-{}", crate::model::now()));
-    let src = scratch.join("src");
-    let src_s = src.to_string_lossy().to_string();
-    git(
-        folder,
-        &["worktree", "add", "--quiet", "--detach", &src_s, head],
-    )?;
-    let out = kept.with_extension("").join(head);
-    let checks = (cfg.checks.iter())
-        .map(|s| check(s, &src, &scratch, &out, path))
-        .collect();
-    // The checkout and its scratch home go; the logs and evidence stay.
-    let _ = git(folder, &["worktree", "remove", "--force", &src_s]);
-    let _ = fs::remove_dir_all(&scratch);
+    let runs = kept.with_extension("").join(head);
+    fs::create_dir_all(&runs).map_err(|e| e.to_string())?;
+    let out = tempfile::Builder::new()
+        .prefix("run-")
+        .tempdir_in(runs)
+        .map_err(|e| e.to_string())?
+        .keep();
+    let mut checks = Vec::new();
+    for spec in &cfg.checks {
+        let scratch = tempfile::Builder::new()
+            .prefix("blockodile-qa-")
+            .tempdir()
+            .map_err(|e| e.to_string())?;
+        let src = scratch.path().join("src");
+        let src_s = src.to_string_lossy();
+        git(
+            folder,
+            &["worktree", "add", "--quiet", "--detach", &src_s, head],
+        )?;
+        checks.push(check(spec, &src, scratch.path(), &out, path));
+        git(folder, &["worktree", "remove", "--force", &src_s])?;
+    }
     let r = Results {
         url: url.into(),
         head: head.into(),
@@ -286,16 +323,18 @@ pub fn run(
         at: crate::model::now(),
         checks,
     };
-    fs::create_dir_all(kept.parent().unwrap_or(state)).map_err(|e| e.to_string())?;
     let json = serde_json::to_vec_pretty(&r).map_err(|e| e.to_string())?;
     fs::write(&kept, json).map_err(|e| format!("{}: {e}", kept.display()))?;
     Ok(r)
 }
 
-/// One check, in `src`, its output in `out/<name>.log`.
+/// One check, in `src`, its output in `out/logs/<name>.log`.
 fn check(s: &Spec, src: &Path, scratch: &Path, out: &Path, path: &str) -> Outcome {
-    let (log, evidence) = (out.join(format!("{}.log", s.name)), out.join(&s.name));
+    let logs = out.join("logs");
+    let log = logs.join(format!("{}.log", s.name));
+    let evidence = out.join("evidence").join(&s.name);
     let mut o = Outcome {
+        fingerprint: s.fingerprint(),
         name: s.name.clone(),
         required: s.required,
         state: State::Unavailable,
@@ -303,6 +342,16 @@ fn check(s: &Spec, src: &Path, scratch: &Path, out: &Path, path: &str) -> Outcom
         log: log.to_string_lossy().into(),
         evidence: evidence.to_string_lossy().into(),
         seconds: 0,
+    };
+    let (home, tmp) = (scratch.join("home"), scratch.join("tmp"));
+    let files = ([&logs, &evidence, &home, &tmp]
+        .iter()
+        .try_for_each(fs::create_dir_all))
+    .and_then(|_| fs::File::create(&log))
+    .and_then(|f| f.try_clone().map(|e| (f, e)));
+    let Ok((stdout, stderr)) = files else {
+        o.why = format!("Its log couldn't be written in {}", out.display());
+        return o;
     };
     let lacks: Vec<&str> = (s.needs.iter())
         .filter(|t| crate::install::on_path(t, path).is_none())
@@ -312,16 +361,6 @@ fn check(s: &Spec, src: &Path, scratch: &Path, out: &Path, path: &str) -> Outcom
         o.why = format!("Needs {}, not on PATH", lacks.join(", "));
         return o;
     }
-    let (home, tmp) = (scratch.join("home"), scratch.join("tmp"));
-    let files = ([&evidence, &home, &tmp]
-        .iter()
-        .try_for_each(fs::create_dir_all))
-    .and_then(|_| fs::File::create(&log))
-    .and_then(|f| f.try_clone().map(|e| (f, e)));
-    let Ok((stdout, stderr)) = files else {
-        o.why = format!("Its log couldn't be written in {}", out.display());
-        return o;
-    };
     let started = Instant::now();
     // A check runs the head's own code: only these of the window's environment reach it.
     let kept = ["HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "TERM"]
@@ -329,6 +368,7 @@ fn check(s: &Spec, src: &Path, scratch: &Path, out: &Path, path: &str) -> Outcom
         .filter_map(|k| std::env::var_os(k).map(|v| (k, v)));
     let child = Command::new("sh")
         .args(["-c", &s.run])
+        .process_group(0)
         .current_dir(src)
         .env_clear()
         .envs(kept)
@@ -351,32 +391,41 @@ fn check(s: &Spec, src: &Path, scratch: &Path, out: &Path, path: &str) -> Outcom
         }
     };
     let limit = Duration::from_secs(s.timeout_minutes * 60);
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(st)) => break Some(st),
-            Ok(None) if started.elapsed() > limit => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break None;
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(250)),
-            Err(_) => break None,
-        }
-    };
+    let status = wait_for_check(&mut child, started, limit);
     o.seconds = started.elapsed().as_secs();
-    (o.state, o.why) = match status.map(|st| st.code()) {
-        None => (
-            State::Failed,
-            format!("Stopped at its {}-minute limit", s.timeout_minutes),
-        ),
-        Some(Some(0)) => (State::Passed, "Exit 0".into()),
-        Some(Some(c)) if UNAVAILABLE.contains(&c) => {
+    (o.state, o.why) = match status {
+        Err(why) => (State::Failed, why),
+        Ok(Some(0)) => (State::Passed, "Exit 0".into()),
+        Ok(Some(c)) if UNAVAILABLE.contains(&c) => {
             (State::Unavailable, format!("Exit {c}: can't run here"))
         }
-        Some(Some(c)) => (State::Failed, format!("Exit {c}")),
-        Some(None) => (State::Failed, "Killed by a signal".into()),
+        Ok(Some(c)) => (State::Failed, format!("Exit {c}")),
+        Ok(None) => (State::Failed, "Killed by a signal".into()),
     };
     o
+}
+
+fn wait_for_check(
+    child: &mut std::process::Child,
+    started: Instant,
+    limit: Duration,
+) -> Result<Option<i32>, String> {
+    let why = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status.code()),
+            Ok(None) if started.elapsed() >= limit => {
+                break format!("Stopped at its {}-second limit", limit.as_secs());
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(250)),
+            Err(e) => break format!("Could not wait for check: {e}"),
+        }
+    };
+    // SAFETY: process_group(0) made this child the leader of its own group.
+    if unsafe { libc::killpg(child.id() as libc::pid_t, libc::SIGKILL) } != 0 {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+    Err(why)
 }
 
 /// The tab's chips for a ticket with more than one pull request: each by its number, the shown one
@@ -740,7 +789,7 @@ mod tests {
     fn removing_the_project_cannot_bypass_known_required_qa() {
         let mut r = Results {
             head: "old".into(),
-            checks: vec![outcome("unit", State::Passed)],
+            checks: vec![outcome(&spec("unit", "z", true), State::Passed)],
             ..Default::default()
         };
         assert_eq!(without_project(Some(&r), "old"), None);
@@ -768,6 +817,9 @@ mod tests {
         assert!(ok.checks[0].required);
         for bad in [
             r#"{"checks":[]}"#,
+            r#"{"checks":[{"name":".","run":"x"}]}"#,
+            r#"{"checks":[{"name":"..","run":"x"}]}"#,
+            r#"{"checks":[{"name":"A","run":"x"},{"name":"a","run":"y"}]}"#,
             r#"{"checks":[{"name":"a b","run":"x"}]}"#,
             r#"{"checks":[{"name":"a","run":"x"},{"name":"a","run":"y"}]}"#,
             r#"{"checks":[{"name":"a","run":" "}]}"#,
@@ -778,9 +830,10 @@ mod tests {
         }
     }
 
-    fn outcome(name: &str, state: State) -> Outcome {
+    fn outcome(spec: &Spec, state: State) -> Outcome {
         Outcome {
-            name: name.into(),
+            fingerprint: spec.fingerprint(),
+            name: spec.name.clone(),
             required: true,
             state,
             why: String::new(),
@@ -802,9 +855,9 @@ mod tests {
         let r = Results {
             head: "h1".into(),
             checks: vec![
-                outcome("e2e", State::Passed),
-                outcome("screens", State::Unavailable),
-                outcome("unit", State::Failed),
+                outcome(&cfg.checks[0], State::Passed),
+                outcome(&cfg.checks[1], State::Unavailable),
+                outcome(&cfg.checks[2], State::Failed),
             ],
             ..Default::default()
         };
@@ -865,12 +918,21 @@ mod tests {
         fn render(&mut self, _: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
             let shown = (self.picked.clone()).unwrap_or_else(|| self.prs[0].clone());
             let prs = self.prs.clone();
-            div()
-                .size_full()
-                .child(pr_tabs(&prs, &shown, cx, |this: &mut Self, u, cx| {
-                    this.picked = Some(u);
-                    cx.notify();
-                }))
+            let tabs = pr_tabs(&prs, &shown, cx, |this: &mut Self, u, cx| {
+                this.picked = Some(u);
+                cx.notify();
+            });
+            let read = if shown == prs[0] {
+                Err("inaccessible".into())
+            } else {
+                Ok(())
+            };
+            match crate::pr_view::changes_panel(Some(tabs), Some(&read), div()) {
+                Ok((panel, _, _)) => {
+                    panel.child(div().size(px(20.)).debug_selector(|| "ready".into()))
+                }
+                Err(panel) => panel,
+            }
         }
     }
 
@@ -899,10 +961,51 @@ mod tests {
         let picked = view.read_with(cx, |v, _| v.picked.clone());
         assert_eq!(picked.as_deref(), Some(prs[1].as_str()));
         assert_eq!(pick_needed(&prs, picked.as_deref(), &prs[1]), None);
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("ready").is_some());
+        for i in [0, 1] {
+            let chip = cx
+                .debug_bounds(["changes-pr-0", "changes-pr-1"][i])
+                .unwrap();
+            cx.simulate_click(chip.center(), gpui::Modifiers::none());
+            cx.run_until_parked();
+            assert_eq!(
+                view.read_with(cx, |v, _| v.picked.clone()),
+                Some(prs[i].clone())
+            );
+        }
         // The other one isn't picked: Merge of it still waits.
         assert!(pick_needed(&prs, picked.as_deref(), &prs[0]).is_some());
         // One pull request: nothing to pick.
         assert_eq!(pick_needed(&prs[..1], None, &prs[0]), None);
+    }
+
+    #[test]
+    fn timeout_stops_the_shell_and_its_child() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut child = Command::new("sh")
+            .current_dir(dir.path())
+            .args(["-c", "sleep 30 & echo $! > pid; wait"])
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let start = Instant::now();
+        let pid = loop {
+            if let Some(pid) = fs::read_to_string(dir.path().join("pid"))
+                .ok()
+                .and_then(|s| s.trim().parse::<i32>().ok())
+            {
+                break pid;
+            }
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert!(wait_for_check(&mut child, start, Duration::ZERO).is_err());
+        let stopped = Instant::now();
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            assert!(stopped.elapsed() < Duration::from_secs(3), "child survived");
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     fn sh(dir: &Path, cmd: &str) {
@@ -918,21 +1021,46 @@ mod tests {
         );
     }
 
+    #[test]
+    fn strip_and_merge_fetch_new_requirements_from_an_initially_empty_base() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path();
+        sh(
+            root,
+            "git init -q -b main && git -c user.name=t -c user.email=t@t commit -qm initial --allow-empty && git clone -q . strip && git clone -q . merge",
+        );
+        let text = r#"{"checks":[{"name":"new","run":"true","required":true}]}"#;
+        fs::create_dir(root.join(".blockodile")).unwrap();
+        fs::write(root.join(CONFIG), text).unwrap();
+        sh(
+            root,
+            "git add .blockodile/qa.json && git -c user.name=t -c user.email=t@t commit -qm config",
+        );
+        assert_eq!(
+            config(&root.join("strip")).unwrap(),
+            Some(parse(text).unwrap())
+        );
+        let url = "https://github.com/acme/app/pull/7";
+        let err = merge_check(Some(&root.join("merge")), url, root, "unchanged").unwrap_err();
+        assert!(err.contains("new not run"), "{err}");
+    }
+
     /// A disposable project with a fake GitHub (a bare remote with a pull request's ref): QA runs
     /// the default branch's checks on the PR's head, isolated, and keeps each check's log.
     #[test]
     fn a_run_checks_the_heads_code_with_the_default_branchs_config() {
-        let root = std::env::temp_dir().join(format!("bk-qa-test-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let (remote, clone, state) = (
-            root.join("remote.git"),
-            root.join("clone"),
-            root.join("state"),
-        );
+        let fixture = tempfile::Builder::new()
+            .prefix("blockodile-qa-test-")
+            .tempdir()
+            .unwrap();
+        let root = fixture.path();
+        let (clone, state) = (root.join("clone"), root.join("state"));
         fs::create_dir_all(&clone).unwrap();
-        sh(&root, "git init -q --bare -b main remote.git");
+        sh(root, "git init -q --bare -b main remote.git");
         let config = r#"{"checks":[
             {"name":"pass","run":"test -f feature && echo $BLOCKODILE_HOME > \"$BLOCKODILE_QA_EVIDENCE/home\"","required":true},
+            {"name":"unit","run":"touch dirty \"$TMPDIR/dirty\" \"$BLOCKODILE_HOME/dirty\" && rm feature"},
+            {"name":"unit.log","run":"test -f feature && test ! -e dirty && test ! -e \"$TMPDIR/dirty\" && test ! -e \"$BLOCKODILE_HOME/dirty\""},
             {"name":"fail","run":"exit 3"},
             {"name":"skip","run":"exit 77"},
             {"name":"tool","run":"true","needs":["no-such-tool-qa"]}]}"#;
@@ -944,10 +1072,7 @@ mod tests {
         );
         sh(
             &clone,
-            &format!(
-                "git remote add origin {} && git push -q origin main && git fetch -q origin && git remote set-head origin main",
-                remote.display()
-            ),
+            "git remote add origin ../remote.git && git push -q origin main && git fetch -q origin && git remote set-head origin main",
         );
         // The PR's head: adds `feature` and tries to turn every check off; its own qa.json is ignored.
         sh(
@@ -958,9 +1083,15 @@ mod tests {
         let url = "https://github.com/acme/app/pull/7";
         let path = std::env::var("PATH").unwrap();
 
+        let listing = || git(&clone, &["worktree", "list", "--porcelain"]).unwrap();
+        let before = listing();
         let r = run(&clone, url, &head, &state, &path).unwrap();
         let by = |n: &str| r.checks.iter().find(|o| o.name == n).unwrap().clone();
-        assert_eq!(r.checks.len(), 4);
+        assert_eq!(r.checks.len(), 6);
+        assert_eq!(by("unit").state, State::Passed);
+        assert_eq!(by("unit.log").state, State::Passed);
+        assert!(Path::new(&by("unit").log).is_file());
+        assert!(Path::new(&by("unit.log").evidence).is_dir());
         assert_eq!(by("pass").state, State::Passed);
         assert_eq!(by("fail").state, State::Failed);
         assert_eq!(by("skip").state, State::Unavailable);
@@ -968,18 +1099,46 @@ mod tests {
         assert!(by("tool").why.contains("no-such-tool-qa"));
         // Its home was the scratch one, not yours, and the evidence stays after the checkout went.
         let home = fs::read_to_string(Path::new(&by("pass").evidence).join("home")).unwrap();
-        assert!(home.contains("blockodile-qa-"), "{home}");
+        let scratch = Path::new(home.trim()).parent().unwrap();
+        assert!(
+            scratch
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("blockodile-qa-")
+        );
         assert!(Path::new(&by("fail").log).is_file());
         assert_eq!(read(&self::path(&state, url).unwrap()), Some(r.clone()));
-        assert!(
-            !git(&clone, &["worktree", "list"])
-                .unwrap()
-                .contains("blockodile-qa-")
-        );
+        assert!(!scratch.join("src").exists());
+        assert!(!scratch.exists());
+        assert_eq!(listing(), before);
 
+        let rerun = run(&clone, url, &head, &state, &path).unwrap();
+        for (old, new) in r.checks.iter().zip(&rerun.checks) {
+            assert!(Path::new(&new.log).is_file());
+            assert!(Path::new(&new.evidence).is_dir());
+            assert_ne!(old.log, new.log);
+            assert_ne!(old.evidence, new.evidence);
+        }
+        assert_eq!(listing(), before);
+        merge_check(Some(&clone), url, &state, &head).unwrap();
+
+        // Publish via the remote path so the clone's origin/main stays behind.
+        fs::write(
+            clone.join(CONFIG),
+            config.replace("test -f feature", "false"),
+        )
+        .unwrap();
+        sh(
+            &clone,
+            "git -c user.name=t -c user.email=t@t commit -qam change && git push -q ../remote.git main",
+        );
+        let err = merge_check(Some(&clone), url, &state, &head).unwrap_err();
+        assert!(err.contains("pass stale"), "{err}");
+        let updated = self::config(&clone).unwrap().unwrap();
+        assert_eq!(shown(&updated, Some(&rerun), &head)[0].1, State::Stale);
         // A head pushed since the one shown: refused, nothing run.
         let err = run(&clone, url, "0000000", &state, &path).unwrap_err();
         assert!(err.contains("pushed since"), "{err}");
-        let _ = fs::remove_dir_all(&root);
     }
 }

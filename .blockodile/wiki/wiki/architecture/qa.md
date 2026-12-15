@@ -26,7 +26,7 @@ test harness draws and clicks the PR chips.
 ## What shows
 
 - **Several pull requests:** a row of chips, one per GitHub pull request on the ticket
-  (`pr::all_of`, `qa::pr_tabs`). The first one shows until you pick another. Merge stays off
+  (`pr::all_of`, `qa::pr_tabs`). The chips stay visible during loading and after read errors. The first PR shows until you pick another. Merge stays off
   until you pick one (`qa::pick_needed`), so it never acts on a guess. A review or fix round has
   one pull request, its own.
 - **The QA strip** sits under the review strip (`qa_strip`). It shows the head shown, when QA
@@ -34,11 +34,11 @@ test harness draws and clicks the PR chips.
   again once results exist). It lists each configured check with passed, failed, unavailable,
   stale or not run, required or optional, why, its time, and Log and Evidence buttons that
   open the local files.
-- **Merge** is offered (⌘K row and button) only when GitHub allows it (`pr::blocked`) and
-  `merge_wait` gives no reason. The reason shows beside Merge. `pr_merge` checks again when the
-  ⌘K confirmation comes back. The task board's Merge runs `qa::merge_check`. It reads the head
-  GitHub has now, refuses while required QA hasn't passed on it, and merges that head with
-  `--match-head-commit`.
+- **Merge** checks the selected pull request again when the ⌘K confirmation comes back.
+  Both the tab and the task board use `pr::merge_fresh`. A behind branch can sync even with
+  failed or stale QA. Sync ends that click. On a merge, `qa::merge_check` checks saved results
+  against the fresh head passed to `--match-head-commit`. Required checks must pass again
+  after a sync changes the head.
 
 ## How a run works (`qa::run`)
 
@@ -49,25 +49,27 @@ test harness draws and clicks the PR chips.
 3. It reads the config from the default branch (`git show origin/<default>:.blockodile/qa.json`),
    never from the head, so a pull request can't rewrite its own checks. `qa::parse` rejects
    unknown fields, duplicate or odd names, and limits outside 1 to 120 minutes.
-4. It runs `git worktree add --detach` of the head in a temp folder. Each check runs there
+4. Each check gets a fresh temp folder and detached worktree at the head. It runs there
    with `sh -c`, using your login PATH. `BLOCKODILE_HOME`, `BLOCKODILE_ROOT` and `TMPDIR`
    point into the scratch folder. `BLOCKODILE_QA_EVIDENCE` is the check's evidence folder.
    `HOME` stays yours so cargo and pnpm caches work.
 5. Exit 0 is passed. 77 or 127, or a `needs` tool missing from PATH, is unavailable. Anything
-   else, or the time limit (the process is killed), is failed.
+   else, or the time limit, is failed. On timeout or a wait error the runner kills the process group.
 6. The checkout and scratch folder are removed. Logs and evidence stay in
-   `<state>/qa/<repo>-<n>/<head>/`. The results go to `<state>/qa/<repo>-<n>.json` with the head,
+   `<state>/qa/<repo>-<n>/<head>/<run>/` in separate `logs/` and `evidence/` folders. The results go to `<state>/qa/<repo>-<n>.json` with the head,
    the default branch's tip and the time.
 
-A result belongs to its head (`qa::shown`). Any push makes it stale, and so does a base sync,
-which is a new merge commit.
+The strip and final merge check fetch the default branch before reading requirements.
+A result belongs to its head and the SHA-256 fingerprint of the parsed check (`qa::shown`).
+A push, base sync, changed definition or missing fingerprint makes it stale.
 
 ## Limits and traps
 
 - **QA runs the head's code on this Mac.** It refuses a fork's pull request (`isCrossRepository`). Each check gets an empty environment except `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LC_ALL`, `TERM` and the variables above. It isn't sandboxed: a check can still write anywhere you can, including the results file. Treat Run QA like running the branch's tests yourself.
 
-- **No project in the window, no gate.** Without a clone, the config can't be read. The strip
-  says so, and Merge goes by GitHub alone. Reading the config with gh would close that gap.
+- **Without a project in the window**, the tab can only enforce requirements recorded in
+  saved results. Add the project to read its configuration and run QA. If a configured
+  project's default branch cannot be read, Merge waits.
 - **One QA run at a time** in the window. It runs on the background executor, and the window
   stays usable.
 - **The fetch writes to your clone:** objects and `origin/<default>`, never a branch or your

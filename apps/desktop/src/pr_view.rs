@@ -1049,20 +1049,19 @@ impl Desktop {
                 this.load_qa(&url, cx);
             }
         }));
-        let read = match self.changes.read.as_ref().filter(|(u, _)| *u == url) {
-            Some((_, Ok(read))) => read,
-            Some((_, Err(why))) => {
-                return div()
-                    .flex()
-                    .flex_col()
-                    .items_start()
-                    .gap(px(8.))
-                    .p(px(12.))
-                    .child(div().text_color(c(RED)).child(why.clone()))
-                    .child(refresh)
-                    .into_any_element();
-            }
-            None => return says("Reading the pull request…"),
+        let prs = self.selected_item().map(pr::all_of).unwrap_or_default();
+        let tabs = (prs.len() > 1).then(|| {
+            crate::qa::pr_tabs(&prs, &url, cx, |this: &mut Self, u, cx| this.pick_pr(u, cx))
+        });
+        let result = self
+            .changes
+            .read
+            .as_ref()
+            .filter(|(u, _)| *u == url)
+            .map(|(_, r)| r);
+        let (panel, read, refresh) = match changes_panel::<_, _, Box<Div>>(tabs, result, refresh) {
+            Ok(ready) => ready,
+            Err(placeholder) => return (*placeholder).into_any_element(),
         };
         let blocked = pr::blocked(&read.pr);
         let head = read.pr.head_ref_oid.clone();
@@ -1075,10 +1074,6 @@ impl Desktop {
         } else {
             blocked.clone().or_else(|| self.merge_wait(&url, &head))
         };
-        let prs = self.selected_item().map(pr::all_of).unwrap_or_default();
-        let tabs = (prs.len() > 1).then(|| {
-            crate::qa::pr_tabs(&prs, &url, cx, |this: &mut Self, u, cx| this.pick_pr(u, cx))
-        });
         // What its ticket's work cost, as This run says it (`ticket_spec.rs`).
         let spent = self.spec_ticket().and_then(|t| self.ticket_cost(t));
         let reading = self.changes.reading.is_some();
@@ -1303,18 +1298,37 @@ impl Desktop {
                 row(|c| matches!(c, Cmd::PrMerge(..))),
                 cx,
             ));
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .children(tabs)
+        panel
             .child(top)
             .child(self.review_strip(&url, all, cx))
             .child(self.qa_strip(&url, &head, cx))
             .child(body)
             .child(bar)
             .into_any_element()
+    }
+}
+
+/// Keep navigation above the selected PR even while it loads or after a failed read.
+/// The desktop boxes the placeholder while the QA picker returns it directly.
+pub(crate) fn changes_panel<T, R: IntoElement, E: From<Div>>(
+    tabs: Option<Div>,
+    result: Option<&Result<T, String>>,
+    refresh: R,
+) -> Result<(Div, &T, R), E> {
+    let panel = div().flex().flex_col().flex_1().min_h_0().children(tabs);
+    match result {
+        Some(Ok(read)) => Ok((panel, read, refresh)),
+        Some(Err(why)) => Err(E::from(panel.child(
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap(px(8.))
+                .p(px(12.))
+                .child(div().text_color(c(RED)).child(why.clone()))
+                .child(refresh),
+        ))),
+        None => Err(E::from(panel.child(empty("Reading the pull request…")))),
     }
 }
 
