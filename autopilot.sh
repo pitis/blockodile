@@ -276,8 +276,14 @@ put() {
 alive() { local pid; pid="$(get "$1" .pid)"; [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; }
 # Whether this command was started from inside a live run: a running item's process among its ancestors.
 # shortcut: a run that detaches itself (a double fork) leaves the tree; the policy hook and the denied tools are the bar before this.
+# An item it can't read counts as a run's: the gate fails closed.
 from_a_run() {
-  local p=$$ pids; pids=" $(jq -r 'select(.status == "running") | .pid // empty' "$ITEMS"/*.json 2>/dev/null | xargs) "
+  local p=$$ f pid pids=" "
+  for f in "$ITEMS"/*.json; do
+    [ -e "$f" ] || continue
+    pid="$(jq -r 'select(.status == "running") | .pid // empty' "$f" 2>/dev/null)" || { log "wiki: $f can't be read: taken as a run's"; return 0; }
+    pids+="$pid "
+  done
   while [ "${p:-0}" -gt 1 ]; do [[ "$pids" == *" $p "* ]] && return 0; p="$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')"; done
   return 1
 }

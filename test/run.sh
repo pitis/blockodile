@@ -1697,6 +1697,9 @@ eq "wiki wants owner/repo" "usage: wiki <owner/repo>" "$("$A" wiki 'acme/web#7' 
 eq "and one of REPOS" "acme/other isn't in REPOS" "$("$A" wiki acme/other 2>&1)"
 eq "a run can't start one, however it spells the command" "a run can't start a wiki|1|" \
   "$(BLOCKODILE_RUN=acme-web-1 "$A" wiki acme/ls 2>&1 | tr -d '\n'; echo "|${PIPESTATUS[0]}|$(ls "$F" | grep wiki-acme-ls)")"
+echo '{' > "$F/broken.json"
+eq "an item it can't read counts as a run's" "a run can't start a wiki" "$("$A" wiki acme/ls 2>&1)"
+rm "$F/broken.json"
 eq "nor with that unset, from inside a live run's process" "a run can't start a wiki|" \
   "$(A="$A" F="$F" bash -c 'jq -n --argjson p $$ "{id: \"acme-web-1\", kind: \"ticket\", status: \"running\", pid: \$p}" > "$F/acme-web-1.json"; "$A" wiki acme/ls 2>&1' | tr -d '\n'; rm -f "$F/acme-web-1.json"; echo "|$(ls "$F" | grep wiki-acme-ls)")"
 : > "$FAKE_LOG"
