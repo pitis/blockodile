@@ -92,7 +92,9 @@ ticket's right-click menu has them too); a button runs as a click on its row (`m
   refused. Its text is kept for its field (`Changes::keep`, one pull request's at a time) when
   the field closes unposted (Esc, ⌘K, a click outside: `drop_palette`) or its post fails, and
   forgotten once posted.
-- **Merge**: risky, so ⌘K asks once. Only the person's click: no run calls it.
+- **Merge**: risky, so ⌘K asks once. Only the person's click: no run calls it. Since #71 the
+  click reads the pull request and its base branch's tip again and syncs a stale branch first
+  ([[wiki/architecture/sync-before-merge|Sync before merge]]): what follows is the merge itself.
   `gh pr merge --match-head-commit=<oid>` (`pr::merge_args`, tested): a push since the read is
   refused by GitHub. Once gh is done, a failed read of its state says the merge was sent, never
   that it failed. It says Merged only once `gh pr view` says `MERGED` (gh exits 0 after queueing too).

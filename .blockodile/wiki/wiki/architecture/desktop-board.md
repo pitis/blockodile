@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [desktop, board, herdr, git]
 created: 2026-11-01
-updated: 2026-12-03
+updated: 2026-12-15
 sources:
   [
     apps/desktop/src/board.rs,
@@ -66,9 +66,11 @@ opens and merges the PR itself**.
   from>`, so it carries nothing unmerged from elsewhere (a review's ruling). Once known, it
   opens in the browser. Only an `https://` link is kept, opened or merged (`board::pr_url`:
   anything can write tasks.json, and `open` runs a `file://` app).
-- **Merge** (mod+shift+m, asked twice, from ⌘K too, so the PR's link shows): `gh pr merge <method>
-  -- <link>` with the first method the repository allows (merge commit, squash, rebase; `gh repo
-  view --json`), then the card goes to Done.
+- **Merge** (mod+shift+m, asked twice, from ⌘K too, so the PR's link shows): the Changes tab's own
+  check and merge (`pr::merge_fresh`, #71: [[wiki/architecture/sync-before-merge|Sync before
+  merge]]), `gh pr merge <method> --match-head-commit=<head> -- <link>` with the first method the
+  repository allows (merge commit, squash, rebase; `gh repo view --json`), then the card goes to
+  Done. Behind its base, it isn't merged: a sync starts and the card stays.
 - **Send feedback** (mod+shift+enter): typing on a session's card writes it; it goes on herdr's
   socket as `agent.prompt {target: pane, text}` (a JSON string: herdr's CLI parses no `=` forms and
   would read a leading `--` as an option). Herdr refuses it unless the agent is in front. The field

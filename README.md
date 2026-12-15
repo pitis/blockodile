@@ -96,6 +96,8 @@ A PR that a ticket's run opened is reviewed by itself, and again whenever its br
 
 The window's Changes tab shows the review's state, each finding and what became of it, and has Review again (`findings <owner/repo>#<n>`: the whole diff once more, and its findings may be fixed again).
 
+Merge in the window (the Changes tab and the board) reads the PR's head and its base branch's current tip again at the click. Behind it, on your own branch in the repository itself, the merge waits and `sync <owner/repo>#<n>` queues a round that merges the base in (`prompts/sync.md`), even with Autopilot paused; the new head gets the project's review, and merging it is a new click. A fork's, someone else's, a busy PR or a worktree with uncommitted changes is refused, saying why.
+
 If main moved while a ticket's run worked: with Autopilot on, the run merges it and tests again before going on. Started with ▶ Start while Autopilot is off, it stops once its work is pushed and tells you (`behind`).
 
 ## Choose the reviewers for a project
@@ -361,6 +363,8 @@ A provider is one executable script; autopilot calls it with a command and reads
   - `pr-head <repo> <n>` → `{"sha", "branch", "base", "draft", "state", "title", "url", "mine", "fork"}`: what a PR's
     own review is keyed on (`mine`: you opened it; `fork`: its branch is another repository's). It fails when your
     login can't be read. GitHub only, for now: the review by itself also asks for `CODE_HOST=github`. The other hosts print only `{"branch"}`, which is all the wiki's check reads
+  - `pr-behind <repo> <n> <head> <base>` → `{"behind", "ahead", "baseTip"}`: how far the head is behind the base
+    branch as GitHub has it now (its compare), never the PR's cached base commit. GitHub only: what `sync` checks
   - `rules-file <repo> <ref> [path]` → the requested project file (default `.blockodile/review.md`) on that branch; nothing, and exit 0, when the
     branch has none; a failure when it couldn't be read
   - `summary <repo> <n> <text> [<comment id>]` → posts the review's summary comment, or edits the one with that id

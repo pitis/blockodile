@@ -33,6 +33,11 @@ case "${1:-}" in
     pr="$(gh pr view "$3" --repo "$2" --json headRefOid,headRefName,baseRefName,isDraft,state,title,url,author,isCrossRepository,baseRefOid)" || exit 1
     jq -c --arg me "$me" '{sha: .headRefOid, branch: .headRefName, base: .baseRefName, baseSha: .baseRefOid, draft: .isDraft, state, title, url,
         mine: (.author.login == $me), fork: (.isCrossRepository != false)}' <<<"$pr" ;;
+  # How far a PR's head ($4) is behind its base branch ($5) as GitHub has that branch now: compare reads the branch's
+  # current tip, never the PR's cached baseRefOid (#71: a PR showed an old base after another merged). A stacked or
+  # non-main base is just another branch here.
+  pr-behind) safe_repo "$2" "$3"; [[ "${4:-}" =~ ^[A-Za-z0-9]{4,64}$ && "${5:-}" =~ ^[A-Za-z0-9._/-]{1,200}$ ]] || die "pr-behind needs a head commit and a base branch"
+    api "repos/$2/compare/$5...$4" -q '{behind: .behind_by, ahead: .ahead_by, baseTip: .base_commit.sha}' ;;
   # The project's review rules as the branch $3 has them: never the PR's own copy. Nothing, and 0, when the branch has
   # no such file (GitHub's 404); any other failure fails, so "couldn't be read" is never taken for "no rules".
   rules-file) safe_repo "$2" 0; [[ "${3:-}" =~ ^[A-Za-z0-9._/-]{1,200}$ ]] || die "rules-file needs a branch"

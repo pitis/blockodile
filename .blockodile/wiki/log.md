@@ -477,3 +477,7 @@ Opening [[wiki/architecture/desktop-wiki|Wiki]] keeps the existing session tabs 
 ## [2026-12-15 20:25] config | Codex reviews Blockodile PRs
 
 Blockodile uses Codex `/review` alone. The Claude toolkit remains available in [[wiki/architecture/project-processes|Processes]] for projects that select Claude or Both.
+
+## [2026-12-15 22:10] feature | Sync before merge
+
+Merge in the Changes tab and on the board checks the head and the base branch's current tip at the click, and syncs a stale branch you own before a new click merges it. CLAUDE.md and the processes say the same for this repository. [[wiki/architecture/sync-before-merge|Sync before merge]] (#71).

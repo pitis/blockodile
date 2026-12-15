@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Autopilot: picks up tickets and review requests with Claude Code and Codex.
-# Usage: autopilot.sh tick|scan|refresh|json|board [all]|check <tracker> <repo>|ticket-text <key>|move <key> <status>|status|doctor|clone|tail <id>|run <id>|run <ticket link>|next|fix-pr <repo>#<n>|wiki <owner/repo>
+# Usage: autopilot.sh tick|scan|refresh|json|board [all]|check <tracker> <repo>|ticket-text <key>|move <key> <status>|status|doctor|clone|tail <id>|run <id>|run <ticket link>|next|fix-pr <repo>#<n>|sync <repo>#<n>|wiki <owner/repo>
 #        |cancel <id>|forget-repo <owner/repo>|pause [<id>]|resume|unpause <id>|continue <id>|reply <id>|retry <id>|skip <id>|approve <id>|prompt <id>
 #        |order <id> up|down [<places>]|automation list|add|edit|run|pause|resume|remove|log|starters|check
 #        |focus <id>|takeover <id>|herdr|trust-guards|install|uninstall|ended|mentions-on|mentions-off
@@ -184,7 +184,7 @@ DENIED_TOOLS=(
   "Bash(gh pr merge*)" "Bash(gh repo delete*)" "Bash(gh workflow run*)" "Bash(glab mr merge*)" "Bash(tea pulls merge*)" "Bash(tea pr merge*)"
   "Bash(curl * | sh*)" "Bash(curl * | bash*)" "Bash(*chflags*)" "Bash(*trust-guards*)" "Bash(*autopilot.sh move*)"
   "Bash(*autopilot.sh reply*)" "Bash(*autopilot.sh mentions-*)" "Bash(*autopilot.sh findings*)" "Bash(*autopilot.sh fix-pr*)"
-  "Bash(*autopilot.sh wiki*)" "Bash(*blockodile wiki*)"
+  "Bash(*autopilot.sh wiki*)" "Bash(*blockodile wiki*)" "Bash(*autopilot.sh sync*)" "Bash(*blockodile sync*)"
   # Approving, starting or going on with an item is the owner's (approve also asks them in a dialog; the run hook
   # refuses the same words).
   "Bash(*autopilot.sh approve*)" "Bash(*autopilot.sh continue*)" "Bash(*autopilot.sh retry*)" "Bash(*autopilot.sh run *)"
@@ -1035,6 +1035,7 @@ source_text() {
     fix) case "$(get "$1" .followup)" in
         ci) echo "GitHub Actions failed at head $(get "$1" .sha)." ;;
         conflict) echo "The PR has merge conflicts with its base at head $(get "$1" .sha)." ;;
+        sync) echo "You asked to merge it, and its head $(get "$1" .sha) is $(get "$1" .behind) commits behind $(get "$1" .base) at $(get "$1" .baseTip)." ;;
         # A review's own findings (#16): the open ones nobody answered yet, as save_findings checked them.
         findings) jq -r 'def flat: gsub("[\n\r\t]+"; " "); .findings[] | select((.by | IN("claude","codex","both")) and .state == "open" and (.why // "") == "")
             | "#\(.id) \(.priority // "P2") \(.path | flat):\(.line)\n\(.text | flat)\n"' "$(findings_file "$(get "$1" .repo)" "$(get "$1" .number)")" 2>/dev/null ;;
@@ -1311,7 +1312,7 @@ render_prompt() {
   # A ticket of a project's own tracker is that project's.
   [ "$kind" = ticket ] && [ -n "$(get "$id" .repo)" ] && repos="$(get "$id" .repo)"
   # A fix round on red CI or a conflict, or on a review's own findings (#16).
-  case "$(get "$id" .followup)" in ci|conflict) kind="$(get "$id" .followup)" ;; findings) kind=fix-findings ;; esac
+  case "$(get "$id" .followup)" in ci|conflict|sync) kind="$(get "$id" .followup)" ;; findings) kind=fix-findings ;; esac
   [ -f "$STATE/PAUSED" ] && moved=off
   [ -n "$CODE_HOST" ] && [ -f "$HERE/providers/code/$CODE_HOST.md" ] && guide="$(cat "$HERE/providers/code/$CODE_HOST.md")"
   jq -r --rawfile tpl "$HERE/prompts/$kind.md" --arg text "$(cat "$STATE/text/$id.txt" 2>/dev/null)" --arg guide "$guide" \
@@ -1326,7 +1327,7 @@ render_prompt() {
     | gsub("{{TIME}}"; (if $limit == "0" then "" else "You have \($limit) minutes for this run: at the limit it is stopped, and you get a few minutes to finish up." end))
     | gsub("{{ID}}"; $i.id) | gsub("{{KEY}}"; ($i.key // "")) | gsub("{{TITLE}}"; ($i.title // "")) | gsub("{{URL}}"; ($i.url // ""))
     | gsub("{{REPO}}"; ($i.repo // "")) | gsub("{{NUMBER}}"; (($i.number // "") | tostring)) | gsub("{{AUTHOR}}"; ($i.author // ""))
-    | gsub("{{SHA}}"; ($i.sha // "")) | gsub("{{BRANCH}}"; ($i.branch // "")) | gsub("{{ASKED_BY}}"; ($i.askedBy // "" | if . == "" then "the reviewers" else . end))
+    | gsub("{{SHA}}"; ($i.sha // "")) | gsub("{{BASE}}"; ($i.base // "")) | gsub("{{BASE_TIP}}"; ($i.baseTip // "")) | gsub("{{BRANCH}}"; ($i.branch // "")) | gsub("{{ASKED_BY}}"; ($i.askedBy // "" | if . == "" then "the reviewers" else . end))
     | gsub("{{WORKSPACE}}"; $ws) | gsub("{{REPOS}}"; $repos) | gsub("{{CODE_HOST}}"; $host)
     | gsub("{{BRANCH_PREFIX}}"; $prefix) | gsub("{{REVIEWERS}}"; (if $reviewers == "" then "none configured" else $reviewers end))
     | gsub("{{MAIN_MOVED}}"; ($moved | rtrimstr("\n"))) | gsub("{{REVIEW_BRIEF}}"; $brief) | gsub("{{REVIEW_NEXT}}"; $next) | gsub("{{TEXT}}"; $text)' "$(item "$id")"
@@ -1707,7 +1708,7 @@ work() {
       put "$id" --arg t "$(now)" '.status="cancelled" | .note="Wiki disabled by the project" | .finished=$t | del(.pid)'
       continue_after; return
     fi
-    # A CI or conflict round's text, and a wiki's, is Autopilot's own line: nothing to screen. Only a fix round's: a record is a run's to write.
+    # A CI, conflict or sync round's text, and a wiki's, is Autopilot's own line: nothing to screen. Only a fix round's: a record is a run's to write.
     # Nor an automation's instructions: they are yours, as your own ticket text is, and the run hook keeps runs out of them.
     if [ "$kind" = automation ]; then
       # Its report's own file, named by when it started: a second run in that minute doesn't write over the first's.
@@ -1716,7 +1717,7 @@ work() {
       [ ! -e "$report.md" ] || { while [ -e "$report-$n.md" ]; do n=$((n + 1)); done; report+="-$n"; }
       put "$id" --arg r "$report.md" '.report=$r'
     # A round on a review's findings (#16) is screened: a model wrote them after reading a diff anyone could plant words in.
-    elif ! { [ "$(get "$id" .kind)" = fix ] && [[ "$(get "$id" .followup)" =~ ^(ci|conflict)$ ]]; } && [ "$kind" != wiki ] && { [ -z "$(get "$id" .approvedSha)" ] || [ "$(get "$id" .approvedSha)" != "$(text_sha "$id")" ]; }; then
+    elif ! { [ "$(get "$id" .kind)" = fix ] && [[ "$(get "$id" .followup)" =~ ^(ci|conflict|sync)$ ]]; } && [ "$kind" != wiki ] && { [ -z "$(get "$id" .approvedSha)" ] || [ "$(get "$id" .approvedSha)" != "$(text_sha "$id")" ]; }; then
       # Your own PR comments aren't screened (a run's earlier review is posted as you: a ".env" in it held
       # every re-review). Providers head them "--- your comment:", a line nobody else's text can produce.
       local screened="$text"
@@ -2567,6 +2568,7 @@ finalize() {
     elif ! save_findings "$id" "$result"; then status=failed; note="$(get "$id" .note)"; fi
   fi
   [ "$(get "$id" .kind):$(get "$id" .followup)" = fix:findings ] && fixes_done "$id" "$result" "$status"
+  [ "$(get "$id" .kind):$(get "$id" .followup):$status" = fix:sync:done ] && review_synced "$(get "$id" .repo)" "$(get "$id" .number)"
   # The run's time on its thread, to after everything posted for it (its note), kept past its record's next run.
   # shortcut: a line a run, never pruned; drop old lines if the file grows to matter.
   jq -c --arg t "$(now)" '{id, key, repo, number, prs, started, finished: ([.finished, .noteAt, $t] | max)}' "$(item "$id")" >> "$RUNS" \
@@ -2901,6 +2903,65 @@ auto_review() {
     <<<"$pr" > "$tmp" && mv "$tmp" "$(item "$id")" || { rm -f "$tmp"; log "couldn't write $id"; return 0; }
   log "$id queued: a review by itself @ ${sha:0:8}${again:+ (its one more try)}"
 }
+# A sync (#71) pushed a new head: the project's configured review runs on it. One of Autopilot's own PRs gets its
+# review by itself; any other PR of yours a Review now, as you asked for the sync.
+review_synced() {
+  local repo="$1" n="$2"
+  auto_review "$repo" "$n" true
+  review_waits "findings-$(id_for "$repo")-$n" || queue_findings "$repo" "$n" 2>>"$STATE/autopilot.log" \
+    || log "findings-$(id_for "$repo")-$n: its review after the sync couldn't be queued"
+}
+
+# A Review now of <repo> <n> (#156), as you asked: it starts with Autopilot off too.
+queue_findings() {
+  local repo="$1" n="$2" id tmp f
+  id="findings-$(id_for "$repo")-$n"
+  case "$(get "$id" .status)" in running|queued|paused) echo "$id is already $(get "$id" .status)" >&2; return 1 ;; esac
+  tmp="$(mktemp "$ITEMS/$id.json.XXXXXX")" || return 1
+  jq -n --arg id "$id" --arg r "$repo" --argjson n "$n" --arg t "$(now)" \
+    '{id: $id, kind: "findings", repo: $r, number: $n, url: "https://github.com/\($r)/pull/\($n)", status: "queued",
+      queued: $t, manual: true}' > "$tmp" && mv "$tmp" "$(item "$id")" || { rm -f "$tmp"; echo "couldn't write $id" >&2; return 1; }
+  # You asked: on a PR reviewed by itself, its findings may be fixed again (REVIEW_ROUNDS).
+  f="$(findings_file "$repo" "$n")"; [ "$(jq -r '.auto // false' "$f" 2>/dev/null)" != true ] || put_file "$f" -c '.rounds = 0 | del(.idle)'
+  log "$id queued: Review now"
+  detach "$BASH" "$SELF" _continue
+}
+
+# The worktree of the clone $1 that has branch $2 checked out, if one has.
+branch_worktree() { git -C "$1" worktree list --porcelain 2>/dev/null | awk -v b="branch refs/heads/$2" '/^worktree /{w=substr($0,10)} $0==b{print w; exit}'; }
+
+# Sync (#71): the window found a PR you asked to merge behind its base as GitHub has that branch now. The merge waits;
+# a round on the PR's branch merges the base in (prompts/sync.md, the conflict round's workflow), checks, pushes
+# without force and says so on the PR; the new head gets the project's review, and the merge is yours again, a new
+# click. Only on your own PR's branch in the repository itself, never over a round under way or held, never into a
+# worktree with changes in it. Yours, so it starts with Autopilot off. Prints what it did; fails saying why not.
+sync_pr() {
+  local repo="$1" n="$2" id pr cmp behind wt status base
+  [ "$CODE_HOST" = github ] || { echo "sync: GitHub's PRs only so far" >&2; return 1; }
+  id="fix-$(id_for "$repo")-$n"
+  status="$(get "$id" .status)"
+  [[ "$status" =~ ^(running|queued|paused|blocked|flagged)$ ]] && { echo "$repo#$n is busy: its round $id is $status" >&2; return 1; }
+  alive "$id" && { echo "$repo#$n is busy: $id is in a session you took over" >&2; return 1; }
+  pr="$(provider code pr-head "$repo" "$n" 2>>"$STATE/autopilot.log")" && jq -e 'type == "object"' <<<"$pr" >/dev/null 2>&1 \
+    || { echo "$repo#$n couldn't be read, so whose branch it is isn't known: not synced" >&2; return 1; }
+  [ "$(jq -r .state <<<"$pr")" = OPEN ] || { echo "$repo#$n is $(jq -r '.state | ascii_downcase' <<<"$pr"): nothing to sync" >&2; return 1; }
+  jq -e '.fork == false' <<<"$pr" >/dev/null || { echo "$repo#$n's branch is in a fork: not synced, merge its base in by hand" >&2; return 1; }
+  jq -e '.mine == true' <<<"$pr" >/dev/null || { echo "$repo#$n isn't yours: not synced, ask its author to merge its base in" >&2; return 1; }
+  base="$(jq -r .base <<<"$pr")"
+  cmp="$(provider code pr-behind "$repo" "$n" "$(jq -r .sha <<<"$pr")" "$base" 2>>"$STATE/autopilot.log")" \
+    && behind="$(jq -er '.behind | numbers | floor' <<<"$cmp")" || { echo "$repo#$n couldn't be compared with $base: not synced" >&2; return 1; }
+  [ "$behind" -gt 0 ] || { echo "$repo#$n is up to date with $base at $(jq -r '.baseTip[:8]' <<<"$cmp"): nothing to sync"; return 0; }
+  wt="$(branch_worktree "$WORKSPACE/${repo##*/}" "$(jq -r .branch <<<"$pr")")"
+  [ -z "$wt" ] || [ -z "$(git -C "$wt" status --porcelain 2>/dev/null)" ] \
+    || { echo "$repo#$n's worktree $wt has uncommitted changes: not synced, finish or put them away first" >&2; return 1; }
+  fix_write "$id" "$(jq -c --arg id "$id" --arg t "$(now)" --arg u "$(get "$id" .upTo)" --argjson c "$cmp" --arg r "$repo" --argjson n "$n" \
+    '{id: $id, kind: "fix", repo: $r, number: $n, url, title, branch, sha, base, baseTip: $c.baseTip, behind: $c.behind,
+      followup: "sync", askedBy: "", outsiders: "", upTo: $u, status: "queued", queued: $t, manual: true}' <<<"$pr")" || return 1
+  log "$id queued: a sync of $(jq -r '.sha[:8]' <<<"$pr") with $base, $behind behind"
+  detach "$BASH" "$SELF" _continue
+  echo "$repo#$n is $behind commits behind $base: the merge waits, and a sync is queued"
+}
+
 # A review is under way, waits to start, or is held for you: nothing queues another over it.
 review_waits() { case "$(get "$1" .status)" in running|queued|paused|flagged) return 0 ;; esac; alive "$1"; }
 
@@ -3445,17 +3506,13 @@ main() {
     # Review now (#156): a run that reads the PR and gives its findings to the window, posting nothing.
     findings) [[ "${2:-}" =~ ^([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)#([0-9]{1,9})$ ]] || { echo "usage: findings <owner/repo>#<number>" >&2; exit 1; }
       [ "$CODE_HOST" = github ] || { echo "findings: GitHub's PRs only so far" >&2; exit 1; }
-      id="findings-$(id_for "${BASH_REMATCH[1]}")-${BASH_REMATCH[2]}"
-      case "$(get "$id" .status)" in running|queued|paused) echo "$id is already $(get "$id" .status)" >&2; exit 1 ;; esac
-      tmp="$(mktemp "$ITEMS/$id.json.XXXXXX")" || exit 1
-      jq -n --arg id "$id" --arg r "${BASH_REMATCH[1]}" --argjson n "${BASH_REMATCH[2]}" --arg t "$(now)" \
-        '{id: $id, kind: "findings", repo: $r, number: $n, url: "https://github.com/\($r)/pull/\($n)", status: "queued",
-          queued: $t, manual: true}' > "$tmp" && mv "$tmp" "$(item "$id")" || { rm -f "$tmp"; echo "couldn't write $id" >&2; exit 1; }
-      # You asked: on a PR reviewed by itself, its findings may be fixed again (REVIEW_ROUNDS).
-      f="$(findings_file "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}")"; [ "$(jq -r '.auto // false' "$f" 2>/dev/null)" != true ] || put_file "$f" -c '.rounds = 0 | del(.idle)'
-      log "$id queued: Review now"
-      if [ -f "$STATE/PAUSED" ]; then echo "queued a review of $2 (Autopilot is off: it starts as you asked)"; detach "$BASH" "$SELF" _continue
-      else detach "$BASH" "$SELF" _continue; echo "queued a review of $2"; fi ;;
+      queue_findings "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" || exit 1
+      if [ -f "$STATE/PAUSED" ]; then echo "queued a review of $2 (Autopilot is off: it starts as you asked)"
+      else echo "queued a review of $2"; fi ;;
+    # Sync (#71): the window's merge found the PR behind its base; asked by you, so it starts with Autopilot off too.
+    sync) { [ -z "${BLOCKODILE_RUN:-}" ] && ! from_a_run; } || { echo "a run can't start a sync" >&2; exit 1; }
+      [[ "${2:-}" =~ ^([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)#([0-9]{1,9})$ ]] || { echo "usage: sync <owner/repo>#<number>" >&2; exit 1; }
+      sync_pr "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" || exit 1 ;;
     # A project's wiki (#37): a run writes it into the repository, in its wiki folder (wiki_dir), and opens its PR; ticket
     # runs keep it current. Any project when REPOS is empty, as elsewhere. Never from a run, however it spells the command.
     wiki) { [ -z "${BLOCKODILE_RUN:-}" ] && ! from_a_run; } || { echo "a run can't start a wiki" >&2; exit 1; }

@@ -205,11 +205,140 @@ pub fn blocked(pr: &Pr) -> Option<String> {
     Some(why)
 }
 
+/// Off only because its branch is behind its base or conflicts with it (#71): Merge stays on, and
+/// its check syncs the branch first (`preflight`), or says why it can't.
+pub fn syncable(pr: &Pr) -> bool {
+    pr.state == "OPEN"
+        && !pr.is_draft
+        && (pr.mergeable == "CONFLICTING"
+            || matches!(pr.merge_state_status.as_str(), "BEHIND" | "DIRTY"))
+}
+
 /// What Merge says once gh is done, by the state read after it: gh exits 0 after queueing too.
 pub fn merged_says(state: &str, name: &str) -> String {
     match state {
         "MERGED" => format!("Merged {name}"),
         _ => format!("{name} is queued to merge, not merged yet"),
+    }
+}
+
+/// What a merge is checked against at the click (#71), read again then, never the tab's last read
+/// or what GitHub's pull request page cached: GitHub showed an old base commit after another pull
+/// request merged, and a pull request it calls mergeable can still be behind.
+pub const FRESH: &str = "url,number,state,isDraft,mergeable,mergeStateStatus,reviewDecision,\
+                         statusCheckRollup,headRefOid,baseRefName,isCrossRepository";
+
+/// A pull request read for a merge: `Pr`'s fields, its base branch and whether its branch is a fork's.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Fresh {
+    #[serde(flatten)]
+    pub pr: Pr,
+    pub base_ref_name: String,
+    pub is_cross_repository: bool,
+}
+
+/// What a merge click does once the pull request and its base were read again.
+#[derive(Debug, PartialEq)]
+pub enum Preflight {
+    Merge,
+    /// Behind its base's tip: the merge waits for a sync of its branch.
+    Sync {
+        base: String,
+        behind: u64,
+    },
+    Refuse(String),
+}
+
+/// The merge's check (#71), shared by the Changes tab and the board: `head`, the commit the person
+/// saw when they clicked (none on the board, which shows none), `behind`, how many commits the head
+/// lacks of its base branch's tip as GitHub has it now. A changed head, a stale branch or one GitHub
+/// says can't be merged is never merged.
+pub fn preflight(fresh: &Fresh, head: Option<&str>, behind: u64) -> Preflight {
+    let (pr, base) = (&fresh.pr, &fresh.base_ref_name);
+    if pr.head_ref_oid.is_empty() {
+        return Preflight::Refuse("Not merged: its head commit wasn't read: Refresh".into());
+    }
+    if head.is_some_and(|h| h != pr.head_ref_oid) {
+        return Preflight::Refuse(
+            "Not merged: commits were pushed since: look at them first".into(),
+        );
+    }
+    if behind > 0 && pr.state == "OPEN" && !pr.is_draft {
+        return match fresh.is_cross_repository {
+            true => Preflight::Refuse(format!(
+                "Not merged: it is {behind} commits behind {base}, and its branch is in a fork: merge {base} in there first"
+            )),
+            false => Preflight::Sync {
+                base: base.clone(),
+                behind,
+            },
+        };
+    }
+    match blocked(pr) {
+        Some(why) => Preflight::Refuse(format!("Not merged: {why}")),
+        None => Preflight::Merge,
+    }
+}
+
+/// A merge as both the Changes tab and the board run it, off the UI thread: the pull request and
+/// its base branch's tip read again (`preflight`), then `gh pr merge --match-head-commit` of the
+/// head just checked, or a sync (`sync`, the engine's `sync <owner/repo>#<n>`) when it is behind.
+/// Ok(true, what it says) once gh merged it; Ok(false, …) when the merge waits for a sync.
+pub fn merge_fresh(
+    url: &str,
+    head: Option<&str>,
+    dir: &std::path::Path,
+    sync: impl FnOnce(&str) -> Result<String, String>,
+) -> Result<(bool, String), String> {
+    let run = crate::board::run_first;
+    let (Some((repo, _)), Some(name)) = (github(url), name(url)) else {
+        return Err("Not merged: it isn't a GitHub pull request".into());
+    };
+    let json = run("gh", &["pr", "view", url, "--json", FRESH], dir)?;
+    let fresh: Fresh = serde_json::from_str(&json).map_err(|e| format!("gh pr view: {e}"))?;
+    let compare = format!(
+        "repos/{repo}/compare/{}...{}",
+        fresh.base_ref_name, fresh.pr.head_ref_oid
+    );
+    let behind = run("gh", &["api", &compare, "-q", ".behind_by"], dir)?;
+    let behind = behind
+        .trim()
+        .parse()
+        .map_err(|_| format!("Not merged: GitHub's compare with its base said {behind:?}"))?;
+    match preflight(&fresh, head, behind) {
+        Preflight::Refuse(why) => Err(why),
+        Preflight::Sync { base, behind } => match sync(&name) {
+            Ok(said) => Ok((
+                false,
+                format!(
+                    "Not merged yet: {}. Merge again once it is synced and reviewed",
+                    said.trim()
+                ),
+            )),
+            Err(why) => Err(format!(
+                "Not merged: {behind} commits behind {base}, and not synced: {why}"
+            )),
+        },
+        Preflight::Merge => {
+            let allowed = "mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed";
+            let json = run("gh", &["repo", "view", repo, "--json", allowed], dir)?;
+            let json = serde_json::from_str(&json).map_err(|e| format!("gh repo view: {e}"))?;
+            let flag = crate::board::merge_flag(&json).ok_or("The repository allows no merge")?;
+            let checked = fresh.pr.head_ref_oid.clone();
+            let args = merge_args(Some(&fresh.pr), &checked, flag, url)?;
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            run("gh", &args, dir)?;
+            // gh is done: whatever the read after it says, it isn't a failed merge.
+            let view = ["pr", "view", url, "--json", "state", "-q", ".state"];
+            Ok((
+                true,
+                match run("gh", &view, dir) {
+                    Ok(state) => merged_says(&state, &name),
+                    Err(why) => format!("Merge sent for {name}; its state couldn't be read: {why}"),
+                },
+            ))
+        }
     }
 }
 
@@ -675,5 +804,122 @@ diff --git \"a/\\303\\251.png\" \"b/\\303\\251.png\"\nBinary files differ\n";
             "another host keeps its link"
         );
         assert_eq!(of(&item("ticket", None, &[other])), None);
+    }
+
+    fn fresh(state: &str, mergeable: &str, status: &str) -> Fresh {
+        let mut p = pr(state, mergeable, status);
+        p.head_ref_oid = "abc".into();
+        Fresh {
+            pr: p,
+            base_ref_name: "main".into(),
+            is_cross_repository: false,
+        }
+    }
+
+    #[test]
+    fn a_merge_goes_by_the_head_and_the_base_tip_read_at_the_click() {
+        let clean = fresh("OPEN", "MERGEABLE", "CLEAN");
+        assert_eq!(preflight(&clean, Some("abc"), 0), Preflight::Merge, "clean");
+        assert_eq!(
+            preflight(&clean, None, 0),
+            Preflight::Merge,
+            "the board's, with no head shown"
+        );
+        let sync = |base: &str, behind| Preflight::Sync {
+            base: base.into(),
+            behind,
+        };
+        assert_eq!(
+            preflight(&clean, Some("abc"), 2),
+            sync("main", 2),
+            "GitHub's page says it can merge, its base moved on since: stale, so a sync"
+        );
+        let mut stacked = fresh("OPEN", "CONFLICTING", "DIRTY");
+        stacked.base_ref_name = "feat/parent".into();
+        assert_eq!(
+            preflight(&stacked, Some("abc"), 1),
+            sync("feat/parent", 1),
+            "behind a stacked base, with conflicts: the sync merges it in"
+        );
+        let refused = |f: &Fresh, head: Option<&str>, behind| match preflight(f, head, behind) {
+            Preflight::Refuse(why) => why,
+            other => panic!("{other:?}"),
+        };
+        assert!(
+            refused(&clean, Some("old"), 0).contains("pushed since"),
+            "a changed head"
+        );
+        assert!(
+            refused(&clean, Some("old"), 3).contains("pushed since"),
+            "a changed head first"
+        );
+        let mut fork = clean.clone();
+        fork.is_cross_repository = true;
+        assert!(
+            refused(&fork, Some("abc"), 2).contains("fork"),
+            "a fork's branch isn't synced"
+        );
+        let mut draft = clean.clone();
+        draft.pr.is_draft = true;
+        assert!(
+            refused(&draft, None, 2).contains("draft"),
+            "a draft isn't synced"
+        );
+        assert!(
+            refused(&fresh("MERGED", "MERGEABLE", "CLEAN"), None, 4).contains("merged already")
+        );
+        let mut red = fresh("OPEN", "MERGEABLE", "BLOCKED");
+        red.pr.status_check_rollup = vec![check("COMPLETED", "FAILURE", "")];
+        assert!(
+            refused(&red, Some("abc"), 0).contains("A check failed"),
+            "failed checks"
+        );
+        assert!(
+            refused(&fresh("OPEN", "MERGEABLE", "BEHIND"), None, 0).contains("behind"),
+            "GitHub still saying behind when the compare doesn't: not merged on either's word"
+        );
+        let mut unread = clean.clone();
+        unread.pr.head_ref_oid.clear();
+        assert!(refused(&unread, None, 0).contains("Refresh"));
+    }
+
+    #[test]
+    fn merge_stays_on_for_a_branch_a_sync_can_bring_up_to_date() {
+        assert!(syncable(&pr("OPEN", "MERGEABLE", "BEHIND")));
+        assert!(syncable(&pr("OPEN", "CONFLICTING", "DIRTY")));
+        assert!(
+            !syncable(&pr("OPEN", "MERGEABLE", "BLOCKED")),
+            "a missing review isn't synced away"
+        );
+        assert!(!syncable(&pr("MERGED", "CONFLICTING", "DIRTY")));
+        let mut draft = pr("OPEN", "MERGEABLE", "BEHIND");
+        draft.is_draft = true;
+        assert!(!syncable(&draft));
+    }
+
+    #[test]
+    fn the_fresh_read_has_the_base_and_whose_branch_it_is() {
+        let f: Fresh = serde_json::from_str(
+            r#"{"url":"https://github.com/a/b/pull/3","number":3,"state":"OPEN","isDraft":false,
+            "mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","reviewDecision":"","statusCheckRollup":[],
+            "headRefOid":"abc","baseRefName":"release/1.2","isCrossRepository":true}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                f.pr.head_ref_oid.as_str(),
+                f.base_ref_name.as_str(),
+                f.is_cross_repository
+            ),
+            ("abc", "release/1.2", true)
+        );
+        for field in [
+            "headRefOid",
+            "baseRefName",
+            "isCrossRepository",
+            "mergeStateStatus",
+        ] {
+            assert!(FRESH.split(',').any(|f| f == field), "{field} is read");
+        }
     }
 }
