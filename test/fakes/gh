@@ -21,8 +21,9 @@ case "$1 $2" in
   "search issues") cat "${FAKE_GH_ISSUES_SEARCH:-$F/gh-issues.json}" ;;
   "pr view")
     case "$*" in
-      # pr-head's read: FAKE_GH_HEAD its head commit, FAKE_GH_DRAFT=true a draft.
-      *headRefName*) echo "{\"headRefOid\": \"${FAKE_GH_HEAD:-sha12}\", \"headRefName\": \"autopilot/acme-web-5-export\", \"baseRefName\": \"main\", \"isDraft\": ${FAKE_GH_DRAFT:-false}, \"state\": \"${FAKE_GH_STATE:-OPEN}\", \"title\": \"Export\", \"url\": \"https://github.com/acme/web/pull/9\"}" | out ;;
+      # pr-head's read: FAKE_GH_HEAD its head commit, FAKE_GH_DRAFT=true a draft, FAKE_GH_AUTHOR who opened it (me),
+      # FAKE_GH_FORK=true from a fork, FAKE_GH_BRANCH its branch.
+      *headRefName*) echo "{\"headRefOid\": \"${FAKE_GH_HEAD:-sha12}\", \"headRefName\": \"${FAKE_GH_BRANCH:-autopilot/acme-web-5-export}\", \"baseRefName\": \"main\", \"isDraft\": ${FAKE_GH_DRAFT:-false}, \"state\": \"${FAKE_GH_STATE:-OPEN}\", \"title\": \"Export\", \"url\": \"https://github.com/acme/web/pull/9\", \"author\": {\"login\": \"${FAKE_GH_AUTHOR:-me}\"}, \"isCrossRepository\": ${FAKE_GH_FORK:-false}}" | out ;;
       *headRefOid*) echo '{"headRefOid": "sha12"}' | out ;;
       *state*) echo "{\"state\": \"${FAKE_GH_STATE:-OPEN}\"}" | out ;;
       *) echo "fake gh: unexpected $*" >&2; exit 1 ;;

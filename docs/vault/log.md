@@ -347,3 +347,10 @@ its findings carry P0 to P2, start fix rounds on the PR's branch (`reviewRounds`
 summary comment is kept up to date. Rules also come from `.blockodile/review.md` on the base
 branch and each project's `reviewSkillsByRepo`; the Changes tab shows state, outcomes, focus and
 Edit. #16, first PR; no real run tried. [[wiki/architecture/auto-review|The automatic review]].
+
+## [2026-12-15 05:40] fix | The automatic review only reaches the agent's own PRs, and screens what it is given
+
+A security review of the branch: the review and its fix round go only to a PR you opened, on a
+branch Autopilot made, not a fork's; the findings and the repository's rules file are screened
+(a hit holds the item for Approve); the rules file no longer overrides the engine; secret shapes
+are redacted from the summary and the kept findings. [[wiki/architecture/auto-review|The automatic review]].

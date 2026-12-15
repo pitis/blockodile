@@ -16,8 +16,11 @@ case "${1:-}" in
   pr-state) safe_repo "$2" "$3"; gh pr view "$3" --repo "$2" --json state -q .state ;;
   # What a review by itself (#16) starts from: the PR's head commit, its branch and base, and whether it is a draft or over.
   pr-head) safe_repo "$2" "$3"
-    gh pr view "$3" --repo "$2" --json headRefOid,headRefName,baseRefName,isDraft,state,title,url \
-      | jq -c '{sha: .headRefOid, branch: .headRefName, base: .baseRefName, draft: .isDraft, state, title, url}' ;;
+    # `mine`: I opened it; `fork`: its branch is another repository's (anything but a plain false counts as one).
+    me="$(gh api user -q .login 2>/dev/null)"
+    gh pr view "$3" --repo "$2" --json headRefOid,headRefName,baseRefName,isDraft,state,title,url,author,isCrossRepository \
+      | jq -c --arg me "$me" '{sha: .headRefOid, branch: .headRefName, base: .baseRefName, draft: .isDraft, state, title, url,
+          mine: ($me != "" and .author.login == $me), fork: (.isCrossRepository != false)}' ;;
   # The project's review rules as the branch $3 has them: never the PR's own copy. Nothing when it has none.
   rules-file) safe_repo "$2" 0; [[ "${3:-}" =~ ^[A-Za-z0-9._/-]{1,200}$ ]] || die "rules-file needs a branch"
     gh api "repos/$2/contents/.blockodile/review.md?ref=$3" -H "Accept: application/vnd.github.raw" ;;

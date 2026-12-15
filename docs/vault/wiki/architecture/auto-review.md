@@ -33,8 +33,9 @@ run: **unverified** beyond `test/run.sh`'s fakes and the window's `cargo test`.
 
 1. **A ticket ends DONE with a PR** (`finalize`): `auto_review <repo> <n>` for each PR link in a
    repository of `REPOS` or the ticket's own (another is logged and left). GitHub only
-   (`CODE_HOST=github`). It reads `provider code pr-head`, skips a draft, a PR that is over, and a
-   head already reviewed or already asked for, marks the findings file `auto: true`, and queues
+   (`CODE_HOST=github`). It reads `provider code pr-head` and goes on only for one of Autopilot's
+   own PRs (`own_pr`: opened by you, its branch starts with `BRANCH_PREFIX`, not a fork's), then
+   skips a draft, a PR that is over, and a head already reviewed or already asked for, marks the findings file `auto: true`, and queues
    `findings-<repo>-<n>` with `auto`, `sha` and, after a first review, `since` (the head last
    reviewed). A ticket you started by hand (`manual`) hands that on, so its review and rounds
    start with Autopilot off too.
@@ -52,7 +53,8 @@ run: **unverified** beyond `test/run.sh`'s fakes and the window's `cargo test`.
 4. **`review_next`** (only for an `auto` item): open findings of Claude's without a `why` start
    `fix-<repo>-<n>` with `followup: "findings"` (prompt `prompts/fix-findings.md`, its text the
    open findings by number), unless `rounds` reached `REVIEW_ROUNDS` or a round of the PR's is
-   under way. Then the summary.
+   under way. Then the summary. It checks the branch's prefix again before writing the round, and
+   `work` drops `auto` from a review whose PR isn't Autopilot's own, whatever the file says.
 5. **`fixes_done`** (the round's end): its `<<<FIXES` array (`{id, commit}` or `{id, why}`) is
    written onto the findings; none is closed here. `auto_review` queues the next review, which
    reads `git diff <since>..<sha>` and is told the earlier findings and which fix to check.
@@ -68,7 +70,10 @@ again** in the window (`findings <repo>#<n>`) reads the whole diff and sets `rou
 - `reviewRules` and `reviewRulesByRepo`, as before.
 - **`.blockodile/review.md` from the PR's base branch**, fetched by the engine
   (`provider code rules-file`, first 8,000 bytes) before the run starts, never from the checkout:
-  a PR can't change the rules it is reviewed by.
+  a PR can't change the rules it is reviewed by. It is screened with the PR's text
+  (`screen_text`): a hit holds the review for Approve, and the approval is of the file too
+  (`text_sha` hashes both), so a changed file is screened again. The prompt gives it as added
+  guidance on what to flag, which never overrides the engine's instructions or the policy.
 - **Skills**: `reviewSkillsByRepo` (`owner/repo=review-pr,toolkit:deep-review`); each name is
   checked as a plain word and the prompt says "/review-pr, /toolkit:deep-review". Whether a
   headless run really invokes a skill it is told about was not tried: **unverified**.
@@ -82,8 +87,11 @@ One issue comment, created once and edited in place (`provider code summary`; it
 file's `comment`): "**Autopilot's review** at `<sha>`: <verdict>", what the PR changes, each
 finding with its priority and outcome, and "A clean review never approves or merges: that stays
 yours." It is posted as you from the run's words: one line of 500 characters each, and `@name`
-is broken so nobody is notified. Written before the run's line in `RUNS`, so comment steering
-doesn't take it for a reply.
+is broken so nobody is notified. What has a secret's shape is replaced by `[REDACTED]`
+(`JQ_REDACT`, the shapes of `packages/core/src/secrets.ts`: change them together), in the summary
+and in the findings as they are kept, so the window's Post on the PR can't carry one either; the
+prompts ask for a place and an explanation, not pasted code. Written before the run's line in
+`RUNS`, so comment steering doesn't take it for a reply.
 
 ## Settings
 
@@ -107,9 +115,10 @@ All three are on Settings → Reviews.
 
 ## Traps and limits
 
-- **The fix round on its own findings isn't screened** (`work` skips the screen for
-  `followup: findings`, as for ci and conflict): the text is Autopilot's own review. The review
-  itself is screened as before.
+- **The fix round on its own findings is screened** (a security review of this PR, 2026-12-15:
+  a model wrote them after reading a diff anyone could plant words in). The screen's patterns
+  include `.env` and `rm -rf`, so a finding that names one holds its round for Approve.
+- **The redaction is by shape only**: a password or a key of no known shape passes it.
 - **Both passes share one session**, so the check isn't an independent reader.
 - A two-pass review's recorded cost is the last turn's, as claude reports it: **unverified**
   whether that is cumulative.

@@ -85,13 +85,13 @@ A PR that changes what a person can see gets before and after screenshots, poste
 
 A review, and a ticket run's review of its own diff, also follows your rules: `reviewRules` for every project and `reviewRulesByRepo` for a project's own (`owner/repo: no debug logs | ABC: every fix has a test`), on top of a repository's own `CLAUDE.md`, `AGENTS.md` or `CONTRIBUTING.md`.
 
-A PR that a ticket's run opened is reviewed by itself (GitHub; a repository in `REPOS` or the ticket's own; not a draft), and again whenever its branch gets new commits. Nothing of it is posted as a review, and a clean one never approves or merges: that stays yours.
+A PR that a ticket's run opened is reviewed by itself, and again whenever its branch gets new commits. Only one of Autopilot's own: on GitHub, in a repository of `REPOS` or the ticket's own, opened by you, on a branch that starts with `BRANCH_PREFIX`, not from a fork, not a draft. Any other PR a run names gets no review by itself and no fix round. Nothing of it is posted as a review, and a clean one never approves or merges: that stays yours.
 
 - **Two passes.** The run lists candidates, then checks each one again in the same session; only what it kept is a finding. The first review reads the whole diff, a later one only what changed since the last. No finding is listed twice, one you dismissed stays dismissed, and an earlier one is closed only when the review confirms its fix.
 - **Priorities.** Each finding is P0 (must not merge), P1 (a real bug) or P2 (worth fixing); `reviewPriority` is the lowest one kept (`P2` by default).
-- **Fixes.** The findings start a fix round on the PR's branch with no click (`prompts/fix-findings.md`), one round per review and `reviewRounds` at most (2 by default; 0 only lists them). After the last round what is left stays listed for you. With Autopilot off, the PR of a ticket you started by hand (▶ Start) still gets its review and its rounds, as the ticket got its run; any other waits until Autopilot is on.
-- **The summary.** One comment on the PR, edited in place: the verdict, what the PR changes, and each finding with its priority and what became of it. It is posted as you, in the run's words.
-- **Its rules.** `reviewRules` and `reviewRulesByRepo` as above, the project's `.blockodile/review.md` read from the PR's base branch by Autopilot itself (so a PR can't rewrite the rules it is reviewed by; 8,000 bytes of it), and the skills chosen for the project in `reviewSkillsByRepo` (`owner/repo=review-pr,toolkit:deep-review`: installed Claude Code skills, which the run is told to use; the window's project page picks them from the ones installed). A focus typed on the PR's page in the window is added for that PR.
+- **Fixes.** The findings start a fix round on the PR's branch with no click (`prompts/fix-findings.md`), one round per review and `reviewRounds` at most (2 by default; 0 only lists them). The findings are screened first, as any text a run acts on: one that trips the screen holds the round for your Approve. After the last round what is left stays listed for you. With Autopilot off, the PR of a ticket you started by hand (▶ Start) still gets its review and its rounds, as the ticket got its run; any other waits until Autopilot is on.
+- **The summary.** One comment on the PR, edited in place: the verdict, what the PR changes, and each finding with its priority and what became of it. It is posted as you, in the run's words: each cut to one line, `@name` broken so nobody is notified, and whatever has a secret's shape (the hook's scanner's patterns) replaced by `[REDACTED]`, in the kept findings too.
+- **Its rules.** `reviewRules` and `reviewRulesByRepo` as above, the project's `.blockodile/review.md` read from the PR's base branch by Autopilot itself (so a PR can't rewrite the rules it is reviewed by; 8,000 bytes of it; screened with the PR's text, so a file that trips the screen holds the review for your Approve; it adds to what the review flags and never overrides Autopilot's own instructions or the policy), and the skills chosen for the project in `reviewSkillsByRepo` (`owner/repo=review-pr,toolkit:deep-review`: installed Claude Code skills, which the run is told to use; the window's project page picks them from the ones installed). A focus typed on the PR's page in the window is added for that PR.
 
 The window's Changes tab shows the review's state, each finding and what became of it, and has Review again (`findings <owner/repo>#<n>`: the whole diff once more, and its findings may be fixed again).
 
@@ -242,8 +242,9 @@ A provider is one executable script; autopilot calls it with a command and reads
 - `providers/code/<name>.sh`
   - `review-requests` → one line per PR waiting for your review: `{"repo", "number", "url", "title", "author", "sha"}`
   - `pr-state <repo> <n>` → `OPEN`, `MERGED` or `CLOSED`
-  - `pr-head <repo> <n>` → `{"sha", "branch", "base", "draft", "state", "title", "url"}`: what a PR's own review is
-    keyed on (GitHub; without it a host's PRs aren't reviewed by themselves)
+  - `pr-head <repo> <n>` → `{"sha", "branch", "base", "draft", "state", "title", "url", "mine", "fork"}`: what a PR's
+    own review is keyed on (`mine`: you opened it; `fork`: its branch is another repository's; GitHub; without it a
+    host's PRs aren't reviewed by themselves)
   - `rules-file <repo> <branch>` → the text of `.blockodile/review.md` on that branch, nothing when there is none
   - `summary <repo> <n> <text> [<comment id>]` → posts the review's summary comment, or edits the one with that id,
     and prints its id
