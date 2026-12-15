@@ -120,6 +120,9 @@ impl Desktop {
                 Some((at, r)) if at == session => Some(r),
                 _ => self.chat_rounds.get(session),
             };
+            if reader.is_some_and(|r| r.cut) && !live.is_some_and(|(at, _)| at == session) {
+                out.push(chat::line(Who::Step, "Earlier messages aren't shown"));
+            }
             out.extend(reader.map_or(&[][..], |r| &r.lines[..]).iter().cloned());
         }
         // Herdr can see a new live session before the item snapshot names it.
