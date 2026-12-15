@@ -62,7 +62,7 @@ fn header_tabs(
 }
 
 /// A header tab: lit with a lime line under it while it's the one shown, a count in lime after it.
-fn tab(label: &'static str, count: Option<usize>, on: bool) -> gpui::Stateful<Div> {
+pub(crate) fn tab(label: &'static str, count: Option<usize>, on: bool) -> gpui::Stateful<Div> {
     div()
         .id(label)
         .flex()
@@ -1255,7 +1255,7 @@ impl Desktop {
     /// Whether the keys are the board's (`project_page::board_has_keys`).
     pub(crate) fn board_keys(&self) -> bool {
         let tab = self.tickets.shown && self.chat_focused();
-        crate::project_page::board_has_keys(self.page.as_ref(), tab)
+        crate::project_page::board_has_keys(self.page.as_ref(), tab, self.readiness.shown)
     }
 
     /// The board's keys, on the Board tab while its block is focused and on a project's page
