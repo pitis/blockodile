@@ -473,3 +473,7 @@ Added the Claude PR Review Toolkit and Codex native review choices to [[wiki/arc
 ## [2026-12-15 18:33] fix | Session Wiki tab
 
 Opening [[wiki/architecture/desktop-wiki|Wiki]] keeps the existing session tabs and grid layout.
+
+## [2026-12-15 19:40] feature | Disk use by project and ticket
+
+Added `disk` and `disk clean` to the engine and the CLI: [[wiki/architecture/disk-use|Disk use and a safe cleanup]] (#56).

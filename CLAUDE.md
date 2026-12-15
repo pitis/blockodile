@@ -62,7 +62,7 @@ itself), and the window drives it when it's there, else the copy its own app bun
   `processes [show|init|import|propose] [folder]` (project guidance in `.blockodile/`),
   `readiness [<folder>] [--json] [--last]` (a repository scored from its files, `.blockodile/wiki/wiki/architecture/readiness.md`);
   the agent's `start`, `approve`, `reply`,
-  `continue`, `retry`, `skip`, `cancel`, `pause`, `resume`, `tail`, `usage`, `wiki`, `automation` (each the installed engine's own,
+  `continue`, `retry`, `skip`, `cancel`, `pause`, `resume`, `tail`, `usage`, `disk`, `wiki`, `automation` (each the installed engine's own,
   `start` its `run`) and `agent install [--from <folder>] | uninstall | doctor | trust`. Test overrides: `BLOCKODILE_HOME` (state
   dir) and `BLOCKODILE_ROOT` (prefix for every system path `apply` writes); the installed
   wrapper runs the hook with an allowlisted env, so neither reaches it. **The hook fails

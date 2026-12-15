@@ -4,6 +4,7 @@
 #        |cancel <id>|forget-repo <owner/repo>|pause [<id>]|resume|unpause <id>|continue <id>|reply <id>|retry <id>|skip <id>|approve <id>|prompt <id>
 #        |order <id> up|down [<places>]|automation list|add|edit|run|pause|resume|remove|log|starters|check
 #        |focus <id>|takeover <id>|herdr|trust-guards|install|uninstall|ended|mentions-on|mentions-off
+#        |usage [week|month|all] [--json|--csv]|disk [--json]|disk clean <path>…
 set -uo pipefail
 # A bare PATH (Chrome's native host, a released window) finds macOS's bash 3.2: run again under Homebrew's. Up to the
 # exec, bash 3.2 must parse it; a candidate is asked its version first, so an old bash there can't loop.
@@ -1912,6 +1913,173 @@ usage() {
     --slurpfile items <(cat "$ITEMS"/*.json 2>/dev/null) "$USAGE_JQ"
 }
 
+# disk [--json] (#56): what Blockodile keeps on disk, by project and ticket, before anything is deleted. Each project's
+# clone (its git data, and its build outputs and caches: ignored files) is shared by its worktrees and never offered;
+# each ticket's worktrees (WORKSPACE/.worktrees/<id>-<clone>, with what in them git ignores: build outputs,
+# dependencies, caches) and its run logs are. One `du` over all of them counts a file hard-linked into several once;
+# "reclaimable" is what removing an entry alone frees for sure (its files with one link). A size `du` couldn't read all
+# of is "at least", never 0; a check git couldn't make keeps the entry.
+# shortcut: APFS clones (pnpm's import on macOS) share blocks no link count shows, so "reclaimable" can overstate;
+# `disk clean` reports the volumes' free space before and after, the real number.
+DISK_KEPT="$STATE/disk-kept.json"
+disk_repo() { git -C "$1" remote get-url origin 2>/dev/null | sed -E 's#\.git$##; s#^.*[:/]([^/:]+/[^/]+)$#\1#'; }
+disk_blocks() { if [ "$(uname)" = Darwin ]; then xargs -0 stat -f %b; else xargs -0 stat -c %b; fi; }
+# Why an entry must stay (empty: it may go), checked again right before `disk clean` removes it. $1 kind, $2 path,
+# $3 the item's id. A worktree: Blockodile's (under .worktrees, a worktree of a clone in WORKSPACE, its item's or on a
+# BRANCH_PREFIX branch), no run or take-over using it and none waiting for you, nothing uncommitted, nothing unpushed.
+disk_why() {
+  local kind="$1" p="$2" id="$3" st n br common
+  if [ -f "$(item "$id")" ]; then
+    st="$(get "$id" .status)"
+    alive "$id" && { echo "a session you took over is open"; return; }
+    case " done failed skipped cancelled " in *" $st "*) ;;
+      *) case "$st" in running|queued|paused) echo "its run is $st" ;; *) echo "it waits for you ($st)" ;; esac; return ;; esac
+  fi
+  [ "$kind" = worktree ] || return 0
+  [ -d "$p" ] && [ ! -L "$p" ] && [ "$(cd "$p/.." 2>/dev/null && pwd -P)" = "$(cd "$WORKSPACE/.worktrees" 2>/dev/null && pwd -P)" ] \
+    || { echo "not under $WORKSPACE/.worktrees"; return; }
+  common="$(git -C "$p" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" && [ -e "$p/.git" ] \
+    || { echo "git couldn't read it"; return; }
+  [ "$(cd "${common%/.git}/.." 2>/dev/null && pwd -P)" = "$(cd "$WORKSPACE" && pwd -P)" ] || { echo "not a worktree of a clone in $WORKSPACE"; return; }
+  br="$(git -C "$p" symbolic-ref --short -q HEAD)"
+  [ -f "$(item "$id")" ] || { [ -n "$BRANCH_PREFIX" ] && [[ "$br" == "$BRANCH_PREFIX"* ]]; } \
+    || { echo "not Blockodile's: no item $id, and its branch ${br:-(none)} isn't $BRANCH_PREFIX…"; return; }
+  n="$(git -C "$p" status --porcelain 2>/dev/null | wc -l | tr -d ' ')" && git -C "$p" status --porcelain >/dev/null 2>&1 \
+    || { echo "git couldn't read its changes"; return; }
+  [ "$n" = 0 ] || { echo "$n uncommitted change$([ "$n" = 1 ] || echo s)"; return; }
+  n="$(git -C "$p" rev-list --count HEAD --not --remotes 2>/dev/null)" || { echo "git couldn't read its commits"; return; }
+  [ "$n" = 0 ] || echo "$n commit$([ "$n" = 1 ] || echo s) not on a remote"
+}
+# The entries as a JSON array: {kind, project, ticket, path, files, kb, exact, build, reclaimable, why, clone, failed}.
+disk_scan() {
+  local tmp d name clone id f k=0
+  tmp="$(mktemp -d)" || return 1
+  # entries.tsv: index, kind, project, ticket, path, clone; ops.tsv: index, du operand
+  for d in "$WORKSPACE"/*/; do d="${d%/}"; [ -d "$d/.git" ] || continue
+    printf '%s\t%s\t%s\t\t%s\t%s\n' "$k" clone "$(disk_repo "$d")" "$d" "$d" >> "$tmp/e"; printf '%s\t%s\n' "$k" "$d" >> "$tmp/o"; k=$((k + 1))
+  done
+  for d in "$WORKSPACE"/.worktrees/*/; do d="${d%/}"; [ -d "$d" ] || continue
+    name="${d##*/}"; clone="$(git -C "$d" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"; clone="${clone%/.git}"
+    id="$name"; [ -z "$clone" ] || id="${name%-"${clone##*/}"}"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$k" worktree "$( { [ -f "$(item "$id")" ] && project_of "$id"; } || disk_repo "${clone:-$d}")" "$id" "$d" "$clone" >> "$tmp/e"
+    printf '%s\t%s\n' "$k" "$d" >> "$tmp/o"; k=$((k + 1))
+  done
+  # Run logs, per item: <id>-YYYYMMDD-HHMMSS.jsonl.
+  for id in $(for f in "$LOGS"/*.jsonl; do [ -f "$f" ] && basename "$f" | sed -E 's/-[0-9]{8}-[0-9]{6}\.jsonl$//'; done | sort -u); do
+    printf '%s\t%s\t%s\t%s\t%s\t\n' "$k" log "$( [ -f "$(item "$id")" ] && project_of "$id")" "$id" "$LOGS/$id-*.jsonl" >> "$tmp/e"
+    for f in "$LOGS/$id"-[0-9]*.jsonl; do [[ "${f##*/}" =~ ^${id//./\\.}-[0-9]{8}-[0-9]{6}\.jsonl$ ]] && printf '%s\t%s\n' "$k" "$f" >> "$tmp/o"; done
+    k=$((k + 1))
+  done
+  for f in "$STATE"/autopilot.log "$STATE"/herdr.log "$STATE"/launchd.log; do [ -f "$f" ] || continue
+    printf '%s\t%s\t\t\t%s\t\n' "$k" engine-log "$f" >> "$tmp/e"; printf '%s\t%s\n' "$k" "$f" >> "$tmp/o"; k=$((k + 1))
+  done
+  [ -s "$tmp/e" ] || { rm -rf "$tmp"; echo '[]'; return; }
+  # One run, so a file linked into several entries counts once (in the first: a clone before its worktrees).
+  cut -f2- "$tmp/o" | tr '\n' '\0' | xargs -0 du -sk > "$tmp/du" 2> "$tmp/err"
+  # What git ignores (build outputs, dependencies, caches) in each clone and worktree, and what a worktree alone holds.
+  while IFS=$'\t' read -r k kind _ _ d _; do
+    case "$kind" in clone|worktree) ;; *) continue ;; esac
+    ( cd "$d" 2>/dev/null && git ls-files -z --others --ignored --exclude-standard --directory 2>/dev/null | xargs -0 du -skc 2>/dev/null | tail -1 | cut -f1 ) \
+      | sed "s/^/$k	build	/" >> "$tmp/x"
+    [ "$kind" = worktree ] || continue
+    { find "$d" -type f -links 1 -print0 2>/dev/null | disk_blocks | awk '{s += $1} END {print int(s / 2)}'; [ "${PIPESTATUS[0]}" = 0 ] || echo partial; } \
+      | paste -sd' ' - | sed "s/^/$k	own	/" >> "$tmp/x"
+  done < "$tmp/e"
+  jq -n --rawfile e "$tmp/e" --rawfile o "$tmp/o" --rawfile du "$tmp/du" --rawfile err "$tmp/err" --rawfile x <(cat "$tmp/x" 2>/dev/null) \
+    --slurpfile kept <(cat "$DISK_KEPT" 2>/dev/null || echo '{}') '
+    def lines: split("\n") | map(select(. != "") | split("\t"));
+    ($du | lines | map({(.[1:] | join("\t")): (.[0] | tonumber)}) | add // {}) as $kb
+    | ($err | split("\n") | map(select(. != ""))) as $errs
+    | ($o | lines | group_by(.[0]) | map({(.[0][0]): map(.[1:] | join("\t"))}) | add // {}) as $ops
+    | ($x | lines | map({(.[0] + "/" + .[1]): .[2]}) | add // {}) as $x
+    | [$e | lines[] | {i: .[0], kind: .[1], project: (if .[2] == "" then null else .[2] end), ticket: (if .[3] == "" then null else .[3] end),
+         path: .[4], clone: (if (.[5] // "") == "" then null else .[5] end)}
+       | ($ops[.i] // []) as $f
+       | . + {files: (if .kind == "log" then $f else null end),
+              kb: ([$f[] | $kb[.] // null] | if any(. == null) then null else add end),
+              exact: ([$f[] | . as $p | $errs | any(contains($p))] | any | not),
+              build: ($x[.i + "/build"] // null | if . == null then null else tonumber end),
+              own: ($x[.i + "/own"] // null | if . == null or test("partial") then null else tonumber end),
+              failed: ($kept[0][.path] // null)}
+       | del(.i)]'
+  rm -rf "$tmp"
+}
+# The entries with why each must stay and what removing it frees: a clone and the engine's logs never go.
+disk_entries() {
+  local all kind p id why whys='{}'
+  all="$(disk_scan)" || return 1
+  while IFS=$'\t' read -r kind p id; do
+    why="$(disk_why "$kind" "$p" "$id")"
+    [ -z "$why" ] || whys="$(jq -c --arg p "$p" --arg w "$why" '.[$p] = $w' <<<"$whys")"
+  done < <(jq -r '.[] | select(.kind == "worktree" or .kind == "log") | [.kind, .path, .ticket] | @tsv' <<<"$all")
+  jq -c --argjson w "$whys" 'map(. + {why: (if .kind == "clone" then "shared by its worktrees"
+      elif .kind == "engine-log" then "the engine writes it" else $w[.path] end)}
+    | .reclaimable = (if .why then 0 elif .kind == "worktree" then .own else .kb end) | del(.own))' <<<"$all"
+}
+DISK_JQ_HS='def hs: if . == null then "unknown" else (. * 1024) as $b
+    | if $b >= 1073741824 then "\($b / 1073741824 * 10 | round / 10)G" elif $b >= 1048576 then "\($b / 1048576 * 10 | round / 10)M"
+      else "\($b / 1024 | round)K" end end;'
+DISK_JQ="$DISK_JQ_HS"'
+  def pad($w): tostring | if length < $w then . + (" " * ($w - length)) else . end;
+  def lpad($w): tostring | if length < $w then (" " * ($w - length)) + . else . end;
+  def size: (if .exact == false and .kb != null then "≥" else "" end) + (.kb | hs);
+  def sum(f): if any(.[]; f == null) then null else (map(f) | add // 0) end;
+  def row($a; $b; $c; $d; $e; $f; $g): [($a | pad(24)), ($b | pad(30)), ($c | pad(10)), ($d | lpad(8)), ($e | lpad(8)), ($f | lpad(11)), $g] | join("  ");
+  "Disk use by project and ticket (a file several entries share counts once)",
+  row("project"; "ticket"; "kind"; "size"; "ignored"; "reclaimable"; "path"),
+  (sort_by(.project // "~", .ticket // "", .kind)[]
+    | row(.project // "-"; .ticket // "-"; .kind; size; (.build | if . == null then "-" else hs end); (.reclaimable | hs); .path),
+      (if .why then "    kept: " + .why else empty end),
+      (if .failed then "    last cleanup failed: " + .failed.why + " (" + .failed.at + ")" else empty end)),
+  "",
+  (group_by(.project // "-")[] | "\(.[0].project // "-" | pad(24))  \(sum(.kb) | hs | lpad(8)) in all, \(sum(.reclaimable) | hs) reclaimable"),
+  "All: \(sum(.kb) | hs), \(sum(.reclaimable) | hs) reclaimable in \(map(select(.reclaimable > 0)) | length) entries",
+  "ignored: what git ignores in it (build outputs, dependencies, caches), files it shares included",
+  "Remove some: disk clean <path>… (each is checked again right before)"'
+disk() {
+  local as=table a
+  for a in "$@"; do case "$a" in --json) as=json ;; *) echo "usage: disk [--json] | disk clean <path>…" >&2; exit 1 ;; esac; done
+  local all; all="$(disk_entries)" || { echo "couldn't read what's on disk" >&2; exit 1; }
+  if [ "$as" = json ]; then echo "$all"; else jq -r "$DISK_JQ" <<<"$all"; fi
+}
+# Free kilobytes on each volume holding the paths, as "<filesystem> <kb>" lines.
+disk_free() { df -Pk "$@" 2>/dev/null | awk 'NR > 1 {print $1, $4}' | sort -u; }
+# disk clean <path>…: removes the entries named by their path as `disk` shows it, each checked again first (a worktree
+# with `git worktree remove`, which refuses changes of its own too). Says what each freed, the volumes' free space before
+# and after, and keeps what it couldn't remove in disk-kept.json, which `disk` shows. Never from a run.
+disk_clean() {
+  { [ -z "${BLOCKODILE_RUN:-}" ] && ! from_a_run; } || { echo "a run can't clean up" >&2; exit 1; }
+  [ $# -gt 0 ] || { echo "usage: disk clean <path>… (the paths disk shows)" >&2; exit 1; }
+  local all p e kind why kb before after freed=0 kept=0 out
+  all="$(disk_scan)" || { echo "couldn't read what's on disk" >&2; exit 1; }
+  before="$(disk_free "$WORKSPACE" "$STATE")"
+  for p in "$@"; do
+    e="$(jq -c --arg p "$p" 'first(.[] | select(.path == $p and (.kind == "worktree" or .kind == "log"))) // empty' <<<"$all")"
+    if [ -z "$e" ]; then why="not a worktree or run log disk shows"
+    else
+      kind="$(jq -r .kind <<<"$e")"; why="$(disk_why "$kind" "$p" "$(jq -r .ticket <<<"$e")")"
+    fi
+    if [ -z "$why" ]; then
+      kb="$(jq -r 'if .kind == "worktree" then .own else .kb end // 0' <<<"$e")"  # what it alone holds: shared files stay
+      if [ "$kind" = worktree ]; then out="$(git -C "$(jq -r .clone <<<"$e")" worktree remove "$p" 2>&1)" || why="git: ${out//$'\n'/ }"
+      else out="$(jq -r '.files[]' <<<"$e" | tr '\n' '\0' | xargs -0 rm -f -- 2>&1)" || why="rm: ${out//$'\n'/ }"; fi
+      [ -n "$why" ] || ! jq -r '.files // [.path] | .[]' <<<"$e" | while read -r f; do [ -e "$f" ] && exit 0; done || why="still there after removing"
+    fi
+    if [ -n "$why" ]; then
+      kept=$((kept + 1)); echo "kept $p: $why"; log "disk clean kept $p: $why"
+      if [ -n "$e" ]; then [ -s "$DISK_KEPT" ] || echo '{}' > "$DISK_KEPT"
+        put_file "$DISK_KEPT" --arg p "$p" --arg w "$why" --arg t "$(now)" '.[$p] = {why: $w, at: $t}'; fi
+    else
+      freed=$((freed + ${kb:-0})); echo "removed $p ($(jq -rn --argjson k "${kb:-0}" "$DISK_JQ_HS"'$k | hs') of its own)"; log "disk clean removed $p"
+      [ ! -f "$DISK_KEPT" ] || put_file "$DISK_KEPT" --arg p "$p" 'del(.[$p])'
+    fi
+  done
+  after="$(disk_free "$WORKSPACE" "$STATE")"
+  echo "removed $(jq -rn --argjson k "$freed" "$DISK_JQ_HS"'$k | hs') by measure; free space: $(join -a1 <(echo "$before") <(echo "$after") \
+    | jq -rRn "$DISK_JQ_HS"'[inputs | split(" ") | "\(.[0]) \(.[1] | tonumber | hs) → \(.[2] // null | if . then tonumber | hs else "?" end)"] | join(", ")')"
+  [ "$kept" = 0 ] || { echo "$kept kept: disk shows them, with why" >&2; exit 1; }
+}
+
 # Automations (#48): a prompt of yours, run in a project's clone on a schedule. Each is a folder under $AUTOS:
 # automation.json (its record), instructions.md (the prompt), runs.jsonl (a line per run that ended), reports/ and
 # memory/ (a run's to write: the run hook keeps runs out of the rest). A run is an item, automation-<id>, like a
@@ -3483,6 +3651,7 @@ main() {
       echo refreshed ;;
     json) json ;;
     usage) shift; usage "$@" ;;
+    disk) shift; if [ "${1:-}" = clean ]; then shift; disk_clean "$@"; else disk "$@"; fi ;;
     automation) shift; automation "$@" ;;
     ended) mark_ended ;;
     board) [ -n "$(ticket_sources)" ] || { echo "no ticket tracker: set TICKETS in config.env" >&2; exit 1; }
@@ -3577,7 +3746,7 @@ main() {
     trust-guards) if [ "${2:-}" = --ask ]; then ask_trust_guards; else trust_guards "${2:-}" && echo "guard files trusted"; fi ;;
     install) install ;;
     uninstall) launchctl unload "$PLIST" 2>/dev/null; rm -f "$PLIST"; echo "uninstalled" ;;
-    *) sed -n '3,6p' "$SELF" | sed 's/^# //'; exit 1 ;;
+    *) sed -n '3,7p' "$SELF" | sed 's/^# //'; exit 1 ;;
   esac
 }
 main "$@"; exit $?
