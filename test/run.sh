@@ -1925,7 +1925,7 @@ done
 # Another PR of Autopilot's own (#21), as its ticket's run left it: its review queued, and its findings file ($1, or an empty one).
 FD21="$AUTOPILOT_STATE/findings/acme-web-21.json"; FI21="$F/findings-acme-web-21.json"; FX21="$F/fix-acme-web-21.json"
 own() { local file='{"findings": [], "auto": true}'
-  rm -f "$F"/*-acme-web-21.json "$FD21"*
+  rm -rf "$F"/*-acme-web-21.json "$FD21"*
   jq -nc '{id: "findings-acme-web-21", kind: "findings", repo: "acme/web", number: 21, url: "https://github.com/acme/web/pull/21", title: "Export",
     status: "queued", queued: "2026-11-14T08:00:00Z", auto: true, manual: true, sha: "sha12", branch: "autopilot/acme-web-5-export"}' > "$FI21"
   echo "${1:-$file}" > "$FD21"; }
@@ -2039,8 +2039,10 @@ jq '.status = "running" | .pid = 999999' "$FX21" > "$T/fx.json" && mv "$T/fx.jso
 : > "$FAKE_LOG"; FAKE_GH_HTTP='-X PATCH=502' "$A" refresh >/dev/null 2>&1
 hasnt "a summary whose edit failed isn't posted as a second comment" "issues/21/comments" "$(gh_calls)"
 eq "its comment stays the one it was" "2101" "$(fd21 .comment)"
-has "the review's item says its summary couldn't be posted" "its summary couldn't be posted" "$(jq -r .note "$FI21")"
+eq "the findings file says its summary couldn't be posted, for the window" "true" "$(fd21 .postFailed)"
+hasnt "not the review's item, whose note is the run's own" "couldn't be posted" "$(jq -r .note "$FI21")"
 check
+eq "a post that went through clears it" "null" "$(fd21 .postFailed)"
 has "and the next check posts it: a fix round whose worker died is not 'being fixed'" "issues/comments/2101 -f body=**Autopilot's review** at \`sha12\`: 45 findings left: the fix round did not finish." "$(gh_calls)"
 jq '(.findings[] | select(.id == 45) | .state) = "dismissed"' "$FD21" > "$T/fd.json" && mv "$T/fd.json" "$FD21"
 : > "$FAKE_LOG"; FAKE_GH_HTTP='-X PATCH=404' FAKE_GH_COMMENT_ID=777 "$A" refresh >/dev/null 2>&1
@@ -2048,6 +2050,19 @@ has "a summary comment that is gone is posted anew, after what you dismissed in 
 eq "and the new comment's id is kept" "777" "$(fd21 .comment)"
 check
 hasnt "a summary that still says what is so isn't posted again" "issues/comments/777" "$(gh_calls)"
+# A review that failed, whose summary couldn't be posted at first: the PR is told only what the run said.
+own; FAKE_GH_HTTP='21/comments -f body=502' run findings-acme-web-21 "AUTOPILOT: FAILED the tests hang"
+check
+has "a review that didn't finish is said on the PR in the run's own words" "**The review of \`sha12\` did not finish** (FAILED the tests hang): nothing" "$(gh_calls)"
+hasnt "never with what Autopilot added to its note since" "couldn't be posted" "$(gh_calls)"
+# One summary poster at a time per PR: a finishing review, a tick and a Refresh can overlap.
+own; mkdir "$FD21.post" && echo $$ > "$FD21.post/pid"
+run findings-acme-web-21 "$clean"
+hasnt "while another check posts a PR's summary, a review that ends posts no second comment" "issues/21/comments -f body" "$(gh_calls)"
+check
+hasnt "nor does a check" "issues/21/comments -f body" "$(gh_calls)"
+rm -rf "$FD21.post"; check
+eq "and once it is done, the next check posts it, once" "1" "$(grep -c 'issues/21/comments -f body' "$FAKE_LOG")"
 # A resumed review skips the read of its PR: the fix round and the summary check the branch themselves.
 own; jq '.branch = "feature/export" | .session = "0f8fad5b-d9cb-469f-a165-70867728950e" | .resumeMsg = "Go on."' "$FI21" > "$T/fi.json" && mv "$T/fi.json" "$FI21"
 run findings-acme-web-21 "$kept"

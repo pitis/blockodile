@@ -98,7 +98,7 @@ pub fn state(f: &Findings, review: Option<&str>, fix: Option<&str>) -> String {
     let claude = f.open().filter(|(_, x)| x.by == "claude").count();
     let yours = f.open().count() - claude;
     let left = count(claude, "finding");
-    match (review, fix) {
+    let said: String = match (review, fix) {
         (Some("paused"), _) => "Review paused".into(),
         (Some("queued"), _) => "Review waits to start".into(),
         // The button beside it says Reviewing….
@@ -139,6 +139,11 @@ pub fn state(f: &Findings, review: Option<&str>, fix: Option<&str>) -> String {
                 y => format!("{said}, {} of yours open", count(y, "comment")),
             }
         }
+    };
+    // autopilot.sh's `postFailed`: the PR's summary comment doesn't say this yet.
+    match f.rest.get("postFailed").and_then(|v| v.as_bool()) {
+        Some(true) => format!("{said} · its summary couldn't be posted on the PR: tried again at each check"),
+        _ => said,
     }
 }
 
@@ -431,6 +436,13 @@ mod tests {
         );
         f.rest.remove("failed");
         assert_eq!(state(&f, Some("done"), None), "Clean");
+        f.rest.insert("postFailed".into(), serde_json::json!(true));
+        assert_eq!(
+            state(&f, Some("done"), None),
+            "Clean · its summary couldn't be posted on the PR: tried again at each check"
+        );
+        f.rest.remove("postFailed");
+        assert_eq!(state(&f, Some("done"), None), "Clean", "once a post went through");
     }
 
     #[test]

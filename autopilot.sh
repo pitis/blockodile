@@ -1971,7 +1971,8 @@ review_failed() {
   [ "$(get "$id" .kind):$(get "$id" .auto)" = findings:true ] || return 0
   case "$(get "$id" .status)" in
     flagged) why="it waits for the owner's Approve" ;;
-    failed|blocked) why="$(public_words "$(get "$id" .note)")" ;;
+    # The run's own words: never what was added to its note since (a summary that couldn't be posted, skills).
+    failed|blocked) why="$(get "$id" .note)"; why="$(public_words "${why%% · *}")" ;;
     *) return 0 ;;
   esac
   repo="$(get "$id" .repo)"; n="$(get "$id" .number)"; f="$(findings_file "$repo" "$n")"; sha="$(get "$id" .sha)"
@@ -2032,8 +2033,18 @@ SUMMARY_JQ="$JQ_REDACT"'def cut: redact | gsub("[\n\r\t]+"; " ") | gsub("@(?=[A-
           + (if ($all | length) > 40 then "\n\n\(($all | length) - 40) more are not listed here: the window has them all." else "" end) end) end)
     + "\n\nA clean review never approves or merges: that stays yours."'
 # Posts it only when what it says changed since the last post that went through (`posted`, its hash): so a post
-# that failed is tried again at each check (reviews_check), and nothing is posted twice.
+# that failed is tried again at each check (reviews_check), and nothing is posted twice. One caller at a time per PR
+# (a finishing review, a tick, a Refresh): from reading `comment` and `posted` to writing them back, or two could
+# both post a first comment. One that finds it taken leaves it: the holder posts, and the next check posts again
+# whatever changed meanwhile. A post that failed is said in the findings file (`postFailed`), for the window.
 review_summary() {
+  local f; f="$(findings_file "$1" "$2")"
+  [ -f "$f" ] || return 0
+  lock "$f.post" || { log "$1#$2: its summary is being posted by another check: left to it"; return 0; }
+  summary_post "$@"
+  rm -rf "$f.post"
+}
+summary_post() {
   local f body cid sum fix st="" t0 id
   f="$(findings_file "$1" "$2")"; id="findings-$(id_for "$1")-$2"; fix="fix-$(id_for "$1")-$2"
   # Only on a branch Autopilot made, whatever the item's `auto` says (a resumed review skips work's own check).
@@ -2048,7 +2059,7 @@ review_summary() {
   [ "$sum" != "$(jq -r '.posted // ""' "$f")" ] || return 0
   t0="$(now)"
   if cid="$(provider code summary "$1" "$2" "$body" "$(jq -r '.comment // "" | tostring' "$f")" 2>>"$STATE/autopilot.log")" && [[ "$cid" =~ ^[0-9]+$ ]]; then
-    write_json "$f" -c --argjson c "$cid" --arg s "$sum" '.comment = $c | .posted = $s' \
+    write_json "$f" -c --argjson c "$cid" --arg s "$sum" '.comment = $c | .posted = $s | del(.postFailed)' \
       || log "$1#$2: its summary is posted, but its comment's id couldn't be kept: the next one may be a second comment"
     # Posted as you, and not always within a run's own time: never your reply on the thread (RUNS_JQ, which leaves
     # out an item's own runs, so under a name no item has).
@@ -2056,7 +2067,7 @@ review_summary() {
       '{id: $id, repo: $r, number: $n, started: $a, finished: $b}' >> "$RUNS" || log "$1#$2: couldn't keep its summary's time"
   else
     log "$1#$2: its review's summary couldn't be posted: tried again at the next check"
-    [ ! -f "$(item "$id")" ] || put "$id" '.note = ((.note // "") | if contains("summary couldn") then . else . + " · its summary couldn'"'"'t be posted: tried again at each check" end)'
+    jq -e '.postFailed == true' "$f" >/dev/null 2>&1 || write_json "$f" -c '.postFailed = true' || true
   fi
 }
 
