@@ -75,19 +75,21 @@ The window's left column: each project with its Board, its tickets' chats and it
 - **Its identity is the repository's whole path and number** (`model::pr_id`, from the ticket's
   `prs` links; a round's own `url`, else its `repo` and `number`), compared without letter case:
   blockodile #67 and perch #67 are two conversations, and so are two tickets, and so are GitLab's
-  `g/s/r!5` and `other/s/r!5` (not `pr_repo`'s last two names).
+  `g/s/r!5` and `other/s/r!5` (not `pr_repo`'s last two names). The last route followed by a number
+  is the PR's, so a repository named `pull` keeps its PRs.
 - **The selection is the conversation's first item** (its ticket): a round picked on the Queue or a
   Board, or restored after a restart, selects its ticket's row (`thread_sel`, in `select` and after
-  each read). **What it is about now is its active run** (`model::thread_active`): a run going,
-  else a round stopped for you (failed, blocked, behind, flagged), else one waiting to start, else
+  each read). **What it is about now is its active run** (`model::thread_active`): a run going
+  or held in its tab (a done ticket taken over, `shows_tab`), else a round stopped for you (failed, blocked, behind, flagged), else one waiting to start, else
   its ticket. The row's words, mark and chip, the chat's message box, the run page, ⌘K's and the
   right-click menu's rows, Remove from list, the terminal block and its Herdr tab (Autopilot names
   each run's tab by its own id: `session_pane`) and Alt+↑/↓ on a queued round all go to that run
-  (`selected_item`).
+  (`selected_item`); Alt+↑/↓ moves the run picked on the Queue first (`picked`), as two PRs of one
+  ticket can each have a round queued.
 - **No "ready for you" while a round is pending** (`Item::rounds_pending`, set by
   `model::mark_rounds` when the snapshot is read): a ticket whose review or fix round is going,
   waiting or stopped has no Review chip, no lime mark and isn't counted in the Queue's reviews, and
-  says `PR #67 is under review` (`row_says`); the round itself shows (or, stopped, is counted).
+  says `PR #67 is under review` (`row_says`; `A PR is under review` for a ticket with several); the round itself shows (or, stopped, is counted).
 - **The chat shows each run under a header, by when each last started** (`model::chat_order`;
   `round_title`: `Ticket run · …`, `Review · …`, `Fix round · Fixes pushed`), each from its own
   transcript (`read_rounds`, `thread_lines`); the live run's is the one followed. A ticket's run

@@ -691,6 +691,9 @@ struct Desktop {
     /// `pending`'s. A move is worked out from the last read, which still shows the order before it.
     moving: Option<u64>,
     selected: Option<Sel>,
+    /// The item picked to select a conversation (a Queue row's run), kept as `select` gives the
+    /// conversation's head to `selected`: Alt+↑/↓ moves the run that was picked.
+    picked: Option<String>,
     /// The shown grid, `grid_of`'s: the selected session's once it has been read. The other
     /// sessions' grids and the start layout are in `layouts`, saved each poll they changed (`saved`
     /// is what was last written), on Save layout and when the window goes.
@@ -1077,6 +1080,7 @@ impl Desktop {
             pending: model::Pending::default(),
             moving: None,
             selected: None,
+            picked: None,
             // Before a session is picked: its terminal, which says to pick one (no shell to open yet).
             grid: Grid {
                 blocks: vec![(
@@ -1658,6 +1662,10 @@ impl Desktop {
     }
 
     fn select(&mut self, sel: Sel, window: &mut Window, cx: &mut Context<Self>) {
+        self.picked = match &sel {
+            Sel::Item(id) => Some(id.clone()),
+            Sel::Pane(_) => None,
+        };
         let sel = self.thread_sel(sel);
         self.leave_page(cx);
         self.wiki.shown = false;

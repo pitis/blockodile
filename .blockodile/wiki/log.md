@@ -492,3 +492,10 @@ earlier runs while the live transcript is missing (#68).
 ## [2026-12-15 20:25] config | Codex reviews Blockodile PRs
 
 Blockodile uses Codex `/review` alone. The Claude toolkit remains available in [[wiki/architecture/project-processes|Processes]] for projects that select Claude or Both.
+
+## [2026-12-15 21:00] fix | One chat per pull request: second review fixes
+
+A repository named `pull` keeps its PR's identity; a ticket with several PRs says "A PR is under
+review" rather than naming its first; Alt+↑/↓ moves the round picked on the Queue; a done ticket
+taken over stays its conversation's active run, its tab in the terminal block (#68).
+[[wiki/architecture/desktop-sidebar|The sidebar]]. https://github.com/pitis/blockodile/pull/69

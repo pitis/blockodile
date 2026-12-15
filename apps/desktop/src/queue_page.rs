@@ -93,11 +93,16 @@ impl Desktop {
         if !m.alt || m.platform || m.control || m.shift || !self.dock.contains(&Panel::Queue) {
             return false;
         }
-        // The conversation's active run (a queued review or fix round), not its ticket's id.
-        if !matches!(self.selected, Some(Sel::Item(_))) {
+        // The run picked in the Queue while its conversation is selected, else the conversation's
+        // active run (a queued review or fix round), not its ticket's id.
+        let Some(Sel::Item(head)) = &self.selected else {
             return false;
-        }
-        let Some(id) = (self.selected_item())
+        };
+        let picked = (self.picked.as_deref())
+            .filter(|p| model::thread_of(self.items(), p).is_some_and(|t| t[0].id == *head))
+            .and_then(|p| self.item(p))
+            .filter(|i| i.status == "queued");
+        let Some(id) = (picked.or_else(|| self.selected_item()))
             .filter(|i| i.status == "queued")
             .map(|i| i.id.clone())
         else {
