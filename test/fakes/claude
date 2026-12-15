@@ -95,6 +95,10 @@ if [[ " $* " == *" --model haiku "* ]]; then
   jq -nc --arg v "VERDICT: ${FAKE_SCREEN:-OK}" '{result: $v}'
   exit 0
 fi
+if [[ "$*" == *"Required first pass: invoke the Skill tool"* && "${FAKE_TOOLKIT:-}" != missing ]]; then
+  jq -nc '{type:"assistant",message:{content:[{type:"tool_use",name:"Skill",id:"toolkit",input:{skill:"pr-review-toolkit:review-pr"}}]}}'
+  jq -nc --arg state "${FAKE_TOOLKIT:-}" '{type:"user",message:{content:[{type:"tool_result",tool_use_id:"toolkit",is_error:($state=="failed")}]}}'
+fi
 # A turn that only ends when it's stopped: FAKE_HANG the first, FAKE_HANG_RESUME one that resumes.
 hang="${FAKE_HANG:-}"; [[ " $* " == *" --resume "* ]] && hang="${FAKE_HANG_RESUME:-}"
 if [ -n "$hang" ]; then sleep "$hang" >/dev/null 2>&1 & wait $!; exit 143; fi

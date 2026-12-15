@@ -34,7 +34,14 @@ run: **unverified** beyond `test/run.sh`'s fakes and the window's `cargo test`.
 ## Review providers
 
 The GitHub target revision determines `review.provider` (claude, codex or both).
-The default Claude route remains compatible with existing projects. For Codex, the engine
+The default Claude route remains compatible with existing projects.
+`review.claude.command` can select `/pr-review-toolkit:review-pr`. The engine checks for
+a matching Skill call and successful result in Claude’s event stream. A missing call, a tool
+error or an explicitly skipped toolkit fails the review. The toolkit supersedes review.skills.
+`review.codex.command` can select `/review`. Blockodile runs `codex exec review` with the
+PR diff as input, then verifies and formats the report with a separate read-only turn.
+The engine maps these exact values to known operations. It never evaluates command text.
+ For Codex, the engine
 fetches the diff and passes it through stdin to an ephemeral read-only session.
 A fresh pass checks candidates and proposed closures. In Both mode Claude separately
 checks the PR. The engine validates each response and rechecks the head and base before

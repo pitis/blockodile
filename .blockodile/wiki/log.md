@@ -465,3 +465,7 @@ Moved the vault to .blockodile/wiki and added [[wiki/architecture/project-proces
 ## [2026-12-15 17:12] feature | Project review providers
 
 Added the Claude, Codex and Both selector to [[wiki/architecture/project-processes|Processes]]. Blockodile selects both for its own [[wiki/architecture/auto-review|PR reviews]].
+
+## [2026-12-15 18:18] feature | Native PR review tools
+
+Added the Claude PR Review Toolkit and Codex native review choices to [[wiki/architecture/project-processes|Processes]]. Both are selected in this project. See [[wiki/architecture/auto-review|review execution and verification]].

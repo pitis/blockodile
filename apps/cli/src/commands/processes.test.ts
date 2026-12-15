@@ -36,6 +36,21 @@ it('accepts one reviewer, both or the existing Claude default', () => {
     expect(config.safeParse({ review: { provider } }).success).toBe(true);
   expect(JSON.parse(inspect(dir, 'init')[1].text!).review.provider).toBe('claude');
 });
+it('accepts independent native review tools and rejects arbitrary commands', () => {
+  const review = {
+    provider: 'both',
+    claude: { command: '/pr-review-toolkit:review-pr' },
+    codex: { command: '/review' },
+  };
+  expect(config.parse({ review })).toEqual({ review });
+  for (const invalid of [
+    { codex: review.claude },
+    { claude: review.codex },
+    { codex: { command: '/review', args: 'extra' } },
+    { claude: { command: 'other' } },
+  ])
+    expect(config.safeParse({ review: invalid }).success).toBe(false);
+});
 it('rejects invalid overrides', () => {
   for (const settings of [
     { review: { maxFixRounds: 11 } },

@@ -2226,6 +2226,24 @@ own; jq '.kind="review" | del(.auto)' "$FI21" > "$T/request.json" && mv "$T/requ
 FAKE_GH_CONFIG='{"review":{"provider":"both"}}' FAKE_CODEX="$clean" run findings-acme-web-21 "$cand" "$kept"
 eq "one formal verdict for a request with two reviewers" 1 "$(gh_calls | grep -c 'pulls/21/reviews')"
 has "a verified P1 requests changes" '"event":"REQUEST_CHANGES"' "$(calls)"
+native_cfg='{"review":{"provider":"both","claude":{"command":"/pr-review-toolkit:review-pr"},"codex":{"command":"/review"},"maxFixRounds":0}}'
+own; FAKE_GH_CONFIG="$native_cfg" FAKE_CODEX_FINAL="$kept" run findings-acme-web-21 "$cand" "$kept"
+eq "both native tools agree and are counted once" "both,both" "$(fd21 '[.findings[].by]|join(",")')"
+has "the real Codex review subcommand" " review -o " "$(calls)"
+has "the native report reaches verification" "verified native report" "$(calls)"
+has "Claude is asked to use the toolkit" "Required first pass: invoke the Skill tool" "$(calls)"
+own; FAKE_GH_CONFIG="$native_cfg" FAKE_NATIVE_FAIL=1 run findings-acme-web-21 "$clean"
+eq "no fallback on a failed native Codex review" failed "$(jq -r .status "$FI21")"
+toolkit_cfg='{"review":{"provider":"claude","claude":{"command":"/pr-review-toolkit:review-pr"}}}'
+own; FAKE_GH_CONFIG="$toolkit_cfg" run findings-acme-web-21 "$clean"
+eq "Claude toolkit can run alone" done "$(jq -r .status "$FI21")"
+hasnt "Claude alone never starts Codex" "codex exec" "$(calls)"
+for missing in missing failed; do
+  own; FAKE_GH_CONFIG="$toolkit_cfg" FAKE_TOOLKIT="$missing" run findings-acme-web-21 "$clean"
+  eq "no clean result if the toolkit is $missing" failed "$(jq -r .status "$FI21")"
+done
+own; FAKE_GH_CONFIG='{"review":{"provider":"codex","codex":{"command":"/other"}}}' run findings-acme-web-21 "$clean"
+eq "the command is an allowlisted choice" failed "$(jq -r .status "$FI21")"
 own; FAKE_GH_CONFIG='{"review":{"provider":"unknown"}}'  run findings-acme-web-21 "$clean"
 eq "unknown reviewer fails before dispatch" failed "$(jq -r .status "$FI21")"
 own; FAKE_GH_CONFIG='{"review":{"enabled":false}}' run findings-acme-web-21 "$clean"

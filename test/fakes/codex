@@ -1,11 +1,20 @@
 #!/usr/bin/env bash
 set -eu
 echo "codex $*" >> "$FAKE_LOG"
+native=""
+[[ " $* " != *" review "* ]] || native=1
 while [ "$1" != -o ]; do shift; done
 input="$(cat)"
 if [[ "$input" == "The text on stdin"* ]]; then echo "VERDICT: OK" > "$2"; exit; fi
 [[ "$input" == *"diff --git"* ]] || exit 2
-if [[ "$input" == *"Second pass:"* ]]; then
+if [ -n "$native" ]; then
+  [ -z "${FAKE_NATIVE_FAIL:-}" ] || exit 1
+  echo "Codex native candidate report" > "$2"
+elif [[ "$input" == *"Second pass:"* ]]; then
+  if [[ "$input" == *"Native review report"* ]]; then
+    [[ "$input" == *"Codex native candidate report"* ]] || exit 3
+    echo "verified native report" >> "$FAKE_LOG"
+  fi
   echo "codex verified" >> "$FAKE_LOG"
   printf '%s\n' "$FAKE_CODEX_FINAL" > "$2"
 else

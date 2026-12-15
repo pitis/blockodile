@@ -5,6 +5,8 @@ export const config = z.strictObject({
     .strictObject({
       enabled: z.boolean().optional(),
       provider: z.enum(['claude', 'codex', 'both']).optional(),
+      claude: z.strictObject({ command: z.literal('/pr-review-toolkit:review-pr') }).optional(),
+      codex: z.strictObject({ command: z.literal('/review') }).optional(),
       skills: z
         .array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9:._-]{0,99}$/))
         .max(20)

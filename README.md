@@ -105,15 +105,28 @@ Open **Processes → PR reviewer**. Choose **Claude**, **Codex** or **Both** to 
 to apply the choice. The checkout label shows what is on disk. A PR cannot pick its own reviewers.
 
 ```json
-{ "review": { "provider": "both" } }
+{
+  "review": {
+    "provider": "both",
+    "claude": { "command": "/pr-review-toolkit:review-pr" },
+    "codex": { "command": "/review" }
+  }
+}
 ```
 
 GitHub projects without `review.provider` use Claude. This repository selects Both. Sign in to
 each selected CLI on the machine running Blockodile. Use **Review now** on a PR or
 `blockodile findings owner/repo#123`. Automatic reviews and GitHub review requests use the same choice.
 
-Codex runs through read-only `codex exec` with the PR diff and target-branch guidance. It checks
-candidates in a second pass. Both runs the reviewers independently within one time budget.
+Choose **PR Review Toolkit** under Claude or **Native review** under Codex. Both tool choices
+can go into one draft. Reload after installing the Claude plugin or Codex CLI. Selecting
+**Standard** removes that provider’s command and restores the built-in Blockodile prompt.
+The two command names above are the only accepted values. A project cannot supply shell commands.
+
+With the toolkit selected, Claude must run its Skill tool successfully. This replaces the
+standard Claude skill list for that review. Codex uses read-only `codex exec review` for
+`/review`, then verifies the report against the supplied PR diff in a separate turn.
+Standard Codex uses read-only `codex exec`. Both reviewers share one time budget.
 Findings on the same line or with matching text in the same file are combined at the higher priority.
 Both reviewers must confirm a fix before it closes. An unavailable reviewer fails the review.
 The app shows one report. A requested GitHub review posts one verdict. Local Claude skills run
