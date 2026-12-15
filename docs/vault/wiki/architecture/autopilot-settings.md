@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [autopilot, settings, guards, security]
 created: 2026-11-01
-updated: 2026-12-09
+updated: 2026-12-15
 sources:
   [
     autopilot.sh,
@@ -43,7 +43,7 @@ the owner from stopping one. The menu bar's `limits.env` still wins over the lim
 
 Keys: `tickets`, `trackerByRepo` (each project's own tracker: `owner/repo=github`, `=off`,
 `=jira:KEY` or `=linear:KEY`, checked as its own kind, `trackers`), `codeHost`, `workspace`, `repos`, `reviewAuthors`, `reviewers`, `branchPrefix`,
-`maxTickets`, `maxReviews`, `tickEvery`, `runModel`, `runModelByKind`, `runEffort`, `runEffortByKind`, `runMinutes`, `runMinutesByRepo`, `prScreenshots`, `reviewRules`, `reviewRulesByRepo`, `permissionMode`,
+`maxTickets`, `maxReviews`, `tickEvery`, `runModel`, `runModelByKind`, `runEffort`, `runEffortByKind`, `runMinutes`, `runMinutesByRepo`, `prScreenshots`, `reviewRules`, `reviewRulesByRepo`, `reviewSkillsByRepo`, `reviewRounds`, `reviewPriority`, `permissionMode`,
 `contextWindowTokens`, `screenWithClaude` (a boolean becomes 1 or 0, an array space-joined words),
 the lists `extraAllowedTools` and `extraDeniedTools` (bash arrays), and the trackers' (words):
 `jiraJql`, `jiraBoard`, `jiraStartStatus`, `jiraReviewStatus`, `jiraMergedStatus`, `linearFilter` (its JSON as a

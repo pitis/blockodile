@@ -347,12 +347,36 @@ level's criteria reach the next), nine pillars, 27 criteria each with a reason a
 200 runs kept so the level has a history. A project's page shows it on a Readiness tab beside its Board.
 Handing the failing list to the agent is not built. [[wiki/architecture/readiness|Readiness]].
 
+## [2026-12-15 04:30] feat | A PR Autopilot opened is reviewed by itself
+
+A ticket's run that opens a PR queues a two-pass review (again on new commits, not for a draft);
+its findings carry P0 to P2, start fix rounds on the PR's branch (`reviewRounds`, 2), and one
+summary comment is kept up to date. Rules also come from `.blockodile/review.md` on the base
+branch and each project's `reviewSkillsByRepo`; the Changes tab shows state, outcomes, focus and
+Edit. #16, first PR; no real run tried. [[wiki/architecture/auto-review|The automatic review]].
+
 ## [2026-12-15 04:30] feature | Automations: a prompt of yours on a schedule
 
 Ticket #48. The engine keeps each automation in a folder of its own beside its config, the tick queues a run
 when a scheduled time has passed (missed ones made up once), and a run is an item of kind `automation` in its
 own lane. `blockodile automation …` and the window's Automations page are the engine's commands.
 [[wiki/architecture/automations|Automations]].
+
+## [2026-12-15 05:40] fix | The automatic review only reaches the agent's own PRs, and screens what it is given
+
+A security review of the branch: the review and its fix round go only to a PR you opened, on a
+branch Autopilot made, not a fork's; the findings and the repository's rules file are screened
+(a hit holds the item for Approve); the rules file no longer overrides the engine; secret shapes
+are redacted from the summary and the kept findings. [[wiki/architecture/auto-review|The automatic review]].
+
+## [2026-12-15 07:30] fix | The automatic review says when it didn't happen, and reads GitHub's errors as errors
+
+PR #52's review: the real `gh api` prints an error's body on stdout, so a repository without a rules
+file got GitHub's 404 as its guidance and a failed edit posted a second summary (the fake now fails
+the same way). A review that ends without a result is said on the PR and in the window, and tried
+once more; "being fixed" is read from the fix item; a round that pushed nothing is said; a later
+review reads the branch's own commits only; a reworded finding near a dismissed one stays out.
+[[wiki/architecture/auto-review|The automatic review]].
 
 ## [2026-12-15 09:30] fix | Automations: what a run can't change, and what no longer fails silently
 
@@ -370,6 +394,13 @@ link are each said as what they are; a kept file that doesn't fit loses nothing 
 end-to-end folder is not a unit test; the window keeps a report through a failed Refresh and checks
 Node's version. One fixture holds the CLI's JSON and the window's parser together.
 [[wiki/architecture/readiness|Readiness]].
+
+## [2026-12-15 12:00] fix | The automatic review's summary is posted by one check at a time
+
+PR #52's second review round: a finishing review, a tick and a Refresh could each post a first
+summary comment at once; a per-PR lock now covers the read of `comment` and `posted` to their
+write. A failed post is kept in the findings file (`postFailed`), not the review item's note,
+so the "did not finish" line quotes only the run's words. [[wiki/architecture/auto-review|The automatic review]].
 
 ## [2026-12-15 12:30] fix | Automations: the after-the-run check covers state and memory
 

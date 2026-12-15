@@ -24,6 +24,8 @@ pub(crate) enum Row {
     Key,
     Minutes,
     Rules,
+    /// The skills its reviews run (#16), from the ones Claude Code has installed.
+    Skills,
 }
 
 /// The page's rows: a folder with no GitHub repository has only itself to show. A new project's
@@ -38,6 +40,7 @@ pub(crate) fn rows(github: bool, setup: bool) -> &'static [Row] {
             Row::Key,
             Row::Minutes,
             Row::Rules,
+            Row::Skills,
         ],
         false => &[Row::Folder],
     }
@@ -92,11 +95,23 @@ fn next_source(now: &str) -> &'static str {
 type ByProject = (&'static str, &'static str, &'static str);
 const MINUTES: ByProject = ("runMinutesByRepo", " ", "=");
 const RULES: ByProject = ("reviewRulesByRepo", " | ", ": ");
+/// As autopilot.sh's `review_skills` reads them: `owner/repo=review-pr,toolkit:deep-review`.
+const SKILLS: ByProject = ("reviewSkillsByRepo", " ", "=");
+
+/// What `repo`'s reviews go by, as Autopilot has them in force: its own review rules, and the
+/// skills chosen for it (the Changes tab shows both, #16).
+pub(crate) fn review_of(s: &model::Snapshot, repo: &str) -> (Option<String>, Option<String>) {
+    let of = |list: &Option<String>, by| list.as_deref().and_then(|l| own(l, by, repo));
+    (
+        of(&s.review_rules_by_repo, RULES),
+        of(&s.review_skills_by_repo, SKILLS).map(|s| s.replace(',', ", ")),
+    )
+}
 
 /// The setting's entries, cut where bash cuts them: pairs at any blank, rules at " | " and at a
 /// line's end (a config.env value on two lines).
 fn entries(list: &str, by: ByProject) -> Vec<&str> {
-    match by == MINUTES {
+    match by.1 == " " {
         true => list.split_whitespace().collect(),
         false => (list.lines().flat_map(|l| l.split(by.1)))
             .map(str::trim)
@@ -116,7 +131,7 @@ fn own(list: &str, by: ByProject, repo: &str) -> Option<String> {
     let mine: Vec<&str> = (entries(list, by).into_iter())
         .filter_map(|e| value_of(e, by, repo))
         .collect();
-    match by == MINUTES {
+    match by.1 == " " {
         true => mine.last().map(|m| m.to_string()),
         false => (!mine.is_empty()).then(|| mine.join("; ")),
     }
@@ -189,14 +204,23 @@ pub(crate) fn forgotten(
         changes.push(("repos", words(&now.repos), others.join(" ")));
     }
     // A time limit or rules of its own: written without them.
-    for (by, list) in [(MINUTES, &now.minutes), (RULES, &now.rules)] {
+    for (by, list) in [
+        (MINUTES, &now.minutes),
+        (RULES, &now.rules),
+        (SKILLS, &now.skills),
+    ] {
         if own(list, by, name).is_some() {
             changes.push((by.0, String::new(), with_own(list, by, name, "")));
         }
     }
     let mut wrote = false;
     for (key, was, new) in changes {
-        if was != new || matches!(key, "runMinutesByRepo" | "reviewRulesByRepo") {
+        if was != new
+            || matches!(
+                key,
+                "runMinutesByRepo" | "reviewRulesByRepo" | "reviewSkillsByRepo"
+            )
+        {
             auto.insert(key.into(), new.into());
             wrote = true;
         }
@@ -218,6 +242,7 @@ pub(crate) struct InForce {
     pub(crate) repos: String,
     minutes: String,
     rules: String,
+    skills: String,
     pub(crate) trackers: String,
 }
 
@@ -239,6 +264,11 @@ pub(crate) fn in_force(autopilot: &Value, s: &model::Snapshot) -> Result<InForce
         repos: read("repos", Some(&s.repos))?,
         minutes: read(MINUTES.0, s.run_minutes_by_repo.as_deref())?,
         rules: read(RULES.0, s.review_rules_by_repo.as_deref())?,
+        // An Autopilot from before #16 doesn't say them, and has none in config.env either.
+        skills: read(
+            SKILLS.0,
+            Some(s.review_skills_by_repo.as_deref().unwrap_or("")),
+        )?,
         trackers: read("trackerByRepo", s.tracker_by_repo.as_deref())?,
     })
 }
@@ -436,6 +466,16 @@ impl Desktop {
                 self.pick_source(next_source(&picked.or(lit).unwrap_or_default()), cx)
             }
             (Row::Key, Some((repo, _))) => self.type_key(&repo, None, cx),
+            // Picked from the list below, by a click. Typed only when that list couldn't be read.
+            (Row::Skills, Some(_))
+                if (self.settings.as_ref()).is_some_and(|p| p.skills_unread.is_none()) =>
+            {
+                self.show(
+                    "Click a skill below to choose it, or to take it out".into(),
+                    false,
+                    cx,
+                )
+            }
             (_, Some((repo, _))) => self.type_own(row, &repo, cx),
             _ => {}
         }
@@ -678,6 +718,7 @@ impl Desktop {
         };
         let has = match row {
             Row::Minutes => own(&now.minutes, MINUTES, name),
+            Row::Skills => own(&now.skills, SKILLS, name),
             _ => own(&now.rules, RULES, name),
         };
         if let Some(page) = self.settings.as_mut() {
@@ -721,7 +762,12 @@ impl Desktop {
             self.check_then_set(repo, folder, format!("{kind}:{key}"), cx);
             return true;
         }
-        let now = match typed(row, text).and_then(|v| Ok((v, self.fresh()?))) {
+        // Skills are typed only when the installed ones couldn't be listed: checked by their shape.
+        let checked = typed(row, text).and_then(|v| match row {
+            Row::Skills => crate::skills::chosen(&v),
+            _ => Ok(v),
+        });
+        let now = match checked.and_then(|v| Ok((v, self.fresh()?))) {
             Ok(now) => now,
             Err(why) => {
                 self.show(why, true, cx);
@@ -735,6 +781,7 @@ impl Desktop {
         };
         let (by, list) = match row {
             Row::Minutes => (MINUTES, &now.minutes),
+            Row::Skills => (SKILLS, &now.skills),
             _ => (RULES, &now.rules),
         };
         match change(list, by, name, &value) {
@@ -745,6 +792,29 @@ impl Desktop {
                 true
             }
         }
+    }
+
+    /// A click on an installed skill under Review skills: chosen for the project's reviews, or no
+    /// longer (`reviewSkillsByRepo`, the other projects' kept as they are).
+    fn toggle_skill(&mut self, skill: String, cx: &mut Context<Self>) {
+        let Some((repo, _)) = self.shown_repo() else {
+            return;
+        };
+        let now = match self.fresh() {
+            Ok(now) => now,
+            Err(why) => return self.show(why, true, cx),
+        };
+        let Some(name) = name_in(&now.repos, &repo) else {
+            return self.show(Self::unnamed(&now.repos, &repo), true, cx);
+        };
+        let has = own(&now.skills, SKILLS, name).unwrap_or_default();
+        let new = with_own(
+            &now.skills,
+            SKILLS,
+            name,
+            &crate::skills::toggled(&has, &skill),
+        );
+        self.write_autopilot(SKILLS.0, new.into(), cx);
     }
 
     /// The page: the folder, then for a GitHub repository its link, where its tickets come from
@@ -831,9 +901,51 @@ impl Desktop {
         };
         let own_of = |by: ByProject| match (&now, named) {
             (Ok(n), Some(Some(name))) => {
-                own(if by == MINUTES { &n.minutes } else { &n.rules }, by, name)
+                let list = match by.0 {
+                    "runMinutesByRepo" => &n.minutes,
+                    "reviewSkillsByRepo" => &n.skills,
+                    _ => &n.rules,
+                };
+                own(list, by, name)
             }
             _ => None,
+        };
+        // Review skills' list to pick from: each skill Claude Code has installed, lit when chosen.
+        let chosen = own_of(SKILLS).unwrap_or_default();
+        let skills = match (&page.skills_unread, page.skills.is_empty()) {
+            (None, true) => note(
+                "Claude Code has no skill installed on this Mac (its skills folder and its \
+                 plugins were read when Settings opened).",
+            ),
+            _ => div().pl(px(12.)).child(
+                div()
+                    .id("settings-project-skills")
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(4.))
+                    .max_h(px(140.))
+                    .overflow_y_scroll()
+                    .children(page.skills.iter().enumerate().map(|(i, s)| {
+                        let name = s.clone();
+                        crate::button(
+                            SharedString::from(format!("settings-project-skill-{i}")),
+                            s,
+                            chosen.split(',').any(|c| c == s),
+                            true,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _, cx| this.toggle_skill(name.clone(), cx),
+                        ))
+                    })),
+            ),
+        };
+        // Not "none installed": the list is what could be read, and the rest can be typed.
+        let skills = match &page.skills_unread {
+            Some(why) => div().child(skills).child(note(&format!(
+                "Not every skill Claude Code has installed could be listed ({why}): ↵ on Review \
+                 skills to type their names."
+            ))),
+            None => skills,
         };
         let minutes = own_of(MINUTES).map(|m| match m.as_str() {
             "0" => "No limit".to_string(),
@@ -1021,6 +1133,24 @@ impl Desktop {
                 value(Row::Rules, own_of(RULES), &none("None of its own")),
             ),
         ))
+        .child(row(
+            Row::Skills,
+            setting(
+                "Review skills",
+                &format!(
+                    "The skills this project's reviews run, of the ones Claude Code has installed \
+                     on this Mac: click one below.{}",
+                    scope("Reviews")
+                ),
+                on(Row::Skills),
+                value(
+                    Row::Skills,
+                    own_of(SKILLS).map(|s| s.replace(',', ", ")),
+                    &none("None"),
+                ),
+            ),
+        ))
+        .child(skills)
     }
 
     /// The sheet New project opens: where the project's tickets come from, and nothing else. Once
@@ -1099,6 +1229,36 @@ mod tests {
 
     fn has(list: &str, by: ByProject, repo: &str) -> Option<String> {
         own(list, by, repo)
+    }
+
+    #[test]
+    fn a_projects_review_skills_leave_the_others_alone() {
+        let list = "a/b=tidy,toolkit:review-pr c/d=tidy";
+        assert_eq!(
+            has(list, SKILLS, "a/b").as_deref(),
+            Some("tidy,toolkit:review-pr")
+        );
+        assert_eq!(has(list, SKILLS, "x/y"), None);
+        assert_eq!(with_own(list, SKILLS, "a/b", "tidy"), "a/b=tidy c/d=tidy");
+        assert_eq!(
+            with_own(list, SKILLS, "a/b", ""),
+            "c/d=tidy",
+            "none: no entry"
+        );
+        // The Changes tab's line: what Autopilot has in force for the PR's repository.
+        let s = snapshot(json!({
+            "reviewRulesByRepo": "a/b: brief | c/d: tests", "reviewSkillsByRepo": list,
+        }));
+        assert_eq!(
+            review_of(&s, "a/b"),
+            (Some("brief".into()), Some("tidy, toolkit:review-pr".into()))
+        );
+        assert_eq!(review_of(&s, "x/y"), (None, None));
+        assert_eq!(
+            review_of(&snapshot(json!({})), "a/b"),
+            (None, None),
+            "an older Autopilot"
+        );
     }
 
     #[test]
@@ -1302,6 +1462,7 @@ mod tests {
         let s = snapshot(json!({
             "tracker": "github", "repos": "a/B c/d e/f",
             "runMinutesByRepo": "a/B=5 c/d=9", "reviewRulesByRepo": "a/B: brief | c/d: tests",
+            "reviewSkillsByRepo": "a/B=tidy,toolkit:review-pr c/d=tidy",
             "trackerByRepo": "a/B=jira:AB c/d=github",
         }));
         // Its name in any case; what isn't in settings.json comes from what's in force.
@@ -1314,7 +1475,7 @@ mod tests {
             json!({
                 "tickets": "github", "maxTickets": 2, "repos": "c/d e/f",
                 "trackerByRepo": "c/d=github", "runMinutesByRepo": "c/d=9",
-                "reviewRulesByRepo": "c/d: tests",
+                "reviewRulesByRepo": "c/d: tests", "reviewSkillsByRepo": "c/d=tidy",
             })
         );
         // Only what had it changes: e/f has no tracker, time limit or rules of its own.
@@ -1407,9 +1568,9 @@ mod tests {
         s.guards = waits(&["/x/config.env"]);
         let all = json!({
             "tickets": "github", "repos": "a/b", "runMinutesByRepo": "a/b=1",
-            "reviewRulesByRepo": "", "trackerByRepo": "a/b=off",
+            "reviewRulesByRepo": "", "reviewSkillsByRepo": "", "trackerByRepo": "a/b=off",
         });
-        assert!(in_force(&all, &s).is_ok(), "all five are the file's");
+        assert!(in_force(&all, &s).is_ok(), "all six are the file's");
         let why = in_force(&json!({"tickets": "github", "repos": "a/b"}), &s).unwrap_err();
         assert!(why.contains("Approve Autopilot's changes first"), "{why}");
         // An older autopilot.sh, sourced, that doesn't say the two.
@@ -1521,7 +1682,7 @@ mod tests {
     #[test]
     fn a_folder_with_no_github_repository_has_only_itself_to_show() {
         assert_eq!(rows(false, false), [Row::Folder]);
-        assert_eq!(rows(true, false).len(), 6);
+        assert_eq!(rows(true, false).len(), 7);
         assert_eq!(rows(true, false)[2..4], [Row::Source, Row::Key]);
     }
 

@@ -200,6 +200,32 @@ describe('jwt boundaries', () => {
   });
 });
 
+describe("the engine's own copy of the shapes (autopilot.sh's JQ_REDACT)", () => {
+  // A review's summary comment on a PR is redacted by jq, where these shapes are written a second
+  // time: a type added to PATTERNS must be added there too, and this fails until it is. Node's
+  // own modules are typed by hand: core has no Node types, and needs none but here.
+  interface Node {
+    readFileSync: (path: URL, encoding: 'utf8') => string;
+    execFileSync: (command: string, args: string[], options: { encoding: 'utf8' }) => string;
+  }
+  const node = async (name: string): Promise<Node> => (await import(name)) as Node;
+
+  for (const [type, value] of Object.entries(fixtures)) {
+    it(`takes out ${type}`, async () => {
+      const { readFileSync } = await node('node:fs');
+      const { execFileSync } = await node('node:child_process');
+      const engine = readFileSync(new URL('../../../autopilot.sh', import.meta.url), 'utf8');
+      const def = /^JQ_REDACT='(.*)'$/m.exec(engine)?.[1] ?? '';
+      expect(def).toContain('def redact:');
+      const out = execFileSync('jq', ['-rn', '--arg', 't', `a ${value} b`, `${def} $t | redact`], {
+        encoding: 'utf8',
+      });
+      // A footer-less private key runs to the end of the text.
+      expect(out.trim()).toBe(type === 'private-key' ? 'a [REDACTED]' : 'a [REDACTED] b');
+    });
+  }
+});
+
 describe('redact fail-safe', () => {
   it('returns [REDACTED] when the re-check passes run out and a secret is still detectable', () => {
     // The cut before 'x' + key turns the key into a match only a re-check pass masks.

@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [desktop, settings, keyboard, health]
 created: 2026-11-11
-updated: 2026-12-06
+updated: 2026-12-15
 sources:
   [
     apps/desktop/src/settings_view.rs,
@@ -123,14 +123,16 @@ Autopilot's settings in settings.json's `autopilot` object
 ([[wiki/architecture/autopilot-settings|Autopilot's settings]]). Chips and switches keep typos out:
 a `runModel` typed `opus-5.5` stops every run.
 
-- **Each key is on one page** (`AUTOPILOT`'s fourth column, `settings_of`, tested: 22, 10, 7 and 4).
+- **Each key is on one page** (`AUTOPILOT`'s fourth column, `settings_of`, tested: 23, 11, 10 and 4).
   - **Tracker**: where the tickets and the code are, the repositories, how often it checks, then
     each tracker's own keys (GitHub's first). Its last line says tokens stay in config.env.
   - **Runs**: the model, the effort (and a kind of run's own, `Kind::Efforts`: checked against
     `RUN_KINDS` and `chat::EFFORTS`, a test holding both to autopilot.sh's pattern), how long a run may go (and a project's own limit), the
     branches' prefix, the workspace, the context window, `maxTickets`, `talk`.
-  - **Reviews**: whose PRs, the reviewers its PRs ask, the review rules (and a project's own), PR
-    screenshots, `githubOwner`, `maxReviews`.
+  - **Reviews**: whose PRs, the reviewers its PRs ask, the review rules (and a project's own), a
+    project's review skills, the fix rounds a PR's own review may start (`reviewRounds`) and the
+    lowest priority it keeps (`reviewPriority`: chips P0, P1, P2), PR screenshots, `githubOwner`,
+    `maxReviews` ([[wiki/architecture/auto-review|the automatic review]]).
   - **Safety**: the permission mode, the tools allowed and refused, the screen with a small model,
     then **Lock with admin password** (`lock_row`, after the settings): `apply --lock`, or
     `--unlock` when it's on, **Lock again** when an older build's (`lockCurrent` false), as root
@@ -216,6 +218,11 @@ project": this page is the one that is.
     in minutes; empty is the same as Runs, 0 shows as "No limit".
   - **Review rules**: the project's entry in `reviewRulesByRepo` (`owner/repo: the rules`, entries
     apart by ` | `), typed on one line; a ` | ` in it, or at either end, is refused.
+  - **Review skills** (#16): the project's pair in `reviewSkillsByRepo` (`owner/repo=skill,skill`),
+    picked by a click on a chip under the row: every skill Claude Code has installed on this Mac
+    (`skills::installed`), lit when chosen. The row takes no typing, except when a skills folder
+    or the plugins' list is there and couldn't be read: the page then says why, and ↵ takes names
+    checked by their shape only (`skills::chosen`).
 - **The other projects' entries are kept**, each in its place (`entries`, `own`, `with_own`,
   tested): the lists are cut where bash cuts them (pairs at any blank, rules at ` | ` and at a
   line's end), and only this project's entry is set or taken out. A test cuts `settings_shell`,
