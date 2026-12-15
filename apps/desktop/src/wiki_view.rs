@@ -1,5 +1,5 @@
 //! The Wiki tab (#37): the project's wiki, read from its folder in the project's checkout
-//! (`wiki.rs`), in the chat block's place beside Board and Chat. Left the pages as its index orders
+//! (`wiki.rs`), inside the block whose header owns the tab. Left the pages as its index orders
 //! them, and the search; right the page drawn, its breadcrumbs and On this page; below how fresh it
 //! is, Refresh and Open in editor. With no wiki yet, Write it. Both buttons start the engine's own
 //! `wiki <owner/repo>`, as `blockodile wiki` does. What a draw needs is worked out when the wiki,
@@ -22,8 +22,9 @@ type Place = (PathBuf, String);
 
 #[derive(Default)]
 pub(crate) struct WikiTab {
-    /// The tab is picked, in place of the chat.
+    /// Only the body of the block that owns these tabs changes.
     pub shown: bool,
+    pub from_board: bool,
     /// The place last read, and its wiki, or why it couldn't be read.
     read: Option<(Place, Result<Wiki, String>)>,
     /// The page shown, and its blocks and headings.
@@ -43,7 +44,25 @@ pub(crate) struct WikiTab {
     asked: std::cell::RefCell<Option<Place>>,
 }
 
+// In a split layout the chat block owns the tabs. A standalone session keeps its terminal.
+fn wiki_host(grid: &crate::Grid<crate::Block>) -> Option<usize> {
+    let index = |kind| grid.blocks.iter().position(|(b, _)| *b == kind);
+    index(crate::Block::Chat).or_else(|| index(crate::Block::Session))
+}
+
 impl WikiTab {
+    fn select(&mut self, grid: &mut crate::Grid<crate::Block>, board: bool) -> bool {
+        let Some(i) = wiki_host(grid) else {
+            return false;
+        };
+        if !self.shown {
+            self.from_board = board;
+        }
+        self.shown = true;
+        self.finding = false;
+        grid.focus_at(i)
+    }
+
     /// Show page `i` of the wiki read: its blocks and headings, worked out now.
     fn open(&mut self, i: usize) {
         let Some((_, Ok(w))) = &self.read else {
@@ -98,9 +117,24 @@ impl Desktop {
         if self.task_board.is_some() {
             self.close_board(window, cx);
         }
-        self.show_tab(Some(false), window, cx);
-        self.wiki.shown = true;
+        if !self.wiki.select(&mut self.grid, self.tickets.shown) {
+            return;
+        }
+        self.tickets.shown = false;
+        self.tickets.finding = false;
+        self.changes.shown = false;
+        self.focus_block(window, cx);
         self.read_wiki(cx);
+    }
+
+    pub(crate) fn terminal_wiki(&self) -> bool {
+        self.wiki.shown
+            && self.has_wiki_tab()
+            && !self
+                .grid
+                .blocks
+                .iter()
+                .any(|(b, _)| *b == crate::Block::Chat)
     }
 
     pub(crate) fn read_wiki(&self, cx: &mut Context<Self>) {
@@ -188,7 +222,10 @@ impl Desktop {
         let shown = if self.page.is_some() {
             self.page_project().is_some() && self.start.tab == crate::project_page::ProjectTab::Wiki
         } else {
-            self.wiki.shown && self.has_wiki_tab() && !self.tickets.shown && self.chat_focused()
+            self.wiki.shown
+                && self.has_wiki_tab()
+                && !self.tickets.shown
+                && wiki_host(&self.grid) == Some(self.grid.focus)
         };
         // The empty state and loading screen have no search field.
         if !shown || self.wiki.page.is_none() {
@@ -705,5 +742,30 @@ impl Desktop {
                 )),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod host_tests {
+    use super::WikiTab;
+    use crate::{Block, Grid};
+
+    #[test]
+    fn wiki_uses_the_existing_header_without_swapping_or_splitting_blocks() {
+        for mut grid in [
+            Grid::new(Block::Session),
+            Grid::new(Block::Chat),
+            crate::chat_terminal_grid(),
+        ] {
+            let before = grid.blocks.clone();
+            let mut wiki = WikiTab::default();
+            let board = before[0].0 == Block::Chat;
+            assert!(wiki.select(&mut grid, board));
+            assert!(wiki.select(&mut grid, false));
+            assert!(wiki.shown);
+            assert_eq!(wiki.from_board, board);
+            assert_eq!(grid.focus, 0);
+            assert!(grid.blocks == before);
+        }
     }
 }

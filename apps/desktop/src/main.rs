@@ -1627,6 +1627,8 @@ impl Desktop {
 
     fn select(&mut self, sel: Sel, window: &mut Window, cx: &mut Context<Self>) {
         self.leave_page(cx);
+        self.wiki.shown = false;
+        self.wiki.finding = false;
         if let Sel::Pane(p) = &sel {
             self.answered.remove(p);
             let pane = (self.herdr.panes.iter()).find(|x| &x.pane_id == p);
@@ -1723,6 +1725,7 @@ impl Desktop {
             w.release_keys();
         }
         let view = match self.grid.blocks.get(self.grid.focus).map(|b| &b.0) {
+            Some(Block::Session) if self.terminal_wiki() => None,
             Some(Block::Session) => self.terminal.as_ref(),
             Some(Block::Shell { pane, .. }) => self.shells.get(pane).map(|(v, _)| v),
             Some(Block::Chat | Block::Opening(_) | Block::Web { .. }) | None => None,
@@ -4815,6 +4818,8 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.wiki.shown = false;
+        self.wiki.finding = false;
         let (from, to) = match board {
             None => (Block::Chat, Block::Session),
             Some(_) => (Block::Session, Block::Chat),
@@ -6846,6 +6851,9 @@ impl Desktop {
         // Not drawn as a bar: a terminal squeezed that small would tell Herdr that size.
         if fold == Some(true) {
             return block(header, div()).border_color(c(if cut { DROPPED } else { LINE }));
+        }
+        if self.terminal_wiki() {
+            return block(header, self.wiki_view(cx));
         }
         // A ticket's step line, over its run's terminal or its page (`ticket_spec.rs`).
         let ticket = self.selected_item().filter(|i| !i.is_review());

@@ -6,6 +6,7 @@ created: 2026-12-15
 updated: 2026-12-15
 sources:
   [
+    apps/desktop/src/main.rs,
     apps/desktop/src/wiki.rs,
     apps/desktop/src/wiki_view.rs,
     apps/desktop/src/ticket_board.rs,
@@ -26,9 +27,10 @@ It shows the page tree, search, the selected page, its headings and the wiki's f
 - On the project page, between Board and Readiness. This uses the open project's folder even
   with no session. Escape clears an active search, then returns to Board. The hidden Board
   receives neither keystrokes nor card commands (`ProjectTab`, `board_has_keys`).
-- In a project session, the default terminal header offers Wiki. Opening it swaps the terminal
-  for the chat block. Its Terminal tab brings the session back. In split layouts Wiki is in
-  the chat header only (`ticket_board::wiki_at`). Switching projects resets the wiki search.
+- In a project session, Wiki changes the body under the existing tabs. A standalone session
+  keeps Chat or Terminal beside Wiki. In split layouts the chat block hosts Wiki and the
+  terminal remains visible. Wiki search takes the keys while the terminal is hidden.
+  Selecting a session returns to its content. Switching projects resets the wiki search.
 - Its folder: `<project folder>/<wiki folder>`, the wiki folder by `wiki::dir_of` from the
   snapshot's `wikiDirByRepo` (the engine's `WIKI_DIR_BY_REPO`), else `.blockodile/wiki`. Until the
   snapshot and the folder's repository are read it says "Reading…" (the folder may be another),

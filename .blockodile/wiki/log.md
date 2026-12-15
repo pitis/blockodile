@@ -469,3 +469,7 @@ Added the Claude, Codex and Both selector to [[wiki/architecture/project-process
 ## [2026-12-15 18:18] feature | Native PR review tools
 
 Added the Claude PR Review Toolkit and Codex native review choices to [[wiki/architecture/project-processes|Processes]]. Both are selected in this project. See [[wiki/architecture/auto-review|review execution and verification]].
+
+## [2026-12-15 18:33] fix | Session Wiki tab
+
+Opening [[wiki/architecture/desktop-wiki|Wiki]] keeps the existing session tabs and grid layout.

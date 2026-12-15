@@ -520,12 +520,13 @@ impl Desktop {
         // The Changes tab is the chat block's, in the chat's place: Chat isn't lit under it.
         let changes = self.changes.shown && !self.tickets.shown;
         let wiki = self.wiki.shown && self.has_wiki_tab() && !self.tickets.shown && !changes;
-        let shown = header_tabs(self.claude_shown(), terminal, beside, self.tickets.shown);
+        let board = self.tickets.shown || (wiki && self.wiki.from_board);
+        let shown = header_tabs(self.claude_shown(), terminal, beside, board);
         let wiki_at = wiki_at(&shown, self.has_wiki_tab());
         let mut tabs: Vec<AnyElement> = (shown.into_iter())
             .map(|(label, board)| {
                 let on = match board {
-                    None => terminal,
+                    None => terminal && !wiki,
                     Some(b) => !terminal && self.tickets.shown == b && !((changes || wiki) && !b),
                 };
                 let tab = match board {
@@ -541,7 +542,7 @@ impl Desktop {
         if let Some(at) = wiki_at {
             let on_click =
                 cx.listener(|this, _: &ClickEvent, window, cx| this.show_wiki(window, cx));
-            let wiki_tab = tab("Wiki", None, !terminal && wiki).on_click(on_click);
+            let wiki_tab = tab("Wiki", None, wiki).on_click(on_click);
             tabs.insert(at, wiki_tab.into_any_element());
         }
         // For a ticket with a pull request on GitHub, and a review of one: its files its count.
@@ -1399,6 +1400,15 @@ mod tests {
             "a chat laid out beside the terminal"
         );
         assert_eq!(reads(false, true, true), ["Board", "Chat"], "and its board");
+    }
+
+    #[test]
+    fn wiki_keeps_the_standalone_session_tab_and_never_adds_a_chat_tab() {
+        for (claude, label) in [(true, "Chat"), (false, "Terminal")] {
+            let tabs = header_tabs(claude, true, true, false);
+            assert_eq!(tabs, [(label, None)]);
+            assert_eq!(wiki_at(&tabs, true), Some(1));
+        }
     }
 
     #[test]
