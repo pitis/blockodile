@@ -47,6 +47,9 @@ pub struct Snapshot {
     pub run_minutes_by_repo: Option<String>,
     #[serde(default)]
     pub review_rules_by_repo: Option<String>,
+    /// REVIEW_SKILLS_BY_REPO as sourced (#16): each project's review skills (`owner/repo=a,b`).
+    #[serde(default)]
+    pub review_skills_by_repo: Option<String>,
     /// TRACKER_BY_REPO as sourced: each project's own tracker (`owner/repo=jira:ABC`, `=linear:ENG`,
     /// `=github`, `=off`), which the Board and a project's Settings page go by. None, as above.
     #[serde(default)]
@@ -2790,6 +2793,12 @@ mod tests {
         assert_eq!(s.run_minutes_by_repo.as_deref(), Some("a/b=60"));
         assert_eq!(s.tracker_by_repo.as_deref(), Some("a/b=jira:AB"));
         assert_eq!(s.review_rules_by_repo.as_deref(), Some("a/b: brief"));
+        assert_eq!(
+            read(r#","reviewSkillsByRepo":"a/b=tidy""#)
+                .review_skills_by_repo
+                .as_deref(),
+            Some("a/b=tidy")
+        );
         // An older autopilot.sh: not said, which isn't the same as none.
         assert_eq!(read("").run_minutes_by_repo, None);
     }
@@ -6194,6 +6203,7 @@ mod tests {
             repos: String::new(),
             run_minutes_by_repo: None,
             review_rules_by_repo: None,
+            review_skills_by_repo: None,
             tracker_by_repo: None,
             guards: Guards::default(),
             warn: None,

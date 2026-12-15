@@ -2,13 +2,15 @@
 //! (`autopilot.sh findings`, which writes them beside Autopilot's state), and your own comments on
 //! its lines. Each shows under the diff line it is about, to send back to the PR's run, post on the
 //! PR as you, or dismiss. `findings/<repo>-<n>.json`, as `{"findings": [{path, line, text, by, state}]}`.
+//! A PR Autopilot opened is reviewed by itself (#16): the file then also says the review's rounds and
+//! each finding's priority and what became of it, which the tab shows (`state`, `outcome`).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Finding {
     pub path: String,
     /// Its line on the new side of the diff.
@@ -16,13 +18,25 @@ pub struct Finding {
     pub text: String,
     /// "claude" or "you".
     pub by: String,
-    /// "open", "sent" (to the PR's run), "posted" (on the PR) or "dismissed".
+    /// "open", "sent" (to the PR's run), "posted" (on the PR), "dismissed", or "fixed" (a review
+    /// confirmed its fix).
     pub state: String,
     #[serde(default)]
     pub at: String,
     /// The commit it was made on: its line is that commit's. Empty when that wasn't read.
     #[serde(default)]
     pub head: String,
+    /// "P0", "P1" or "P2" (#16): empty on your own comments and on findings from before.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub priority: String,
+    /// The commit a fix round says fixes it, and why one didn't.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub commit: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub why: String,
+    /// What else autopilot.sh keeps on it (its number): written back as read.
+    #[serde(flatten)]
+    pub rest: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -36,11 +50,85 @@ pub struct Findings {
     pub at: String,
     #[serde(default)]
     pub findings: Vec<Finding>,
+    /// Reviewed by itself (#16): a PR Autopilot opened. Its findings are fixed on its branch.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto: bool,
+    /// A fix round on its findings is queued or under way; how many there were, of how many.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fixing: bool,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rounds: u32,
+    #[serde(default, rename = "maxRounds", skip_serializing_if = "is_zero")]
+    pub max_rounds: u32,
+    /// What you want this pull request's reviews to look at, typed on its page: the next review's
+    /// prompt has it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub focus: String,
+    /// What else autopilot.sh keeps there (the head reviewed, the summary comment's id, what the PR
+    /// changes): written back as read, or a Dismiss here would lose it.
+    #[serde(flatten)]
+    pub rest: serde_json::Map<String, serde_json::Value>,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 impl Findings {
     pub fn open(&self) -> impl Iterator<Item = (usize, &Finding)> {
         (self.findings.iter().enumerate()).filter(|(_, f)| f.state == "open")
+    }
+}
+
+/// The review's state in a few words, for the tab's bar. `review` and `fix` are the statuses of the
+/// pull request's review run and fix round, while one is queued, running or paused.
+pub fn state(f: &Findings, review: Option<&str>, fix: Option<&str>) -> String {
+    let open = f.open().count();
+    let left = |n: usize| match n {
+        1 => "1 finding".to_string(),
+        n => format!("{n} findings"),
+    };
+    match (review, fix) {
+        (Some("paused"), _) => "Review paused".into(),
+        (Some("queued"), _) => "Review waits to start".into(),
+        // The button beside it says Reviewing….
+        (Some(_), _) => "A review is running".into(),
+        (_, Some(s)) if f.fixing => {
+            let of = match f.max_rounds {
+                0 => String::new(),
+                m => format!(" of {m}"),
+            };
+            let doing = match s {
+                "paused" => "Fix paused",
+                "queued" => "Fix waits to start",
+                _ => "Fixing",
+            };
+            format!("{doing}, round {}{of}", f.rounds.max(1))
+        }
+        _ if f.at.is_empty() => "No review yet".into(),
+        _ if open == 0 => "Clean".into(),
+        _ if f.auto => format!("{} left", left(open)),
+        _ => format!("{} open", left(open)),
+    }
+}
+
+/// What became of one of Claude's findings, as the PR's summary comment says it (autopilot.sh's
+/// SUMMARY_JQ), to you.
+pub fn outcome(f: &Finding, fixing: bool) -> String {
+    let short = |c: &str| c.chars().take(7).collect::<String>();
+    match f.state.as_str() {
+        "fixed" if f.commit.is_empty() => "Fixed".into(),
+        "fixed" => format!("Fixed in {}", short(&f.commit)),
+        "dismissed" => "Dismissed by you".into(),
+        "sent" => "Sent to the PR's run".into(),
+        "posted" => "Posted on the PR as a comment".into(),
+        _ if !f.why.is_empty() => format!("Not fixed: {}", f.why),
+        _ if !f.commit.is_empty() => format!(
+            "A fix was pushed in {}: the next review checks it",
+            short(&f.commit)
+        ),
+        _ if fixing => "Being fixed".into(),
+        _ => "Not fixed".into(),
     }
 }
 
@@ -193,7 +281,80 @@ mod tests {
             state: "open".into(),
             at: String::new(),
             head: String::new(),
+            ..Default::default()
         }
+    }
+
+    #[test]
+    fn what_autopilot_keeps_in_the_file_outlives_a_write_from_the_window() {
+        let dir = std::env::temp_dir().join(format!("findings-keep-{}", std::process::id()));
+        let p = dir.join("findings").join("a-b-7.json");
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        let kept = r#"{"version":1,"url":"u","at":"t","head":"sha12","comment":501,"changes":"Adds x.",
+            "auto":true,"fixing":true,"rounds":1,"maxRounds":2,"focus":"the quoting",
+            "findings":[{"id":3,"path":"a.rs","line":1,"priority":"P1","text":"x","by":"claude",
+            "state":"open","at":"t","head":"sha12","commit":"abc1234"}]}"#;
+        std::fs::write(&p, kept).unwrap();
+        let mut f = read(&p).unwrap();
+        assert_eq!(
+            (f.auto, f.rounds, f.max_rounds, f.focus.as_str()),
+            (true, 1, 2, "the quoting")
+        );
+        assert_eq!(f.findings[0].priority, "P1");
+        f.findings[0].state = "dismissed".into();
+        write(&p, &f).unwrap();
+        let after: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        let mut want: serde_json::Value = serde_json::from_str(kept).unwrap();
+        want["findings"][0]["state"] = "dismissed".into();
+        assert_eq!(after, want, "a Dismiss changes its state and nothing else");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_bar_says_where_the_review_stands() {
+        let mut f = Findings::default();
+        assert_eq!(state(&f, None, None), "No review yet");
+        assert_eq!(state(&f, Some("queued"), None), "Review waits to start");
+        f.at = "t".into();
+        assert_eq!(state(&f, None, None), "Clean");
+        f.findings = vec![finding("a.rs", 1, "x"), finding("a.rs", 2, "y")];
+        assert_eq!(state(&f, None, None), "2 findings open", "Review now's");
+        (f.auto, f.fixing, f.rounds, f.max_rounds) = (true, true, 1, 2);
+        assert_eq!(state(&f, None, Some("running")), "Fixing, round 1 of 2");
+        assert_eq!(state(&f, None, Some("paused")), "Fix paused, round 1 of 2");
+        assert_eq!(
+            state(&f, None, Some("queued")),
+            "Fix waits to start, round 1 of 2"
+        );
+        assert_eq!(
+            state(&f, Some("running"), Some("running")),
+            "A review is running"
+        );
+        f.fixing = false;
+        assert_eq!(state(&f, None, None), "2 findings left");
+        f.findings[0].state = "fixed".into();
+        assert_eq!(state(&f, None, None), "1 finding left");
+        f.findings[1].state = "dismissed".into();
+        assert_eq!(state(&f, None, None), "Clean");
+    }
+
+    #[test]
+    fn each_finding_says_what_became_of_it() {
+        let mut f = finding("a.rs", 1, "x");
+        assert_eq!(outcome(&f, false), "Not fixed");
+        assert_eq!(outcome(&f, true), "Being fixed");
+        f.commit = "abc1234def".into();
+        assert_eq!(
+            outcome(&f, true),
+            "A fix was pushed in abc1234: the next review checks it"
+        );
+        f.state = "fixed".into();
+        assert_eq!(outcome(&f, false), "Fixed in abc1234");
+        (f.state, f.commit, f.why) = ("open".into(), String::new(), "A product call.".into());
+        assert_eq!(outcome(&f, true), "Not fixed: A product call.");
+        f.state = "dismissed".into();
+        assert_eq!(outcome(&f, false), "Dismissed by you");
     }
 
     const PART: &str = "diff --git a/a.rs b/a.rs\nindex 1..2 100644\n--- a/a.rs\n+++ b/a.rs\n\

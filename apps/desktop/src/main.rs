@@ -40,6 +40,7 @@ mod rules_view;
 mod settings;
 mod settings_view;
 mod setup;
+mod skills;
 mod spec_edit;
 mod specs;
 mod status_bar;
@@ -396,6 +397,9 @@ enum Naming {
     /// Your comment on a line of the pull request at this link (`findings.rs`, #156): its file and
     /// the line on the diff's new side.
     Comment(String, String, usize),
+    /// What the reviews of the pull request at this link should look at (#16): kept with its
+    /// findings, for the next review's prompt.
+    Focus(String),
 }
 
 impl Palette {
@@ -2336,6 +2340,7 @@ impl Desktop {
             Naming::Command(_) => "Command".into(),
             Naming::Changes(_) => "What should change?".into(),
             Naming::Comment(..) => "Your comment on this line".into(),
+            Naming::Focus(_) => "What should this PR's reviews look at?".into(),
         }
     }
 
@@ -2344,9 +2349,11 @@ impl Desktop {
     fn naming_in_sidebar(&self, n: &Naming) -> bool {
         !self.sidebar_hidden
             && match n {
-                Naming::Layout | Naming::Command(_) | Naming::Changes(_) | Naming::Comment(..) => {
-                    false
-                }
+                Naming::Layout
+                | Naming::Command(_)
+                | Naming::Changes(_)
+                | Naming::Comment(..)
+                | Naming::Focus(_) => false,
                 Naming::Session(p) => (self.rows().iter())
                     .any(|(g, r)| r.sel == Sel::Pane(p.clone()) && !self.folded.contains(g)),
                 Naming::Project(w) => (self.rows().iter()).any(|(g, _)| g == w),
@@ -2369,6 +2376,7 @@ impl Desktop {
             Naming::Command(p) => return self.set_command(p, name, cx),
             Naming::Changes(url) => return self.pr_review(url, None, Some(name), cx),
             Naming::Comment(url, path, line) => return self.add_comment(url, path, line, name, cx),
+            Naming::Focus(url) => return self.set_focus(url, name, cx),
             Naming::Layout => return,
         };
         let cli = self.cli.clone();
@@ -5168,7 +5176,7 @@ fn next_project(rows: &[(String, Row)], selected: Option<&Sel>, forward: bool) -
 /// name's or a command's first line.
 fn pasted(n: Option<&Naming>, text: &str) -> String {
     match n {
-        Some(Naming::Changes(_) | Naming::Comment(..)) => {
+        Some(Naming::Changes(_) | Naming::Comment(..) | Naming::Focus(_)) => {
             text.replace("\r\n", "\n").replace('\r', "\n")
         }
         _ => text.lines().next().unwrap_or_default().to_string(),
@@ -5196,6 +5204,9 @@ fn naming_hint(n: &Naming, typed: &str) -> String {
         Naming::Comment(_, path, line) => {
             format!("↵ adds it to {path}:{line}, not posted yet · Esc cancels")
         }
+        Naming::Focus(_) => {
+            "↵ keeps it for this PR's next review (empty: none) · Esc cancels".into()
+        }
         _ => "Renaming · ↵ saves · Esc cancels".into(),
     }
 }
@@ -5206,9 +5217,16 @@ fn renamed(n: Naming, typed: &str) -> Result<Cmd, String> {
     let name = typed.trim().to_string();
     // A review's text is markdown: its lines, tabs (pasted code) and joined emoji stay; still no
     // character that hides or reorders what is posted under the owner's name.
-    if matches!(n, Naming::Changes(_) | Naming::Comment(..)) {
+    if matches!(
+        n,
+        Naming::Changes(_) | Naming::Comment(..) | Naming::Focus(_)
+    ) {
         if modules::hides(&name.replace(['\n', '\t', '\u{200d}'], "")) {
             return Err("A review can't hold hidden or reordering characters".into());
+        }
+        // autopilot.sh's review_brief reads this much of it.
+        if matches!(n, Naming::Focus(_)) && name.chars().count() > 2000 {
+            return Err("A focus is 2,000 characters at most".into());
         }
     } else if modules::hides(&name) || name.contains('\n') {
         let what = if matches!(n, Naming::Command(_)) {
@@ -7628,6 +7646,7 @@ mod tests {
             repos: String::new(),
             run_minutes_by_repo: None,
             review_rules_by_repo: None,
+            review_skills_by_repo: None,
             tracker_by_repo: None,
             guards: model::Guards::default(),
             warn: None,
@@ -8213,6 +8232,21 @@ mod tests {
             naming_hint(&line, "x"),
             "↵ adds it to src/a.rs:3, not posted yet · Esc cancels"
         );
+        // A PR's review focus: its lines kept, empty clears it, and it has a length.
+        let focus = Naming::Focus("https://github.com/a/b/pull/7".into());
+        assert_eq!(
+            renamed(focus.clone(), " the quoting\nand the header "),
+            Ok(Cmd::Renamed(
+                focus.clone(),
+                "the quoting\nand the header".into()
+            ))
+        );
+        assert_eq!(
+            renamed(focus.clone(), " "),
+            Ok(Cmd::Renamed(focus.clone(), String::new()))
+        );
+        assert!(renamed(focus.clone(), &"x".repeat(2001)).is_err());
+        assert!(renamed(focus.clone(), "a\u{202e}b").is_err());
         let ask = Naming::Changes("https://github.com/a/b/pull/7".into());
         assert!(renamed(ask.clone(), "  ").is_err());
         assert_eq!(

@@ -14,6 +14,17 @@ case "${1:-}" in
           jq -c --arg sha "$sha" '. + {sha: $sha}' <<<"$pr"
         done ;;
   pr-state) safe_repo "$2" "$3"; gh pr view "$3" --repo "$2" --json state -q .state ;;
+  # What a review by itself (#16) starts from: the PR's head commit, its branch and base, and whether it is a draft or over.
+  pr-head) safe_repo "$2" "$3"
+    gh pr view "$3" --repo "$2" --json headRefOid,headRefName,baseRefName,isDraft,state,title,url \
+      | jq -c '{sha: .headRefOid, branch: .headRefName, base: .baseRefName, draft: .isDraft, state, title, url}' ;;
+  # The project's review rules as the branch $3 has them: never the PR's own copy. Nothing when it has none.
+  rules-file) safe_repo "$2" 0; [[ "${3:-}" =~ ^[A-Za-z0-9._/-]{1,200}$ ]] || die "rules-file needs a branch"
+    gh api "repos/$2/contents/.blockodile/review.md?ref=$3" -H "Accept: application/vnd.github.raw" ;;
+  # A review's one summary comment on the PR: $5 its id, edited in place; none, or one that is gone, a new one. Prints its id.
+  summary) safe_repo "$2" "$3"; [[ "${5:-}" =~ ^[0-9]{0,20}$ ]] || die "summary: bad comment id"
+    { [ -n "${5:-}" ] && gh api -X PATCH "repos/$2/issues/comments/$5" -f body="$4" --jq .id 2>/dev/null; } \
+      || gh api "repos/$2/issues/$3/comments" -f body="$4" --jq .id ;;
   pr-text)  # A PR's, or an issue's (a mention's thread): its title, its text and its comments.
     safe_repo "$2" "$3"
     me="$(gh api user -q .login 2>/dev/null)"
@@ -122,5 +133,5 @@ case "${1:-}" in
   comment) safe_repo "$2" "$3"; gh_comment "$2" "$3" "$4" ;;  # on the PR's conversation; prints its time
   replies) safe_repo "$2" "$3"; since_ok "${4:-}"; gh_replies "$2" "$3" "$4" ;;  # my comments there after $4
   clone-url) echo "https://${GH_HOST:-github.com}/$2.git" ;;
-  *) die "usage: review-requests | pr-state <repo> <n> | pr-text <repo> <n> | mine | merged <since> | review-text <repo> <n> [<logins>] | mentions <since> | replied <repo> <n> <since> | comment <repo> <n> <text> | replies <repo> <n> <since> | clone-url <repo>" ;;
+  *) die "usage: review-requests | pr-state <repo> <n> | pr-text <repo> <n> | mine | merged <since> | review-text <repo> <n> [<logins>] | mentions <since> | replied <repo> <n> <since> | comment <repo> <n> <text> | replies <repo> <n> <since> | pr-head <repo> <n> | rules-file <repo> <branch> | summary <repo> <n> <text> [<comment id>] | clone-url <repo>" ;;
 esac

@@ -635,7 +635,7 @@ hasnt "no placeholder is left" "{{" "$prompt"
 has "a change you can see gets before and after screenshots" "before and after screenshots" "$prompt"
 has "whatever the repository's instructions say" "even if the repository's instructions say otherwise" "$prompt"
 has "a ticket's self-review has every project's rules" "no debug logs" "$prompt"
-has "then its project's, kept apart from what follows" "no debug logs; every fix has a test. Yourself" "$prompt"
+has "then its project's, kept apart from what follows" "no debug logs; every fix has a test. Fix what you find" "$prompt"
 hasnt "and no other project's" "not this one" "$prompt"
 review="$("$A" prompt pr-group-sub-app-7)"
 has "a review has them too" "no debug logs; check the migrations" "$review"
@@ -1019,7 +1019,11 @@ edit 'del(.autopilot.runEffortByKind) | .autopilot.runModelByKind = "fix=--model
 has "a model by kind that isn't a model's name is refused: it reaches a command line" "FAIL settings.json's autopilot settings can't be read" "$(S doctor 2>&1)"
 edit '.autopilot.runModelByKind = " fix=sonnet  mention=claude-haiku-5-5 ticket=opus[1m] review=us.anthropic.claude-sonnet-4-5-20250929-v1:0 "'; S trust-guards >/dev/null
 hasnt "kind=model pairs, space separated, are accepted" "FAIL settings.json" "$(S doctor 2>&1)"
-edit 'del(.autopilot.runModelByKind)'; S trust-guards >/dev/null
+edit 'del(.autopilot.runModelByKind) | .autopilot.reviewSkillsByRepo = "acme/web=review-pr,toolkit:deep --model"'; S trust-guards >/dev/null
+has "review skills that aren't owner/repo=skill,skill pairs are refused" "FAIL settings.json's autopilot settings can't be read" "$(S doctor 2>&1)"
+edit '.autopilot.reviewSkillsByRepo = "acme/web=review-pr,toolkit:deep" | .autopilot.reviewPriority = "P1" | .autopilot.reviewRounds = 3'; S trust-guards >/dev/null
+eq "a project's review skills, the priority kept and the rounds are settings" "acme/web=review-pr,toolkit:deep" "$(S json | jq -r .reviewSkillsByRepo)"
+edit 'del(.autopilot.reviewSkillsByRepo, .autopilot.reviewPriority, .autopilot.reviewRounds)'; S trust-guards >/dev/null
 printf '{"autopilot": ' > "$T/settings.json"
 has "trusted settings in a file that broke stop commands, not quietly drop" "FAIL settings.json's autopilot settings can't be read" "$(S doctor 2>&1)"
 eq "json warns an approval would drop them" "true" "$(S json | jq -r .guards.dropped)"
@@ -1624,35 +1628,165 @@ prompt="$("$A" prompt findings-acme-web-7)"
 has "its prompt posts nothing" "**Post nothing.**" "$prompt"
 has "and gives its findings between the markers" "<<<FINDINGS" "$prompt"
 hasnt "no placeholder left" "{{" "$prompt"
-block=$'<<<FINDINGS\n[{"path": "src/a.ts", "line": 3, "text": "An empty file breaks this."}, {"path": "src/b.ts", "line": 9, "text": "Not tested."}]\nFINDINGS>>>\nAUTOPILOT: DONE https://github.com/acme/web/pull/7 — 2 findings'
+block=$'<<<FINDINGS\n{"changes": "Adds search.", "findings": [{"path": "src/a.ts", "line": 3, "priority": "P1", "text": "An empty file breaks this."}, {"path": "src/b.ts", "line": 9, "priority": "P2", "text": "Not tested."}]}\nFINDINGS>>>\nAUTOPILOT: DONE https://github.com/acme/web/pull/7 — 2 findings'
 : > "$FAKE_LOG"; FAKE_MARKER="$block" "$A" _work findings-acme-web-7 >/dev/null 2>&1
 eq "the run ends done" "done" "$(jq -r .status "$FI")"
 hasnt "with no runEffort and no kind's own, no --effort at all" "--effort" "$(calls)"
 eq "its findings go to the window's file, open, Claude's" "2|src/a.ts|3|claude|open" \
   "$(jq -r '"\(.findings | length)|\(.findings[0].path)|\(.findings[0].line)|\(.findings[0].by)|\(.findings[0].state)"' "$FD")"
+eq "a review you asked for on a PR that isn't Autopilot's own starts no fix round and posts no summary" "none|0" \
+  "$([ -f "$F/fix-acme-web-7.json" ] || echo none)|$(grep -c -- ' -f body=' "$FAKE_LOG")"
 has "its text is the PR's, screened" "Add search" "$(cat "$AUTOPILOT_STATE/text/findings-acme-web-7.txt")"
 has "it can't post, push or read your token" 'Bash(gh pr comment*)' "$(calls)"
 has "nor push" 'Bash(git push*)' "$(calls)"
 has "and no run can ask for a review itself" 'Bash(*autopilot.sh findings*)' "$(calls)"
-# Your own comment, and a review again: yours stays, Claude's earlier findings go.
+# Your own comment, and a review again: yours stays, and Claude's earlier findings it confirmed fixed are closed.
 jq '.findings += [{path: "src/c.ts", line: 1, text: "Rename it.", by: "you", state: "open"}]' "$FD" > "$T/fd.json" && mv "$T/fd.json" "$FD"
 jq '.status = "done"' "$FI" > "$T/fi.json" && mv "$T/fi.json" "$FI"; "$A" findings acme/web#7 >/dev/null
-FAKE_MARKER=$'<<<FINDINGS\n[{"path": "src/a.ts", "line": 4, "text": "Still breaks."}]\nFINDINGS>>>\nAUTOPILOT: DONE https://github.com/acme/web/pull/7 — 1 finding' \
+FAKE_MARKER=$'<<<FINDINGS\n{"findings": [{"path": "src/a.ts", "line": 4, "priority": "P1", "text": "Still breaks."}], "closed": [1, 2]}\nFINDINGS>>>\nAUTOPILOT: DONE https://github.com/acme/web/pull/7 — 1 finding' \
   "$A" _work findings-acme-web-7 >/dev/null 2>&1
-eq "a review again keeps your comments and has Claude's new findings only" "you:Rename it.|claude:Still breaks." \
-  "$(jq -r '[.findings[] | "\(.by):\(.text)"] | join("|")' "$FD")"
+eq "a review again keeps your comments and has Claude's new findings open" "you:Rename it.|claude:Still breaks." \
+  "$(jq -r '[.findings[] | select(.state == "open") | "\(.by):\(.text)"] | join("|")' "$FD")"
 # A block that doesn't check leaves the file as it was, and says so.
 cp "$FD" "$T/before.json"; jq '.status = "done"' "$FI" > "$T/fi.json" && mv "$T/fi.json" "$FI"; "$A" findings acme/web#7 >/dev/null
-FAKE_MARKER=$'<<<FINDINGS\n[{"path": "", "line": 0, "text": "x"}]\nFINDINGS>>>\nAUTOPILOT: DONE https://github.com/acme/web/pull/7 — ?' "$A" _work findings-acme-web-7 >/dev/null 2>&1
+FAKE_MARKER=$'<<<FINDINGS\n{"findings": [{"path": "", "line": 0, "priority": "P1", "text": "x"}]}\nFINDINGS>>>\nAUTOPILOT: DONE https://github.com/acme/web/pull/7 — ?' "$A" _work findings-acme-web-7 >/dev/null 2>&1
 eq "a block that doesn't check changes nothing" "same" "$(cmp -s "$FD" "$T/before.json" && echo same)"
 has "and the item says so" "findings couldn't be read" "$(jq -r .note "$FI")"
 for marker in 'AUTOPILOT: DONE https://github.com/acme/web/pull/7 — forgot the block' \
-  $'<<<FINDINGS\n[]\nFINDINGS>>>\n<<<FINDINGS\n[]\nFINDINGS>>>\nAUTOPILOT: DONE https://github.com/acme/web/pull/7 — two' \
-  $'<<<FINDINGS\n[{"path": "a.ts", "line": 2, "text": "bad \u202e"}]\nFINDINGS>>>\nAUTOPILOT: DONE https://github.com/acme/web/pull/7 — hidden'; do
+  $'<<<FINDINGS\n{"findings": []}\nFINDINGS>>>\n<<<FINDINGS\n{"findings": []}\nFINDINGS>>>\nAUTOPILOT: DONE https://github.com/acme/web/pull/7 — two' \
+  $'<<<FINDINGS\n{"findings": [{"path": "a.ts", "line": 2, "priority": "P3", "text": "no such priority"}]}\nFINDINGS>>>\nAUTOPILOT: DONE https://github.com/acme/web/pull/7 — priority' \
+  $'<<<FINDINGS\n{"findings": [{"path": "a.ts", "line": 2, "priority": "P1", "text": "bad \u202e"}]}\nFINDINGS>>>\nAUTOPILOT: DONE https://github.com/acme/web/pull/7 — hidden'; do
   jq '.status = "done"' "$FI" > "$T/fi.json" && mv "$T/fi.json" "$FI"; "$A" findings acme/web#7 >/dev/null
   FAKE_MARKER="$marker" "$A" _work findings-acme-web-7 >/dev/null 2>&1
 done
-eq "no block, two blocks, or a hidden character change nothing: your comments stay" "same" "$(cmp -s "$FD" "$T/before.json" && echo same)"
+eq "no block, two blocks, a priority that isn't one or a hidden character change nothing: your comments stay" "same" "$(cmp -s "$FD" "$T/before.json" && echo same)"
+rm -f "$FAKE_HERDR/up"
+
+echo "# a PR Autopilot opened is reviewed by itself (#16)"
+auto_cfg() { cfg 'PR_SCREENSHOTS=0' 'TICKETS=github' 'CODE_HOST=github' 'REPOS="acme/web acme/api"' "WORKSPACE=$T/ws" "HERDR_SESSION=autopilot-test-$$" \
+  'REVIEW_SKILLS_BY_REPO="acme/api=other acme/web=review-pr,toolkit:deep-review,--evil"' "$@"; "$A" trust-guards >/dev/null; }
+export AUTOPILOT_STATE="$T/auto"; F="$AUTOPILOT_STATE/items"; mkdir -p "$F" && touch "$AUTOPILOT_STATE/PAUSED"
+auto_cfg; touch "$FAKE_HERDR/up"
+FD="$AUTOPILOT_STATE/findings/acme-web-9.json"; FI="$F/findings-acme-web-9.json"; FX="$F/fix-acme-web-9.json"
+opened() { jq -n '{id: "acme-web-5", kind: "ticket", key: "acme/web#5", title: "Export", url: "https://github.com/acme/web/issues/5",
+  status: "queued", queued: "2026-11-14T08:00:00Z", manual: true}' > "$F/acme-web-5.json"
+  : > "$FAKE_LOG"; FAKE_MARKER="AUTOPILOT: DONE ${1:-https://github.com/acme/web/pull/9} — added the export" "$A" _work acme-web-5 >/dev/null 2>&1; }
+gh_calls() { grep '^gh ' "$FAKE_LOG"; }
+fd() { jq -r "$1" "$FD"; }
+FAKE_GH_DRAFT=true opened
+eq "a draft isn't reviewed, but is known as one to review once it is ready" "none|true" "$([ -f "$FI" ] || echo none)|$(fd .auto)"
+opened https://github.com/vercel/next.js/pull/12345
+eq "nor a PR outside REPOS and the ticket's own repository, which a run may name" "none" "$(ls "$F" | grep -c vercel | sed 's/^0$/none/')"
+opened
+eq "a ticket's run that opened a PR queues its review at the PR's head, yours to start as its ticket was" "findings|queued|true|sha12|true|null|autopilot/acme-web-5-export" \
+  "$(jq -r '"\(.kind)|\(.status)|\(.auto)|\(.sha)|\(.manual)|\(.since)|\(.branch)"' "$FI")"
+prompt="$("$A" prompt findings-acme-web-9)"
+has "the first review reads the whole diff" "**Read the whole diff**" "$prompt"
+has "the review run's prompt names the chosen skills" "/review-pr, /toolkit:deep-review." "$prompt"
+hasnt "not another project's, nor a name that isn't a skill's" "/other" "$prompt"
+hasnt "which never reaches the prompt" "evil" "$prompt"
+has "and the priority it keeps" "Keep a finding only at P2 or above." "$prompt"
+hasnt "no placeholder left" "{{" "$prompt"
+cand='<<<FINDINGS
+{"changes": "Adds a CSV export @ana asked for.", "findings": [{"path": "src/a.ts", "line": 3, "priority": "P1", "text": "An empty file breaks this."}, {"path": "src/b.ts", "line": 9, "priority": "P2", "text": "The error is swallowed."}, {"path": "src/c.ts", "line": 1, "priority": "P2", "text": "Maybe slow."}]}
+FINDINGS>>>
+AUTOPILOT: DONE https://github.com/acme/web/pull/9 — 3 candidates'
+kept='<<<FINDINGS
+{"changes": "Adds a CSV export @ana asked for.", "findings": [{"path": "src/a.ts", "line": 3, "priority": "P1", "text": "An empty file breaks this."}, {"path": "src/b.ts", "line": 9, "priority": "P2", "text": "The error is swallowed."}]}
+FINDINGS>>>
+AUTOPILOT: DONE https://github.com/acme/web/pull/9 — 2 findings, an empty file breaks it'
+review() { : > "$FAKE_LOG"; FAKE_MARKER="$1" FAKE_MARKER_RESUME="${2:-$1}" "$A" _work findings-acme-web-9 >/dev/null 2>&1; }
+: > "$FAKE_LOG"; FAKE_GH_RULES="Flag a query made once per item of a list." FAKE_MARKER="$cand" FAKE_MARKER_RESUME="$kept" "$A" _work findings-acme-web-9 >/dev/null 2>&1
+has "the project's rules file is read from the PR's base branch, by the engine" "gh api repos/acme/web/contents/.blockodile/review.md?ref=main" "$(gh_calls)"
+has "and is in the run's prompt" "Flag a query made once per item of a list." "$(calls)"
+has "a second pass checks each candidate again, in the same session" "claude -p Second pass: check each candidate again" "$(calls)"
+eq "only what it kept is shown, each with its number and priority" "1:P1:open|2:P2:open" "$(fd '[.findings[] | "\(.id):\(.priority):\(.state)"] | join("|")')"
+eq "the file says which head was read, and how many rounds there may be" "sha12|2|true" "$(fd '"\(.head)|\(.maxRounds)|\(.auto)"')"
+eq "its findings start a fix round on the PR's branch with no click, yours as the ticket was" "fix|queued|findings|autopilot/acme-web-5-export|true" \
+  "$(jq -r '"\(.kind)|\(.status)|\(.followup)|\(.branch)|\(.manual)"' "$FX")"
+eq "counted as the PR's first" "1|true" "$(fd '"\(.rounds)|\(.fixing)"')"
+has "one summary comment goes on the PR: the verdict" "gh api repos/acme/web/issues/9/comments -f body=**Autopilot's review** at \`sha12\`: 2 findings, being fixed (round 1 of 2)." "$(gh_calls)"
+has "what the PR changes, naming nobody" "**What this PR changes:** Adds a CSV export @ ana asked for." "$(calls)"
+has "and each finding with its priority" "- **P1** \`src/a.ts:3\` An empty file breaks this." "$(calls)"
+eq "its id is kept, to update it" "501" "$(fd .comment)"
+hasnt "a review never approves" "/reviews" "$(gh_calls)"
+hasnt "nor merges" "pr merge" "$(gh_calls)"
+prompt="$("$A" prompt fix-acme-web-9)"
+has "the fix round's prompt is the findings' own" "Fix the findings of Autopilot's review on acme/web #9" "$prompt"
+hasnt "no placeholder left in it" "{{" "$prompt"
+fixed='<<<FIXES
+[{"id": 1, "commit": "abc1234"}, {"id": 2, "why": "Needs a product decision."}]
+FIXES>>>
+AUTOPILOT: DONE https://github.com/acme/web/pull/9 — 1 fixed, 1 not'
+fixes() { : > "$FAKE_LOG"; FAKE_SCREEN="FLAG would hold it" FAKE_GH_HEAD="$2" FAKE_MARKER="$1" "$A" _work fix-acme-web-9 >/dev/null 2>&1; }
+fixes "$fixed" sha34
+eq "the round runs on the findings, which are Autopilot's own: nothing holds it for an Approve" "done" "$(jq -r .status "$FX")"
+has "its text is the open findings, by number" "#1 P1 src/a.ts:3" "$(cat "$AUTOPILOT_STATE/text/fix-acme-web-9.txt")"
+eq "what it says of each is kept: a commit, or why not; none is closed before a review confirms it" "open:abc1234:|open::Needs a product decision." \
+  "$(fd '[.findings[] | "\(.state):\(.commit // ""):\(.why // "")"] | join("|")')"
+has "the summary is updated in place" "gh api -X PATCH repos/acme/web/issues/comments/501 -f body=" "$(gh_calls)"
+has "saying what was pushed" "A fix was pushed in abc1234: the next review checks it" "$(calls)"
+has "and what wasn't fixed, with why" "Not fixed: Needs a product decision." "$(calls)"
+eq "its commits get their review, from the last one's head on" "queued|sha34|sha12|true" "$(jq -r '"\(.status)|\(.sha)|\(.since)|\(.manual)"' "$FI")"
+prompt="$("$A" prompt findings-acme-web-9)"
+has "a later review reads only what changed since the last" "\`git diff sha12..sha34\`" "$prompt"
+has "and is told the earlier findings, with the fix to check" "#1 P1 src/a.ts:3 [open: a fix was pushed in abc1234, check it] An empty file breaks this." "$prompt"
+again='<<<FINDINGS
+{"changes": "Adds a CSV export.", "findings": [{"path": "src/b.ts", "line": 9, "priority": "P2", "text": "The error is swallowed."}, {"path": "src/d.ts", "line": 7, "priority": "P2", "text": "Off by one."}], "closed": [1]}
+FINDINGS>>>
+AUTOPILOT: DONE https://github.com/acme/web/pull/9 — 1 new'
+FAKE_GH_HEAD=sha34 review "$again"
+eq "a fix the review confirms closes its finding; no finding is there twice; a new one gets the next number" "1:fixed|2:open|3:open" \
+  "$(fd '[.findings[] | "\(.id):\(.state)"] | join("|")')"
+eq "the new finding starts the second round" "queued|2" "$(jq -r .status "$FX")|$(fd .rounds)"
+fixes $'<<<FIXES\n[{"id": 3, "commit": "def5678"}]\nFIXES>>>\nAUTOPILOT: DONE https://github.com/acme/web/pull/9 — 1 fixed' sha56
+eq "which takes the new one, not the one already answered with a reason" "#3 P2 src/d.ts:7" "$(grep '^#' "$AUTOPILOT_STATE/text/fix-acme-web-9.txt")"
+FAKE_GH_HEAD=sha56 review $'<<<FINDINGS\n{"changes": "Adds a CSV export.", "findings": [{"path": "src/e.ts", "line": 2, "priority": "P0", "text": "Drops the table."}], "closed": []}\nFINDINGS>>>\nAUTOPILOT: DONE https://github.com/acme/web/pull/9 — 1 new'
+eq "a fix the review didn't confirm isn't one" "open|null" "$(fd '.findings[] | select(.id == 3) | "\(.state)|\(.commit)"')"
+eq "after its rounds (2 by default) no more starts: the findings are listed" "done|2|null" "$(jq -r .status "$FX")|$(fd '"\(.rounds)|\(.fixing)"')"
+has "and the summary says how many are left" ": 3 findings left." "$(gh_calls)"
+has "ending on what stays yours" "A clean review never approves or merges: that stays yours." "$(calls)"
+# Dismissed in the window, then Review again there.
+jq '(.findings[] | select(.id == 4) | .state) = "dismissed" | .focus = "Look hard at the CSV quoting."' "$FD" > "$T/fd.json" && mv "$T/fd.json" "$FD"
+"$A" findings acme/web#9 >/dev/null
+eq "Review again reads the whole diff, and its findings may be fixed again" "null|0" "$(jq -r .since "$FI")|$(fd .rounds)"
+prompt="$("$A" prompt findings-acme-web-9)"
+has "this PR's focus, typed on its page, is in the prompt" "Look hard at the CSV quoting." "$prompt"
+has "and a dismissed finding is named as one never to report again" "#4 P0 src/e.ts:2 [dismissed by the owner] Drops the table." "$prompt"
+auto_cfg 'REVIEW_ROUNDS=0' 'REVIEW_PRIORITY=P1'
+FAKE_GH_HEAD=sha56 review $'<<<FINDINGS\n{"changes": "x", "findings": [{"path": "src/e.ts", "line": 2, "priority": "P0", "text": "Drops the table."}, {"path": "src/f.ts", "line": 1, "priority": "P2", "text": "Edge case."}, {"path": "src/g.ts", "line": 1, "priority": "P1", "text": "Wrong sum."}], "closed": [2, 3]}\nFINDINGS>>>\nAUTOPILOT: DONE https://github.com/acme/web/pull/9 — 1'
+eq "a dismissed finding stays dismissed, one below the priority kept isn't shown, and a review from the window is the PR's own too" \
+  "4:dismissed|5:P1:open|true" "$(fd '[.findings[] | select(.id >= 4) | "\(.id):" + (if .id == 4 then .state else "\(.priority):\(.state)" end)] | join("|")')|$(jq -r .auto "$FI")"
+eq "with no rounds allowed, a finding starts none" "done" "$(jq -r .status "$FX")"
+auto_cfg
+# New commits on its branch, seen at a check of GitHub.
+mine9() { jq --arg sha "$1" --argjson draft "${2:-false}" '.data.search.nodes[1].number = 9 | .data.search.nodes[1].headRefOid = $sha | .data.search.nodes[1].isDraft = $draft
+  | .data.search.nodes[1].headRefName = "autopilot/acme-web-5-export"' "$ROOT/test/fixtures/gh-mine.json" > "$T/mine9.json"; }
+mine9 sha56; FAKE_GH_HEAD=sha56 FAKE_GH_MINE="$T/mine9.json" "$A" refresh >/dev/null 2>&1
+eq "a head already reviewed isn't reviewed again" "done" "$(jq -r .status "$FI")"
+mine9 sha78 true; FAKE_GH_HEAD=sha78 FAKE_GH_DRAFT=true FAKE_GH_MINE="$T/mine9.json" "$A" refresh >/dev/null 2>&1
+eq "nor a draft's new commits" "done" "$(jq -r .status "$FI")"
+mine9 sha78; FAKE_GH_HEAD=sha78 FAKE_GH_MINE="$T/mine9.json" "$A" refresh >/dev/null 2>&1
+eq "new commits on its branch get a review of what changed, at the next check" "queued|sha78|sha56|null" "$(jq -r '"\(.status)|\(.sha)|\(.since)|\(.manual)"' "$FI")"
+eq "a PR that was never reviewed by itself gets none" "0" "$(ls "$F" | grep -c 'findings-acme-api')"
+FAKE_GH_HEAD=sha78 review $'<<<FINDINGS\n{"changes": "x", "findings": [], "closed": [5]}\nFINDINGS>>>\nAUTOPILOT: DONE https://github.com/acme/web/pull/9 — clean'
+hasnt "a review with no candidate has no second pass" "Second pass" "$(calls)"
+has "a clean review says so in the summary" ": clean, every finding is fixed or dismissed." "$(gh_calls)"
+hasnt "and approves nothing" "/reviews" "$(gh_calls)"
+jq '.status = "failed"' "$FI" > "$T/fi.json" && mv "$T/fi.json" "$FI"; jq '.head = "old"' "$FD" > "$T/fd.json" && mv "$T/fd.json" "$FD"
+FAKE_GH_HEAD=sha78 FAKE_GH_MINE="$T/mine9.json" "$A" refresh >/dev/null 2>&1
+eq "a review that failed isn't started again at every check: only new commits start one" "failed" "$(jq -r .status "$FI")"
+# A second pass that doesn't finish.
+auto_cfg 'RUN_MINUTES=1'; cp "$FD" "$T/before.json"
+jq '.status = "queued" | del(.session, .resumeMsg)' "$FI" > "$T/fi.json" && mv "$T/fi.json" "$FI"
+: > "$FAKE_LOG"; FAKE_HANG_RESUME=30 AUTOPILOT_SECONDS_PER_MINUTE=1 FAKE_GH_HEAD=sha78 FAKE_MARKER="$cand" "$A" _work findings-acme-web-9 >/dev/null 2>&1
+eq "a second pass that doesn't finish fails the review" "failed" "$(jq -r .status "$FI")"
+has "saying so" "its second pass didn't finish" "$(jq -r .note "$FI")"
+eq "and its unchecked candidates are never shown" "same" "$(cmp -s "$FD" "$T/before.json" && echo same)"
+auto_cfg
+has "the ticket's own prompt no longer keeps review suites from it" "Autopilot reviews the pull request by itself" "$(cat "$ROOT/prompts/ticket.md")"
+hasnt "in those words" "no review agents or suites" "$(cat "$ROOT/prompts/ticket.md")"
+eq "json says each project's review skills, for the window" 'acme/api=other acme/web=review-pr,toolkit:deep-review,--evil' "$("$A" json | jq -r .reviewSkillsByRepo)"
 rm -f "$FAKE_HERDR/up"
 
 echo "# mentions"

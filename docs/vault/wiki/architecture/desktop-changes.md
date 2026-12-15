@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [desktop, pull-request, review, github, changes]
 created: 2026-11-11
-updated: 2026-12-03
+updated: 2026-12-15
 sources:
   [
     apps/desktop/src/pr.rs,
@@ -110,6 +110,11 @@ ticket's right-click menu has them too); a button runs as a click on its row (`m
 
 ## Findings on the diff's lines
 
+Since #16 a PR Autopilot opened is reviewed by itself, the block is an object with priorities, a
+review runs in two passes and keeps earlier findings until it closes them, and the tab shows the
+review's state, outcomes, rules, skills and focus: [[wiki/architecture/auto-review|the automatic
+review]]. What follows is the tab as built before it, still true except where that page says.
+
 The mockup's "Claude's review" cards (the owner's redesign). The owner chose a **Review now**
 button over a review that starts by itself when the tab opens (2026-11-12).
 
@@ -129,8 +134,9 @@ button over a review that starts by itself when the tab opens (2026-11-12).
   from the hunk headers. A finding shows under the row of its line, or above the file when that
   line isn't in the diff any more or the finding was made on an earlier commit (its lines are
   that commit's) ("not in the diff any more"). A file's row in the list shows how
-  many are open. The bar says "N findings open", "No finding open" after a review, or "No review
-  yet".
+  many are open. The bar says the review's state (`findings::state`): "N findings open" (or "left"
+  on a PR reviewed by itself), "Clean" after a review, "No review yet", or a review or fix round
+  under way.
 - **A card's actions:**
   - **Send to Claude to fix** (on your ticket's own PR only): the reply card's command (`autopilot.sh
     reply <ticket>`, message on stdin) with one message naming each place (`fix_message`). **Send

@@ -255,29 +255,32 @@ impl Desktop {
     }
 
     /// Changes `url`'s findings in the file as it is now (a Review now run may have written it
-    /// since), then shows them.
+    /// since), then shows them; false when it could not be saved (said).
     fn edit_findings(
         &mut self,
         url: &str,
         edit: impl FnOnce(&mut findings::Findings),
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let Some(p) = findings::path(&self.cli.state, url) else {
-            return;
+            return false;
         };
         let Some(mut all) = findings::read(&p) else {
             let why = format!(
                 "{} can't be read: not written over (it may hold your comments)",
                 p.display()
             );
-            return self.show(why, true, cx);
+            self.show(why, true, cx);
+            return false;
         };
         edit(&mut all);
         if let Err(e) = findings::write(&p, &all) {
-            return self.show(format!("Couldn't save the findings: {e}"), true, cx);
+            self.show(format!("Couldn't save the findings: {e}"), true, cx);
+            return false;
         }
         self.changes.findings = Some((url.to_string(), all));
         cx.notify();
+        true
     }
 
     /// A finding's new state ("sent", "posted", "dismissed"): it is found again by what it says.
@@ -313,10 +316,165 @@ impl Desktop {
             text,
             by: "you".into(),
             state: "open".into(),
-            at: String::new(),
             head,
+            ..Default::default()
         };
         self.edit_findings(&url, |all| all.findings.push(f), cx);
+    }
+
+    /// What this pull request's reviews should look at, typed in the title bar's field (#16): kept
+    /// with its findings, where the next review's prompt reads it. Empty: none.
+    pub(crate) fn set_focus(&mut self, url: String, text: String, cx: &mut Context<Self>) {
+        let said = match text.is_empty() {
+            true => "No focus: its next review goes by the project's rules alone",
+            false => "Kept: this pull request's next review reads it (Review again starts one)",
+        };
+        // Said only once it is in the file: a file that can't be read or written said why.
+        if self.edit_findings(&url, |all| all.focus = text, cx) {
+            self.show(said.into(), false, cx);
+        }
+    }
+
+    /// Under the pull request's line (#16): how its reviews go (the project's rules and chosen
+    /// skills, with Edit on its Settings page; this pull request's focus), then each of Claude's
+    /// findings with its priority and what became of it.
+    fn review_strip(
+        &self,
+        url: &str,
+        all: &findings::Findings,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (repo, _) = pr::github(url).unwrap_or_default();
+        let (rules, skills) = (self.autopilot.as_ref())
+            .map(|s| crate::project_settings::review_of(s, repo))
+            .unwrap_or_default();
+        let project = (self.settings_projects().into_iter())
+            .map(|(w, _)| w)
+            .find(|w| (self.project_web(w)).is_some_and(|(r, _)| r.eq_ignore_ascii_case(repo)));
+        let edit = match project {
+            Some(w) => button("changes-review-edit", "Edit", false, true).on_click(cx.listener(
+                move |this, _: &ClickEvent, window, cx| {
+                    this.open_project_settings(w.clone(), window, cx)
+                },
+            )),
+            // No project of this repository in the window: nothing to open.
+            None => button("changes-review-edit", "Edit", false, false),
+        };
+        let ask = Entry::new(
+            format!("Review focus · {}", pr::name(url).unwrap_or_default()),
+            "Git",
+            None,
+            Cmd::Rename(Naming::Focus(url.to_string()), all.focus.clone()),
+        );
+        let focus = button(
+            "changes-review-focus",
+            if all.focus.is_empty() {
+                "Set focus"
+            } else {
+                "Change focus"
+            },
+            false,
+            true,
+        )
+        .on_click(
+            cx.listener(move |this, _: &ClickEvent, window, cx| this.pick(ask.clone(), window, cx)),
+        );
+        let says = |label: &str, value: Option<String>, none: &str| {
+            div()
+                .flex()
+                .gap(px(6.))
+                .min_w_0()
+                .text_size(px(11.))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(c(DIM))
+                        .child(label.to_string()),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(c(if value.is_some() { FG } else { DIM }))
+                        .child(value.unwrap_or_else(|| none.to_string())),
+                )
+        };
+        let line = || div().flex().items_center().gap(px(10.)).min_w_0();
+        let found: Vec<AnyElement> = (all.findings.iter())
+            .filter(|f| f.by == "claude")
+            .map(|f| {
+                let done = f.state != "open";
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .min_w_0()
+                    .text_size(px(11.))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(20.))
+                            .text_color(c(if done { DIM } else { LIME }))
+                            .child(f.priority.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(c(if done { DIM } else { FG }))
+                            .child(format!("{}:{}", f.path, f.line)),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(c(if done { DIM } else { BRIGHT }))
+                            .child(findings::outcome(f, all.fixing)),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(c(DIM))
+                            .child(f.text.replace(['\n', '\t'], " ")),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap(px(4.))
+            .px(px(12.))
+            .py(px(6.))
+            .border_b_1()
+            .border_color(c(LINE))
+            .child(
+                line()
+                    .child(says("Review rules", rules, "None of its own"))
+                    .child(says("Skills", skills, "None"))
+                    .child(edit),
+            )
+            .child(
+                line()
+                    .child(says(
+                        "This PR's focus",
+                        (!all.focus.is_empty()).then(|| all.focus.replace('\n', " ")),
+                        "None",
+                    ))
+                    .child(focus),
+            )
+            .when(!found.is_empty(), |d| {
+                d.child(
+                    div()
+                        .id("changes-review-findings")
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .max_h(px(110.))
+                        .overflow_y_scroll()
+                        .children(found),
+                )
+            })
+            .into_any_element()
     }
 
     /// Review now: a run that reads the pull request and gives its findings to this tab, posting
@@ -472,16 +630,22 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = format!("findings-{}", url.rsplit('/').next().unwrap_or_default());
-        let running = (self.item(&id_of(url)))
-            .is_some_and(|i| matches!(i.status.as_str(), "running" | "queued" | "paused"));
-        let reviewed = self.findings_of(url).is_some_and(|f| !f.at.is_empty());
-        let n = open.len();
-        let count = match (n, reviewed) {
-            (0, false) => "No review yet".to_string(),
-            (0, true) => "No finding open".to_string(),
-            (1, _) => "1 finding open".to_string(),
-            (n, _) => format!("{n} findings open"),
+        // Its review run and its fix round, while one is under way or waits to start.
+        let going = |id: String| {
+            (self.item(&id))
+                .map(|i| i.status.as_str())
+                .filter(|s| matches!(*s, "running" | "queued" | "paused"))
         };
+        let (review, fix) = (
+            going(id_of(url)),
+            going(id_of(url).replacen("findings-", "fix-", 1)),
+        );
+        let running = review.is_some();
+        let none = findings::Findings::default();
+        let kept = self.findings_of(url).unwrap_or(&none);
+        let reviewed = !kept.at.is_empty();
+        let n = open.len();
+        let count = findings::state(kept, review, fix);
         let u = url.to_string();
         let review = match running {
             true => button(
@@ -1086,6 +1250,7 @@ impl Desktop {
             .flex_1()
             .min_h_0()
             .child(top)
+            .child(self.review_strip(&url, all, cx))
             .child(body)
             .child(bar)
             .into_any_element()

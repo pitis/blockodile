@@ -103,6 +103,8 @@ enum Kind {
     Trackers,
     /// `kind=model` pairs, space separated: one of `RUN_KINDS` and a model's name (`MODEL_WORD`).
     Models,
+    /// `owner/repo=skill,skill` pairs, space separated: a project's review skills (`skills::named`).
+    Skills,
 }
 
 impl Kind {
@@ -119,6 +121,7 @@ impl Kind {
             Kind::Efforts => "efforts",
             Kind::Trackers => "trackers",
             Kind::Models => "models",
+            Kind::Skills => "skills",
         }
     }
 }
@@ -151,7 +154,7 @@ type Setting = (&'static str, &'static str, Kind);
 /// Autopilot's settings in settings.json's "autopilot" object (#38), as `autopilot.sh` reads them (a
 /// test holds the two to the same keys and kinds), what each does (config.example.env), and the
 /// page it is on, in the page's order (#153).
-const AUTOPILOT: [(&str, &str, Kind, Tab); 45] = [
+const AUTOPILOT: [(&str, &str, Kind, Tab); 48] = [
     (
         "tickets",
         "Where the tickets are",
@@ -376,6 +379,24 @@ const AUTOPILOT: [(&str, &str, Kind, Tab); 45] = [
         Tab::Reviews,
     ),
     (
+        "reviewSkillsByRepo",
+        "A project's review skills (owner/repo=skill,skill; its page picks them)",
+        Kind::Skills,
+        Tab::Reviews,
+    ),
+    (
+        "reviewRounds",
+        "Fix rounds the review of a PR Autopilot opened may start (0: its findings are only listed)",
+        Kind::Count(0),
+        Tab::Reviews,
+    ),
+    (
+        "reviewPriority",
+        "The lowest priority a review's finding is kept at (P0 is the worst)",
+        Kind::Pick(&["P0", "P1", "P2"], false),
+        Tab::Reviews,
+    ),
+    (
         "prScreenshots",
         "Before and after screenshots on a PR that changes what you see (on unless switched off here)",
         Kind::Flag,
@@ -540,6 +561,21 @@ fn autopilot_value(kind: Kind, typed: &str) -> Result<serde_json::Value, String>
              capitals, as in ABC-12)"
                 .into(),
         ),
+        Kind::Skills
+            if (t.split(' ').filter(|p| !p.is_empty())).all(|p| {
+                p.split_once('=').is_some_and(|(repo, names)| {
+                    crate::model::tracker_pair(&format!("{repo}=github"))
+                        && names.split(',').all(crate::skills::named)
+                })
+            }) =>
+        {
+            Ok(t.into())
+        }
+        Kind::Skills => Err(
+            "owner/repo=skill,skill pairs, space separated: a project's page picks them from the \
+             ones installed"
+                .into(),
+        ),
         Kind::Efforts => Err(format!(
             "kind=effort pairs, space separated: kinds {}; efforts {}",
             RUN_KINDS.join(", "),
@@ -683,6 +719,8 @@ pub struct Page {
     /// Autopilot: settings.json's "autopilot" object as read when Settings opened and after each
     /// write, or why the file can't be read.
     pub autopilot: Result<serde_json::Value, String>,
+    /// A project's page: the skills Claude Code has installed, read when Settings opened (#16).
+    pub skills: Vec<String>,
     /// Which opening this is: the fade-in runs once per opening.
     pub opened: u64,
 }
@@ -1104,6 +1142,7 @@ impl Desktop {
             setup: false,
             check: None,
             autopilot: read_autopilot(),
+            skills: crate::skills::installed(&crate::chat::config_dir()),
             opened: self.palettes,
         });
         self.focus.focus(window);
@@ -2453,6 +2492,7 @@ mod tests {
             setup: false,
             check: None,
             autopilot: Ok(serde_json::Value::Null),
+            skills: Vec::new(),
             opened: 0,
         }
     }
@@ -2794,7 +2834,7 @@ mod tests {
             AUTOPILOT.len(),
             "none left on no page"
         );
-        assert_eq!(on, [23, 11, 7, 4]);
+        assert_eq!(on, [23, 11, 10, 4]);
         for t in TABS {
             assert_eq!(t.autopilot(), pages.contains(&t), "{t:?}");
             assert_eq!(settings_of(t).is_empty(), !t.autopilot(), "{t:?}");
@@ -3027,6 +3067,21 @@ mod tests {
             "a/b",
         ] {
             assert!(autopilot_value(Kind::Trackers, bad).is_err(), "{bad}");
+        }
+        // A project's review skills: names only, since they reach a run's prompt.
+        assert_eq!(
+            autopilot_value(Kind::Skills, "a/b=tidy,toolkit:review-pr c/d=tidy"),
+            Ok(json!("a/b=tidy,toolkit:review-pr c/d=tidy"))
+        );
+        for bad in [
+            "tidy",
+            "a/b=",
+            "a/b=tidy,",
+            "a/b=tidy now",
+            "a/b=--model",
+            "ABC=tidy",
+        ] {
+            assert!(autopilot_value(Kind::Skills, bad).is_err(), "{bad}");
         }
         assert_eq!(
             autopilot_value(Kind::Efforts, " fix=high  bug=medium "),

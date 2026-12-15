@@ -339,3 +339,11 @@ moves it to Done. Jira and Linear stay opt-in. [[wiki/decisions/2026-11-11-merge
 The default layout is Terminal only, a shell never folds to a bar, and a session still on the old
 default (Terminal + shell) has that shell closed once, at the first Herdr read after the upgrade.
 The owner: "remove the shell bar completely". [[wiki/architecture/desktop-layouts|The window's layouts]].
+
+## [2026-12-15 04:30] feat | A PR Autopilot opened is reviewed by itself
+
+A ticket's run that opens a PR queues a two-pass review (again on new commits, not for a draft);
+its findings carry P0 to P2, start fix rounds on the PR's branch (`reviewRounds`, 2), and one
+summary comment is kept up to date. Rules also come from `.blockodile/review.md` on the base
+branch and each project's `reviewSkillsByRepo`; the Changes tab shows state, outcomes, focus and
+Edit. #16, first PR; no real run tried. [[wiki/architecture/auto-review|The automatic review]].
