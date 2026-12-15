@@ -3,7 +3,7 @@ type: index
 project: blockodile
 tags: [index]
 created: 2026-10-29
-updated: 2026-12-14
+updated: 2026-12-15
 sources: []
 ---
 
@@ -41,6 +41,7 @@ sources: []
 - [[wiki/architecture/desktop-changes|The Changes tab]]: a ticket's or a review's pull request read in the window with gh (its line, its files, one file's diff), what a read costs of GitHub's budget, Approve, Request changes and Merge (off with why unless GitHub says it can), and what Review opens.
 - [[wiki/architecture/automations|Automations]]: a prompt of yours on a schedule, run as an item of its own kind in the project's clone; the schedule in bash, missed runs made up once, pausing after 5 failures, what a run may write, `blockodile automation` and the window's Automations page.
 - [[wiki/architecture/usage|Usage]]: runs, PRs opened and merged, run time and cost per project, from the engine's `usage.jsonl`; `blockodile usage` and the window's Usage page.
+- [[wiki/architecture/readiness|Readiness]]: how ready a repository is for an agent: five levels by the 80% rule, nine pillars, 27 criteria read from its files (no model, no network; Level 5 also from this Mac's record of the agent's runs); `blockodile readiness`, the 200 runs it keeps, and the Readiness tab of a project's page.
 - [[wiki/architecture/desktop-cost|What a pull request cost]]: its AI usage at API prices from Claude Code's transcripts, Autopilot's runs by their sessions (they record `gitBranch` HEAD), the price table and its sources, and its check against `total_cost_usd`.
 - [[wiki/architecture/desktop-settings|Settings]]: its pages in a list on the left, grouped by what a setting applies to, each saying its scope; the keys on the list and in a page; General's Shortcut key, Open at login and Health; Keyboard's search and recording; Autopilot's settings as Tracker, Runs, Reviews and Safety, with chips and switches; a page for each project (its tickets, time limit and review rules).
 - [[wiki/architecture/desktop-menus|Right-click menus]]: a session's, project's, kept project's, ticket's, board card's or block's menu holds ⌘K's own rows for it, in three groups with the removing ones red; a pick runs as a click on that row in ⌘K (risky ones asked first); Remove from list and what brings a ticket back; Remove project on a project with sessions.

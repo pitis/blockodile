@@ -340,6 +340,13 @@ The default layout is Terminal only, a shell never folds to a bar, and a session
 default (Terminal + shell) has that shell closed once, at the first Herdr read after the upgrade.
 The owner: "remove the shell bar completely". [[wiki/architecture/desktop-layouts|The window's layouts]].
 
+## [2026-12-15 04:20] feature | A readiness score per project
+
+`blockodile readiness [<folder>]` scores a repository from its files: a level of five (80% of a
+level's criteria reach the next), nine pillars, 27 criteria each with a reason and a fix, its last
+200 runs kept so the level has a history. A project's page shows it on a Readiness tab beside its Board.
+Handing the failing list to the agent is not built. [[wiki/architecture/readiness|Readiness]].
+
 ## [2026-12-15 04:30] feature | Automations: a prompt of yours on a schedule
 
 Ticket #48. The engine keeps each automation in a folder of its own beside its config, the tick queues a run
@@ -354,6 +361,15 @@ a run, the hook lets it write only its own `reports/` and `memory/` (every compa
 which closes #53), and an automation that changed while a run was going is paused until you've read it. A
 blocked run holds its schedule; a broken record is listed and said once; `put_file` gives up instead of
 hanging the tick; a starter is added paused. [[wiki/architecture/automations|Automations]].
+
+## [2026-12-15 09:40] review | Readiness after PR #50's review
+
+A folder inside a repository is scored as the repository; a git failure, an unreadable file and a
+link are each said as what they are; a kept file that doesn't fit loses nothing without a word
+(`note`); Level 5 takes the agent's own runs (a ruling, the owner's to change); a file under an
+end-to-end folder is not a unit test; the window keeps a report through a failed Refresh and checks
+Node's version. One fixture holds the CLI's JSON and the window's parser together.
+[[wiki/architecture/readiness|Readiness]].
 
 ## [2026-12-15 12:30] fix | Automations: the after-the-run check covers state and memory
 
