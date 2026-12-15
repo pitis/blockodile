@@ -488,3 +488,7 @@ PR's identity; the terminal block and Alt+↑/↓ follow the conversation's acti
 "under review" while a round is pending; the chat orders runs by their latest start and shows
 earlier runs while the live transcript is missing (#68).
 [[wiki/architecture/desktop-sidebar|The sidebar]]. https://github.com/pitis/blockodile/pull/69
+
+## [2026-12-15 20:25] config | Codex reviews Blockodile PRs
+
+Blockodile uses Codex `/review` alone. The Claude toolkit remains available in [[wiki/architecture/project-processes|Processes]] for projects that select Claude or Both.
