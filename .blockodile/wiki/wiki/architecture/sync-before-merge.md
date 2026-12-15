@@ -15,6 +15,7 @@ sources:
     providers/code/github.sh,
     test/run.sh,
     https://github.com/pitis/blockodile/issues/71,
+    https://github.com/pitis/blockodile/pull/72,
   ]
 ---
 

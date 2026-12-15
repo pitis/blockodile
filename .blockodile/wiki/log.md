@@ -480,4 +480,4 @@ Blockodile uses Codex `/review` alone. The Claude toolkit remains available in [
 
 ## [2026-12-15 22:10] feature | Sync before merge
 
-Merge in the Changes tab and on the board checks the head and the base branch's current tip at the click, and syncs a stale branch you own before a new click merges it. CLAUDE.md and the processes say the same for this repository. [[wiki/architecture/sync-before-merge|Sync before merge]] (#71).
+Merge in the Changes tab and on the board checks the head and the base branch's current tip at the click, and syncs a stale branch you own before a new click merges it. CLAUDE.md and the processes say the same for this repository. [[wiki/architecture/sync-before-merge|Sync before merge]] (#71, https://github.com/pitis/blockodile/pull/72).

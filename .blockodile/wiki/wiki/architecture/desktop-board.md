@@ -11,6 +11,7 @@ sources:
     apps/desktop/src/settings.rs,
     apps/desktop/src/terminal.rs,
     https://blockodile.dev/docs/keyboard/shortcuts,
+    https://github.com/pitis/blockodile/pull/72,
   ]
 ---
 

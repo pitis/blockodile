@@ -12,6 +12,7 @@ sources:
     apps/desktop/src/chat_view.rs,
     apps/desktop/src/files.rs,
     apps/desktop/src/main.rs,
+    https://github.com/pitis/blockodile/pull/72,
   ]
 ---
 
