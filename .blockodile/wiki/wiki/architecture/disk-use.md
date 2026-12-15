@@ -4,7 +4,7 @@ project: blockodile
 tags: [autopilot, cli, disk, worktrees, cleanup]
 created: 2026-12-15
 updated: 2026-12-15
-sources: [autopilot.sh, test/run.sh, apps/cli/src/commands/agent.ts]
+sources: [autopilot.sh, test/run.sh, apps/cli/src/commands/agent.ts, https://github.com/pitis/blockodile/pull/67]
 ---
 
 # Disk use and a safe cleanup

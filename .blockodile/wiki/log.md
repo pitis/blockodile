@@ -476,4 +476,4 @@ Opening [[wiki/architecture/desktop-wiki|Wiki]] keeps the existing session tabs 
 
 ## [2026-12-15 19:40] feature | Disk use by project and ticket
 
-Added `disk` and `disk clean` to the engine and the CLI: [[wiki/architecture/disk-use|Disk use and a safe cleanup]] (#56).
+Added `disk` and `disk clean` to the engine and the CLI: [[wiki/architecture/disk-use|Disk use and a safe cleanup]] (#56, https://github.com/pitis/blockodile/pull/67).
