@@ -3,7 +3,7 @@ type: index
 project: blockodile
 tags: [index]
 created: 2026-10-29
-updated: 2026-12-14
+updated: 2026-12-15
 sources: []
 ---
 
@@ -37,6 +37,7 @@ sources: []
 - [[wiki/architecture/desktop-title-bar|The title bar's session chips]]: ThinkRail's Project › Workspace › Branch › Remote › PR for the selected session, each a click (or ⌘K row) from its next step: push, pull, publish, fetch, open or create the PR.
 - [[wiki/architecture/desktop-menu-bar|The menu bar icon and panel]]: Blockodile's menu bar icon and its panel in the window's style; closing the window keeps it running; the Queue's at-once limits (limits.env), Run now, Done's times and today's cost, and the log; Settings → General can open it at login.
 - [[wiki/architecture/my-prs|My PRs, fix rounds, and red CI and conflicts]]: My open PRs per repo in the Reviews tab, Check GitHub; fix rounds on my PRs (fix-pr, Fix, automatic on change requests); rounds on red CI and conflicts of Autopilot's own PRs.
+- [[wiki/architecture/project-wiki|A project's wiki]]: `wiki <owner/repo>` has a run write the repository's wiki into `docs/wiki/` (Overview, Architecture with Modules, Run and test, Decisions) and open its PR; every ticket run's PR updates the pages its change touched (#37).
 - [[wiki/architecture/mentions|@mentions]]: off until switched on; someone's @mention of you on a PR or issue in REPOS becomes a mention item whose run answers on the thread, posts nothing for a cc, or ends BLOCKED (Needs you); the whole thread screened, an outsider in it or a 4th round waits for approval; closing by itself on your own reply (not a run's) or a merged PR.
 - [[wiki/architecture/desktop-changes|The Changes tab]]: a ticket's or a review's pull request read in the window with gh (its line, its files, one file's diff), what a read costs of GitHub's budget, Approve, Request changes and Merge (off with why unless GitHub says it can), and what Review opens.
 - [[wiki/architecture/usage|Usage]]: runs, PRs opened and merged, run time and cost per project, from the engine's `usage.jsonl`; `blockodile usage` and the window's Usage page.
@@ -59,6 +60,7 @@ sources: []
 - [[wiki/decisions/2026-12-06-install-without-sudo|Install without sudo, with an opt-in Lock]]: `blockodile apply` as you, the hook merged into each agent's own settings, runs carrying it in `--settings`; the old root install is the Lock; the limits.
 - [[wiki/decisions/2026-12-06-brew-install|brew install]]: a cask in `pitis/homebrew-tap`; the app carries the CLI and the engine, its window takes its PATH from your login shell, Welcome installs with a click; `make release` by hand. Unsigned, nothing published yet, and Install fails with Homebrew's own Node (open, the owner's call).
 - [[wiki/decisions/2026-12-14-own-text-and-install-approval|Your own ticket text, and an install you run]]: your own description and comments on a ticket (nobody else edited them) aren't screened, as your PR comments; `blockodile apply` in a terminal asks to trust the guard files it changed right then, in the approval dialog (#28).
+- [[wiki/decisions/2026-12-15-project-wiki-in-repo|A project's wiki lives in its repository]]: markdown committed with the code in `docs/wiki/`, so a PR's wiki change is in its own diff (#37).
 - [[wiki/decisions/2026-12-09-tracker-per-project|A tracker per project]]: each project's tickets from its own GitHub, Jira project, Linear team or none (`trackerByRepo`), else the Mac's; Jira without a token through Claude Code's own Atlassian connection; each Board shows only its project's; New project asks (#6).
 
 ## Artifacts

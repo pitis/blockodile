@@ -339,3 +339,9 @@ moves it to Done. Jira and Linear stay opt-in. [[wiki/decisions/2026-11-11-merge
 The default layout is Terminal only, a shell never folds to a bar, and a session still on the old
 default (Terminal + shell) has that shell closed once, at the first Herdr read after the upgrade.
 The owner: "remove the shell bar completely". [[wiki/architecture/desktop-layouts|The window's layouts]].
+
+## [2026-12-15 04:10] feat | Each project gets a living wiki in its repository
+
+`autopilot.sh wiki <owner/repo>` (and `blockodile wiki`) queues a run, in the tickets' lane, that writes the
+repository's wiki into `docs/wiki/` and opens its PR; every ticket run's PR updates the pages its change touched.
+The window's Wiki tab waits for the owner's yes on the mock-up (#37). [[wiki/architecture/project-wiki|A project's wiki]].

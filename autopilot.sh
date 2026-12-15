@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Autopilot: picks up tickets and review requests and works each one in its own headless Claude Code session.
-# Usage: autopilot.sh tick|scan|refresh|json|board [all]|check <tracker> <repo>|ticket-text <key>|move <key> <status>|status|doctor|clone|tail <id>|run <id>|run <ticket link>|next|fix-pr <repo>#<n>
+# Usage: autopilot.sh tick|scan|refresh|json|board [all]|check <tracker> <repo>|ticket-text <key>|move <key> <status>|status|doctor|clone|tail <id>|run <id>|run <ticket link>|next|fix-pr <repo>#<n>|wiki <owner/repo>
 #        |cancel <id>|forget-repo <owner/repo>|pause [<id>]|resume|unpause <id>|continue <id>|reply <id>|retry <id>|skip <id>|approve <id>|prompt <id>
 #        |order <id> up|down [<places>]
 #        |focus <id>|takeover <id>|herdr|trust-guards|install|uninstall|ended|mentions-on|mentions-off
@@ -170,6 +170,7 @@ DENIED_TOOLS=(
   "Bash(gh pr merge*)" "Bash(gh repo delete*)" "Bash(gh workflow run*)" "Bash(glab mr merge*)" "Bash(tea pulls merge*)" "Bash(tea pr merge*)"
   "Bash(curl * | sh*)" "Bash(curl * | bash*)" "Bash(*chflags*)" "Bash(*trust-guards*)" "Bash(*autopilot.sh move*)"
   "Bash(*autopilot.sh reply*)" "Bash(*autopilot.sh mentions-*)" "Bash(*autopilot.sh findings*)" "Bash(*autopilot.sh fix-pr*)"
+  "Bash(*autopilot.sh wiki*)" "Bash(*blockodile wiki*)"
   # Approving, starting or going on with an item is the owner's (approve also asks them in a dialog; the run hook
   # refuses the same words).
   "Bash(*autopilot.sh approve*)" "Bash(*autopilot.sh continue*)" "Bash(*autopilot.sh retry*)" "Bash(*autopilot.sh run *)"
@@ -973,6 +974,7 @@ source_text() {
       esac ;;
     # The mentions, then the whole thread the run reads (title, text, comments): all of it is screened.
     mention) get "$1" .mentions && echo && provider code pr-text "$(get "$1" .repo)" "$(get "$1" .number)" ;;
+    wiki) echo "Write or bring current the wiki of $(get "$1" .repo) in docs/wiki." ;;
     *) provider code pr-text "$(get "$1" .repo)" "$(get "$1" .number)" ;;
   esac
 }
@@ -1126,7 +1128,8 @@ via_herdr() {
 
 max_for() { case "$1" in review|fix|mention|findings) echo "$MAX_REVIEWS" ;; *) echo "$MAX_TICKETS" ;; esac; }
 # Fix rounds on my PRs and answers to mentions share the reviews' lane: its at-once limit (and its tab in the window).
-lane_of() { case "$1" in review|fix|mention|findings) echo '(.kind=="review" or .kind=="fix" or .kind=="mention" or .kind=="findings")' ;; *) echo ".kind==\"$1\"" ;; esac; }
+# A project's wiki is written in the tickets' lane: it is a PR of code-sized work.
+lane_of() { case "$1" in review|fix|mention|findings) echo '(.kind=="review" or .kind=="fix" or .kind=="mention" or .kind=="findings")' ;; ticket|wiki) echo '(.kind=="ticket" or .kind=="wiki")' ;; *) echo ".kind==\"$1\"" ;; esac; }
 
 # Hard cap per kind, also for manual starts: over the cap the item stays queued until a slot frees.
 start() {
@@ -1139,7 +1142,7 @@ start() {
   running="$(ids_where "$(lane_of "$kind") and .status==\"running\" and .id!=\"$1\"" | wc -l | tr -d ' ')"
   if [ "$running" -ge "$max" ]; then
     put "$1" '.status="queued"'
-    echo "$1 queued: $running/$max $([[ "$kind" =~ ^(review|fix|mention|findings)$ ]] && echo reviews || echo "${kind}s") already running"
+    echo "$1 queued: $running/$max $([[ "$kind" =~ ^(review|fix|mention|findings)$ ]] && echo reviews || echo tickets) already running"
     return 1
   fi
   # Closing its tab below would kill it.
@@ -1369,8 +1372,8 @@ work() {
     [ -n "$text" ] || { put "$id" --arg t "$(now)" --arg n "$(case "$kind" in fix) echo "no review findings on the PR, or its reviews couldn't be read (see autopilot.log)" ;;
         *) echo "could not read the ticket or PR" ;; esac)" '.status="failed" | .note=$n | .finished=$t | del(.pid)'; continue_after; return; }
     printf '%s\n' "$text" > "$STATE/text/$id.txt"
-    # A CI or conflict round's text is Autopilot's own line: nothing to screen. Only a fix round's: a record is a run's to write.
-    if ! { [ "$(get "$id" .kind)" = fix ] && [[ "$(get "$id" .followup)" =~ ^(ci|conflict)$ ]]; } && { [ -z "$(get "$id" .approvedSha)" ] || [ "$(get "$id" .approvedSha)" != "$(text_sha "$id")" ]; }; then
+    # A CI or conflict round's text, and a wiki's, is Autopilot's own line: nothing to screen. Only a fix round's: a record is a run's to write.
+    if ! { [ "$(get "$id" .kind)" = fix ] && [[ "$(get "$id" .followup)" =~ ^(ci|conflict)$ ]]; } && [ "$kind" != wiki ] && { [ -z "$(get "$id" .approvedSha)" ] || [ "$(get "$id" .approvedSha)" != "$(text_sha "$id")" ]; }; then
       # Your own PR comments aren't screened (a run's earlier review is posted as you: a ".env" in it held
       # every re-review). Providers head them "--- your comment:", a line nobody else's text can produce.
       local screened="$text"
@@ -1998,6 +2001,17 @@ main() {
       log "$id queued: Review now"
       if [ -f "$STATE/PAUSED" ]; then echo "queued a review of $2 (Autopilot is off: it starts as you asked)"; detach "$BASH" "$SELF" _continue
       else detach "$BASH" "$SELF" _continue; echo "queued a review of $2"; fi ;;
+    # A project's wiki (#37): a run writes it into the repository, docs/wiki, and opens its PR; ticket runs keep it current.
+    wiki) [[ "${2:-}" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || { echo "usage: wiki <owner/repo>" >&2; exit 1; }
+      in_list "$2" "$REPOS" || { echo "$2 isn't in REPOS" >&2; exit 1; }
+      id="wiki-$(id_for "$2")"
+      case "$(get "$id" .status)" in running|queued|paused) echo "$id is already $(get "$id" .status)" >&2; exit 1 ;; esac
+      tmp="$(mktemp "$ITEMS/$id.json.XXXXXX")" || exit 1
+      jq -n --arg id "$id" --arg r "$2" --arg t "$(now)" \
+        '{id: $id, kind: "wiki", repo: $r, title: "The wiki of \($r)", status: "queued", queued: $t, manual: true}' > "$tmp" \
+        && mv "$tmp" "$(item "$id")" || { rm -f "$tmp"; echo "couldn't write $id" >&2; exit 1; }
+      log "$id queued: the wiki of $2"
+      detach "$BASH" "$SELF" _continue; echo "queued the wiki of $2" ;;
     refresh) reap; prune_closed; close_answered; take_replies; enqueue_reviews; refresh_mine; mine_ok=$?; [ "$mine_ok" = 0 ] && { enqueue_fixes; enqueue_heads; sync_merged; }; enqueue_mentions; enqueue_tickets; tickets_ok=$?
       [ -f "$STATE/PAUSED" ] || detach "$BASH" "$SELF" _continue
       [ "$mine_ok" = 0 ] || { echo "couldn't read my PRs from $CODE_HOST: see autopilot.log" >&2; exit 1; }

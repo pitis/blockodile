@@ -634,6 +634,7 @@ has "the prompt has the host guide" "glab mr create" "$prompt"
 hasnt "no placeholder is left" "{{" "$prompt"
 has "a change you can see gets before and after screenshots" "before and after screenshots" "$prompt"
 has "whatever the repository's instructions say" "even if the repository's instructions say otherwise" "$prompt"
+has "a ticket's PR updates the wiki pages its change touched" "If the repository has a wiki (\`docs/wiki/\`), update in the same PR the pages about what your change touched" "$prompt"
 has "a ticket's self-review has every project's rules" "no debug logs" "$prompt"
 has "then its project's, kept apart from what follows" "no debug logs; every fix has a test. Yourself" "$prompt"
 hasnt "and no other project's" "not this one" "$prompt"
@@ -1653,6 +1654,35 @@ for marker in 'AUTOPILOT: DONE https://github.com/acme/web/pull/7 — forgot the
   FAKE_MARKER="$marker" "$A" _work findings-acme-web-7 >/dev/null 2>&1
 done
 eq "no block, two blocks, or a hidden character change nothing: your comments stay" "same" "$(cmp -s "$FD" "$T/before.json" && echo same)"
+rm -f "$FAKE_HERDR/up"
+
+echo "# a project's wiki"
+cfg 'PR_SCREENSHOTS=0' 'CODE_HOST=github' 'REPOS="acme/web acme/api"' "WORKSPACE=$T/ws" "HERDR_SESSION=autopilot-test-$$" 'REVIEWERS=ana'
+export AUTOPILOT_STATE="$T/wiki"; F="$AUTOPILOT_STATE/items"; mkdir -p "$F" && touch "$AUTOPILOT_STATE/PAUSED"
+"$A" trust-guards >/dev/null; touch "$FAKE_HERDR/up"
+WI="$F/wiki-acme-web.json"
+eq "wiki wants owner/repo" "usage: wiki <owner/repo>" "$("$A" wiki 'acme/web#7' 2>&1)"
+eq "and one of REPOS" "acme/other isn't in REPOS" "$("$A" wiki acme/other 2>&1)"
+eq "it says it queued" "queued the wiki of acme/web" "$("$A" wiki acme/web 2>/dev/null)"
+eq "a run that writes the wiki, yours to start even with Autopilot off" "wiki|queued|true|acme/web" \
+  "$(jq -r '"\(.kind)|\(.status)|\(.manual)|\(.repo)"' "$WI")"
+eq "one at a time" "wiki-acme-web is already queued" "$("$A" wiki acme/web 2>&1)"
+eq "in the tickets' lane" '(.kind=="ticket" or .kind=="wiki")' "$(bash -c ". <(sed -n '/^lane_of()/p' '$ROOT/autopilot.sh'); lane_of wiki")"
+eq "and so are tickets" '(.kind=="ticket" or .kind=="wiki")' "$(bash -c ". <(sed -n '/^lane_of()/p' '$ROOT/autopilot.sh'); lane_of ticket")"
+: > "$FAKE_LOG"; "$A" _work wiki-acme-web >/dev/null 2>&1
+eq "the run ends done, with its PR" 'done|["https://git.example.com/acme/app/pulls/1"]' "$(jq -r '"\(.status)|\(.prs | tojson)"' "$WI")"
+has "its text is Autopilot's own" "Write or bring current the wiki of acme/web in docs/wiki." "$(cat "$AUTOPILOT_STATE/text/wiki-acme-web.txt")"
+hasnt "and isn't screened" "--model haiku" "$(calls)"
+has "no run can start a wiki itself" 'Bash(*autopilot.sh wiki*)' "$(calls)"
+has "nor through the CLI" 'Bash(*blockodile wiki*)' "$(calls)"
+prompt="$("$A" prompt wiki-acme-web)"
+has "its prompt names the project" "Write the wiki of acme/web" "$prompt"
+has "the wiki goes in the repository" "docs/wiki/architecture.md" "$prompt"
+has "with its modules" "**Modules**" "$prompt"
+has "how to run and test it, and its decisions" "docs/wiki/run-and-test.md" "$prompt"
+has "and opens a PR" "Wiki: the project's wiki in docs/wiki" "$prompt"
+has "asking the reviewers" "Request reviewers: ana" "$prompt"
+hasnt "no placeholder left" "{{" "$prompt"
 rm -f "$FAKE_HERDR/up"
 
 echo "# mentions"
