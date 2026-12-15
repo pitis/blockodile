@@ -346,3 +346,11 @@ Ticket #48. The engine keeps each automation in a folder of its own beside its c
 when a scheduled time has passed (missed ones made up once), and a run is an item of kind `automation` in its
 own lane. `blockodile automation …` and the window's Automations page are the engine's commands.
 [[wiki/architecture/automations|Automations]].
+
+## [2026-12-15 09:30] fix | Automations: what a run can't change, and what no longer fails silently
+
+The review of PR #51. A run can't change an automation: the engine refuses its six changing commands inside
+a run, the hook lets it write only its own `reports/` and `memory/` (every compared path in small letters,
+which closes #53), and an automation that changed while a run was going is paused until you've read it. A
+blocked run holds its schedule; a broken record is listed and said once; `put_file` gives up instead of
+hanging the tick; a starter is added paused. [[wiki/architecture/automations|Automations]].

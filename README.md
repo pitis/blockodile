@@ -104,10 +104,10 @@ between runs:
 
 ```
 ./autopilot.sh automation starters                                   # the five to begin from
-./autopilot.sh automation add --starter digest --project acme/web    # its prompt and schedule, yours to edit
+./autopilot.sh automation add --starter digest --project acme/web    # its prompt and schedule; paused until you've read them
 ./autopilot.sh automation add "Release notes" --project acme/web --schedule "every Friday at 4pm" --instructions notes.md
 ./autopilot.sh automation check "weekdays at 8:30am"                 # a schedule shown back: its cron fields, its next three runs
-./autopilot.sh automation list                                       # name, project, schedule, next run, state, last run
+./autopilot.sh automation list                                       # id, state, project, schedule, next run, last run
 ./autopilot.sh automation run release-notes                          # now, whatever the schedule says
 ./autopilot.sh automation edit release-notes --schedule "0 16 * * 5" --model sonnet
 ./autopilot.sh automation pause release-notes                        # resume, remove, log <id> the same way
@@ -125,12 +125,17 @@ between runs:
   a line in `usage`). It works in the project's clone under `WORKSPACE`, in a worktree if it changes files, gets your
   instructions as its task, and is told where to write its report and where its memory is. Its last line is DONE,
   BLOCKED or FAILED. Its model is the automation's own (`--model`), else `runModel`.
-- **States.** Active; Paused (by you, or by itself); Failed when its latest run failed. After 5 failed runs in a row
-  it pauses itself and notifies you; `resume` starts its count again. One added with no instructions is paused until
-  it has some.
+- **States.** Active; Paused (by you, or by itself, with the reason beside it); Blocked while its last run waits for
+  your answer; Failed when its latest run failed; Broken when its record can't be run (said once, and listed with
+  why). After 5 failed runs in a row it pauses itself and notifies you, with what the last run said; `resume` starts
+  its count again, and a run that ended BLOCKED or was cancelled counts neither way. It also pauses itself when it has
+  no instructions, when its project isn't one of `REPOS` anymore, and when it changed while a run was going (Safety,
+  below). A Blocked one holds its schedule until you reply to its run, or cancel or skip it: a new run would only
+  meet the same question. So does one whose run you paused in the Queue.
 - **Remove** deletes its folder: its reports and its memory too.
 - **Starters** (`prompts/starter-*.md`): Daily status digest, Code health, Wiki refresh, CI failure triage, Test
-  coverage. Each is a name, a schedule and a prompt, copied into the new automation, where you edit them.
+  coverage. Each is a name, a schedule and a prompt, copied into the new automation, which is added **paused**: read
+  or edit its `instructions.md` (the window's page shows them, with Edit instructions), then `resume`.
 
 In the window: the sidebar's Automations button (beside Usage), with the list, New automation and each one's page.
 
@@ -155,7 +160,7 @@ In the window: the sidebar's Automations button (beside Usage), with the list, N
 `~/Library/Application Support/Blockodile/`), and `blockodile` then runs it: `blockodile start <ticket>`, `approve`, `reply`, `continue`, `retry`,
 `skip`, `cancel`, `pause`, `resume`, `tail`, `usage [week|month|all] [--json|--csv]` (runs, PRs and cost per project), and `automation list | add | edit | run | pause | resume | remove | log` (prompts of yours on a schedule: Automations, above). Installed, it keeps your config in `~/.config/blockodile/config.env`
 and its state in `~/.local/state/blockodile/`. To move an Autopilot you run from this folder in:
-`blockodile agent install --from <this folder>` copies its `config.env` and `.state/` (never over files already
+`blockodile agent install --from <this folder>` copies its `config.env`, `.state/` and `automations/` (never over files already
 there), trusts the guards and installs the tick in place of this folder's (the same launchd job). The window drives
 the installed engine when there is one. Run from this folder, as below, it keeps everything beside itself.
 
@@ -343,7 +348,9 @@ a design system rule), more tools to `EXTRA_ALLOWED_TOOLS`, more lanes to the en
   plain attempts; what holds for every session is the policy hook, and the Lock (below).
 - **No tokens in runs.** Provider tokens stay in `config.env` and are never exported. The run hook
   (`hooks/protect-autopilot.sh`) refuses `Read`, `Grep`, `Glob` and `LS` of that file, of autopilot's folder,
-  and of any folder that contains the config. Give tokens the smallest scopes that work.
+  and of any folder that contains the config. Give tokens the smallest scopes that work. Every path it checks is
+  compared as the real path in small letters: a link, `..` or another letter case (this Mac's volume reads
+  `CONFIG.ENV` as `config.env`) doesn't get around it.
 - **Guards.** The hook also refuses edits to autopilot's own files. Autopilot hashes them (engine, hook,
   prompts, providers, `config.env`, `~/.blockodile/rules.json`, and the wrapper, bundle and Node of the CLI the
   policy hook runs) before and after every run; any change switches autopilot off until you
@@ -374,13 +381,22 @@ a design system rule), more tools to `EXTRA_ALLOWED_TOOLS`, more lanes to the en
   - **What's left:** a run of another item could still post on that thread as you, and resume one of your own items
     with words you didn't write. Nothing merges that way, and nothing flagged moves.
 - **Automations.** An automation's instructions are your own text, so they are not screened: they go to the run as
-  its task, as a ticket you wrote does. What keeps a run from giving the next ones new orders is the run hook: in the
-  automations folder a run may write only under an automation's `reports/` and `memory/`; `Edit` and `Write` anywhere
-  else there, a shell command that names the folder together with a writing command, and `automation add`, `edit`,
-  `run`, `pause`, `resume` and `remove` (through `autopilot.sh` or `blockodile`) are refused, and the last are denied
-  tools too. **Limits:** the definitions are not hashed as guards, so a run that gets past the text checks can change
-  one unseen, as it can an item's record; and what a run wrote in `memory/` is read by the next run as notes, not
-  orders, which is a sentence in its prompt, not a check.
+  its task, as a ticket you wrote does. What keeps a run from giving later runs new orders, by what holds it:
+  - **The engine itself:** `automation add`, `edit`, `run`, `pause`, `resume` and `remove` are refused inside a run
+    (it carries `BLOCKODILE_RUN`), however the command was spelled; they are denied tools as well. And when a run
+    ends, any automation whose instructions or record are not what they were when the runs then going started is
+    **paused** with "its instructions changed while a run was going: read them, then Resume", and you're notified.
+  - **By path (the run hook):** `Edit` and `Write` in the automations folder reach only the `reports/` and `memory/`
+    of the run's own automation. Another automation's folder, and all of it for a ticket's or a review's run, is
+    refused, by the real path in small letters (a link, `..` or other capitals don't get around it).
+  - **By the command's text only:** a shell command is refused when it names the automations folder together with a
+    writing command, or is run from inside it. A command that hides the path gets past this check.
+  - **What that costs you:** your own edit of an automation (its `instructions.md`, or `automation edit`) while any
+    run is going pauses it too: the engine can't tell whose change it was. Resume it.
+  - **What's left:** a shell command that hides the path can still write another automation's `memory/` or reports,
+    or flip its `state`, none of which the comparison covers; a run that clears `BLOCKODILE_RUN` and hides the
+    command's words gets past both checks on the commands; and what a run wrote in `memory/` is read by the next run
+    as notes, not orders, which is a sentence in its prompt, not a check.
 - **Workspace.** `WORKSPACE` must not contain autopilot's folder or `config.env`; runs refuse to start if it does,
   since every search in the workspace would reach the tokens.
 - **What the guards are not.** The hook checks shell commands by their text, which a determined run can get
