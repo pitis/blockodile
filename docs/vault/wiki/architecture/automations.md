@@ -100,8 +100,9 @@ last: <the run's note>"`, puts the same words in the item's note, and notifies o
 notifies only when its own write did the pausing, so one you paused yourself keeps your pause and
 sends nothing).
 
-The state `list` shows: `broken`; else `paused` (the record's, or its run paused in the Queue, with
-why); else `blocked` from the item's status ("Its last run waits for your answer"); else `failed`
+The state `list` shows: `broken`; else `paused` (the record's, with why); else `held` (its run
+paused in the Queue, with why: shown as Paused, with Pause and no Resume, since resuming the record
+would reset its count and drop a due time); else `blocked` from the item's status ("Its last run waits for your answer"); else `failed`
 when the last history line failed; else `active`. Paused, blocked and broken have no next run.
 
 `progress` (the Queue's step bar) reads only the current run's log for an automation: its item has
@@ -109,45 +110,60 @@ one id for every run, so the older logs beside it are other runs.
 
 ## What a run may touch
 
-Three layers, by what holds each (README "Safety" says the same to the owner):
+By what holds each (README "Safety" says the same to the owner):
 
-- **The engine.** `automation add|edit|run|pause|resume|remove` exits 1 when `BLOCKODILE_RUN` is set
-  (every run has it; `blockodile` passes the environment on, pinned by a Vitest), whatever the
-  command's words were. The denied tools name the same six for `autopilot.sh` and `blockodile`;
-  `list`, `log`, `starters` and `check` stay open to a run.
+- **The engine.** `automation add|edit|run|pause|resume|remove` exits 1 when one of the calling
+  process's parents (`ps -o ppid=`, from `$$` up) is a running item's recorded `.pid` (its Herdr
+  tab's process, which the run's agent descends from: `auto_owner`, which sets `AUTO_OWNER` or
+  `RUN_ABOVE`), and when `BLOCKODILE_RUN` is set (`blockodile` passes the environment on, pinned
+  by a Vitest). A run's process can't unset its parents; one started detached (launchd adopts it)
+  isn't found, a `shortcut:` comment. The denied tools name the same six; `list`, `log`,
+  `starters` and `check` stay open to a run.
+- **A click to resume.** `resume` of one whose `pausedWhy` is `AUTO_CHANGED` or "Paused until
+  you've read its instructions" goes through `dialog_approves`, as approve does; other resumes are
+  one step.
 - **The engine, after the fact: the backstop** (`auto_snap`, `auto_changed`, `auto_resnap`;
-  `$STATE/autosums`). When a run starts and no other run is going (a snapshot left then is stale:
-  a run whose end nobody saw, as `automation remove` stopping one), or no snapshot exists, a line
-  per automation is kept: its id, a hash of `instructions.md` plus the record without `checked`
-  and `fails`, a hash of `[state, pausedWhy]`, and a hash of `memory/`'s file names and contents
-  (`-` for the automation whose run is going: its memory is that run's to write). At every run
-  end (finalize, reap, cancel or pause of a running item) each automation whose line differs
-  (memory only where both lines have it), or a new one that isn't paused, is paused with
-  `AUTO_CHANGED` ("it changed while a run was going (its instructions, its record or its memory):
-  read them, then Resume") and one notice; the snapshot is rewritten while other runs go on,
-  else removed. The engine's own state writes (`auto_pause`, `automation pause`, `resume`) rewrite
-  that automation's state hash in the snapshot (`auto_resnap`), so they don't count. **Its cost:**
-  the owner's own edit (the file, its memory, or `automation edit`) while any run is going pauses
-  that automation too. **Not covered:** `reports/`, `runs.jsonl`; another run writing an
-  automation's memory while that automation's own run is going; a run that gets past both checks
-  on the commands and resumes one through the engine (noted as the engine's own, a `shortcut:`
-  comment).
+  `$STATE/autosums.d/<run id>`). Each run keeps its own note, written when it starts: a line per
+  automation (its id, a hash of `instructions.md` plus the record without `checked` and `fails`,
+  a hash of `[state, pausedWhy]`, a hash of `memory/`: NUL-separated names of files and folders,
+  each file's size and contents, or `odd` when it holds a link or anything else), and a `~<id>`
+  line per automation whose run is going beside it; an automation's run adds its `~<id>` to the
+  notes of the runs already going. Notes of runs no longer going are dropped at the next start.
+  At the run's end (finalize, reap, cancel or pause of a running item) each automation that
+  differs from its note, or a new one that isn't paused, is paused with `AUTO_CHANGED` ("it
+  changed while a run was going (its instructions, its record or its memory): read them, then
+  Resume") and one notice; memory is left out for the run's own automation and the `~` ones (a
+  hash can't tell their own run's writes from this run's). The note is removed; no run's end
+  touches another's note. The engine's own state writes (`auto_pause`, `automation pause`,
+  `resume`) rewrite that automation's state hash in every note (`auto_resnap`): a pause always, a
+  resume only after `auto_owner`. **Its cost:** the owner's own edit (the file, its memory, or
+  `automation edit`) while any run is going pauses that automation too. **Not covered:**
+  `reports/`, `runs.jsonl`; a Bash write by one run into the memory of an automation whose own run
+  overlaps it.
+- **Before a queued run starts** (`auto_held`, in `work()` before the instructions are read): not
+  when the automation is broken, paused (a Run now of yours goes on, unless it was paused for
+  `AUTO_CHANGED`), or its definition hash differs from a going run's note. The item ends
+  `cancelled`, "Not started: …".
 - **By path** (`hooks/protect-autopilot.sh`). `Edit`/`Write` under `AUTOS` only into
   `<own id>/reports/` and `<own id>/memory/`, where the id is `BLOCKODILE_RUN`'s
   (`automation-<id>`): another automation's folder, and all of it for a ticket's run or a session
   that is no run, is refused. Every path the hook compares is the real path in small letters
-  (`low`, `tr`: bash 3.2), so `reports/../instructions.md`, `AUTOMATIONS/…` and `CONFIG.ENV` are
-  what they point at (this also closes #53 for the config, the state and the engine's folder).
-  With no `python3` and no folder yet, the path falls back to the config's folder plus
-  `automations`, instead of empty.
+  (`low`, `tr`: bash 3.2, ASCII only), so `reports/../instructions.md`, `AUTOMATIONS/…` and
+  `CONFIG.ENV` are what they point at (this also closes #53 for the config, the state and the
+  engine's folder). With no `python3` and no folder yet, the path falls back to the config's
+  folder plus `automations`, instead of empty. An odd `memory/` is `broken` (`auto_broken`): no
+  run, Run now refused.
 - **By text only.** A Bash command naming the folder with a writing word is refused, as for the
   state folder, and so is one run from inside it (the hook adds the folder to the text it reads
-  when the cwd is under it). Of `automation`, only `list`, `log`, `starters` and `check` pass: the
-  word after each `autopilot.sh`/`blockodile automation`, quotes and backslashes taken out, must be
-  one of them. A command naming `BLOCKODILE_RUN` with `unset`, `env -u`/`--unset` or an assignment
-  is refused. **This narrows but can't fully stop a determined run:** Bash can always reach a file
-  or the engine another way (a path or a command built at run time, `env -i`), which is why the
-  check after the run is the backstop.
+  when the cwd is under it). The rules on names read `norm`: the command with line
+  continuations, `$'…'` (through `printf %b`, `\c` taken out first), quotes and backslashes
+  undone. Of `automation`, only `list`, `log`, `starters` and `check` pass; a word starting with
+  `$` or a backtick before `automation` is refused; so is a command naming `BLOCKODILE_RUN` with
+  `unset`, `env -u`/`--unset` or an assignment, `env -i`, `env -` or `exec -c` before
+  `blockodile`/`autopilot`, and `env` alone. **This narrows but can't fully stop a determined
+  run:** Bash can always reach a file or the engine another way (a script written with Write, a
+  path or a command built at run time), which is why the checks in the engine are the guard.
+  Its cost: a run's `rg "blockodile automation" README.md` is refused too.
 
 A run is started with `--add-dir <its folder>`, since the folder is outside the workspace it runs
 in. **Not confirmed by a real run:** that the report is then written without a permission prompt;
@@ -169,7 +185,7 @@ editor, so the page that opens shows the prompt with Edit instructions and Resum
 beside Usage or ⌘K Automations ([[wiki/architecture/desktop-sidebar|the sidebar]]). Three views:
 
 - **The list** (`automation list --json`): name, state and why (Paused and Blocked amber, Failed
-  and Broken red), project, schedule, next run, last run; Run now (no handler while a run is going,
+  and Broken red), project, schedule, next run, last run; Run now (no handler while a run is going or held in the Queue,
   blocked or broken), Pause/Resume (not on a broken one), Delete (a second click on "Delete for
   good?": it removes reports and memory). It is read again when the window's own poll sees an
   automation's run start or end (`model::runs_moved`, in `apply`). A read that fails with the
@@ -192,8 +208,8 @@ The page's shell, header row, scrolling body, Done, small print and "Reading… 
 `unread`, shared with Usage.
 
 **Lanes in the window** (`model::in_lane`, `lane_room`, `next_fits`, `held`): an automation's run
-is in neither the tickets' nor the reviews' lane, so "Tickets at once" doesn't count it and the
-menu bar panel's tabs don't list it; its own lane is of one ("Waiting: 1 of 1 running · automations
+is in neither the tickets' nor the reviews' lane, so "Tickets at once" doesn't count it; the
+menu bar panel lists it on its Tickets tab all the same (`model::on_tab`); its own lane is of one ("Waiting: 1 of 1 running · automations
 at once").
 
 - **The keys the window reads** are pinned in `test/run.sh` (`list --json`, `log --json`): rename
@@ -201,7 +217,6 @@ at once").
 
 ## Not built
 
-Triggers other than a schedule, shared automations, a dashboard per run (out of the ticket). The
-menu bar panel has no row for an automation's run (the Queue has).
+Triggers other than a schedule, shared automations, a dashboard per run (out of the ticket).
 While `config.env` or the settings are untrusted, `automation`
 commands are refused like the others.

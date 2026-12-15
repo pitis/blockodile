@@ -135,7 +135,8 @@ between runs:
 - **Remove** deletes its folder: its reports and its memory too.
 - **Starters** (`prompts/starter-*.md`): Daily status digest, Code health, Wiki refresh, CI failure triage, Test
   coverage. Each is a name, a schedule and a prompt, copied into the new automation, which is added **paused**: read
-  or edit its `instructions.md` (the window's page shows them, with Edit instructions), then `resume`.
+  or edit its `instructions.md` (the window's page shows them, with Edit instructions), then `resume`, which asks
+  you to confirm in a dialog.
 
 In the window: the sidebar's Automations button (beside Usage), with the list, New automation and each one's page.
 
@@ -382,27 +383,38 @@ a design system rule), more tools to `EXTRA_ALLOWED_TOOLS`, more lanes to the en
     with words you didn't write. Nothing merges that way, and nothing flagged moves.
 - **Automations.** An automation's instructions are your own text, so they are not screened: they go to the run as
   its task, as a ticket you wrote does. What keeps a run from giving later runs new orders, by what holds it:
-  - **The engine itself:** `automation add`, `edit`, `run`, `pause`, `resume` and `remove` are refused inside a run
-    (it carries `BLOCKODILE_RUN`), however the command was spelled; they are denied tools as well.
-  - **The engine, after the run (the backstop):** when a run ends, any automation whose instructions, record, state
-    or `memory/` are not what they were when the runs then going started is **paused** with "it changed while a run
-    was going (its instructions, its record or its memory): read them, then Resume", and you're notified. The
-    engine's own pauses and resumes are noted as it makes them, so they don't count.
+  - **The engine itself:** `automation add`, `edit`, `run`, `pause`, `resume` and `remove` are refused inside a run:
+    when any of the calling process's parents is a running item's recorded process, which what a run starts can't
+    unset, and when `BLOCKODILE_RUN` is set; they are denied tools as well. A process that detached from its parents
+    (started in the background so that launchd adopts it) escapes the first check.
+  - **A click to resume:** an automation paused because it changed during a run, or a starter not read yet, is
+    resumed only through a macOS dialog, as approve is: a run can type a command, not click.
+  - **The engine, after the run (the backstop):** each run keeps its own note of what the automations were when it
+    started. When it ends, any automation whose instructions, record, state or `memory/` are not what they were is
+    **paused** with "it changed while a run was going (its instructions, its record or its memory): read them, then
+    Resume", and you're notified. The engine's own pauses and resumes are noted as it makes them, so they don't count.
+    A run queued before such a change doesn't start on it. A link, or anything but files and folders, in an
+    automation's `memory/` keeps it from running.
   - **By path (the run hook):** `Edit` and `Write` in the automations folder reach only the `reports/` and `memory/`
     of the run's own automation. Another automation's folder, and all of it for a ticket's or a review's run, is
     refused, by the real path in small letters (a link, `..` or other capitals don't get around it).
-  - **By the command's text only (the run hook):** of `automation`, a run may only `list`, `log`, `starters` and
-    `check`; a command that unsets or sets `BLOCKODILE_RUN` is refused; and so is a shell command that names the
-    automations folder together with a writing command, or is run from inside it. This narrows what a run can do but
-    can't fully stop a determined one: Bash can always reach a file, or the engine, another way. That is why the
-    check after the run is there.
+  - **By the command's text only (the run hook):** read with its quotes, backslashes, `$'…'` escapes and line
+    continuations undone: of `automation`, a run may only `list`, `log`, `starters` and `check`; a command named by a
+    variable before `automation`, one that unsets or sets `BLOCKODILE_RUN`, `env -i`, `env -` or `exec -c` before
+    the engine, and `env` alone are refused; and so is a shell command that names the automations folder together
+    with a writing command, or is run from inside it. This narrows what a run can do but can't fully stop a
+    determined one: Bash can always reach a file, or the engine, another way. That is why the checks in the engine
+    are there.
   - **What that costs you:** your own edit of an automation (its `instructions.md`, its `memory/`, or `automation
-    edit`) while any run is going pauses it too: the engine can't tell whose change it was. Resume it.
-  - **What's left:** while an automation's own run is going its `memory/` is that run's to write, so another run
-    writing there at that time isn't seen; reports and `runs.jsonl` aren't compared; a run that gets past both checks
-    on the commands can resume an automation through the engine itself, which notes it as its own; and what a run
-    wrote in its own `memory/` is read by the next run as notes, not orders, which is a sentence in its prompt, not a
-    check.
+    edit`) while any run is going pauses it too: the engine can't tell whose change it was. Resume it. And inside a
+    run, a command that merely mentions `blockodile automation` with another word after it (`rg "blockodile
+    automation" README.md`) is refused.
+  - **What's left:** a shell command from another run that writes in an automation's `memory/` while that
+    automation's own run is going isn't caught (that run writes its memory, and a hash can't tell whose write it
+    was); reports and `runs.jsonl` aren't compared; a detached process (above) can still use the engine's commands
+    (all but the resume that takes a click), and the engine notes its resume as its own; capitals outside ASCII in a protected folder's path
+    aren't folded; and what a run wrote in its own `memory/` is read by the next run as notes, not orders, which is a
+    sentence in its prompt, not a check.
 - **Workspace.** `WORKSPACE` must not contain autopilot's folder or `config.env`; runs refuse to start if it does,
   since every search in the workspace would reach the tokens.
 - **What the guards are not.** The hook checks shell commands by their text, which a determined run can get

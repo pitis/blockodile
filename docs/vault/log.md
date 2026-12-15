@@ -362,3 +362,13 @@ compares its state and another automation's `memory/`, with the engine's own pau
 noted as they happen; the run hook lets only `automation list|log|starters|check` through and
 refuses a command that unsets or sets `BLOCKODILE_RUN`. Text checks narrow, the check after the
 run is the backstop. [[wiki/architecture/automations|Automations]].
+
+## [2026-12-15 14:00] fix | Automations: the engine knows a run by its callers, and each run keeps its own note
+
+The second security review of PR #51. `automation add|edit|run|pause|resume|remove` is refused when a
+caller is a running item's process (a run's child can't unset that, as it can `BLOCKODILE_RUN`); resuming
+one paused for a change during a run, or a starter not read, takes a dialog's click; each run keeps its
+own note of the automations (`autosums.d/<run id>`), leaving out memory of automations whose own run
+overlapped it; a queued run doesn't start on a definition that changed; a link in `memory/` keeps an
+automation from running; the menu bar panel lists automation runs on Tickets; a run held in the Queue
+is `held`, with no Resume. [[wiki/architecture/automations|Automations]].
