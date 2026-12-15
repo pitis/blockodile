@@ -67,7 +67,11 @@ impl Panel {
     }
 }
 
-const ICONS: [(&str, &[u8]); 32] = [
+const ICONS: [(&str, &[u8]); 33] = [
+    (
+        "icons/grip-vertical.svg",
+        include_bytes!("../assets/icons/grip-vertical.svg"),
+    ),
     (
         "icons/list-todo.svg",
         include_bytes!("../assets/icons/list-todo.svg"),
@@ -675,7 +679,12 @@ impl Desktop {
             });
             div()
                 .flex_none()
-                .w(px(320.))
+                // The Queue's mock-up is 400 wide: at 320 its titles are cut short.
+                .w(px(if self.dock.contains(&Panel::Queue) {
+                    400.
+                } else {
+                    320.
+                }))
                 .flex()
                 .flex_col()
                 .gap(px(6.))

@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [desktop, queue, autopilot, tickets]
 created: 2026-11-11
-updated: 2026-12-14
+updated: 2026-12-15
 sources:
   [
     apps/desktop/src/queue_page.rs,
@@ -23,16 +23,26 @@ icon, first on the rail and first in the column; `queue_panel`). The sidebar's Q
 footer's count and ⌘K's Open queue open it (`open_queue`); its ✕ or rail icon closes it. It is one
 line, time running down it (`model::timeline`, tested on the demo data):
 
-- **Earlier**: what's over (done, cancelled, skipped), oldest at the top, each with its result; the
-  newest 3 show (`EARLIER_SHOWN`), "Show N earlier today" opens up to 30 (`EARLIER_MOST`, a
-  `shortcut:`: every item ever, redrawn as terminals print, would stutter). Today's count and cost
-  beside its name.
-- **Now** (lime, with the clock): what runs, the sessions asking in their terminals, then everything
-  that waits on you (`model::waits`: blocked, flagged, ready for your review, stopped or a status
-  the window doesn't know), so nothing the sidebar counts is ever folded away (review of #33).
-- **Up next** (a dashed line): queued and paused by `[queued, rank, id]`, the order `ids_where` starts
-  them (id breaks a tie: a scan's reviews share a second and have no rank) (`model::up_next`; a paused one keeps its place), numbered. A queued row moves by its ↑/↓
-  (bright on hover), Alt+↑/↓ on the selected item, or a drag onto another row
+Since #45 it is drawn as the mock-up linked from #31 ("The Queue as a timeline"), element by element
+(the owner, 2026-12-15, on the panel #33 built: "how tf did it get to this?"). Each row is a gutter
+(a time, a place number, Now or Next), a rail with its mark, then the row (`tl_row`). Under the
+header (Queue, Check GitHub): the start switch, "Starts work by itself" or "Starts nothing by
+itself", and the tickets at once. The at-once chips, Run now and ▶ Start copied ticket left the
+panel: they are in Settings → Runs and ⌘K.
+
+- **Earlier**: what ran, oldest at the top: over (done, cancelled, skipped), stopped (✕, red) or a
+  PR waiting for your review (lime). Quiet lines, no buttons: its finish time, its title, then its
+  key and what came of it ("merged as PR #49", "stopped: …"; `model::earlier_says`, tested); a click
+  opens it. The newest 3 that are over show (`EARLIER_SHOWN`), "Show N earlier today" opens up to 30
+  (`EARLIER_MOST`, a `shortcut:`), "Show less" folds them. **A stopped run or a PR for your review is
+  never folded** (`model::earlier_shown`, tested), so nothing the sidebar counts goes out of sight.
+- **Now** (lime, the clock on a hairline): what runs, as a card (its minutes against its limit,
+  what it's doing, a bar of the time used: `model::run_time`, tested; Open session and its
+  actions), then the sessions asking in their terminals, then what's held on you (amber card: why,
+  and its buttons): a question, a flagged ticket, main moved, or a status the window doesn't know.
+- **Next** (a dashed line; "Drag a row, or Alt ↑ ↓, to change what starts first"): queued and paused by `[queued, rank, id]`, the order `ids_where` starts
+  them (id breaks a tie: a scan's reviews share a second and have no rank) (`model::up_next`; a paused one keeps its place), numbered, each a quiet row (a grip, its title, its key and kind or why it's held). A queued row moves by its ↑/↓
+  (shown on hover, with Start now, or Unpause on a paused one), Alt+↑/↓ on the selected item, or a drag onto another row
   (`model::places_to`, tested), each one `autopilot.sh order <id> up|down <places>` (`reorder`, one
   at a time per row, 30 s at most), so the next start goes by the new order (`test/run.sh` "# up
   next, reordered"). The engine takes one lock for the whole move and gives every queued item the
@@ -113,29 +123,28 @@ its buttons.
   why a queued one waits (`model::held`: first the engine's own wait, `engine_wait`, then an approval
   waiting, its lane's at-once limit, or "starting by itself is off"); a finished one's time, its cost when it has one, and what it said
   it did; else the sidebar row's (`row_says`). A review also says whose pull request it is.
-- **The buttons** (`model::queue_buttons`, tested): Reply, Review or Read it first, which opens
-  the ticket as its sidebar row does (its page has the reply box, the pull request, what was
-  flagged), then its actions, the one list (`model::item_actions`, ⌘K's): Continue, Retry, Skip,
-  Start now, Unpause, Pause, Take over. Each runs `Desktop::act`, once while it is in flight
-  (`action_button`).
-- **A flagged row has no Approve.** One click would approve it unread, and an approved text is
-  never screened again: Approve is on its page, under all that was flagged.
+- **A Now card's buttons** (`model::queue_buttons`, tested), in the mock-up's order: what carries
+  it on, lit (Approve, Continue); then Reply, Review or Read it, which opens the ticket as its
+  sidebar row does (a run: Open session); then Skip, or a run's Pause. Take over and Retry are on
+  its page and in ⌘K (`model::item_actions`); Retry stays on a card with no other way on. Each
+  runs `Desktop::act`, once while it is in flight (`action_button`).
+- **A flagged card has Approve** (#45, as the mock-up draws it; #33 had left it off so nothing was
+  approved unread). The card says why it was flagged, and the engine asks again in a macOS dialog
+  that shows the title and what was flagged, Cancel its default (`confirm_approval`).
 - **The left of a row opens it** (`select`). A session asking in its terminal has Open.
 - No ticket link in the browser from a row: its page and its chips have it.
 
 ## Its top
 
-What the title bar held, in plain words (`queue_controls`):
+One block, as the mock-up's (`queue_header`): Queue and **Check GitHub** (`autopilot.sh refresh`),
+then the start switch (`start_switch`: `autopilot.sh pause` and `resume`), "Starts work by itself"
+or "Starts nothing by itself", and the tickets at once. No ✕: the dock's icon closes the panel.
+While the Queue is in the dock the dock is 400 wide, the mock-up's panel, else 320 (`dock_view`).
 
-- **"Start my assigned tickets by itself"**, the title bar's Autopilot switch (`start_switch`:
-  `autopilot.sh pause` and `resume`), with "On · next check 12:05" or "Off: a ticket runs only when
-  you start it".
-- **Tickets at once / Reviews at once**, Off to 3, and ▶ Run now, as the Queue block's tabs had them
-  (`at_once_row`, unchanged: [[wiki/architecture/desktop-menu-bar|the window's controls]]). The card
-  draws one "At once"; there are two limits, one per lane.
-- **▶ Start copied ticket** (the header, `start_copied`) and **Check GitHub** (`autopilot.sh
-  refresh`). The card calls the first "Paste a ticket link"; it kept its name, since a click starts
-  a run and waits for no paste.
+- Tickets at once / Reviews at once, Off to 3, and ▶ Run now are in Settings → Runs
+  (`at_once_row`, `start_row`); ▶ Start copied ticket is ⌘K's (`start_copied`).
+- **Differs from the mock-up, on purpose:** the switch is the window's own (olive track, lime
+  knob), as Settings and the website's film draw it; the running dot doesn't pulse.
 - The Queue block's Log button is ⌘K's "Open Autopilot's log".
 
 ## What left
