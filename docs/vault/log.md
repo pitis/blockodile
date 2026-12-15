@@ -419,3 +419,7 @@ own note of the automations (`autosums.d/<run id>`), leaving out memory of autom
 overlapped it; a queued run doesn't start on a definition that changed; a link in `memory/` keeps an
 automation from running; the menu bar panel lists automation runs on Tickets; a run held in the Queue
 is `held`, with no Resume. [[wiki/architecture/automations|Automations]].
+
+## [2026-12-15 14:25] fix | Claude terminal header
+
+A connected Claude pane no longer repeats its name and LIVE while waiting for model data or beside Chat. [[wiki/architecture/desktop-layouts|Window layouts]].
