@@ -23,7 +23,7 @@ Write only what the code, its config, its docs and its git history show, and nam
 
 ## Workflow
 
-1. `git -C {{WORKSPACE}}/<name> fetch origin`, then a worktree from the latest default branch: `git -C {{WORKSPACE}}/<name> worktree add {{WORKSPACE}}/.worktrees/{{ID}} -b {{BRANCH_PREFIX}}{{ID}} origin/<default branch>`. Work only there: never edit or switch branches in the main clone. If that branch or folder is there from an earlier run, add `-2` (then `-3`, and so on) to both.
+1. `git -C {{WORKSPACE}}/<name> fetch origin`, then a worktree from the latest default branch: `git -C {{WORKSPACE}}/<name> worktree add {{WORKSPACE}}/.worktrees/{{ID}} -b {{BRANCH_PREFIX}}{{ID}}-pages origin/<default branch>`. Work only there: never edit or switch branches in the main clone. If that branch or folder is there from an earlier run, add `-2` (then `-3`, and so on) to both.
 2. Read the code: its layout, entry points, the modules and how they call each other, the build and test setup, the docs and the git log. Then write the pages. Change nothing outside `docs/wiki/`.
 3. Run the repository's formatter or docs checks on the pages if it has them. Fix what fails.
 4. Commit with a clear message (the repository's convention), push the branch. Never force-push, never skip hooks (`--no-verify`).

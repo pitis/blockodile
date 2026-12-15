@@ -563,7 +563,7 @@ fix_write() {
 # starts with BRANCH_PREFIX: never one a person works on; the owner, 2026-11-12), not a draft, starts a round on its
 # branch, once per head commit (the old fork's watch_ci and watch_conflicts, #118). Handled heads go to ci-handled and
 # conflict-handled as repo#n@sha; the first check records the heads already there and starts nothing. A round of the
-# PR's under way, held or waiting, or its ticket's run not over (it checks CI and merges main itself), leaves the head
+# PR's under way, held or waiting, or its ticket's or wiki's run not over (a ticket's checks CI and merges main itself), leaves the head
 # for a later tick. After 3 CI rounds on a PR the next red head waits for your Approve: a fix CI keeps rejecting would
 # loop paid runs. The round keeps upTo, so the reviews it didn't take start their own once it is done.
 # shortcut: the 3 never resets on a long-lived PR; count per day if that is seen.
@@ -580,7 +580,7 @@ enqueue_heads() {
     jq -r --arg w "$why" 'select(.why == $w) | "\(.repo)#\(.number)@\(.sha)"' <<<"$lines" > "$STATE/$why-handled" \
       && log "$why rounds: from now on (the heads already there start nothing)"
   done
-  busy="$(ids_where '.kind=="ticket" and (.status=="running" or .status=="queued" or .status=="paused" or .status=="blocked")')"
+  busy="$(ids_where '(.kind=="ticket" or .kind=="wiki") and (.status=="running" or .status=="queued" or .status=="paused" or .status=="blocked")')"
   while read -r pr; do
     [ -n "$pr" ] || continue
     why="$(jq -r .why <<<"$pr")"; head="$(jq -r '"\(.repo)#\(.number)@\(.sha)"' <<<"$pr")"

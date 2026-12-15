@@ -2003,6 +2003,11 @@ set_st fix-acme-api-91 done; heads aaa4 bbb4 false "" > "$T/heads4.json"; FAKE_G
 eq "only Autopilot's own PRs: a branch a person works on gets no round" "done|0" "$(jq -r .status "$F/fix-acme-api-91.json")|$(grep -c aaa4 "$AUTOPILOT_STATE/ci-handled")"
 heads aaa4 bbb4 | jq '.data.search.nodes[0].isDraft = true' > "$T/heads4d.json"; FAKE_GH_MINE="$T/heads4d.json" "$A" refresh >/dev/null
 eq "nor a draft with red CI" "done|0" "$(jq -r .status "$F/fix-acme-api-91.json")|$(grep -c aaa4 "$AUTOPILOT_STATE/ci-handled")"
+jq -n '{id: "wiki-acme-api", kind: "wiki", status: "paused"}' > "$F/wiki-acme-api.json"
+heads aaa5 bbb5 | jq '.data.search.nodes[0].headRefName = "autopilot/wiki-acme-api-pages"' > "$T/heads5w.json"
+FAKE_GH_MINE="$T/heads5w.json" "$A" refresh >/dev/null
+eq "nor a wiki's PR its run is still at" "done|" "$(jq -r .status "$F/fix-acme-api-91.json")|$(grep aaa5 "$AUTOPILOT_STATE/ci-handled")"
+rm "$F/wiki-acme-api.json"
 jq -n '{id: "abc-9", kind: "ticket", status: "paused"}' > "$F/abc-9.json"
 heads aaa5 bbb5 > "$T/heads5.json"; FAKE_GH_MINE="$T/heads5.json" "$A" refresh >/dev/null
 eq "nor a PR its ticket's run is still at: the head waits" "done|" "$(jq -r .status "$F/fix-acme-api-91.json")|$(grep aaa5 "$AUTOPILOT_STATE/ci-handled")"

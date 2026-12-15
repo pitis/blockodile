@@ -47,7 +47,8 @@ outside `docs/wiki/`.
   `MAX_TICKETS` caps both and `dispatch ticket` starts it.
 - Its text is Autopilot's own line ("Write or bring current the wiki of …"): nothing to screen,
   as a CI or conflict round's. It moves no ticket and posts no note.
-- The run makes a worktree `.worktrees/wiki-<owner>-<repo>` on `BRANCH_PREFIX` + its id, writes
+- The run makes a worktree `.worktrees/wiki-<owner>-<repo>` on `BRANCH_PREFIX` + its id +
+  `-pages` (so `enqueue_heads` starts no CI or conflict round on it while the run is not over), writes
   the pages, opens a PR titled `Wiki: the project's wiki in docs/wiki`, reviews its pages once
   against the code and asks `REVIEWERS`. A wiki that is there already is brought current.
 - A run may not start one (a paid run is the owner's to start): `Bash(*autopilot.sh wiki*)` and
