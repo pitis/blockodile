@@ -3,10 +3,11 @@ type: architecture
 project: blockodile
 tags: [desktop, gpui, herdr, autopilot, traps]
 created: 2026-10-30
-updated: 2026-12-09
+updated: 2026-12-16
 sources:
   [
     apps/desktop/src/main.rs,
+    apps/desktop/src/instance.rs,
     apps/desktop/src/model.rs,
     apps/desktop/src/herdr.rs,
     apps/desktop/src/terminal.rs,
@@ -31,6 +32,20 @@ sources:
 ---
 
 # The desktop window (`apps/desktop`)
+
+**One instance per macOS user (#78).** Before GPUI starts, preview and installed builds
+compete for an exclusive lock on `~/Library/Application Support/Blockodile Desktop/instance.lock`.
+Here `~` is the home macOS registers for the real UID (`getpwuid_r`), so overriding `HOME`
+cannot split the lock. Launch fails if the registered home is unavailable.
+This private directory survives install replacements and is independent of `AUTOPILOT_HOME`
+and `AUTOPILOT_STATE`. Keep the file in place so every launch locks the same inode.
+A second `--hidden` launch exits quietly. A visible launch sets the file length to one byte.
+Every 250 ms the primary checks for that request, acknowledges it by setting the length to
+two bytes and restores the window as on Dock reopen. Concurrent requests can share one restore.
+The visible launcher retries the lock every 50 ms for up to one second. It exits on acknowledgment
+or becomes primary if the old process quits after its last poll. On timeout it leaves the request
+queued. A new primary resets the length to zero to ignore stale requests. A visible launcher
+still waiting sees that reset and posts again, even if a login launch won the lock.
 
 A native Rust + GPUI window (first version): a sidebar of projects, each with its tickets and
 sessions, and a grid of blocks: the

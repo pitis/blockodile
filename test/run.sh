@@ -383,6 +383,12 @@ fails_ok "without REPOS no issue link is read" p tickets github key https://gith
 eq "the board lists the project's Todo issues in its order, anyone's" "acme/web#4|me|Todo acme/web#5|someone|Todo" \
   "$(p tickets github board | jq -r '[.key, .assignee, .status] | join("|")' | paste -sd' ' -)"
 eq "each saying whether it's yours" "acme/web#4:true acme/web#5:false" "$(p tickets github board | jq -r '"\(.key):\(.mine)"' | paste -sd' ' -)"
+jq '.items[0] += {status: "In Review", "linked pull requests": [
+  "https://github.com/acme/web/pull/79", "https://github.com/acme/api/pull/42",
+  "https://github.com/acme/web/pull/79", null, "https://github.com/acme/web/issues/4"
+]}' "$ROOT/test/fixtures/gh-project-items.json" > "$T/linked.json"
+eq "a project card keeps linked PRs without a local ticket run" "In Review|https://github.com/acme/web/pull/79|https://github.com/acme/api/pull/42" \
+  "$(FAKE_PROJECT_ITEMS="$T/linked.json" p tickets github board all | jq -r 'select(.key=="acme/web#4") | [.status,.prs[]?] | join("|")')"
 day() { jq -nr --argjson d "$1" 'now + $d * 86400 | strftime("%Y-%m-%d")'; }
 jq --arg now "$(day -3)" --arg old "$(day -30)" '.items |= [.[0] + {sprint: {title: "Now", startDate: $now, duration: 14}},
   .[1] + {sprint: {title: "Before", startDate: $old, duration: 14}}, (.[1] | .content.number = 7 | .content.url = "https://github.com/acme/web/issues/7")]' \

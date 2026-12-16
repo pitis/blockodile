@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [desktop, tickets, board, autopilot]
 created: 2026-11-07
-updated: 2026-12-14
+updated: 2026-12-16
 sources:
   [
     apps/desktop/src/ticket_board.rs,
@@ -105,10 +105,10 @@ holds tasks written here: the two aren't joined.
   notice comes back. A read given up or a late answer dropped is logged nowhere: a window started from
   Finder writes no log of its own (its stderr reaches `~/Library/Logs/Blockodile.log` only when the
   login item started it).
-- **A ticket's PRs:** on the card and in its details (`ticket_prs`): GitHub's closing PRs on a loose
-  issue (`prs` in `board all`), then what its run reported. The owner: "i should have had a way to see
-  the PR link directly". A card on a Project board, or a PR that links without closing, shows only what
-  a run reported: `gh project item-list` doesn't say, and asking costs more reads.
+- **Linked pull requests.** The GitHub provider reads the `linked pull requests` URLs from
+  `gh project item-list` for project cards and `closedByPullRequestsReferences` for loose issues.
+  `ticket_prs` combines these with the local run's links without duplicates. The card shows the first
+  two links. Ticket details show all links, even when someone opened the PR outside Blockodile.
 - **A ticket picked in the sidebar picks its project**: the Board follows the project whose
   repository the ticket is in ([[wiki/architecture/desktop-sidebar|the sidebar]]). A ticket of no
   project here, picked at launch, gets "Pick a project's session or ticket to see its tickets." over
