@@ -69,6 +69,11 @@ elif action == "next":
     if raw.startswith("```json") and raw.endswith("```"):
         raw = raw[7:-3]
     reply = json.loads(raw)
+    if "blocked" in reply:
+        reason = reply["blocked"]
+        require(isinstance(reason, str) and reason.strip())
+        (tmp / "blocked").write_text(reason)
+        sys.exit(1)
     if "read" in reply:
         paths = reply["read"]
         require(isinstance(paths, list) and 0 < len(paths) <= 40)

@@ -31,6 +31,7 @@ case "$1" in
   work) main _work search ;;
   review) id=search; mkdir -p "$HOME/review"; echo test > "$HOME/review/input"; codex_call "$HOME/review" 10 /review ;;
   snapshot) json ;;
+  expired) limit=1; start=$((SECONDS - SECONDS_PER_MINUTE)); ticket_timed touch "$HOME/late" ;;
 esac
 SH
 git init -q -b main "$t/work/web"
@@ -71,6 +72,7 @@ case "$(cat "$HOME/mode")" in
       echo '{"edits":[{"path":"search.ts","old":"false","new":"true"}]}' > "$2"
     else echo '{"read":["search.ts"]}' > "$2"; fi ;;
   timeout) sleep 12 ;;
+  blocked) echo '{"blocked":"Missing project requirement"}' > "$2" ;;
   error) exit 7 ;;
   empty) echo '{}' > "$2" ;;
   outside) echo '{"read":["../bad"]}' > "$2" ;;
@@ -93,8 +95,11 @@ run_fake() {
   AUTOPILOT_SECONDS_PER_MINUTE=8 engine work
   [ ! -e "$t/bad" ]
 }
+if engine expired; then exit 1; else [ "$?" = 124 ]; fi
+[ ! -e "$t/late" ]
 run_fake ok gpt-6.3-astra
 jq -e '.status=="handoff" and .provider=="codex" and .model=="gpt-6.3-astra" and .session==null and .prs==null' "$f"
+jq -e '.reviewDigest|length==64' "$f"
 grep -q "search = true" "$(jq -r .worktree "$f")/search.ts"
 [ "$(grep -c -- '--model gpt-6.3-astra' "$t/calls")" = 4 ]
 grep -q 'exec --ignore-user-config --sandbox read-only' "$t/calls"
@@ -105,7 +110,9 @@ engine review
 tail -1 "$t/calls" | grep -q -- '--model gpt-6.3-astra -c model_reasoning_effort=medium -c review_model=gpt-6.3-astra review'
 cat > "$t/bin/gh" <<'SH'
 #!/usr/bin/env bash
+[[ "$*" != "pr list "* ]] || exit 0
 [[ "$*" == "pr create --repo acme/web --base main --head codex/ticket-"*" --draft "* ]] || exit 1
+[ ! -e "$HOME/no-pr" ] || exit 1
 cp "${!#}" "$HOME/pr-body"
 echo https://github.com/acme/web/pull/42
 SH
@@ -141,6 +148,18 @@ engine work
 jq -e '.status=="handoff" and .fixRounds==1 and .prs==null' "$f" || { cat "$f"; exit 1; }
 if git -C "$t/work/web" show-ref --verify --quiet refs/heads/codex/ticket-3; then exit 1; fi
 if grep -q -- '--disable shell_tool review' "$t/calls" || [ -e "$t/review-queued" ]; then exit 1; fi
+touch "$t/no-pr"
+jq '.key="acme/web#4" | del(.deliverySource)' "$t/seed" > "$f"
+engine work
+jq -e '.status=="failed" and .publication.head!=null' "$f"
+saved="$(jq -r .publication.head "$f")"
+rm "$t/no-pr"
+: > "$t/calls"
+engine work
+jq -e --arg h "$saved" '.status=="done" and .checkedHead==$h and .publication==null' "$f"
+if grep -q 'shell_tool review' "$t/calls"; then exit 1; fi
+run_fake blocked codex
+jq -e '.status=="blocked" and (.note|contains("Missing project requirement"))' "$f"
 run_fake empty codex
 jq -e '.status=="failed" and (.note|contains("Invalid edits"))' "$f"
 if grep -q -- '--model' "$t/calls"; then exit 1; fi

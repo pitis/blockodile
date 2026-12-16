@@ -36,8 +36,8 @@ argv = sys.argv[2:]
 codex = argv[1] == "exec"
 cwd = argv[argv.index("-C") + 1] if codex else None
 with subprocess.Popen(argv, cwd=cwd, start_new_session=True,
-                      stdout=subprocess.DEVNULL,
-                      stderr=subprocess.PIPE if codex else subprocess.DEVNULL) as child:
+                      stdout=subprocess.DEVNULL if codex else None,
+                      stderr=subprocess.PIPE if codex else None) as child:
     try:
         if codex:
             reader = threading.Thread(target=read_banner, args=(child.stderr,), daemon=True)
