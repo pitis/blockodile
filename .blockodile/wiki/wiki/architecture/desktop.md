@@ -37,10 +37,13 @@ sources:
 compete for an exclusive lock on `~/Library/Application Support/Blockodile Desktop/instance.lock`.
 This private directory survives install replacements and is independent of `AUTOPILOT_HOME`
 and `AUTOPILOT_STATE`. Keep the file in place so every launch locks the same inode.
-A second `--hidden` launch exits quietly. A normal one appends one byte and exits.
-The primary checks for growth every 250 ms and restores its existing window just like a
-Dock reopen. Sampling the length before locking ignores old requests on restart while
-preserving requests made during startup. The OS releases the lock on exit.
+A second `--hidden` launch exits quietly. A visible launch sets the file length to one byte.
+Every 250 ms the primary checks for that request, acknowledges it by setting the length to
+two bytes and restores the window as on Dock reopen. Concurrent requests can share one restore.
+The visible launcher retries the lock every 50 ms for up to one second. It exits on acknowledgment
+or becomes primary if the old process quits after its last poll. On timeout it leaves the request
+queued. A new primary resets the length to zero to ignore stale requests. A visible launcher
+still waiting sees that reset and posts again, even if a login launch won the lock.
 
 A native Rust + GPUI window (first version): a sidebar of projects, each with its tickets and
 sessions, and a grid of blocks: the
