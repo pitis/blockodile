@@ -7,7 +7,8 @@ import re
 import subprocess
 import sys
 
-action, tree, tmp, cli, base = sys.argv[1:]
+action, tree, tmp, cli, base, *limits = sys.argv[1:]
+view, cache, handling, turns = limits or ("650", "8", "window", "24")
 tmp = Path(tmp)
 
 
@@ -51,16 +52,20 @@ for row in git("ls-tree", "-rlz", base).split(b"\0"):
     files[path] = oid.decode()
 
 # Limit each model input, not the combined size of all files a ticket touches.
-WINDOW = 650000
+require(view in ("250", "400", "650", "900") and cache in ("2", "4", "8", "16"))
+require(handling in ("window", "full") and turns in ("14", "24", "36"))
+WINDOW = int(view) * 1000
 
 
 def window(sources, focus):
     def encode(data):
         return json.dumps(data, ensure_ascii=False)
 
-    data = {"tracked": list(files), "sources": sources}
+    data = {"tracked": list(files), "sources": sources, "sourceMode": handling, "viewBytes": WINDOW}
     full = encode(data)
     if len(full.encode()) <= WINDOW and not focus:
+        return full
+    if handling == "full":
         return full
     # Keep complete originals locally for exact, unique edits and policy checks.
     # Large files get a symbol outline or literal matches with surrounding lines.
@@ -170,11 +175,11 @@ elif action == "next":
         sys.exit(0)
 
 require(len(files) <= 20000)
-if sum(len(text.encode()) for text in context.values()) > 8000000:
+if sum(len(text.encode()) for text in context.values()) > int(cache) * 1000000:
     sys.exit("SOURCE_LIMIT: local source cache full")
 payload = window(context, focus)
 if len(payload.encode()) > WINDOW:
     # Reject the entire request before replacing the last usable context.
-    sys.exit("SOURCE_LIMIT: tracked list and sources exceed 650000 bytes")
+    sys.exit("SOURCE_LIMIT: tracked list and sources exceed the source view")
 state.write_text(json.dumps(context))
 (tmp / "input").write_text((tmp / "task").read_text() + "\n" + payload)

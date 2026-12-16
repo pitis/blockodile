@@ -7049,6 +7049,14 @@ impl Desktop {
         .flatten()
         .collect::<Vec<_>>()
         .join(" · ");
+        let limits = (item.status == "failed"
+            && item.note.as_deref().is_some_and(|text| {
+                text.contains("source request limit")
+                    || text.starts_with("Source limit")
+                    || text.contains("Workflow → Development → Advanced")
+            }))
+            .then(|| model::item_project(item, &self.project_repos()).map(str::to_owned))
+            .flatten();
         let actions = model::item_actions(item).into_iter().map(|a| {
             let primary = matches!(a, Action::Continue | Action::Approve);
             self.action_button(a.on_item(), primary, a, Some(item.id.clone()), cx)
@@ -7081,7 +7089,14 @@ impl Desktop {
                         item.noun(),
                         item.author.as_ref().map(|a| format!(" · PR by {a}")).unwrap_or_default()
                     )))
-                    .children(actions),
+                    .children(actions)
+                    .when_some(limits, |d, workspace| {
+                        d.child(button("adjust-source-limits", "Adjust limits", false, true)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.open_page(workspace.clone(), window, cx);
+                                this.open_workflow(window, cx);
+                            })))
+                    }),
             )
             .child(
                 div()

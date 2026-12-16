@@ -44,6 +44,7 @@ MAX_REVIEWS=1
 TICK_EVERY=300
 RUN_MODEL=""
 TICKET_MODEL_BY_REPO=""
+TICKET_SOURCES_BY_REPO=""
 TICKET_PR_REPOS=""
 RUN_EFFORT=""
 # A kind of run's own model, as RUN_EFFORT_BY_KIND. By default the small ones, a red CI's round and a mention, on
@@ -118,6 +119,8 @@ settings_shell() {
       then . else error("not kind=effort pairs") end;
     def models: if type == "string" and all(splits(" +"); . == "" or test("\\A(ticket|bug|review|fix|ci|mention|findings|wiki)=[A-Za-z0-9][A-Za-z0-9._:@/-]{0,99}(\\[1m\\])?\\z"))
       then . else error("not kind=model pairs") end;
+    def sources: if type=="string" and all(splits(" +"); .=="" or test("\\A[A-Za-z0-9._-]+/[A-Za-z0-9_-][A-Za-z0-9._-]*=(auto|250|400|650|900),(2|4|8|16),(0|1|2|4),(window|full),(14|24|36)\\z"))
+      then . else error("invalid ticket source settings") end;
     def ticketmodels: if type == "string" and all(splits(" +"); . == "" or test("\\A[A-Za-z0-9._-]+/[A-Za-z0-9_-][A-Za-z0-9._-]*=(claude|codex|gpt-6\\.3-astra)\\z"))
       then . else error("not owner/repo=ticket-model pairs") end;
     def wikidirs: if type == "string" and all(splits(" +"); . == "" or test("\\A[A-Za-z0-9._-]+/[A-Za-z0-9._-]+=([.]blockodile/wiki|[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*)\\z"))
@@ -132,6 +135,7 @@ settings_shell() {
        repos: ["REPOS", "word"], reviewAuthors: ["REVIEW_AUTHORS", "word"], reviewers: ["REVIEWERS", "word"],
        branchPrefix: ["BRANCH_PREFIX", "word"], maxTickets: ["MAX_TICKETS", "count0"],
        maxReviews: ["MAX_REVIEWS", "count0"], tickEvery: ["TICK_EVERY", "count60"], runModel: ["RUN_MODEL", "word"],
+       ticketSourcesByRepo: ["TICKET_SOURCES_BY_REPO", "sources"],
        ticketModelByRepo: ["TICKET_MODEL_BY_REPO", "ticketmodels"], ticketPrRepos: ["TICKET_PR_REPOS", "word"],
        runModelByKind: ["RUN_MODEL_BY_KIND", "models"], runEffort: ["RUN_EFFORT", "word"], runEffortByKind: ["RUN_EFFORT_BY_KIND", "efforts"], runMinutes: ["RUN_MINUTES", "count0"], runMinutesByRepo: ["RUN_MINUTES_BY_REPO", "word"], wikiDirByRepo: ["WIKI_DIR_BY_REPO", "wikidirs"],
        prScreenshots: ["PR_SCREENSHOTS", "flag"], reviewRules: ["REVIEW_RULES", "word"], reviewRulesByRepo: ["REVIEW_RULES_BY_REPO", "word"],
@@ -150,7 +154,7 @@ settings_shell() {
     | to_entries[] | .key as $k | .value[0] as $var | .value[1] as $kind | select($a[$k] != null) | $a[$k]
     | if $kind == "list" then "\($var)=(\(list))"
       else (if $kind == "count0" then count(0) elif $kind == "count60" then count(60) elif $kind == "flag" then flag
-            elif $kind == "path" then path elif $kind == "efforts" then efforts elif $kind == "models" then models elif $kind == "ticketmodels" then ticketmodels elif $kind == "trackers" then trackers elif $kind == "wikidirs" then wikidirs
+            elif $kind == "path" then path elif $kind == "efforts" then efforts elif $kind == "models" then models elif $kind == "sources" then sources elif $kind == "ticketmodels" then ticketmodels elif $kind == "trackers" then trackers elif $kind == "wikidirs" then wikidirs
             elif $kind == "skills" then skills elif $kind == "priority" then priority else word end) as $v | "\($var)=\($v | @sh)" end' <<<"$1"
 }
 if [ -z "$CONFIG_UNTRUSTED" ]; then
@@ -1788,11 +1792,20 @@ codex_ticket() {
     } > "$scratch/task" || break
     local turn seconds mode=read-only retries=0
     mkdir "$scratch/empty" || break
+    local pair name source_options=auto,8,2,window,24 view cache retry_limit handling request_limit
+    for pair in $TICKET_SOURCES_BY_REPO; do
+      name="${pair%%=*}"
+      [ "${name,,}" != "${repo,,}" ] || source_options="${pair#*=}"
+    done
+    IFS=, read -r view cache retry_limit handling request_limit <<<"$source_options"
+    if [ "$view" = auto ]; then
+      if [ "$ticket_model" = gpt-6.3-astra ]; then view=650; else view=400; fi
+    fi
     local broker=(python3 -I "$HERE/hooks/ticket-edits.py")
-    local args=("$tree" "$scratch" "$BLOCKODILE_BIN" "$base")
+    local args=("$tree" "$scratch" "$BLOCKODILE_BIN" "$base" "$view" "$cache" "$handling" "$request_limit")
     why="Could not list tracked project source"
     if ! BLOCKODILE_RUN="$id" "${broker[@]}" init "${args[@]}" 2>"$scratch/error"; then
-      if grep -q '^SOURCE_LIMIT:' "$scratch/error"; then why="Tracked source list exceeds the 650000 byte source limit"; fi
+      if grep -q '^SOURCE_LIMIT:' "$scratch/error"; then why="Tracked list exceeds the ${view}000 byte view. Adjust Workflow → Development → Advanced"; fi
       break
     fi
     max="$(review_rounds "$id")"
@@ -1867,11 +1880,14 @@ codex_ticket() {
         ticket_repair || break 2
         turn=0; retries=0; source_retries=0
       fi
-      turn=$((turn + 1))
-      if (( turn > 7*(max+1) )); then
-        why="Codex exceeded the source request limit"
-        if (( source_retries > 0 )); then why="Source requests exhausted the 650000 byte budget. Request fewer or smaller missing files."; fi
-        break 2
+      # Count source turns separately from the review and verdict.
+      if [ "$mode" = read-only ]; then
+        turn=$((turn + 1))
+        if (( turn > request_limit )); then
+          why="Reached $request_limit source turns. Adjust Workflow → Development → Advanced and retry"
+          break 2
+        fi
+        printf '\nSource turn %s of %s. Batch focused reads. Return edits before the limit.\n' "$turn" "$request_limit" >> "$scratch/input" || break 2
       fi
       why="Guards or ticket state changed"
       guards_hold "$id" before && [ "$(get "$id" .status)" = running ] || break 2
@@ -1915,6 +1931,7 @@ codex_ticket() {
         elif [ "$verdict" = fix ]; then
           why="Could not prepare the next fix round"
           ticket_fix || break 2
+          turn=0; retries=0; source_retries=0
           continue
         fi
         mode=checks
@@ -1927,10 +1944,10 @@ codex_ticket() {
           status=blocked; break 2
         fi
         if grep -q '^SOURCE_LIMIT:' "$scratch/error"; then
-          why="Source limit exceeded (650000 bytes). Request fewer or smaller missing files."
-          (( source_retries < 2 )) || break 2
+          why="Source limit reached (${view}000 byte view, $cache MB cache). Adjust Workflow → Development → Advanced and retry"
+          (( source_retries < retry_limit )) || break 2
           source_retries=$((source_retries + 1))
-          printf '\n%s\n' "The last read exceeded the cumulative 650000 byte source limit. Prior sources are intact. Request fewer or smaller missing paths, or return edits now." >> "$scratch/input" || break 2
+          printf '\n%s\n' "The last read exceeded the ${view}000 byte view or $cache MB cache. Prior sources are intact. Request fewer or smaller missing paths, or return edits now." >> "$scratch/input" || break 2
           continue
         fi
         # A malformed response can be corrected. A policy denial always stops the run.

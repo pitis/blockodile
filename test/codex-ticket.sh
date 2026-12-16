@@ -71,6 +71,11 @@ input="$(cat)"
 if [[ "$input" == "The text on stdin"* ]]; then echo "VERDICT: OK" > "$2"; exit; fi
 [[ "$dir" != "$HOME/work/"* ]]
 case "$(cat "$HOME/mode")" in
+  limits)
+    echo read >> "$HOME/limit-reads"
+    if [[ "$input" == "Review this proposed patch"* ]]; then echo 'Review complete' > "$2"; exit; fi
+    [[ "$input" == *'Source turn '*" of 36."* && "$input" == *'"viewBytes": 250000'* && "$input" == *'"sourceMode": "full"'* ]]
+    echo '{"read":["window1.rs"]}' > "$2" ;;
   window)
     if [[ "$input" == "Review this proposed patch"* ]]; then echo 'Review complete' > "$2"
     elif [[ "$input" == *'let answer = 2;'* ]]; then
@@ -123,6 +128,10 @@ f="$t/state/items/search.json"
 run_fake() {
   echo "$1" > "$t/mode"; : > "$t/calls"
   echo '{"autopilot":{"workspace":"'"$t"'/work","repos":"acme/web","runMinutes":1,"ticketModelByRepo":"acme/web='"$2"'","screenWithClaude":true}}' > "$BLOCKODILE_SETTINGS"
+  if [ "$1" = limits ]; then
+    jq '.autopilot.ticketSourcesByRepo="ACME/Web=250,2,0,full,36 acme/web2=900,4,4,window,14"' "$BLOCKODILE_SETTINGS" > "$t/custom"
+    mv "$t/custom" "$BLOCKODILE_SETTINGS"
+  fi
   engine trust
   echo '{"id":"search","kind":"ticket","key":"acme/web#1","repo":"acme/web","status":"queued","title":"Search"}' > "$f"
   AUTOPILOT_SECONDS_PER_MINUTE=8 engine work
@@ -320,6 +329,9 @@ engine retry; engine work
 jq -e --arg h "$saved" '.status=="done" and .checkedHead==$h and .verified==null and .publication==null' "$f"
 [ "$(git -C "$t/work/web" rev-parse codex/ticket-12)" = "$saved" ]
 [ ! -s "$t/calls" ] && [ ! -s "$t/check-ran" ] || exit 1
+run_fake limits gpt-6.3-astra
+jq -e '.status=="failed" and (.note|contains("250000 byte view, 2 MB cache"))' "$f"
+[ "$(grep -c '^read$' "$t/limit-reads")" = 1 ]
 run_fake window gpt-6.3-astra
 jq -e '.status=="handoff"' "$f"
 grep -q 'let answer = 3;' "$(jq -r .worktree "$f")/window2.rs"
