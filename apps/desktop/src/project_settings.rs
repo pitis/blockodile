@@ -98,6 +98,97 @@ const RULES: ByProject = ("reviewRulesByRepo", " | ", ": ");
 /// As autopilot.sh's `review_skills` reads them: `owner/repo=review-pr,toolkit:deep-review`.
 const SKILLS: ByProject = ("reviewSkillsByRepo", " ", "=");
 
+const WORKER: ByProject = ("ticketModelByRepo", " ", "=");
+const DELIVERY: &str = "ticketPrRepos";
+const WORKERS: [(&str, &str); 3] = [
+    ("claude", "Claude"),
+    ("codex", "Codex"),
+    ("gpt-6.3-astra", "Codex · GPT-6.3-Astra medium"),
+];
+
+fn workflow_list(file: &Value, key: &str) -> Result<String, String> {
+    // A missing or null key inherits the entire config.env list. The desktop snapshot
+    // doesn't expose these two lists, so there is no safe baseline for a first write.
+    let Some(value) = file.get(key).filter(|v| !v.is_null()) else {
+        return Err(format!(
+            "Inherited {key} unavailable. Set the complete list, including other repositories, in Settings → Runs first."
+        ));
+    };
+    let list = word(Some(value));
+    let valid_repo = |repo: &str| {
+        model::tracker_pair(&format!("{repo}=github")) && !repo.contains("/.")
+    };
+    let valid = match key {
+        "ticketModelByRepo" => list.split(' ').filter(|s| !s.is_empty()).all(|pair| {
+            pair.split_once('=').is_some_and(|(repo, worker)| {
+                valid_repo(repo) && WORKERS.iter().any(|(name, _)| *name == worker)
+            })
+        }),
+        DELIVERY => list.split(' ').filter(|s| !s.is_empty()).all(valid_repo),
+        _ => false,
+    };
+    if !valid || crate::modules::hides(&list) {
+        return Err(format!("Check {key} in Settings → Runs before editing it here"));
+    }
+    Ok(list)
+}
+
+fn workflow_change(
+    file: &Value,
+    repo: &str,
+    key: &str,
+    choice: &str,
+) -> Result<Option<String>, String> {
+    let list = workflow_list(file, key)?;
+    if !model::tracker_pair(&format!("{repo}=github")) || repo.contains("/.") {
+        return Err("Invalid project repository".into());
+    }
+    match key {
+        "ticketModelByRepo" if WORKERS.iter().any(|(name, _)| *name == choice) => {
+            Ok(change(&list, WORKER, repo, choice))
+        }
+        DELIVERY if matches!(choice, "on" | "off") => {
+            let present = name_in(&list, repo).is_some();
+            if present == (choice == "on") {
+                return Ok(None);
+            }
+            let mut names: Vec<_> = list
+                .split_whitespace()
+                .filter(|name| !name.eq_ignore_ascii_case(repo))
+                .collect();
+            if choice == "on" {
+                names.push(repo);
+            }
+            Ok(Some(names.join(" ")))
+        }
+        _ => Err("Unsupported workflow choice".into()),
+    }
+}
+
+fn worker_details(file: &Value, worker: Option<&str>) -> String {
+    match worker {
+        Some("gpt-6.3-astra") => "Codex · gpt-6.3-astra · medium effort".into(),
+        Some("codex") => "Codex · CLI default model and effort".into(),
+        Some("claude") => {
+            let effective = |key: &str, kind: &str| {
+                let overrides = word(file.get(format!("{key}ByKind")));
+                own(&overrides, WORKER, kind)
+                    .or_else(|| file.get(key).filter(|v| !v.is_null()).map(|v| word(Some(v))))
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "inherited".into())
+            };
+            format!(
+                "Claude · ticket model {} · effort {} · bug model {} · effort {}",
+                effective("runModel", "ticket"),
+                effective("runEffort", "ticket"),
+                effective("runModel", "bug"),
+                effective("runEffort", "bug")
+            )
+        }
+        _ => "No saved override · inherited worker, model and effort unavailable here".into(),
+    }
+}
+
 /// What `repo`'s reviews go by, as Autopilot has them in force: its own review rules, and the
 /// skills chosen for it (the Changes tab shows both, #16).
 pub(crate) fn review_of(s: &model::Snapshot, repo: &str) -> (Option<String>, Option<String>) {
@@ -372,6 +463,111 @@ impl Desktop {
             });
         })
         .detach();
+    }
+
+    fn workflow_repo(&self, w: &str, file: &Value) -> Result<String, String> {
+        let folder = self.project_folder(w).ok_or("Project folder unavailable")?;
+        if self.gone.contains_key(folder) {
+            return Err("Project folder unavailable".into());
+        }
+        let (repo, _) = self.project_web(w).ok_or("Refresh the Board for a GitHub origin")?;
+        if let Some(why) = &self.autopilot_error {
+            return Err(why.clone());
+        }
+        let snapshot = self.autopilot.as_ref().ok_or("Waiting for Autopilot")?;
+        let repos = match file.get("repos").filter(|v| !v.is_null()) {
+            Some(v) => word(Some(v)),
+            None if sourced(&snapshot.guards) => snapshot.repos.clone(),
+            None => return Err("Approve Autopilot's configuration before editing".into()),
+        };
+        name_in(&repos, &repo)
+            .map(String::from)
+            .ok_or_else(|| Self::unnamed(&repos, &repo))
+    }
+
+    pub(crate) fn workflow_settings(
+        &self,
+        w: &str,
+        delivery: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let key = if delivery { DELIVERY } else { WORKER.0 };
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(if delivery {
+                "Delivery · automatic Astra draft PR"
+            } else {
+                "Development · ticket worker"
+            })
+            .child(note(if delivery {
+                "Astra publication requires a GitHub issue, enabled Codex review on main and these checks: pnpm format, git diff --check and make check. A changed main or conflicting remote branch stops publication. Resolve conflicts and recheck against current main. A person must merge."
+            } else {
+                "This repository's implementation worker is independent of the Board's ticket drafting model. Codex defaults come from the CLI. Inherited settings may come from config.env."
+            }));
+        let loaded = read_autopilot().and_then(|file| {
+            let repo = self.workflow_repo(w, &file)?;
+            let list = workflow_list(&file, key)?;
+            Ok((file, repo, list))
+        });
+        let (file, repo, list) = match loaded {
+            Ok(values) => values,
+            Err(why) => return body.child(div().text_color(c(RED)).child(why)),
+        };
+        let current = if delivery {
+            if name_in(&list, &repo).is_some() {
+                Some("on".to_string())
+            } else {
+                Some("off".to_string())
+            }
+        } else {
+            own(&list, WORKER, &repo)
+        };
+        let choices: &[(&str, &str)] = if delivery {
+            &[("off", "Local handoff"), ("on", "Automatic draft PR")]
+        } else {
+            &WORKERS
+        };
+        let chips = choices.iter().map(|&(value, label)| {
+            let selected = current.as_deref() == Some(value);
+            let repo = repo.clone();
+            let workspace = w.to_string();
+            self.workflow_button(
+                value,
+                label,
+                selected,
+                !selected,
+                cx,
+                move |this, cx| {
+                    let next = read_autopilot().and_then(|file| {
+                        if this.page_project() != Some(workspace.as_str())
+                            || this.workflow_repo(&workspace, &file)? != repo
+                        {
+                            return Err("Project changed. Reopen Workflow.".into());
+                        }
+                        workflow_change(&file, &repo, key, value)
+                    });
+                    match next {
+                        Ok(Some(next)) => {
+                            this.write_autopilot(key, next.into(), cx);
+                        }
+                        Ok(None) => this.show("Already saved".into(), false, cx),
+                        Err(why) => this.show(why, true, cx),
+                    }
+                },
+            )
+        });
+        body = body
+            .child(format!("{repo} · {key}"))
+            .child(div().flex().flex_wrap().gap(px(6.)).children(chips));
+        if !delivery {
+            body = body.child(worker_details(&file, current.as_deref()));
+
+        }
+        body.child(note(
+            "Changes apply to this repository on this Mac after approval at the top of the window. Saving never starts a ticket.",
+        ))
     }
 
     /// The projects with a page in Settings: each one's workspace and name, in the sidebar's order.
@@ -1229,6 +1425,58 @@ mod tests {
 
     fn has(list: &str, by: ByProject, repo: &str) -> Option<String> {
         own(list, by, repo)
+    }
+
+    #[test]
+    fn workflow_never_replaces_an_unknown_inherited_list() {
+        for file in [
+            Value::Null,
+            json!({}),
+            json!({"ticketModelByRepo":null,"ticketPrRepos":null}),
+        ] {
+            for (key, choice) in [(WORKER.0, "codex"), (DELIVERY, "off"), (DELIVERY, "on")] {
+                let why = workflow_change(&file, "a/b", key, choice).unwrap_err();
+                assert!(why.contains(key) && why.contains("Settings → Runs"));
+            }
+        }
+        let file = json!({"ticketModelByRepo":"", "ticketPrRepos":[]});
+        assert_eq!(
+            workflow_change(&file, "a/b", WORKER.0, "claude"),
+            Ok(Some("a/b=claude".into()))
+        );
+        assert_eq!(workflow_change(&file, "a/b", DELIVERY, "off"), Ok(None));
+        assert_eq!(
+            workflow_change(&file, "a/b", DELIVERY, "on"),
+            Ok(Some("a/b".into()))
+        );
+    }
+
+    #[test]
+    fn workflow_changes_only_one_repository_and_keeps_delivery_explicit() {
+        let file = json!({
+            "ticketModelByRepo": "a/b=codex a/bc=claude",
+            "ticketPrRepos": ["a/b", "a/bc"],
+            "unknown": true
+        });
+        let update = |key, value| workflow_change(&file, "a/b", key, value).unwrap();
+        assert_eq!(update(WORKER.0, "codex"), None);
+        assert_eq!(
+            update(WORKER.0, "gpt-6.3-astra").as_deref(),
+            Some("a/b=gpt-6.3-astra a/bc=claude")
+        );
+        assert_eq!(update(DELIVERY, "off").as_deref(), Some("a/bc"));
+        assert_eq!(update(DELIVERY, "on"), None);
+        assert_eq!(file["unknown"], true);
+        assert_eq!(
+            workflow_change(&json!({"ticketPrRepos":"a/b"}), "a/b", DELIVERY, "off"),
+            Ok(Some(String::new()))
+        );
+        assert!(workflow_change(&file, "a/b", WORKER.0, "unknown").is_err());
+        assert!(workflow_change(&file, "a/b x/y", DELIVERY, "on").is_err());
+        assert!(workflow_list(&json!({"ticketModelByRepo":"x/y=bad"}), WORKER.0).is_err());
+        let claude = json!({"runModel":"opus", "runEffortByKind":"ticket=high"});
+        assert!(worker_details(&claude, Some("claude")).contains("opus · effort high"));
+        assert!(worker_details(&claude, Some("gpt-6.3-astra")).contains("medium"));
     }
 
     #[test]

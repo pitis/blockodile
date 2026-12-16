@@ -7,6 +7,11 @@ updated: 2026-12-16
 sources:
   [
     apps/desktop/src/project_page.rs,
+    apps/desktop/src/project_settings.rs,
+    apps/desktop/src/settings_view.rs,
+    apps/desktop/src/processes.rs,
+    apps/desktop/src/qa.rs,
+    hooks/ticket-delivery.sh,
     apps/desktop/src/project_page/tickets.rs,
     apps/desktop/src/project_page/composer_tests.rs,
     apps/desktop/src/settings.rs,
@@ -39,7 +44,7 @@ create new tickets".
   Refresh, one line ("New tickets and changes in perch. Write what to add or change."), the
   project's board ([[wiki/architecture/desktop-ticket-board|the ticket board]], the same view as the
   tab's), the box, and the selected agent's last answer under it.
-- A second tab, **Readiness**, beside Board ([[wiki/architecture/readiness|Readiness]], #36): the
+- **Readiness**, alongside Board, Wiki, Processes and Workflow ([[wiki/architecture/readiness|Readiness]], #36): the
   project's level, criteria and fixes in place of the board and the box, Escape back to the Board.
   The page always opens on the Board. A failed read keeps the report it had, with why above it.
 - Its Board row is lit in the sidebar (its name instead, while the project is folded) and no other
@@ -52,6 +57,37 @@ create new tickets".
 - **A page follows its project** (`page_seen`): when a Herdr read lacks it (its last session
   closed, the project removed), the page is left and the footer says "That project closed". A page
   whose project's folder isn't known shows no board, never the selection's under its name.
+
+## Workflow
+
+Use ← and → to switch sections. Tab and Shift-Tab or ↓ and ↑ cycle through enabled controls.
+The focused button has an amber outline and its label appears above the scrolling content.
+Enter or Space activates it once and clears focus. Escape returns to Board.
+Opening Workflow reads project guidance without starting a ticket, review or QA run.
+
+- **Development** selects Claude, default Codex or GPT-6.3-Astra with medium effort through
+  `ticketModelByRepo`. The Board's drafting preference stays separate. Claude shows saved ticket
+  and bug overrides. CLI defaults and inherited values can be unknown.
+- **Review** shares the [[wiki/architecture/project-processes|Processes]] checkout and preview.
+  Select a provider, its supported command, priority and zero or one fix batch. Open the config
+  draft PR explicitly. Astra requires enabled Codex review on verified main and performs one
+  review with at most one automatic fix batch. Merge the config first. Processes edits documents.
+- **QA** reads the remote default branch's `.blockodile/qa.json` on request. Add a check to
+  `checks` with a unique name, run command, required flag and tools in `needs`. For web projects
+  configure a local Playwright server and browser. For desktop use a native UI harness such as
+  GPUI tests. Exit 77 if the screen cannot be verified. Merge the definition and run
+  [[wiki/architecture/qa|QA]] in Changes on the current head. Workflow displays no pass verdict.
+- **Delivery** sets the repository's membership in `ticketPrRepos`. An opted-in Astra ticket
+  runs `pnpm format`, `git diff --check` and `make check`. Publication checks remote main against
+  the original base and stops on movement or a conflicting branch. Resolve conflicts and check
+  again. The owner merges. See [[wiki/architecture/autopilot-settings|Autopilot settings]].
+- **Queue** uses the live machine-wide pause and concurrency controls. Resuming can start work.
+
+Worker and delivery changes use the guarded settings writer and wait for approval. When a list is
+missing or null in settings.json, Workflow disables that setting because the desktop cannot read
+its complete inherited config.env list. Initialize the complete list in Settings → Runs, retaining
+all other repositories. An explicitly saved empty list is a known baseline. Workflow rechecks the
+list before each write.
 
 ## Starting from it
 

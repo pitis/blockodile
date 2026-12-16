@@ -530,3 +530,11 @@ Hidden launches never request focus. The marker uses at most two bytes (#79).
 ## [2026-12-16 12:34] feature | Astra queue delivery
 
 See [[wiki/architecture/autopilot-settings|Autopilot settings]] for model selection and single-review delivery.
+
+## [2026-12-16 13:00] feature | Project Workflow (#81)
+
+The [[wiki/architecture/desktop-project-page|Workflow tab]] brings repository worker and delivery settings, review previews, default-branch QA definitions and machine-wide queue controls together. Board drafting and Processes document editing remain separate.
+
+## [2026-12-16 13:15] fix | Workflow review (#81)
+
+The [[wiki/architecture/desktop-project-page|Workflow tab]] refuses to overwrite an unknown inherited repository list. Keyboard users can move through enabled controls and activate the focused choice in each section.

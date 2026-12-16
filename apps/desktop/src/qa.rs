@@ -60,6 +60,29 @@ impl Spec {
     }
 }
 
+/// Workflow has a definition, never a result for a particular PR head.
+pub(crate) fn workflow_status(spec: &Spec, path: Option<&str>) -> String {
+    let required = if spec.required { "required" } else { "optional" };
+    let availability = match path {
+        None if !spec.needs.is_empty() => "PATH unavailable".to_string(),
+        Some(path) => {
+            let missing: Vec<_> = spec
+                .needs
+                .iter()
+                .filter(|tool| crate::install::on_path(tool, path).is_none())
+                .cloned()
+                .collect();
+            if missing.is_empty() {
+                "not run here".into()
+            } else {
+                format!("unavailable · missing {}", missing.join(", "))
+            }
+        }
+        None => "not run here".into(),
+    };
+    format!("{required} · {} min · {availability}", spec.timeout_minutes)
+}
+
 fn minutes() -> u64 {
     20
 }
@@ -863,6 +886,19 @@ mod tests {
         let missing = Path::new("missing-project-for-qa-test");
         let url = "https://github.com/acme/app/pull/7";
         assert!(merge_check(Some(missing), url, missing, "head").is_err());
+    }
+
+    #[test]
+    fn workflow_definitions_are_never_passes() {
+        let mut web = spec("web", "pnpm exec playwright test", false);
+        web.needs.push("missing-workflow-tool".into());
+        assert!(workflow_status(&web, None).contains("PATH unavailable"));
+        let status = workflow_status(&web, Some("/nonexistent-workflow-path"));
+        assert!(status.contains("optional") && status.contains("unavailable"));
+        assert!(!status.contains("passed"));
+        let desktop = spec("desktop", "cargo test", true);
+        let status = workflow_status(&desktop, Some(""));
+        assert!(status.contains("required") && status.contains("not run"));
     }
 
     #[test]
