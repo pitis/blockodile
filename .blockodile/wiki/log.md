@@ -521,3 +521,7 @@ for required checks and, on a ticket with several PRs, for a pick. Blockodile's 
 `test/run.sh` and the window's `cargo test`, now with a GPUI test-harness scenario.
 [[wiki/architecture/qa|QA]] (#73, https://github.com/pitis/blockodile/pull/75).
 
+
+## [2026-12-16 12:34] feature | Astra queue delivery
+
+See [[wiki/architecture/autopilot-settings|Autopilot settings]] for model selection and single-review delivery.

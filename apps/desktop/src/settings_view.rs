@@ -105,6 +105,7 @@ enum Kind {
     WikiDirs,
     /// `kind=model` pairs, space separated: one of `RUN_KINDS` and a model's name (`MODEL_WORD`).
     Models,
+    TicketModels,
     /// `owner/repo=skill,skill` pairs, space separated: a project's review skills (`skills::named`).
     Skills,
 }
@@ -124,6 +125,7 @@ impl Kind {
             Kind::Trackers => "trackers",
             Kind::WikiDirs => "wikidirs",
             Kind::Models => "models",
+            Kind::TicketModels => "ticketmodels",
             Kind::Skills => "skills",
         }
     }
@@ -157,7 +159,7 @@ type Setting = (&'static str, &'static str, Kind);
 /// Autopilot's settings in settings.json's "autopilot" object (#38), as `autopilot.sh` reads them (a
 /// test holds the two to the same keys and kinds), what each does (config.example.env), and the
 /// page it is on, in the page's order (#153).
-const AUTOPILOT: [(&str, &str, Kind, Tab); 49] = [
+const AUTOPILOT: [(&str, &str, Kind, Tab); 51] = [
     (
         "tickets",
         "Where the tickets are",
@@ -364,6 +366,18 @@ const AUTOPILOT: [(&str, &str, Kind, Tab); 49] = [
         Tab::Runs,
     ),
     (
+        "ticketModelByRepo",
+        "Set owner/repo=gpt-6.3-astra for tickets and Codex reviews at medium effort. Use codex for default Codex tickets or claude for Claude tickets.",
+        Kind::TicketModels,
+        Tab::Runs,
+    ),
+    (
+        "ticketPrRepos",
+        "Allow Astra to open a draft PR after project checks (owner/repo, space separated)",
+        Kind::Word,
+        Tab::Runs,
+    ),
+    (
         "reviewAuthors",
         "Review these authors' PRs without asking",
         Kind::Word,
@@ -548,6 +562,18 @@ fn autopilot_value(kind: Kind, typed: &str) -> Result<serde_json::Value, String>
                 })
             }) =>
         {
+            Ok(t.into())
+        }
+        Kind::TicketModels => {
+            for pair in t.split(' ').filter(|p| !p.is_empty()) {
+                if !pair.split_once('=').is_some_and(|(repo, model)| {
+                    crate::model::tracker_pair(&format!("{repo}=github"))
+                        && !repo.contains("/.")
+                        && matches!(model, "claude" | "codex" | "gpt-6.3-astra")
+                }) {
+                    return Err("Use space-separated owner/repo=gpt-6.3-astra, owner/repo=codex or owner/repo=claude".into());
+                }
+            }
             Ok(t.into())
         }
         Kind::Models
@@ -2813,6 +2839,15 @@ mod tests {
     }
 
     #[test]
+    fn ticket_models_are_scoped_to_repositories() {
+        let k = Kind::TicketModels;
+        assert!(autopilot_value(k, "a/b=gpt-6.3-astra c/d=codex e/f=claude").is_ok());
+        for bad in ["ticket=codex", "a/b=--help", "a/b=astra", "a/../b=codex"] {
+            assert!(autopilot_value(k, bad).is_err());
+        }
+    }
+
+    #[test]
     fn a_model_by_kind_is_checked_as_autopilot_checks_it() {
         let src = include_str!("../../../autopilot.sh");
         let pair = format!("({})={MODEL_WORD}", RUN_KINDS.join("|"));
@@ -2859,7 +2894,7 @@ mod tests {
             AUTOPILOT.len(),
             "none left on no page"
         );
-        assert_eq!(on, [23, 12, 10, 4]);
+        assert_eq!(on, [23, 14, 10, 4]);
         for t in TABS {
             assert_eq!(t.autopilot(), pages.contains(&t), "{t:?}");
             assert_eq!(settings_of(t).is_empty(), !t.autopilot(), "{t:?}");
