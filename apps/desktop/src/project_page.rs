@@ -9,8 +9,10 @@
 #[cfg(test)]
 mod composer_tests;
 mod tickets;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
+use std::rc::Rc;
 use tickets::{Choice, Preview};
 
 use gpui::prelude::FluentBuilder;
@@ -25,6 +27,54 @@ use crate::{
     AMBER, BRIGHT, DIM, Desktop, FG, FOCUS, LINE, LINE2, RED, SIDE, Sel, block, branch, button, c,
     cli,
 };
+
+const WORKFLOW: [&str; 5] = ["Development", "Review", "QA", "Delivery", "Queue"];
+
+fn workflow_step(section: usize, key: &str) -> Option<usize> {
+    match key {
+        "left" => Some(section.saturating_sub(1)),
+        "right" => Some((section + 1).min(WORKFLOW.len() - 1)),
+        _ => None,
+    }
+}
+
+type WorkflowAction = Rc<dyn Fn(&mut Desktop, &mut Context<Desktop>)>;
+
+// Only enabled controls in the visible section participate. Keep focus by identity so a
+// changed preview or a completed read cannot silently move Enter to a different action.
+#[derive(Default)]
+struct WorkflowControls {
+    focused: Option<&'static str>,
+    buttons: Vec<(&'static str, String, WorkflowAction)>,
+}
+
+impl WorkflowControls {
+    fn navigate(&mut self, backwards: bool) {
+        let len = self.buttons.len();
+        if len == 0 {
+            self.focused = None;
+            return;
+        }
+        let at = self.buttons.iter().position(|b| Some(b.0) == self.focused);
+        let next = match (at, backwards) {
+            (None, false) => 0,
+            (None, true) => len - 1,
+            (Some(i), false) => (i + 1) % len,
+            (Some(i), true) => (i + len - 1) % len,
+        };
+        self.focused = Some(self.buttons[next].0);
+    }
+
+    fn selected(&self) -> Option<&(&'static str, String, WorkflowAction)> {
+        self.buttons.iter().find(|b| Some(b.0) == self.focused)
+    }
+
+    fn take_action(&mut self) -> Option<WorkflowAction> {
+        let action = self.selected()?.2.clone();
+        self.focused = None;
+        Some(action)
+    }
+}
 
 /// What shows in place of the blocks.
 #[derive(Clone, PartialEq, Debug)]
@@ -45,12 +95,18 @@ pub enum ProjectTab {
     Board,
     Wiki,
     Processes,
+    Workflow,
     Readiness,
 }
 
 #[derive(Default)]
 pub struct Start {
     pub tab: ProjectTab,
+    workflow: usize,
+    controls: RefCell<WorkflowControls>,
+    workflow_qa: Option<(String, crate::qa::ConfigRead)>,
+    qa_generation: u64,
+    qa_loading: bool,
     /// What's typed in each project's box, by its workspace, and whether the keys are the box's
     /// (else the board's).
     drafts: HashMap<String, String>,
@@ -499,6 +555,33 @@ impl Desktop {
         let Some(w) = self.page_project().map(String::from) else {
             return false;
         };
+        if self.start.tab == ProjectTab::Workflow {
+            let m = k.modifiers;
+            let reverse_tab = k.key == "tab" && m.shift && !m.platform && !m.control && !m.alt;
+            if !m.modified() || reverse_tab {
+                if let Some(section) = workflow_step(self.start.workflow, &k.key) {
+                    self.start.workflow = section;
+                    *self.start.controls.get_mut() = WorkflowControls::default();
+                    cx.notify();
+                    return true;
+                }
+                match k.key.as_str() {
+                    "tab" | "up" | "down" => {
+                        self.start.controls.get_mut().navigate(reverse_tab || k.key == "up");
+                        cx.notify();
+                        return true;
+                    }
+                    "enter" | "space" if !m.shift => {
+                        if let Some(action) = self.start.controls.get_mut().take_action() {
+                            action(self, cx);
+                            cx.notify();
+                        }
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
+        }
         if self.start.tab == ProjectTab::Processes && self.process_key(k, cx) {
             return true;
         }
@@ -729,6 +812,22 @@ impl Desktop {
                         ),
                 )
             })
+            .child(
+                crate::ticket_board::tab("Workflow", None, active == ProjectTab::Workflow)
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.start.typing = false;
+                        this.start.picker = None;
+                        this.start.workflow = 0;
+                        *this.start.controls.get_mut() = WorkflowControls::default();
+                        this.start.workflow_qa = None;
+                        this.start.qa_generation += 1;
+                        this.start.qa_loading = false;
+                        this.open_processes(cx);
+                        this.start.tab = ProjectTab::Workflow;
+                        this.focus.focus(window);
+                        cx.notify();
+                    })),
+            )
             .child(self.readiness_tab(w, cx))
             .child(div().flex_1())
             .when(active == ProjectTab::Readiness, |d| {
@@ -740,6 +839,7 @@ impl Desktop {
         let body = match active {
             ProjectTab::Wiki => self.wiki_view(cx),
             ProjectTab::Processes => self.processes_view(w, cx),
+            ProjectTab::Workflow => self.workflow_view(w, cx),
             ProjectTab::Readiness => self.readiness_view(w, cx),
             ProjectTab::Board => self.project_board(w, &name, cx),
         };
@@ -751,6 +851,254 @@ impl Desktop {
             .p(px(3.))
             .child(block(header, body).flex_1())
             .into_any_element()
+    }
+
+    pub(crate) fn workflow_button(
+        &self,
+        id: &'static str,
+        label: &str,
+        active: bool,
+        enabled: bool,
+        cx: &Context<Self>,
+        run: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> gpui::Stateful<gpui::Div> {
+        let control = button(id, label, active, active || enabled);
+        if !enabled {
+            return control;
+        }
+        let run: WorkflowAction = Rc::new(run);
+        let mut controls = self.start.controls.borrow_mut();
+        controls.buttons.push((id, label.into(), run.clone()));
+        control
+            .when(controls.focused == Some(id), |d| {
+                d.border_2().border_color(c(AMBER))
+            })
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.start.controls.get_mut().focused = None;
+                run(this, cx);
+                cx.notify();
+            }))
+    }
+
+    fn workflow_view(&self, w: &str, cx: &mut Context<Self>) -> AnyElement {
+        self.start.controls.borrow_mut().buttons.clear();
+        let section = self.start.workflow;
+        let tabs = WORKFLOW.iter().enumerate().map(|(i, &label)| {
+            button(("workflow-section", i), label, section == i, true).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    this.start.workflow = i;
+                    *this.start.controls.get_mut() = WorkflowControls::default();
+                    cx.notify();
+                },
+            ))
+        }).collect::<Vec<_>>();
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .min_w_0()
+            .gap(px(10.))
+            .p(px(14.))
+            .text_color(c(FG));
+        body = match section {
+            0 | 3 => body.child(self.workflow_settings(w, section == 3, cx)),
+            1 => body
+                .child("Review · .blockodile/config.json")
+                .child(crate::settings_view::note(
+                    "Changes preview the checkout. Open a draft PR and merge it into main before Astra uses them. Astra requires enabled Codex review on verified main. It reviews once before publication and applies at most one fix batch. Choosing a worker never changes the reviewer.",
+                ))
+                .child(self.processes_view(w, cx)),
+            2 => body.child(self.workflow_checks(w, cx)),
+            _ => {
+                body = body.child("Queue · this Mac, every project").child(
+                    crate::settings_view::note(
+                        "These controls take effect immediately. Resuming can start queued work.",
+                    ),
+                );
+                match (&self.autopilot, &self.autopilot_error) {
+                    (_, Some(why)) => body.child(div().text_color(c(RED)).child(why.clone())),
+                    (None, _) => body.child("Waiting for the ticket runner…"),
+                    (Some(s), _) => body
+                        .child(format!(
+                            "{} · {} tickets and {} reviews at once",
+                            if s.paused { "Paused" } else { "Running" },
+                            s.at_once[0],
+                            s.at_once[1]
+                        ))
+                        .child(self.workflow_queue(s, cx)),
+                }
+            }
+        };
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .flex_wrap()
+                    .gap(px(6.))
+                    .p(px(10.))
+                    .child(div().text_color(c(BRIGHT)).child(self.project_name(w)))
+                    .children(tabs),
+            )
+            .when_some(
+                self.start.controls.borrow().selected().map(|b| b.1.clone()),
+                |d, label| {
+                    d.child(
+                        div()
+                            .flex_none()
+                            .px(px(12.))
+                            .text_size(px(12.))
+                            .text_color(c(AMBER))
+                            .child(format!("↵ {label}")),
+                    )
+                },
+            )
+            .child(
+                div()
+                    .id(("workflow-content", section))
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(body),
+            )
+            .into_any_element()
+    }
+
+    fn workflow_queue(&self, s: &model::Snapshot, cx: &Context<Self>) -> gpui::Div {
+        let busy = self.pending.contains(Action::Pause, None)
+            || self.pending.contains(Action::Resume, None);
+        let (label, action) = if s.paused {
+            ("Resume queue", Action::Resume)
+        } else {
+            ("Pause queue", Action::Pause)
+        };
+        let mut controls = div().flex().flex_col().gap(px(8.)).child(
+            div().flex().child(self.workflow_button(
+                label,
+                label,
+                false,
+                !busy,
+                cx,
+                move |this, cx| this.act(action, None, cx),
+            )),
+        );
+        for (lane, title) in ["Tickets", "Reviews"].into_iter().enumerate() {
+            let ids = [
+                ["tickets-0", "tickets-1", "tickets-2", "tickets-3"],
+                ["reviews-0", "reviews-1", "reviews-2", "reviews-3"],
+            ];
+            let row = div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(6.))
+                .child(format!("{title} at once"))
+                .children((0..=3).map(|n| {
+                    let selected = s.at_once[lane] == n;
+                    self.workflow_button(
+                        ids[lane][n as usize],
+                        &format!("{title} · {n}"),
+                        selected,
+                        !selected,
+                        cx,
+                        move |this, cx| this.set_at_once(lane, n, cx),
+                    )
+                }));
+            controls = controls.child(row);
+        }
+        controls
+    }
+
+    fn workflow_checks(&self, w: &str, cx: &mut Context<Self>) -> gpui::Div {
+        use crate::settings_view::note;
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child("QA · .blockodile/qa.json on the default branch")
+            .child(note(
+                "Run QA in Changes on a same-repository GitHub PR. Required checks must pass on the current head. A push or sync makes previous results stale. This list shows definitions only.",
+            ));
+        let Some(folder) = self.project_folder(w).filter(|f| !self.gone.contains_key(*f)) else {
+            return body.child("Project folder unavailable");
+        };
+        if self.project_web(w).is_none() {
+            return body.child("QA requires a readable GitHub origin. Refresh the Board first.");
+        }
+        let loading = self.start.qa_loading;
+        let label = if loading { "Reading…" } else { "Read checks" };
+        body = body.child(div().flex().child(self.workflow_button(
+            "workflow-read-qa",
+            label,
+            false,
+            !loading,
+            cx,
+            Self::read_workflow_checks,
+        )));
+        let read = self
+            .start
+            .workflow_qa
+            .as_ref()
+            .filter(|(root, _)| root == folder);
+        body = match read {
+            Some((_, Ok(Some(cfg)))) => body.children(cfg.checks.iter().map(|spec| {
+                let status = crate::qa::workflow_status(spec, self.agent_path.as_deref());
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.))
+                    .child(format!("{} · {status}", spec.name))
+                    .child(note(&spec.run))
+            })),
+            Some((_, Ok(None))) => body.child("No checks configured on the default branch"),
+            Some((_, Err(why))) => body.child(div().text_color(c(RED)).child(why.clone())),
+            None => body.child(note("Read checks fetches the default branch without running QA.")),
+        };
+        body.child(note(
+            "Opt in by adding a named check with run, needs and required to .blockodile/qa.json and merging it. Each check gets a fresh checkout. Save evidence in $BLOCKODILE_QA_EVIDENCE. Exit 77 if verification is unavailable.",
+        ))
+        .child(note(
+            "Web · Configure Playwright webServer with local test data and install browsers. Example run: pnpm install --frozen-lockfile && pnpm exec playwright test --output \"$BLOCKODILE_QA_EVIDENCE\". List pnpm in needs.",
+        ))
+        .child(note(
+            "Desktop · Use the project's UI harness, for example cd apps/desktop && cargo test with cargo in needs for GPUI scenarios. Playwright cannot verify native windows. Record any manual screen checks separately.",
+        ))
+    }
+
+    fn read_workflow_checks(&mut self, cx: &mut Context<Self>) {
+        let Some(folder) = self
+            .page_project()
+            .filter(|w| self.project_web(w).is_some())
+            .and_then(|w| self.project_folder(w))
+            .map(String::from)
+        else {
+            return self.show("Project unavailable".into(), true, cx);
+        };
+        self.start.qa_generation += 1;
+        let generation = self.start.qa_generation;
+        self.start.qa_loading = true;
+        self.start.workflow_qa = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let root = folder.clone();
+            let read = cx
+                .background_executor()
+                .spawn(async move { crate::qa::config(Path::new(&root)) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.start.qa_generation == generation {
+                    this.start.qa_loading = false;
+                    this.start.workflow_qa = Some((folder, read));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn project_board(&self, w: &str, name: &str, cx: &mut Context<Self>) -> AnyElement {
@@ -988,6 +1336,9 @@ impl Desktop {
             _ if self.page == Some(Page::Welcome) => "click a step's button to do it · Esc back",
             _ if self.page == Some(Page::Usage) => "Esc back",
             _ if self.page == Some(Page::Automations) => self.automations_keys_line(),
+            _ if self.start.tab == ProjectTab::Workflow => {
+                "←→ sections · Tab / ⇧Tab or ↑↓ controls · ↵ or Space choose · Esc board"
+            }
             _ if self.start.tab == ProjectTab::Processes => "Enter preview · Esc back to Board",
             _ if self.start.tab == ProjectTab::Wiki => "/ search · Esc board",
             _ if self.start.tab == ProjectTab::Readiness => {
@@ -1005,6 +1356,32 @@ mod tests {
     use crate::model::BoardTicket;
 
     #[test]
+    fn workflow_focus_wraps_and_activation_never_follows_a_removed_button() {
+        let mut controls = WorkflowControls::default();
+        controls.navigate(false);
+        assert!(controls.take_action().is_none());
+        let first: WorkflowAction = Rc::new(|_, _| {});
+        let last: WorkflowAction = Rc::new(|_, _| {});
+        controls.buttons = vec![
+            ("codex", "Codex".into(), first.clone()),
+            ("publish", "Open draft PR".into(), last.clone()),
+        ];
+        assert!(controls.take_action().is_none());
+        controls.navigate(false);
+        assert_eq!(controls.focused, Some("codex"));
+        controls.navigate(true);
+        assert_eq!(controls.focused, Some("publish"));
+        controls.navigate(false);
+        assert!(Rc::ptr_eq(&controls.take_action().unwrap(), &first));
+        assert!(controls.take_action().is_none(), "a repeated Enter is inert");
+        controls.navigate(true);
+        assert!(Rc::ptr_eq(&controls.take_action().unwrap(), &last));
+        controls.navigate(false);
+        controls.buttons.remove(0);
+        assert!(controls.take_action().is_none(), "never publish by index");
+    }
+
+    #[test]
     fn the_board_under_the_queue_takes_no_key() {
         let project = Page::Project("w1".into());
         assert!(
@@ -1017,6 +1394,15 @@ mod tests {
         );
         assert!(!board_has_keys(Some(&project), true, ProjectTab::Wiki));
         assert!(!board_has_keys(Some(&project), true, ProjectTab::Processes));
+        assert!(!board_has_keys(Some(&project), true, ProjectTab::Workflow));
+        assert_eq!(workflow_step(0, "left"), Some(0));
+        assert_eq!(workflow_step(0, "right"), Some(1));
+        assert_eq!(workflow_step(4, "right"), Some(4));
+        assert_eq!(workflow_step(4, "down"), None);
+        assert_eq!(workflow_step(4, "up"), None);
+        assert_eq!(workflow_step(4, "tab"), None);
+        assert_eq!(workflow_step(2, "enter"), None);
+        assert_eq!(workflow_step(2, "escape"), None);
         assert!(
             board_has_keys(None, true, ProjectTab::Wiki)
                 && !board_has_keys(None, false, ProjectTab::Board)

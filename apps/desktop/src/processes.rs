@@ -89,10 +89,28 @@ fn review_change(file: &File, pending: Option<&str>, key: &str, value: &str) -> 
             review.insert(key.into(), json!(value));
         }
         ("claude", TOOLKIT) | ("codex", NATIVE) => {
-            review.insert(key.into(), json!({"command":value}));
+            review.entry(key).or_insert(json!({})).as_object_mut()?.insert(
+                "command".into(),
+                json!(value),
+            );
         }
         ("claude" | "codex", "") => {
-            review.remove(key);
+            if let Some(provider) = review.get_mut(key) {
+                let settings = provider.as_object_mut()?;
+                settings.remove("command");
+                if settings.is_empty() {
+                    review.remove(key);
+                }
+            }
+        }
+        ("enabled", "true" | "false") => {
+            review.insert(key.into(), json!(value == "true"));
+        }
+        ("minimumPriority", "P0" | "P1" | "P2") => {
+            review.insert(key.into(), json!(value));
+        }
+        ("maxFixRounds", "0" | "1") => {
+            review.insert(key.into(), json!(u8::from(value == "1")));
         }
         _ => return None,
     }
@@ -187,7 +205,9 @@ impl Desktop {
         self.tickets.finding = false;
         self.wiki.finding = false;
         let current = self.page_project().and_then(|w| self.project_folder(w));
-        if current == Some(&self.processes.folder) && self.processes.preview.is_some() {
+        if current == Some(&self.processes.folder)
+            && (self.processes.preview.is_some() || !self.processes.request.is_empty())
+        {
             cx.notify();
         } else {
             self.process_action(Action::Show, cx);
@@ -318,14 +338,26 @@ impl Desktop {
         if self.project_folder(w) != Some(s.folder.as_str()) {
             return crate::empty("Reopen Processes for this folder").into_any_element();
         }
+        let workflow = self.start.tab == ProjectTab::Workflow;
         let action = |id: &'static str, label: &str, kind: Action, primary: bool, enabled: bool| {
+            if workflow && id.starts_with("workflow-") {
+                let enabled = enabled && !s.busy;
+                return self.workflow_button(
+                    id,
+                    label,
+                    primary && enabled,
+                    enabled,
+                    cx,
+                    move |this, cx| this.process_action(kind, cx),
+                );
+            }
             button(id, label, primary, enabled && !s.busy).when(enabled && !s.busy, |d| {
                 d.on_click(
                     cx.listener(move |this, _: &ClickEvent, _, cx| this.process_action(kind, cx)),
                 )
             })
         };
-        let row = || div().flex().items_center().gap(px(8.));
+        let row = || div().flex().flex_wrap().items_center().gap(px(8.));
         let column = || div().flex().flex_col().gap(px(10.)).min_w_0().min_h_0();
         let dim = |t: &str| {
             div()
@@ -376,7 +408,9 @@ impl Desktop {
                     }),
             );
         }
-        let mut body = column().flex_1().p(px(18.)).text_color(c(FG));
+        let mut body = column()
+            .when(!workflow, |d| d.flex_1().p(px(18.)))
+            .text_color(c(FG));
         let tools = row()
             .child(action(
                 "process-reload",
@@ -440,10 +474,14 @@ impl Desktop {
             .find(|(_, f)| f.path == "config.json")
         {
             let pending = s.preview.as_deref().filter(|_| s.selected == index);
-            let config = pending
-                .or(file.text.as_deref())
-                .and_then(|v| serde_json::from_str::<serde_json::Value>(v).ok())
-                .unwrap_or_else(|| json!({}));
+            let parsed = serde_json::from_str::<serde_json::Value>(
+                pending.or(file.text.as_deref()).unwrap_or("{}"),
+            );
+            let invalid = file.issue.is_some()
+                || !parsed.as_ref().is_ok_and(|v| {
+                    v.is_object() && v.get("review").is_none_or(|r| r.is_object())
+                });
+            let config = parsed.unwrap_or_else(|_| json!({}));
             let current = config
                 .pointer("/review/provider")
                 .and_then(|v| v.as_str())
@@ -454,36 +492,45 @@ impl Desktop {
                           value: &'static str,
                           active: bool,
                           available: bool| {
-                let active = file.issue.is_none() && active;
+                let active = !invalid && active;
                 let enabled = available
                     && !active
                     && !s.busy
-                    && file.issue.is_none()
+                    && !invalid
+                    && s.request.is_empty()
                     && (s.preview.is_none() || pending.is_some());
-                button(id, label, active, active || enabled).when(enabled, |d| {
-                    d.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        let s = &mut this.processes;
-                        let Some(f) = s.files.get(index).filter(|f| f.path == "config.json") else {
-                            return;
-                        };
-                        let Some(next) = review_change(f, s.preview.as_deref(), key, value) else {
-                            s.error = Some("Check config.json and its 8,000 byte limit.".into());
-                            cx.notify();
-                            return;
-                        };
-                        let original = f
-                            .text
-                            .as_deref()
-                            .and_then(|v| serde_json::from_str::<serde_json::Value>(v).ok());
-                        let unchanged = original == serde_json::from_str(&next).ok();
-                        s.selected = index;
-                        s.typing = false;
-                        s.request.clear();
-                        s.error = None;
-                        s.preview = (!unchanged).then_some(next);
-                        s.message = None;
+                let choose = move |this: &mut Self, cx: &mut Context<Self>| {
+                    let s = &mut this.processes;
+                    let Some(f) = s.files.get(index).filter(|f| f.path == "config.json") else {
+                        return;
+                    };
+                    if s.busy || !s.request.is_empty() || (s.preview.is_some() && s.selected != index)
+                    {
+                        return;
+                    }
+                    let Some(next) = review_change(f, s.preview.as_deref(), key, value) else {
+                        s.error = Some("Check config.json and its 8,000 byte limit.".into());
                         cx.notify();
-                    }))
+                        return;
+                    };
+                    let original = f
+                        .text
+                        .as_deref()
+                        .and_then(|v| serde_json::from_str::<serde_json::Value>(v).ok());
+                    let unchanged = original == serde_json::from_str(&next).ok();
+                    s.selected = index;
+                    s.typing = false;
+                    s.request.clear();
+                    s.error = None;
+                    s.preview = (!unchanged).then_some(next);
+                    s.message = None;
+                    cx.notify();
+                };
+                if workflow {
+                    return self.workflow_button(id, label, active, enabled, cx, choose);
+                }
+                button(id, label, active, active || enabled).when(enabled, |d| {
+                    d.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| choose(this, cx)))
                 })
             };
             let mut choices = row().child(dim("PR reviewer"));
@@ -497,7 +544,7 @@ impl Desktop {
                     true,
                 ));
             }
-            body = body.child(choices.child(dim(if file.issue.is_some() {
+            body = body.child(choices.child(dim(if invalid {
                 "Fix config.json first"
             } else if pending.is_some() {
                 "Preview · applies after merge"
@@ -527,19 +574,121 @@ impl Desktop {
                 if current != "both" && current != key {
                     continue;
                 }
-                let native = config["review"][key]["command"].as_str() == Some(command);
+                let configured = &config["review"][key]["command"];
+                let native = configured.as_str() == Some(command);
                 body = body.child(
                     row()
                         .child(dim(title))
-                        .child(choice(standard_id, "Standard", key, "", !native, true))
+                        .child(choice(
+                            standard_id,
+                            "Standard",
+                            key,
+                            "",
+                            configured.is_null(),
+                            true,
+                        ))
                         .child(choice(native_id, label, key, command, native, detected))
-                        .child(dim(if detected {
+                        .child(dim(if !native && !configured.is_null() {
+                            "Unsupported command · check config.json"
+                        } else if detected {
                             command
                         } else {
                             "Not found on this Mac"
                         })),
                 );
             }
+            if workflow {
+                let review = &config["review"];
+                let enabled = review["enabled"].as_bool();
+                let priority = review["minimumPriority"].as_str();
+                let rounds = review["maxFixRounds"].as_u64();
+                body = body
+                    .child(
+                        row()
+                            .child(dim("Review"))
+                            .child(choice("review-on", "On", "enabled", "true", enabled == Some(true), true))
+                            .child(choice("review-off", "Off", "enabled", "false", enabled == Some(false), true))
+                            .when(enabled.is_none(), |d| d.child(dim("Default"))),
+                    )
+                    .child(
+                        row()
+                            .child(dim("Minimum priority"))
+                            .children(["P0", "P1", "P2"].map(|p| {
+                                choice(p, p, "minimumPriority", p, priority == Some(p), true)
+                            }))
+                            .when(priority.is_none(), |d| d.child(dim("Inherited"))),
+                    )
+                    .child(
+                        row()
+                            .child(dim("Automatic fix batches"))
+                            .child(choice("fix-none", "0", "maxFixRounds", "0", rounds == Some(0), true))
+                            .child(choice("fix-one", "1", "maxFixRounds", "1", rounds == Some(1), true))
+                            .when(rounds.is_none(), |d| d.child(dim("Inherited")))
+                            .when_some(rounds.filter(|n| *n > 1), |d, n| {
+                                d.child(dim(&format!("Configured {n} · Astra caps this at one")))
+                            }),
+                    );
+                if current != "codex" || enabled != Some(true) {
+                    body = body.child(dim(
+                        "For Astra, explicitly select Codex and On. Both requests two providers for ordinary PR reviews.",
+                    ));
+                }
+                if !s.request.is_empty() || (s.preview.is_some() && pending.is_none()) {
+                    body = body.child(dim("Finish or discard the pending edit in Processes first."));
+                }
+                if let Some(text) = pending {
+                    let github = self.project_web(w).is_some();
+                    body = body
+                        .child(dim("Proposed .blockodile/config.json · checkout unchanged"))
+                        .child(div().text_size(px(12.)).child(text.to_string()))
+                        .child(
+                            row()
+                                .child(action(
+                                    "workflow-publish",
+                                    "Open config draft PR",
+                                    Action::Publish,
+                                    true,
+                                    github,
+                                ))
+                                .child(self.workflow_button(
+                                    "workflow-discard",
+                                    "Discard",
+                                    false,
+                                    !s.busy,
+                                    cx,
+                                    |this, cx| {
+                                        this.processes.preview = None;
+                                        this.processes.request.clear();
+                                        this.processes.error = None;
+                                        cx.notify();
+                                    },
+                                ))
+                                .when(!github, |d| d.child(dim("Requires a GitHub origin"))),
+                        );
+                }
+            }
+        }
+        if workflow {
+            return body
+                .when(!s.files.iter().any(|f| f.path == "config.json"), |d| {
+                    d.child(dim(if s.busy {
+                        "Reading project configuration…"
+                    } else {
+                        "Configuration unavailable. Reload or set up the project in Processes."
+                    }))
+                })
+                .when(s.preview.is_none() && s.request.is_empty(), |d| {
+                    d.child(row().child(action(
+                        "workflow-reload",
+                        "Reload checkout",
+                        Action::Show,
+                        false,
+                        true,
+                    )))
+                })
+                .children(s.message.clone().map(|m| div().text_color(c(LIME)).child(m)))
+                .children(s.error.clone().map(|e| div().text_color(c(RED)).child(e)))
+                .into_any_element();
         }
         let setup = "Set up creates local files. Import also copies AGENTS.md, CLAUDE.md and CONTRIBUTING.md into instructions.md. Existing files are preserved.";
         body = body
@@ -684,6 +833,38 @@ mod tests {
         );
         assert!(review_change(&f, None, "claude", NATIVE).is_none());
         assert!(!f.text.unwrap().contains("both"));
+    }
+
+    #[test]
+    fn workflow_preview_preserves_the_provider_and_unknown_fields() {
+        let file = File {
+            path: "config.json".into(),
+            issue: None,
+            text: Some(
+                json!({"review":{"provider":"claude","codex":{"future":1}},"extra":42})
+                    .to_string(),
+            ),
+        };
+        let mut pending = None;
+        for (key, value) in [
+            ("enabled", "true"),
+            ("minimumPriority", "P1"),
+            ("maxFixRounds", "1"),
+            ("codex", NATIVE),
+            ("codex", ""),
+        ] {
+            pending = Some(review_change(&file, pending.as_deref(), key, value).unwrap());
+        }
+        let result: serde_json::Value = serde_json::from_str(&pending.unwrap()).unwrap();
+        assert_eq!(result["extra"], 42);
+        assert_eq!(result["review"]["provider"], "claude");
+        assert_eq!(result["review"]["codex"], json!({"future":1}));
+        assert_eq!(result["review"]["enabled"], true);
+        assert_eq!(result["review"]["minimumPriority"], "P1");
+        assert_eq!(result["review"]["maxFixRounds"], 1);
+        assert!(review_change(&file, None, "maxFixRounds", "2").is_none());
+        assert!(review_change(&file, None, "minimumPriority", "P3").is_none());
+        assert!(review_change(&file, Some("bad"), "enabled", "true").is_none());
     }
 
     #[test]
