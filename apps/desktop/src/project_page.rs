@@ -435,6 +435,20 @@ pub fn page_step(finding: bool, typing: bool, board: impl FnOnce() -> bool, key:
 }
 
 impl Desktop {
+    pub(crate) fn open_workflow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.start.typing = false;
+        self.start.picker = None;
+        self.start.workflow = 0;
+        *self.start.controls.get_mut() = WorkflowControls::default();
+        self.start.workflow_qa = None;
+        self.start.qa_generation += 1;
+        self.start.qa_loading = false;
+        self.open_processes(cx);
+        self.start.tab = ProjectTab::Workflow;
+        self.focus.focus(window);
+        cx.notify();
+    }
+
     /// The project whose page shows, if one does: its folder is the Board's (`follow_project`).
     pub(crate) fn page_project(&self) -> Option<&str> {
         match self.page.as_ref()? {
@@ -815,17 +829,7 @@ impl Desktop {
             .child(
                 crate::ticket_board::tab("Workflow", None, active == ProjectTab::Workflow)
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.start.typing = false;
-                        this.start.picker = None;
-                        this.start.workflow = 0;
-                        *this.start.controls.get_mut() = WorkflowControls::default();
-                        this.start.workflow_qa = None;
-                        this.start.qa_generation += 1;
-                        this.start.qa_loading = false;
-                        this.open_processes(cx);
-                        this.start.tab = ProjectTab::Workflow;
-                        this.focus.focus(window);
-                        cx.notify();
+                        this.open_workflow(window, cx);
                     })),
             )
             .child(self.readiness_tab(w, cx))

@@ -99,6 +99,50 @@ const RULES: ByProject = ("reviewRulesByRepo", " | ", ": ");
 const SKILLS: ByProject = ("reviewSkillsByRepo", " ", "=");
 
 const WORKER: ByProject = ("ticketModelByRepo", " ", "=");
+const SOURCE_LIMITS: ByProject = ("ticketSourcesByRepo", " ", "=");
+const DEFAULT_SOURCES: &str = "auto,8,2,window,24";
+type SourceField = (&'static str, &'static [(&'static str, &'static str, &'static str)]);
+const SOURCE_FIELDS: [SourceField; 5] = [
+    ("Source context per request", &[("src-auto","auto","Automatic"), ("src-250","250","250 KB"), ("src-400","400","400 KB"), ("src-650","650","650 KB"), ("src-900","900","900 KB")]),
+    ("Maximum source cache", &[("cache-2","2","2 MB"), ("cache-4","4","4 MB"), ("cache-8","8","8 MB"), ("cache-16","16","16 MB")]),
+    ("Retries after an oversized read", &[("retry-0","0","Off"), ("retry-1","1","1"), ("retry-2","2","2"), ("retry-4","4","4")]),
+    ("Large files", &[("src-window","window","Automatic chunking"), ("src-full","full","Whole files only")]),
+    ("Source turns per phase", &[("turns-14","14","14"), ("turns-24","24","24"), ("turns-36","36","36")]),
+];
+
+pub(crate) fn source_list(file: &Value) -> Result<&str, String> {
+    let list = match file.get(SOURCE_LIMITS.0) {
+        None | Some(Value::Null) => "",
+        Some(Value::String(s)) => s.as_str(),
+        _ => return Err("Invalid ticketSourcesByRepo setting".into()),
+    };
+    for pair in list.split(' ').filter(|s| !s.is_empty()) {
+        let (repo, values) = pair.split_once('=').ok_or("Missing source limits")?;
+        let mut parts = values.split(',');
+        if !model::tracker_pair(&format!("{repo}=github")) || repo.contains("/.")
+            || !SOURCE_FIELDS.iter().all(|(_, options)| {
+                let v = parts.next();
+                options.iter().any(|o| Some(o.1) == v)
+            }) || parts.next().is_some() {
+            return Err("Invalid ticketSourcesByRepo limits. Check settings.json.".into());
+        }
+    }
+    Ok(list)
+}
+
+fn source_change(file: &Value, repo: &str, index: usize, value: &str) -> Result<Option<String>, String> {
+    let list = source_list(file)?;
+    if !model::tracker_pair(&format!("{repo}=github")) || repo.contains("/.")
+        || !SOURCE_FIELDS.get(index).is_some_and(|(_, choices)| choices.iter().any(|c| c.1 == value)) {
+        return Err("Invalid project or source limit".into());
+    }
+    let old = own(list, SOURCE_LIMITS, repo).unwrap_or_else(|| DEFAULT_SOURCES.into());
+    let mut parts = old.split(',').collect::<Vec<_>>();
+    parts[index] = value;
+    let new = parts.join(",");
+    Ok(change(list, SOURCE_LIMITS, repo, if new == DEFAULT_SOURCES { "" } else { &new }))
+}
+
 const DELIVERY: &str = "ticketPrRepos";
 const WORKERS: [(&str, &str); 3] = [
     ("claude", "Claude"),
@@ -563,6 +607,37 @@ impl Desktop {
             .child(div().flex().flex_wrap().gap(px(6.)).children(chips));
         if !delivery {
             body = body.child(worker_details(&file, current.as_deref()));
+            if matches!(current.as_deref(), Some("codex" | "gpt-6.3-astra")) {
+                body = body.child("Advanced · source limits").child(note(
+                    "Automatic uses 650 KB for Astra and 400 KB for default Codex. Chunking keeps complete files locally and sends focused excerpts. Source turns include reads and edits. Review runs once."
+                ));
+                let list = match source_list(&file) {
+                    Ok(list) => list,
+                    Err(why) => return body.child(div().text_color(c(RED)).child(why)),
+                };
+                let limits = own(list, SOURCE_LIMITS, &repo).unwrap_or_else(|| DEFAULT_SOURCES.into());
+                for (idx, ((title, options), active)) in SOURCE_FIELDS.iter().zip(limits.split(',')).enumerate() {
+                    let mut row = div().flex().flex_wrap().gap(px(6.));
+                    for &(id, value, label) in *options {
+                        let workspace = w.to_string();
+                        let name = repo.clone();
+                        row = row.child(self.workflow_button(id, label, value == active, value != active, cx, move |this, cx| {
+                            let next = read_autopilot().and_then(|file| {
+                                if this.page_project() != Some(workspace.as_str()) || this.workflow_repo(&workspace, &file)? != name {
+                                    return Err("Project changed. Reopen Workflow.".into());
+                                }
+                                source_change(&file, &name, idx, value)
+                            });
+                            match next {
+                                Ok(Some(next)) => { this.write_autopilot(SOURCE_LIMITS.0, next.into(), cx); }
+                                Ok(None) => this.show("Already saved".into(), false, cx),
+                                Err(why) => this.show(why, true, cx),
+                            }
+                        }));
+                    }
+                    body = body.child(*title).child(row);
+                }
+            }
 
         }
         body.child(note(
@@ -1425,6 +1500,18 @@ mod tests {
 
     fn has(list: &str, by: ByProject, repo: &str) -> Option<String> {
         own(list, by, repo)
+    }
+
+    #[test]
+    fn source_limits_are_scoped_validated_and_resettable() {
+        let file = serde_json::json!({"ticketSourcesByRepo":"a/bc=400,4,0,full,14"});
+        let next = source_change(&file, "a/b", 4, "36").unwrap().unwrap();
+        assert_eq!(own(&next, SOURCE_LIMITS, "a/b").as_deref(), Some("auto,8,2,window,36"));
+        assert_eq!(own(&next, SOURCE_LIMITS, "a/bc").as_deref(), Some("400,4,0,full,14"));
+        let changed = serde_json::json!({"ticketSourcesByRepo":next});
+        assert_eq!(source_change(&changed, "a/b", 4, "24").unwrap().as_deref(), Some("a/bc=400,4,0,full,14"));
+        assert!(source_change(&file, "a/b", 1, "999").is_err());
+        assert!(source_list(&serde_json::json!({"ticketSourcesByRepo":"a/b=650,2"})).is_err());
     }
 
     #[test]

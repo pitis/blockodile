@@ -97,8 +97,20 @@ in `autopilot.sh` reads the verified main configuration and requires an enabled 
 It runs one review before publication, applies at most one batch of fixes and runs the checks
 in `hooks/ticket-delivery.sh`. A local handoff has no PR. The owner merges a published PR.
 
-An oversized source request leaves the previous context intact. Astra can request fewer or
-smaller files within the 650000-byte budget. Compiler and Clippy errors can trigger up to two
+Workflow → Development → Advanced sets local source limits for Codex tickets per repository.
+Automatic selects 650 KB per request for Astra and 400 KB for default Codex. The default cache
+holds 8 MB. Automatic chunking sends outlines and excerpts for large inputs. Whole files only
+rejects oversized reads. Each implementation or correction phase gets 24 source turns by
+default, including edits and up to two retries for oversized reads. Review and classification
+do not spend source turns. To increase the budget after a failed run, save and approve the
+settings, open Queue, select the failed run in Earlier and choose Retry. When paused, hover
+over the queued ticket and choose Start now. Other projects keep their settings.
+
+The local autopilot setting `ticketSourcesByRepo` uses space-separated entries such as
+`owner/repo=auto,8,2,window,24` (view KB, cache MB, retries, handling, turns).
+Astra can request outlines and literal matches with surrounding
+lines across files. The broker checks exact edits against complete originals. A rejected
+request leaves the last usable context intact. Compiler and Clippy errors can trigger up to two
 minimal corrections using redacted diagnostics and current tracked sources. Each correction
 repeats the full checks without another review or findings batch. Test failures stop delivery.
 

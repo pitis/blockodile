@@ -7,7 +7,8 @@ import re
 import subprocess
 import sys
 
-action, tree, tmp, cli, base = sys.argv[1:]
+action, tree, tmp, cli, base, *limits = sys.argv[1:]
+view, cache, handling, turns = limits or ("650", "8", "window", "24")
 tmp = Path(tmp)
 
 
@@ -50,7 +51,67 @@ for row in git("ls-tree", "-rlz", base).split(b"\0"):
         continue
     files[path] = oid.decode()
 
+# Limit each model input, not the combined size of all files a ticket touches.
+require(view in ("250", "400", "650", "900") and cache in ("2", "4", "8", "16"))
+require(handling in ("window", "full") and turns in ("14", "24", "36"))
+WINDOW = int(view) * 1000
+
+
+def window(sources, focus):
+    def encode(data):
+        return json.dumps(data, ensure_ascii=False)
+
+    data = {"tracked": list(files), "sources": sources, "sourceMode": handling, "viewBytes": WINDOW}
+    full = encode(data)
+    if len(full.encode()) <= WINDOW and not focus:
+        return full
+    if handling == "full":
+        return full
+    # Keep complete originals locally for exact, unique edits and policy checks.
+    # Large files get a symbol outline or literal matches with surrounding lines.
+    shown = {}
+    sections = {}
+    data.update(sources=shown, excerpts=sections)
+    room = WINDOW - len(encode(data).encode()) - 1024
+    symbol = re.compile(r"^\s*(?:(?:pub(?:\(crate\))?|async|export|default|unsafe)\s+)*(?:fn |impl |struct |enum |trait |class |def |function |interface |[\w-]+\(\)\s*\{)")
+    for n, path in enumerate(sorted(sources, key=lambda k: (k in focus, len(sources[k])))):
+        text = sources[path]
+        terms = focus.get(path, [])
+        budget = room // (len(sources) - n)
+        cost = len(encode({path: text}).encode()) + 2
+        if not terms and cost <= budget:
+            shown[path] = text
+            room -= cost
+            continue
+        lines = text.splitlines(keepends=True)
+        if not terms and len(lines) < 2:
+            sys.exit("SOURCE_LIMIT: oversized single line")
+        selected = {}
+        # Focused reads take priority over outlines on the next turn.
+        left = min(budget, 180000 if terms else 24000) - len(path) - 128
+        hits = [i for i, line in enumerate(lines)
+                if (any(t in line for t in terms) if terms else symbol.match(line))]
+        if not hits and not terms:
+            hits = range(min(80, len(lines)))
+        for i in hits:
+            if left < 40:
+                break
+            radius = 30 if terms else 0
+            for j in range(max(0, i - radius), min(len(lines), i + radius + 1)):
+                if j in selected:
+                    continue
+                size = len(encode(lines[j]).encode()) + 16
+                if size <= left:
+                    selected[j] = lines[j]
+                    left -= size
+        sections[path] = {"lines": len(lines), "matches": len(hits),
+                          "byLine": {j + 1: selected[j] for j in sorted(selected)}}
+        room -= len(encode({path: sections[path]}).encode()) + 2
+    return encode(data)
+
+
 state = tmp / "context"
+focus = {}
 context = json.loads(state.read_text()) if state.exists() else {}
 if action == "revise":
     names = git("diff", "--name-only", "-z", base, "--").split(b"\0")[:-1]
@@ -74,10 +135,16 @@ elif action == "next":
         require(isinstance(reason, str) and reason.strip())
         (tmp / "blocked").write_text(reason)
         sys.exit(1)
-    if "read" in reply:
-        paths = reply["read"]
-        require(isinstance(paths, list) and 0 < len(paths) <= 40)
-        require(any(path in files and path not in context for path in paths))
+    if "read" in reply or "focus" in reply:
+        focus = reply.get("focus", {})
+        require(isinstance(focus, dict) and len(focus) <= 20)
+        for path, terms in focus.items():
+            require(path in files and isinstance(terms, list) and 0 < len(terms) <= 12)
+            require(all(isinstance(t, str) and 0 < len(t) <= 120 for t in terms))
+        paths = reply.get("read", [])
+        require(isinstance(paths, list) and len(paths) <= 40 and all(isinstance(p, str) for p in paths))
+        require(focus or any(path in files and path not in context for path in paths))
+        paths = paths + list(focus)
         for path in paths:
             if path not in files or path in context:
                 continue
@@ -108,9 +175,11 @@ elif action == "next":
         sys.exit(0)
 
 require(len(files) <= 20000)
-payload = json.dumps({"tracked": list(files), "sources": context}, ensure_ascii=False)
-if len(payload.encode()) > 650000:
+if sum(len(text.encode()) for text in context.values()) > int(cache) * 1000000:
+    sys.exit("SOURCE_LIMIT: local source cache full")
+payload = window(context, focus)
+if len(payload.encode()) > WINDOW:
     # Reject the entire request before replacing the last usable context.
-    sys.exit("SOURCE_LIMIT: tracked list and sources exceed 650000 bytes")
+    sys.exit("SOURCE_LIMIT: tracked list and sources exceed the source view")
 state.write_text(json.dumps(context))
 (tmp / "input").write_text((tmp / "task").read_text() + "\n" + payload)

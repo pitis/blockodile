@@ -25,7 +25,7 @@ ticket_fix() {
 ticket_revise() {
   rm -f "$scratch/patch" "$scratch/context" || return 1
   if ! BLOCKODILE_RUN="$id" "${broker[@]}" revise "${args[@]}" 2>"$scratch/error"; then
-    if grep -q '^SOURCE_LIMIT:' "$scratch/error"; then why="Current changed sources exceed the 650000 byte source limit"; fi
+    if grep -q '^SOURCE_LIMIT:' "$scratch/error"; then why="Changed sources exceed the ${view}000 byte view or $cache MB cache. Adjust Workflow → Development → Advanced"; fi
     return 1
   fi
   mode=read-only

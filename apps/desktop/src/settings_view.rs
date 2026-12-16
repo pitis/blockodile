@@ -105,6 +105,7 @@ enum Kind {
     WikiDirs,
     /// `kind=model` pairs, space separated: one of `RUN_KINDS` and a model's name (`MODEL_WORD`).
     Models,
+    TicketSources,
     TicketModels,
     /// `owner/repo=skill,skill` pairs, space separated: a project's review skills (`skills::named`).
     Skills,
@@ -125,6 +126,7 @@ impl Kind {
             Kind::Trackers => "trackers",
             Kind::WikiDirs => "wikidirs",
             Kind::Models => "models",
+            Kind::TicketSources => "sources",
             Kind::TicketModels => "ticketmodels",
             Kind::Skills => "skills",
         }
@@ -159,7 +161,7 @@ type Setting = (&'static str, &'static str, Kind);
 /// Autopilot's settings in settings.json's "autopilot" object (#38), as `autopilot.sh` reads them (a
 /// test holds the two to the same keys and kinds), what each does (config.example.env), and the
 /// page it is on, in the page's order (#153).
-const AUTOPILOT: [(&str, &str, Kind, Tab); 51] = [
+const AUTOPILOT: [(&str, &str, Kind, Tab); 52] = [
     (
         "tickets",
         "Where the tickets are",
@@ -366,6 +368,12 @@ const AUTOPILOT: [(&str, &str, Kind, Tab); 51] = [
         Tab::Runs,
     ),
     (
+        "ticketSourcesByRepo",
+        "Source limits · use Workflow → Development → Advanced or enter owner/repo=auto,8,2,window,24 (view KB, cache MB, retries, handling, turns)",
+        Kind::TicketSources,
+        Tab::Runs,
+    ),
+    (
         "ticketModelByRepo",
         "Set owner/repo=gpt-6.3-astra for tickets and Codex reviews at medium effort. Use codex for default Codex tickets or claude for Claude tickets.",
         Kind::TicketModels,
@@ -562,6 +570,10 @@ fn autopilot_value(kind: Kind, typed: &str) -> Result<serde_json::Value, String>
                 })
             }) =>
         {
+            Ok(t.into())
+        }
+        Kind::TicketSources => {
+            crate::project_settings::source_list(&serde_json::json!({"ticketSourcesByRepo":t}))?;
             Ok(t.into())
         }
         Kind::TicketModels => {
@@ -2894,7 +2906,7 @@ mod tests {
             AUTOPILOT.len(),
             "none left on no page"
         );
-        assert_eq!(on, [23, 14, 10, 4]);
+        assert_eq!(on, [23, 15, 10, 4]);
         for t in TABS {
             assert_eq!(t.autopilot(), pages.contains(&t), "{t:?}");
             assert_eq!(settings_of(t).is_empty(), !t.autopilot(), "{t:?}");

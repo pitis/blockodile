@@ -42,10 +42,13 @@ echo '{"review":{"provider":"codex","maxFixRounds":2},"wiki":{"enabled":false}}'
 python3 - "$t/work/web" <<'PY'
 from pathlib import Path
 import sys
+for n in (1, 2):
+    (Path(sys.argv[1]) / f'window{n}.rs').write_text(
+        '// filler text\n' * 24000 + f'fn window{n}() {{\n    let answer = {n};\n}}\n')
 for name in ('large-a.ts', 'large-b.ts'):
     (Path(sys.argv[1]) / name).write_text('x' * 330000 + '\n')
 PY
-git -C "$t/work/web" add search.ts .blockodile/config.json large-a.ts large-b.ts
+git -C "$t/work/web" add search.ts .blockodile/config.json large-a.ts large-b.ts window1.rs window2.rs
 git -C "$t/work/web" -c user.email=test@example.com -c user.name=Test commit -qm initial
 git -C "$t/work/web" remote add origin "$t/work/web"
 cat > "$t/bin/blockodile" <<'SH'
@@ -68,6 +71,19 @@ input="$(cat)"
 if [[ "$input" == "The text on stdin"* ]]; then echo "VERDICT: OK" > "$2"; exit; fi
 [[ "$dir" != "$HOME/work/"* ]]
 case "$(cat "$HOME/mode")" in
+  limits)
+    echo read >> "$HOME/limit-reads"
+    if [[ "$input" == "Review this proposed patch"* ]]; then echo 'Review complete' > "$2"; exit; fi
+    [[ "$input" == *'Source turn '*" of 36."* && "$input" == *'"viewBytes": 250000'* && "$input" == *'"sourceMode": "full"'* ]]
+    echo '{"read":["window1.rs"]}' > "$2" ;;
+  window)
+    if [[ "$input" == "Review this proposed patch"* ]]; then echo 'Review complete' > "$2"
+    elif [[ "$input" == *'let answer = 2;'* ]]; then
+      [[ "$input" == *'const search = false;'* ]]
+      echo '{"edits":[{"path":"window2.rs","old":"let answer = 2;","new":"let answer = 3;"},{"path":"search.ts","old":"false","new":"true"}]}' > "$2"
+    elif [[ "$input" == *'fn window2()'* ]]; then
+      echo '{"focus":{"window2.rs":["fn window2"]}}' > "$2"
+    else echo '{"read":["search.ts","window1.rs","window2.rs"]}' > "$2"; fi ;;
   oversized|exhausted)
     if [[ "$input" == "Review this proposed patch"* ]]; then echo 'Review complete' > "$2"
     elif [[ "$input" != *'const search = false;'* ]]; then echo '{"read":["search.ts"]}' > "$2"
@@ -112,6 +128,10 @@ f="$t/state/items/search.json"
 run_fake() {
   echo "$1" > "$t/mode"; : > "$t/calls"
   echo '{"autopilot":{"workspace":"'"$t"'/work","repos":"acme/web","runMinutes":1,"ticketModelByRepo":"acme/web='"$2"'","screenWithClaude":true}}' > "$BLOCKODILE_SETTINGS"
+  if [ "$1" = limits ]; then
+    jq '.autopilot.ticketSourcesByRepo="ACME/Web=250,2,0,full,36 acme/web2=900,4,4,window,14"' "$BLOCKODILE_SETTINGS" > "$t/custom"
+    mv "$t/custom" "$BLOCKODILE_SETTINGS"
+  fi
   engine trust
   echo '{"id":"search","kind":"ticket","key":"acme/web#1","repo":"acme/web","status":"queued","title":"Search"}' > "$f"
   AUTOPILOT_SECONDS_PER_MINUTE=8 engine work
@@ -309,6 +329,13 @@ engine retry; engine work
 jq -e --arg h "$saved" '.status=="done" and .checkedHead==$h and .verified==null and .publication==null' "$f"
 [ "$(git -C "$t/work/web" rev-parse codex/ticket-12)" = "$saved" ]
 [ ! -s "$t/calls" ] && [ ! -s "$t/check-ran" ] || exit 1
+run_fake limits gpt-6.3-astra
+jq -e '.status=="failed" and (.note|contains("250000 byte view, 2 MB cache"))' "$f"
+[ "$(grep -c '^read$' "$t/limit-reads")" = 1 ]
+run_fake window gpt-6.3-astra
+jq -e '.status=="handoff"' "$f"
+grep -q 'let answer = 3;' "$(jq -r .worktree "$f")/window2.rs"
+grep -q 'const search = true;' "$(jq -r .worktree "$f")/search.ts"
 run_fake oversized gpt-6.3-astra
 jq -e '.status=="handoff"' "$f"
 run_fake exhausted gpt-6.3-astra
