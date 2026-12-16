@@ -4,7 +4,7 @@
     "provider": "codex",
     "claude": { "command": "/pr-review-toolkit:review-pr" },
     "codex": { "command": "/review" },
-    "maxFixRounds": 2,
+    "maxFixRounds": 1,
     "minimumPriority": "P2"
   },
   "wiki": {

@@ -101,7 +101,7 @@ mechanics.
 5. Update the vault on this branch (.blockodile/wiki/CLAUDE.md).
 6. Push and open the PR: `gh pr create`. Title: the effect in a plain sentence. Body: what
    changed, why, how it was tested, any deploy step, the ticket. Move the card to In review.
-7. **Right after opening the PR, without being asked,** use Blockodile’s Review now action
+7. Run one review per ticket. If Blockodile reviewed the patch before publication, use that report and skip the PR review trigger. Otherwise, right after opening the PR, use Blockodile’s Review now action
    or `blockodile findings pitis/blockodile#<number>`. Use the reviewers and process configured
    on the target branch. Verify the resulting findings against the PR’s own diff
    (`git diff origin/main...HEAD`, or the parent branch for a stacked PR). Fix every Critical and Important

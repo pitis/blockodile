@@ -668,7 +668,7 @@ pub struct Item {
     pub rounds_pending: bool,
 }
 
-const NEEDS_YOU: [&str; 4] = ["behind", "blocked", "failed", "flagged"];
+const NEEDS_YOU: [&str; 5] = ["handoff", "behind", "blocked", "failed", "flagged"];
 const FINISHED: [&str; 3] = ["done", "cancelled", "skipped"];
 
 /// What a row's mark says, each with a symbol of its own (colours alone said too little), but the
@@ -764,7 +764,7 @@ impl Item {
     pub fn mark(&self) -> Mark {
         match self.status.as_str() {
             "running" => Mark::Working,
-            "blocked" | "behind" => Mark::Waiting,
+            "handoff" | "blocked" | "behind" => Mark::Waiting,
             "paused" => Mark::Paused,
             "failed" => Mark::Failed,
             "flagged" => Mark::Approval,
@@ -1072,6 +1072,7 @@ pub fn row_says(i: &Item, now: i64) -> String {
     let note = i.note.as_deref().unwrap_or_default();
     match i.status.as_str() {
         "running" => run_line(i, now),
+        "handoff" => note.into(),
         "blocked" => "Waiting for your answer".into(),
         "behind" => "Main moved: waits for your go".into(),
         "flagged" => "Flagged: read it before it runs".into(),
@@ -1272,6 +1273,7 @@ pub fn steps(i: &Item, now: i64) -> Vec<Step> {
         ("queued", _) => (0, "queued".into(), Tone::Going),
         ("flagged", _) => (0, "flagged, read it before it runs".into(), Tone::Waits),
         ("running", _) => (1, run_line(i, now), Tone::Going),
+        ("handoff", _) => (1, "local handoff · unpublished".into(), Tone::Waits),
         ("blocked", _) => (1, "waiting for your answer".into(), Tone::Waits),
         ("failed", _) => (1, "stopped".into(), Tone::Waits),
         ("behind", _) => (1, "main moved, waits for your go".into(), Tone::Waits),
@@ -2588,6 +2590,9 @@ pub fn question(item: &Item) -> Option<&str> {
 /// carries the answer (`reply_closed`).
 pub fn needs_you_actions(item: &Item) -> Vec<Action> {
     // Main moved after the work was done: Continue merges it and tests again, and Retry would start over.
+    if item.status == "handoff" {
+        return vec![Action::Skip];
+    }
     if item.status == "behind" {
         return vec![Action::Continue, Action::Skip];
     }
@@ -2800,6 +2805,7 @@ pub fn why_stopped(item: &Item, story: Option<&Story>) -> Option<String> {
     });
     let minutes = item.limit.unwrap_or(30);
     Some(match item.status.as_str() {
+        "handoff" => note.into(),
         "blocked" => format!(
             "It needs an answer, asked on the ticket: {}",
             note.strip_prefix("BLOCKED").unwrap_or(note).trim()

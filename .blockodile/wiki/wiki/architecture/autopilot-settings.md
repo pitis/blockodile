@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [autopilot, settings, guards, security]
 created: 2026-11-01
-updated: 2026-12-15
+updated: 2026-12-16
 sources:
   [
     autopilot.sh,
@@ -87,3 +87,12 @@ rows say so.
 `talk` is a word like `tickets`. The engine treats anything but `terminal` or `comments` as the terminal,
 and `doctor` warns. The window offers the two as chips on its Runs page.
 [[wiki/architecture/steering-by-comments|Steering by comments]] has what it does.
+
+## Codex ticket delivery
+
+In Settings → Runs, `ticketModelByRepo` selects the worker by repository. A mapping such as
+`pitis/blockodile=gpt-6.3-astra` selects medium effort for ticket work and Codex review.
+The repository must also appear in `ticketPrRepos` to publish a draft. The ticket worker
+in `autopilot.sh` reads the verified main configuration and requires an enabled Codex reviewer.
+It runs one review before publication, applies at most one batch of fixes and runs the checks
+in `hooks/ticket-delivery.sh`. A local handoff has no PR. The owner merges a published PR.

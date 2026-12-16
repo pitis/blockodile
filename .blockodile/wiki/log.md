@@ -526,3 +526,7 @@ for required checks and, on a ticket with several PRs, for a pick. Blockodile's 
 Visible launches wait up to one second for acknowledgment and retry the
 [[wiki/architecture/desktop|instance lock]] in case the primary has stopped polling.
 Hidden launches never request focus. The marker uses at most two bytes (#79).
+
+## [2026-12-16 12:34] feature | Astra queue delivery
+
+See [[wiki/architecture/autopilot-settings|Autopilot settings]] for model selection and single-review delivery.
