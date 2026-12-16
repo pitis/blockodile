@@ -8,16 +8,16 @@ fn choice_survives_relaunch_and_never_switches_a_busy_request() {
     let mut start = Start::default();
     start.drafts.insert("w".into(), "still typing".into());
     start.sessions.insert("w".into(), "old".into());
-    assert_eq!(Choice::load(&file, "/a"), Choice::Claude);
+    assert_eq!(Choice::load(&file, "/a").unwrap(), Choice::Claude);
     start.choose(&file, "w", "/a", Choice::Astra).unwrap();
-    assert_eq!(Choice::load(&file, "/a"), Choice::Astra);
-    assert_eq!(Choice::load(&file, "/b"), Choice::Claude);
+    assert_eq!(Choice::load(&file, "/a").unwrap(), Choice::Astra);
+    assert_eq!(Choice::load(&file, "/b").unwrap(), Choice::Claude);
     assert!(!start.sessions.contains_key("w"));
     start.asking = Some("w".into());
     start.choose(&file, "w", "/a", Choice::Opus).unwrap();
     assert_eq!(start.choice("w"), Choice::Astra);
     assert_eq!(start.drafts["w"], "still typing");
-    assert_eq!(Choice::load(&file, "/a"), Choice::Astra);
+    assert_eq!(Choice::load(&file, "/a").unwrap(), Choice::Astra);
 }
 
 #[test]
@@ -164,8 +164,111 @@ echo '{"message":"","actions":[
     );
     std::fs::write(
         dir.path().join("gh"),
-        "#!/bin/sh\necho '{\"url\":\"https://github.com/o/r/pull/61\"}'",
+        "#!/bin/sh\necho '{\"url\":\"https://github.com/o/r/pull/61\",\"title\":\"One\",\"body\":\"\"}'",
     )
     .unwrap();
     assert!(run("o/r", None).is_err());
+}
+
+#[test]
+fn invalid_preferences_block_the_affected_project_until_repaired() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("settings.json");
+    let mut start = Start::default();
+    start.choose(&file, "a", "/a", Choice::Codex).unwrap();
+    assert!(Choice::load(dir.path(), "/a").is_err());
+    for bad in [
+        "{",
+        "[]",
+        r#"{"ticketModels":null}"#,
+        r#"{"ticketModels":42}"#,
+        r#"{"ticketModels":{"/a":null}}"#,
+        r#"{"ticketModels":{"/a":{"claude":null}}}"#,
+        r#"{"ticketModels":{"/a":"unknown"}}"#,
+    ] {
+        std::fs::write(&file, bad).unwrap();
+        assert!(start.load_model(&file, "a", "/a").is_err());
+        assert_eq!(start.choice("a"), Choice::Codex);
+        assert!(start.checked_model(&file, "a", "/a").is_err());
+    }
+    std::fs::write(&file, r#"{"ticketModels":{"/a":"unknown","/b":"codex"}}"#).unwrap();
+    start.load_model(&file, "b", "/b").unwrap();
+    assert_eq!(start.checked_model(&file, "b", "/b"), Ok(Choice::Codex));
+    start.choose(&file, "a", "/a", Choice::Codex).unwrap();
+    assert_eq!(start.checked_model(&file, "a", "/a"), Ok(Choice::Codex));
+    std::fs::write(&file, "{").unwrap();
+    assert!(start.choose(&file, "b", "/b", Choice::Claude).is_err());
+    assert!(start.checked_model(&file, "b", "/b").is_err());
+    std::fs::write(&file, r#"{"ticketModels":{"/b":"bad"}}"#).unwrap();
+    start.choose(&file, "b", "/b", Choice::Claude).unwrap();
+    assert_eq!(start.checked_model(&file, "b", "/b"), Ok(Choice::Claude));
+}
+
+#[test]
+fn edits_require_planning_input_and_check_every_replacement_before_creating() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().to_str().unwrap();
+    for (name, script) in [
+        (
+            "gh",
+            r#"if [ "$2" = view ]; then
+  /bin/cat "$PATH/current"
+else
+  echo "$*" >> "$PATH/writes"
+fi"#,
+        ),
+        (
+            "codex",
+            r#"while [ "$1" != -o ]; do shift; done
+/bin/cp "$PATH/plan" "$2""#,
+        ),
+    ] {
+        let file = dir.path().join(name);
+        std::fs::write(&file, format!("#!/bin/sh\nset -eu\n{script}")).unwrap();
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let current = |title: &str, body: &str| {
+        std::fs::write(
+            dir.path().join("current"),
+            serde_json::json!({"url":"https://github.com/o/r/issues/61","title":title,"body":body})
+                .to_string(),
+        )
+        .unwrap()
+    };
+    let run = |text: &str, preview| Choice::Codex.run(path, "o/r", None, "#61 One", text, preview);
+    for (title, body) in [("New", ""), ("", "Original plus criteria")] {
+        std::fs::write(
+            dir.path().join("plan"),
+            serde_json::json!({"message":"","actions":[
+                {"kind":"create","number":0,"title":"First","body":""},
+                {"kind":"edit","number":61,"title":title,"body":body}
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+        assert!(run("update One", None).err().unwrap().contains("#61"));
+        current("One", "Original");
+        let (_, preview) = run("update #61", None).unwrap();
+        current(
+            if title.is_empty() { "One" } else { "Changed" },
+            if body.is_empty() {
+                "Original"
+            } else {
+                "Changed"
+            },
+        );
+        assert!(run("update #61", preview).is_err());
+        assert!(!dir.path().join("writes").exists());
+    }
+    std::fs::write(
+        dir.path().join("current"),
+        r#"{"url":"https://github.com/o/r/issues/61","title":"One"}"#,
+    )
+    .unwrap();
+    assert!(run("update #61", None).is_err());
+    current("One", "Original");
+    let (_, preview) = run("update #61", None).unwrap();
+    current("Renamed", "Original");
+    run("update #61", preview).unwrap();
+    assert!(dir.path().join("writes").exists());
 }

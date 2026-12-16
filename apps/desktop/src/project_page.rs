@@ -75,17 +75,34 @@ impl Start {
     fn choice(&self, w: &str) -> Choice {
         self.models.get(w).copied().unwrap_or_default()
     }
+    fn load_model(&mut self, file: &Path, w: &str, folder: &str) -> Result<(), String> {
+        let choice = Choice::load(file, folder)?;
+        self.set_model(w, choice);
+        Ok(())
+    }
+    fn checked_model(&self, file: &Path, w: &str, folder: &str) -> Result<Choice, String> {
+        let choice = Choice::load(file, folder)?;
+        if choice != self.choice(w) {
+            return Err("Ticket model changed. Reopen the project or select a model".into());
+        }
+        Ok(choice)
+    }
+    fn set_model(&mut self, w: &str, choice: Choice) {
+        if self.choice(w) != choice {
+            self.sessions.remove(w);
+            self.answers.remove(w);
+            self.previews.remove(w);
+        }
+        self.models.insert(w.into(), choice);
+    }
     fn choose(&mut self, file: &Path, w: &str, folder: &str, choice: Choice) -> Result<(), String> {
         if self.asking.is_some() {
             return Ok(());
         }
         self.picker = None;
-        if self.choice(w) != choice {
+        if self.choice(w) != choice || self.checked_model(file, w, folder).is_err() {
             choice.save(file, folder)?;
-            self.models.insert(w.into(), choice);
-            self.sessions.remove(w);
-            self.answers.remove(w);
-            self.previews.remove(w);
+            self.set_model(w, choice);
         }
         Ok(())
     }
@@ -381,15 +398,10 @@ impl Desktop {
         self.start.tab = ProjectTab::Board;
         self.start.picker = None;
         if self.start.asking.as_deref() != Some(&w)
-            && let Some(folder) = self.project_folder(&w)
+            && let Some(folder) = self.project_folder(&w).map(String::from)
+            && let Err(why) = self.start.load_model(&crate::settings::path(), &w, &folder)
         {
-            let choice = Choice::load(&crate::settings::path(), folder);
-            if choice != self.start.choice(&w) {
-                self.start.sessions.remove(&w);
-                self.start.answers.remove(&w);
-                self.start.previews.remove(&w);
-            }
-            self.start.models.insert(w.clone(), choice);
+            self.show(why, true, cx);
         }
         self.readiness_once(&w, cx);
         self.page = Some(Page::Project(w));
@@ -532,7 +544,6 @@ impl Desktop {
 
     /// Send and Apply share the same tracker, folder and busy checks.
     fn send_talk(&mut self, w: String, apply: bool, cx: &mut Context<Self>) {
-        let choice = self.start.choice(&w);
         let text = (self.start.drafts.get(&w))
             .map_or("", |t| t.trim())
             .to_string();
@@ -566,6 +577,13 @@ impl Desktop {
         let Some(folder) = folder.filter(|f| !self.gone.contains_key(f)) else {
             let why = "This project's folder is gone: see the note under its name";
             return self.show(why.into(), true, cx);
+        };
+        let choice = match self
+            .start
+            .checked_model(&crate::settings::path(), &w, &folder)
+        {
+            Ok(choice) => choice,
+            Err(why) => return self.show(why, true, cx),
         };
         let repo = match self.repo_read(&folder) {
             None => {

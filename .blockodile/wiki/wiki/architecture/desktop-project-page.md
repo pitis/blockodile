@@ -75,6 +75,9 @@ Click the model name beside the agent icon to open the wrapping picker. The chec
 current choice. Claude default stays the starting choice. The desktop saves the selection by project
 folder under `ticketModels` in desktop settings. Changing it keeps the draft and drops the old answer,
 preview and Claude session. One request runs at a time across projects. The picker locks until it ends.
+Only missing preferences default to Claude. Unreadable settings or an invalid model map block
+Send and Apply while keeping the last known choice. A bad model name only blocks its own project. Fix settings or select a model
+to save it again, even if already checked.
 A provider error leaves the draft in place. The desktop never retries with a different provider.
 
 ### Codex
@@ -86,10 +89,13 @@ A provider error leaves the draft in place. The desktop never retries with a dif
 - **Preview** lists the actions parsed from schema-constrained output. A split can create several
   issues and edit the original. Other supported changes are comments, close and reopen. Codex
   cannot place cards, change columns or start work. Use local #numbers in place of URLs.
+  Edits require an original loaded for planning. Retry with the issue #number in the draft.
+  For six- or eight-digit issue numbers, write `issue #123456` to distinguish them from colors.
   An unsupported or malformed plan has no Apply button. A request can reference up to 12 issues
   and propose up to 12 actions.
 - **Apply** rechecks the draft, model, GitHub tracker and origin. The desktop checks existing targets
-  against their issue URLs before writing. It runs fixed `gh issue` commands pinned to that repository,
+  against their issue URLs and compares each title or body being replaced with its planning value.
+  A mismatch stops the entire plan before the first write. It runs fixed `gh issue` commands pinned to that repository,
   each limited to 30 seconds. A failure stops the sequence and reports how many calls succeeded.
   Earlier changes remain. Discard keeps the draft. A new Send requests a fresh preview.
 

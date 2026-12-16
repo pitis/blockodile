@@ -4,6 +4,7 @@ use crate::{cli, settings};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
+    collections::BTreeMap,
     fs,
     io::{Seek, Write},
     path::Path,
@@ -58,12 +59,36 @@ impl Choice {
             Self::Astra => Some("gpt-6.3-astra"),
         }
     }
-    pub fn load(file: &Path, folder: &str) -> Self {
-        fs::read(file)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-            .and_then(|v| serde_json::from_value(v["ticketModels"][folder].clone()).ok())
-            .unwrap_or_default()
+    pub fn load(file: &Path, folder: &str) -> Result<Self, String> {
+        let failure = |why: String| {
+            format!(
+                "Couldn't load ticket models from {} ({why}). Fix settings or select a model",
+                file.display()
+            )
+        };
+        let bytes = match fs::read(file) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !file.is_symlink() => {
+                return Ok(Self::default());
+            }
+            Err(e) => return Err(failure(e.to_string())),
+        };
+        let mut settings: BTreeMap<String, serde_json::Value> =
+            serde_json::from_slice(&bytes).map_err(|e| failure(e.to_string()))?;
+        let Some(models) = settings.remove("ticketModels") else {
+            return Ok(Self::default());
+        };
+        let models = models
+            .as_object()
+            .ok_or_else(|| failure("invalid ticketModels map".into()))?;
+        let Some(value) = models.get(folder) else {
+            return Ok(Self::default());
+        };
+        let name = value
+            .as_str()
+            .ok_or_else(|| failure("invalid ticket model".into()))?;
+        serde_json::from_value(serde_json::Value::String(name.into()))
+            .map_err(|e| failure(e.to_string()))
     }
     pub fn save(self, file: &Path, folder: &str) -> Result<(), String> {
         settings::set(file, &["ticketModels", folder], json!(self)).map(|_| ())
@@ -107,15 +132,9 @@ impl Choice {
             if p.repo != repo || p.sent != text || p.choice != self {
                 return Err("Project, model or draft changed. Send again".into());
             }
-            (gh.apply(&p.actions)?, None)
+            (gh.apply(&p)?, None)
         } else {
-            let plan = gh.plan(self, board, text)?;
-            let p = Preview {
-                repo: repo.into(),
-                sent: text.into(),
-                actions: plan.actions,
-                choice: self,
-            };
+            let p = gh.plan(self, board, text)?;
             (p.describe(), Some(p))
         };
         Ok((
@@ -148,13 +167,26 @@ pub(super) fn check_repo(repo: &str, pinned: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Deserialize, Serialize)]
+struct Issue {
+    url: String,
+    title: String,
+    body: String,
+}
+
 pub(super) struct Preview {
+    originals: BTreeMap<u32, Issue>,
     repo: String,
     pub sent: String,
     actions: Vec<Action>,
     choice: Choice,
 }
 impl Preview {
+    fn original(&self, n: u32) -> Result<&Issue, String> {
+        self.originals
+            .get(&n)
+            .ok_or_else(|| format!("Original issue not loaded. Retry with #{n} in your request"))
+    }
     fn describe(&self) -> String {
         let mut lines = vec![format!("Preview for {} · no changes yet", self.repo)];
         for (i, a) in self.actions.iter().enumerate() {
@@ -273,6 +305,18 @@ fn references(text: &str) -> Result<std::collections::BTreeSet<u32>, String> {
         {
             return Err("Use local #numbers only".into());
         }
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        // Six and eight decimal digits are also valid RGB and RGBA literals.
+        let explicit = text[..at]
+            .split_whitespace()
+            .next_back()
+            .is_some_and(|s| matches!(s.to_ascii_lowercase().as_str(), "issue" | "ticket"));
+        if (matches!(digits.len(), 6 | 8) && !explicit)
+            || text[..at].ends_with(word)
+            || part[digits.len()..].starts_with(word)
+        {
+            continue;
+        }
         let n = digits
             .parse::<u32>()
             .ok()
@@ -293,6 +337,7 @@ Never claim changes were made. Use at most 12 actions.
 Only create (number 0, title required), edit (replace title and/or entire body), comment (body),
 close or reopen (no text). Use positive local issue numbers otherwise. Empty strings for unused fields.
 No links, use #numbers. Split with multiple creates and edit the original as requested.
+Only edit issues supplied in issues. For missing originals ask to retry with the issue #number.
 Never invent numbers, board placement, state changes or missing body content.
 No project moves, PRs, labels, code, commands or other repositories.";
 
@@ -327,30 +372,45 @@ impl Github<'_> {
         }
         self.run(cmd, Stdio::null(), 30)
     }
-    fn view(&self, n: u32) -> Result<serde_json::Value, String> {
+    fn view(&self, n: u32) -> Result<Issue, String> {
         let raw = self.issue("view", n, "", "")?;
-        let v: serde_json::Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+        let v: Issue = serde_json::from_str(&raw)
+            .map_err(|e| format!("Incomplete issue data ({e}). Retry with #{n}"))?;
         let repo = if self.repo.matches('/').count() == 1 {
             format!("github.com/{}", self.repo)
         } else {
             self.repo.into()
         };
-        if !v["url"]
-            .as_str()
-            .is_some_and(|s| s.eq_ignore_ascii_case(&format!("https://{repo}/issues/{n}")))
+        if !v
+            .url
+            .eq_ignore_ascii_case(&format!("https://{repo}/issues/{n}"))
         {
             return Err(format!("#{n} isn't an issue in {}", self.repo));
         }
         Ok(v)
     }
-    fn apply(&self, actions: &[Action]) -> Result<String, String> {
+    fn apply(&self, preview: &Preview) -> Result<String, String> {
+        let actions = &preview.actions;
         let targets: std::collections::BTreeSet<_> = actions
             .iter()
             .map(|a| a.number)
             .filter(|n| *n != 0)
             .collect();
         for n in targets {
-            self.view(n)?;
+            let current = self.view(n)?;
+            for edit in actions
+                .iter()
+                .filter(|a| a.number == n && a.kind == Kind::Edit)
+            {
+                let original = preview.original(n)?;
+                if (!edit.title.is_empty() && original.title != current.title)
+                    || (!edit.body.is_empty() && original.body != current.body)
+                {
+                    return Err(format!(
+                        "Issue #{n} changed. Nothing applied. Send again with #{n} for a fresh preview"
+                    ));
+                }
+            }
         }
         let mut done = Vec::new();
         for a in actions {
@@ -396,8 +456,8 @@ impl Github<'_> {
         }
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     }
-    fn plan(&self, choice: Choice, board: &str, text: &str) -> Result<Plan, String> {
-        let mut issues = std::collections::BTreeMap::new();
+    fn plan(&self, choice: Choice, board: &str, text: &str) -> Result<Preview, String> {
+        let mut issues = BTreeMap::new();
         for n in references(text)? {
             issues.insert(n, self.view(n)?);
         }
@@ -437,13 +497,41 @@ impl Github<'_> {
         }
         cmd.arg("-");
         self.run(cmd, input.into(), 600)?;
-        Plan::parse(&fs::read_to_string(answer).map_err(|e| format!("Missing ticket plan ({e})"))?)
+        let plan = Plan::parse(
+            &fs::read_to_string(answer).map_err(|e| format!("Missing ticket plan ({e})"))?,
+        )?;
+        let preview = Preview {
+            repo: self.repo.into(),
+            sent: text.into(),
+            actions: plan.actions,
+            choice,
+            originals: issues,
+        };
+        for a in &preview.actions {
+            if a.kind == Kind::Edit {
+                preview.original(a.number)?;
+            }
+        }
+        Ok(preview)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_complete_issue_tokens_are_looked_up() {
+        assert_eq!(references("Edit issue #123456").unwrap(), [123456].into());
+        for color in ["#000000", "#123abc", "#123456", "#12345678"] {
+            assert!(references(color).unwrap().is_empty());
+            let raw = json!({"message":"","actions":[{"kind":"create","number":0,"title":"Color","body":color}]});
+            assert!(Plan::parse(&raw.to_string()).is_ok());
+        }
+        assert_eq!(
+            references("a#7 #8foo #9_bar (#61), #123.").unwrap(),
+            [61, 123].into()
+        );
+    }
     #[test]
     fn rejects_unsupported_or_malformed_plans_before_any_write() {
         for (kind, num, title, body) in [
