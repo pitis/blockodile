@@ -1,7 +1,9 @@
+use std::ffi::{CStr, OsStr};
 use std::fs::{DirBuilder, File, TryLockError};
 use std::io;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 // The length is a single, coalescing marker. Only the lock holder can acknowledge.
@@ -15,12 +17,46 @@ pub struct Primary {
 }
 
 pub fn launch(hidden: bool) -> io::Result<Option<Primary>> {
-    let home = std::env::home_dir().ok_or_else(|| io::Error::other("no home directory"))?;
+    acquire(&lock_dir()?, hidden)
+}
+
+fn lock_dir() -> io::Result<PathBuf> {
+    // Previews can override HOME, but must still share the real user's lock.
+    let mut entry = std::mem::MaybeUninit::<libc::passwd>::uninit();
+    let mut result = std::ptr::null_mut();
+    let mut buf = vec![0u8; 1024];
+    loop {
+        // SAFETY: Both output pointers and the scratch buffer are valid for the call.
+        let err = unsafe {
+            libc::getpwuid_r(
+                libc::getuid(),
+                entry.as_mut_ptr(),
+                buf.as_mut_ptr().cast(),
+                buf.len(),
+                &mut result,
+            )
+        };
+        if err == libc::ERANGE {
+            buf.resize(buf.len() * 2, 0);
+            continue;
+        }
+        if err != 0 {
+            return Err(io::Error::from_raw_os_error(err));
+        }
+        break;
+    }
+    // SAFETY: On success a non-null result points to entry, with strings in buf.
+    let dir = unsafe { result.as_ref() }
+        .map(|user| user.pw_dir)
+        .filter(|dir| !dir.is_null())
+        .ok_or_else(|| io::Error::other("no registered home directory"))?;
+    // SAFETY: Copy the NUL-terminated path before dropping buf.
+    let home = Path::new(OsStr::from_bytes(unsafe { CStr::from_ptr(dir) }.to_bytes()));
+    if !home.is_absolute() {
+        return Err(io::Error::other("invalid registered home directory"));
+    }
     // The installer can replace the entire Blockodile directory.
-    acquire(
-        &home.join("Library/Application Support/Blockodile Desktop"),
-        hidden,
-    )
+    Ok(home.join("Library/Application Support/Blockodile Desktop"))
 }
 
 fn acquire(dir: &Path, hidden: bool) -> io::Result<Option<Primary>> {
@@ -82,6 +118,24 @@ impl Primary {
 mod tests {
     use super::*;
     use std::sync::Barrier;
+
+    #[test]
+    fn lock_dir_ignores_home() {
+        const EXPECTED: &str = "BLOCKODILE_TEST_EXPECTED_LOCK_DIR";
+        if let Some(expected) = std::env::var_os(EXPECTED) {
+            assert_eq!(lock_dir().unwrap(), PathBuf::from(expected));
+            return;
+        }
+
+        let home = tempfile::tempdir().unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .env("HOME", home.path())
+            .env(EXPECTED, lock_dir().unwrap())
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
 
     #[test]
     fn simultaneous_launches_elect_one_primary_and_queue_activation() {

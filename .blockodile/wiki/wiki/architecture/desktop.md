@@ -35,6 +35,8 @@ sources:
 
 **One instance per macOS user (#78).** Before GPUI starts, preview and installed builds
 compete for an exclusive lock on `~/Library/Application Support/Blockodile Desktop/instance.lock`.
+Here `~` is the home macOS registers for the real UID (`getpwuid_r`), so overriding `HOME`
+cannot split the lock. Launch fails if the registered home is unavailable.
 This private directory survives install replacements and is independent of `AUTOPILOT_HOME`
 and `AUTOPILOT_STATE`. Keep the file in place so every launch locks the same inode.
 A second `--hidden` launch exits quietly. A visible launch sets the file length to one byte.
