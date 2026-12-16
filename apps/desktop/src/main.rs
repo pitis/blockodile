@@ -19,6 +19,7 @@ mod findings;
 mod grid;
 mod herdr;
 mod install;
+mod instance;
 mod launchers;
 mod layouts;
 mod login;
@@ -7299,7 +7300,18 @@ fn startup_path(
     }))
 }
 
+// Run outside an App update: showing the window asks GPUI for a frame immediately.
+fn restore_main(cx: &gpui::AsyncApp) {
+    status_bar::show_main();
+    let _ = cx.update(|cx| cx.activate(true));
+}
+
 fn main() {
+    let hidden = std::env::args_os().any(|a| a == "--hidden");
+    let Some(mut primary) = instance::launch(hidden).expect("coordinate Blockodile launches")
+    else {
+        return;
+    };
     // launchd drops PATH from the app's LSEnvironment and gives its own, with no Homebrew: no herdr,
     // and macOS's bash 3.2 for Autopilot. `make app` saves the login shell's under this name too; a
     // window not built on this Mac asks the login shell (`startup_path`), before it opens.
@@ -7320,21 +7332,14 @@ fn main() {
         std::env::remove_var("BLOCKODILE_PATH");
     }
     let app = Application::new().with_assets(dock::Assets);
-    // The Dock icon, with the window closed: the window back, after this callback (bringing it up
-    // asks gpui for a frame at once, while gpui is busy here).
     app.on_reopen(|cx| {
-        cx.spawn(async |cx| {
-            status_bar::show_main();
-            let _ = cx.update(|cx| cx.activate(true));
-        })
-        .detach();
+        cx.spawn(async |cx| restore_main(cx)).detach();
     });
-    app.run(|cx: &mut App| {
+    app.run(move |cx: &mut App| {
         web::menu_bar(cx);
         web::dock_icon();
         let font: SharedString = pick_font(&cx.text_system().all_font_names()).into();
         // Started at login (`login::plist`): its window not shown until opened.
-        let hidden = std::env::args().any(|a| a == "--hidden");
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 None,
@@ -7360,6 +7365,21 @@ fn main() {
             cx.new(|cx| Desktop::new(font, window, cx))
         })
         .expect("open the window");
+        // Keep the lock and listen even when the window is ordered out.
+        cx.spawn(async move |cx| {
+            loop {
+                if primary.take_activation().unwrap_or_else(|error| {
+                    eprintln!("Cannot check for Blockodile launches: {error}");
+                    false
+                }) {
+                    restore_main(cx);
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
+            }
+        })
+        .detach();
         // The menu bar's panel closes as a window too: only the last one quits.
         cx.on_window_closed(|cx| {
             if cx.windows().is_empty() {

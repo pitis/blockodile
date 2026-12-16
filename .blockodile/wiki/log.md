@@ -521,3 +521,8 @@ for required checks and, on a ticket with several PRs, for a pick. Blockodile's 
 `test/run.sh` and the window's `cargo test`, now with a GPUI test-harness scenario.
 [[wiki/architecture/qa|QA]] (#73, https://github.com/pitis/blockodile/pull/75).
 
+## [2026-12-16 00:57] fix | Reopen during desktop shutdown
+
+Visible launches wait up to one second for acknowledgment and retry the
+[[wiki/architecture/desktop|instance lock]] in case the primary has stopped polling.
+Hidden launches never request focus. The marker uses at most two bytes (#79).
