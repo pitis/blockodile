@@ -97,8 +97,10 @@ in `autopilot.sh` reads the verified main configuration and requires an enabled 
 It runs one review before publication, applies at most one batch of fixes and runs the checks
 in `hooks/ticket-delivery.sh`. A local handoff has no PR. The owner merges a published PR.
 
-An oversized source request leaves the previous context intact. Astra can request fewer or
-smaller files within the 650000-byte budget. Compiler and Clippy errors can trigger up to two
+The 650000-byte limit applies to one source view. Larger sets of approved files stay in a
+temporary cache (up to 8 MB). Astra can request outlines and literal matches with surrounding
+lines across files. The broker checks exact edits against complete originals. A rejected
+request leaves the last usable context intact. Compiler and Clippy errors can trigger up to two
 minimal corrections using redacted diagnostics and current tracked sources. Each correction
 repeats the full checks without another review or findings batch. Test failures stop delivery.
 

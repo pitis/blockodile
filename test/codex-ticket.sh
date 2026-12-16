@@ -42,10 +42,13 @@ echo '{"review":{"provider":"codex","maxFixRounds":2},"wiki":{"enabled":false}}'
 python3 - "$t/work/web" <<'PY'
 from pathlib import Path
 import sys
+for n in (1, 2):
+    (Path(sys.argv[1]) / f'window{n}.rs').write_text(
+        '// filler text\n' * 24000 + f'fn window{n}() {{\n    let answer = {n};\n}}\n')
 for name in ('large-a.ts', 'large-b.ts'):
     (Path(sys.argv[1]) / name).write_text('x' * 330000 + '\n')
 PY
-git -C "$t/work/web" add search.ts .blockodile/config.json large-a.ts large-b.ts
+git -C "$t/work/web" add search.ts .blockodile/config.json large-a.ts large-b.ts window1.rs window2.rs
 git -C "$t/work/web" -c user.email=test@example.com -c user.name=Test commit -qm initial
 git -C "$t/work/web" remote add origin "$t/work/web"
 cat > "$t/bin/blockodile" <<'SH'
@@ -68,6 +71,14 @@ input="$(cat)"
 if [[ "$input" == "The text on stdin"* ]]; then echo "VERDICT: OK" > "$2"; exit; fi
 [[ "$dir" != "$HOME/work/"* ]]
 case "$(cat "$HOME/mode")" in
+  window)
+    if [[ "$input" == "Review this proposed patch"* ]]; then echo 'Review complete' > "$2"
+    elif [[ "$input" == *'let answer = 2;'* ]]; then
+      [[ "$input" == *'const search = false;'* ]]
+      echo '{"edits":[{"path":"window2.rs","old":"let answer = 2;","new":"let answer = 3;"},{"path":"search.ts","old":"false","new":"true"}]}' > "$2"
+    elif [[ "$input" == *'fn window2()'* ]]; then
+      echo '{"focus":{"window2.rs":["fn window2"]}}' > "$2"
+    else echo '{"read":["search.ts","window1.rs","window2.rs"]}' > "$2"; fi ;;
   oversized|exhausted)
     if [[ "$input" == "Review this proposed patch"* ]]; then echo 'Review complete' > "$2"
     elif [[ "$input" != *'const search = false;'* ]]; then echo '{"read":["search.ts"]}' > "$2"
@@ -309,6 +320,10 @@ engine retry; engine work
 jq -e --arg h "$saved" '.status=="done" and .checkedHead==$h and .verified==null and .publication==null' "$f"
 [ "$(git -C "$t/work/web" rev-parse codex/ticket-12)" = "$saved" ]
 [ ! -s "$t/calls" ] && [ ! -s "$t/check-ran" ] || exit 1
+run_fake window gpt-6.3-astra
+jq -e '.status=="handoff"' "$f"
+grep -q 'let answer = 3;' "$(jq -r .worktree "$f")/window2.rs"
+grep -q 'const search = true;' "$(jq -r .worktree "$f")/search.ts"
 run_fake oversized gpt-6.3-astra
 jq -e '.status=="handoff"' "$f"
 run_fake exhausted gpt-6.3-astra
