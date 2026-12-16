@@ -233,8 +233,8 @@ On screen: **unverified**.
   - **A known limit** (a `shortcut:` comment in `login::set`): it starts this binary where it is.
     That's the shared cargo target's `release/blockodile`, which any branch's build replaces, so
     the switch shows off, and its line names the other copy, when another build turned it on.
-  - **Another known gap:** there's no single-instance guard. A login instance plus one started by
-    hand means two icons and two writers of layouts.json.
+  - Login and manual launches share the [[wiki/architecture/desktop|desktop instance lock]].
+    Only a visible launch requests a window restore.
 - **Settings' row clamp** applies on the Launchers tab only. Clamped to the launchers' count on
   every tab, Keyboard and Autopilot rows past it picked the wrong row, and with 3 launchers,
   herdr's fix row wrote a login item.
