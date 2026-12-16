@@ -243,7 +243,7 @@ fn schema() -> serde_json::Value {
 }
 
 impl Plan {
-    fn parse(raw: &str) -> Result<Self, String> {
+    fn parse(raw: &str, originals: &BTreeMap<u32, Issue>) -> Result<Self, String> {
         let p: Self = serde_json::from_str(raw)
             .map_err(|e| format!("Invalid ticket plan ({e}). Nothing applied"))?;
         if p.actions.is_empty() || !p.message.trim().is_empty() {
@@ -255,7 +255,18 @@ impl Plan {
         if p.actions.len() > 12 {
             return Err("Request at most 12 ticket changes at once".into());
         }
+        let mut edits = std::collections::BTreeSet::new();
         for a in &p.actions {
+            if a.kind == Kind::Edit {
+                for (field, value) in [("title", &a.title), ("body", &a.body)] {
+                    if !value.is_empty() && !edits.insert((a.number, field)) {
+                        return Err(format!(
+                            "Multiple replacements for #{} {field}. Combine them in one edit",
+                            a.number
+                        ));
+                    }
+                }
+            }
             let title = !a.title.is_empty();
             let body = !a.body.is_empty();
             let valid = match a.kind {
@@ -270,11 +281,11 @@ impl Plan {
                 || a.title.len() > 256
                 || a.title.contains(['\n', '\r'])
                 || a.body.len() > 65000
-                || [&a.title, &a.body].iter().any(|s| {
-                    (!s.is_empty() && s.trim().is_empty())
-                        || s.contains('\0')
-                        || references(s).is_err()
-                })
+                || references(&a.title).is_err()
+                || !valid_body(a, originals)
+                || [&a.title, &a.body]
+                    .iter()
+                    .any(|s| (!s.is_empty() && s.trim().is_empty()) || s.contains('\0'))
             {
                 return Err(
                     "Invalid ticket fields, number or link. Use local #numbers. Nothing applied"
@@ -286,10 +297,37 @@ impl Plan {
     }
 }
 
+fn is_link(word: &str) -> bool {
+    word.contains("://") || word.to_ascii_lowercase().contains("github.com/")
+}
+
+// Preserve existing link tokens in replacement bodies without permitting new ones.
+fn valid_body(a: &Action, originals: &BTreeMap<u32, Issue>) -> bool {
+    if a.kind != Kind::Edit || a.body.is_empty() {
+        return references(&a.body).is_ok();
+    }
+    let Some(original) = originals.get(&a.number) else {
+        return references(&a.body).is_ok(); // Preview::original supplies the missing-issue error.
+    };
+    let mut existing = original.body.split_whitespace().filter(|w| is_link(w));
+    let mut plain = String::new();
+    for word in a.body.split_whitespace() {
+        if is_link(word) {
+            if existing.next() != Some(word) {
+                return false;
+            }
+        } else {
+            plain.push_str(word);
+            plain.push(' ');
+        }
+    }
+    existing.next().is_none() && references(&plain).is_ok()
+}
+
 // A foreign issue URL or owner/repo#n must never become a local target.
 fn references(text: &str) -> Result<std::collections::BTreeSet<u32>, String> {
     let mut numbers = std::collections::BTreeSet::new();
-    if text.contains("://") || text.to_ascii_lowercase().contains("github.com/") {
+    if is_link(text) {
         return Err("Use local #numbers instead of links".into());
     }
     for (at, _) in text.match_indices('#') {
@@ -336,7 +374,7 @@ Return actions with an empty message, or NO actions and explain any ambiguity or
 Never claim changes were made. Use at most 12 actions.
 Only create (number 0, title required), edit (replace title and/or entire body), comment (body),
 close or reopen (no text). Use positive local issue numbers otherwise. Empty strings for unused fields.
-No links, use #numbers. Split with multiple creates and edit the original as requested.
+Never introduce links. Preserve existing links verbatim and in order when editing bodies. Combine all changes to a field into one replacement. Otherwise use #numbers. Split with multiple creates and edit the original as requested.
 Only edit issues supplied in issues. For missing originals ask to retry with the issue #number.
 Never invent numbers, board placement, state changes or missing body content.
 No project moves, PRs, labels, code, commands or other repositories.";
@@ -499,6 +537,7 @@ impl Github<'_> {
         self.run(cmd, input.into(), 600)?;
         let plan = Plan::parse(
             &fs::read_to_string(answer).map_err(|e| format!("Missing ticket plan ({e})"))?,
+            &issues,
         )?;
         let preview = Preview {
             repo: self.repo.into(),
@@ -520,12 +559,41 @@ impl Github<'_> {
 mod tests {
     use super::*;
     #[test]
+    fn edits_preserve_existing_links_and_replace_each_field_at_most_once() {
+        let link = "[docs](https://example.com/doc)";
+        let original = Issue {
+            url: "https://github.com/o/r/issues/61".into(),
+            title: "Old".into(),
+            body: link.into(),
+        };
+        let originals = BTreeMap::from([(61, original)]);
+        let edit =
+            |title: &str, body: &str| json!({"kind":"edit","number":61,"title":title,"body":body});
+        let valid = |actions: Vec<serde_json::Value>| {
+            Plan::parse(
+                &json!({"message":"","actions":actions}).to_string(),
+                &originals,
+            )
+            .is_ok()
+        };
+        let body = edit("", &format!("{link}\nMore criteria"));
+        let title = edit("Title", "");
+        assert!(valid(vec![title.clone(), body.clone()]));
+        assert!(!valid(vec![body.clone(), body]));
+        assert!(!valid(vec![title.clone(), title]));
+        assert!(!valid(vec![edit("", "Missing link")]));
+        assert!(!valid(vec![edit(
+            "",
+            &format!("{link} https://elsewhere.test")
+        )]));
+    }
+    #[test]
     fn only_complete_issue_tokens_are_looked_up() {
         assert_eq!(references("Edit issue #123456").unwrap(), [123456].into());
         for color in ["#000000", "#123abc", "#123456", "#12345678"] {
             assert!(references(color).unwrap().is_empty());
             let raw = json!({"message":"","actions":[{"kind":"create","number":0,"title":"Color","body":color}]});
-            assert!(Plan::parse(&raw.to_string()).is_ok());
+            assert!(Plan::parse(&raw.to_string(), &BTreeMap::new()).is_ok());
         }
         assert_eq!(
             references("a#7 #8foo #9_bar (#61), #123.").unwrap(),
@@ -544,9 +612,15 @@ mod tests {
             ("edit", 1, "", "https://elsewhere"),
         ] {
             let raw = json!({"actions":[{"kind":kind,"number":num,"title":title,"body":body}],"message":""});
-            assert!(Plan::parse(&raw.to_string()).is_err());
+            assert!(Plan::parse(&raw.to_string(), &BTreeMap::new()).is_err());
         }
-        assert!(Plan::parse(r#"{"actions":[],"message":"Unsupported"}"#).is_err());
+        assert!(
+            Plan::parse(
+                r#"{"actions":[],"message":"Unsupported"}"#,
+                &BTreeMap::new()
+            )
+            .is_err()
+        );
         for text in [
             "other/repo#2",
             "https://github.com/x/y/issues/3",
