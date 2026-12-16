@@ -1,4 +1,4 @@
-//! A project's page (#147): its board, and a box that asks Claude to add or change the project's
+//! A project's page (#147): its board, and a box that asks an agent to add or change the project's
 //! tickets (#208, the owner, 2026-11-23: "the talk should only be editing the tickets and/or create new
 //! tickets"; a session without a ticket starts from ⌘K New). It shows in place of the blocks when a
 //! project's +, its name or its Board row is clicked, so a session starts from the board (the owner,
@@ -6,8 +6,12 @@
 //! conversation"): ▶ on a card. Leaving it (a row picked, Escape, anything that opens a session) shows
 //! the selection as it was.
 
+#[cfg(test)]
+mod composer_tests;
+mod tickets;
 use std::collections::HashMap;
 use std::path::Path;
+use tickets::{Choice, Preview};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -51,10 +55,13 @@ pub struct Start {
     /// (else the board's).
     drafts: HashMap<String, String>,
     typing: bool,
-    /// The project whose box is with Claude (`send_talk`): until it answers, Send and ↵ do nothing in
+    models: HashMap<String, Choice>,
+    picker: Option<String>,
+    previews: HashMap<String, Preview>,
+    /// The project whose box is busy (`send_talk`): until it answers, Send and ↵ do nothing in
     /// any project's box but say why, and what was typed stays.
     asking: Option<String>,
-    /// Claude's last answer in each project's box, or why it couldn't be asked.
+    /// The last answer in each project's box, or why it couldn't be asked.
     answers: HashMap<String, Result<Talked, String>>,
     /// Each project's box's conversation with Claude, which its next message continues: an answer can
     /// be a question. Dropped when a run fails.
@@ -62,6 +69,26 @@ pub struct Start {
     /// The ticket ▶ started from the page, by its key: the selection goes to its row once Autopilot
     /// lists it (`follow_started`).
     started: Option<String>,
+}
+
+impl Start {
+    fn choice(&self, w: &str) -> Choice {
+        self.models.get(w).copied().unwrap_or_default()
+    }
+    fn choose(&mut self, file: &Path, w: &str, folder: &str, choice: Choice) -> Result<(), String> {
+        if self.asking.is_some() {
+            return Ok(());
+        }
+        self.picker = None;
+        if self.choice(w) != choice {
+            choice.save(file, folder)?;
+            self.models.insert(w.into(), choice);
+            self.sessions.remove(w);
+            self.answers.remove(w);
+            self.previews.remove(w);
+        }
+        Ok(())
+    }
 }
 
 /// What the box's Claude may run: the project's GitHub issues and boards through gh. No command that
@@ -352,6 +379,18 @@ impl Desktop {
             self.welcome_seen();
         }
         self.start.tab = ProjectTab::Board;
+        self.start.picker = None;
+        if self.start.asking.as_deref() != Some(&w)
+            && let Some(folder) = self.project_folder(&w)
+        {
+            let choice = Choice::load(&crate::settings::path(), folder);
+            if choice != self.start.choice(&w) {
+                self.start.sessions.remove(&w);
+                self.start.answers.remove(&w);
+                self.start.previews.remove(&w);
+            }
+            self.start.models.insert(w.clone(), choice);
+        }
         self.readiness_once(&w, cx);
         self.page = Some(Page::Project(w));
         self.start.typing = false;
@@ -477,7 +516,7 @@ impl Desktop {
     fn box_key(&mut self, w: String, k: &Keystroke, cx: &mut Context<Self>) -> bool {
         let draft = self.start.drafts.entry(w.clone()).or_default();
         match type_key(draft, k) {
-            Typed::Send => self.send_talk(w, cx),
+            Typed::Send => self.send_talk(w, false, cx),
             Typed::Leave => self.start.typing = false,
             Typed::Paste => {
                 let text = cx.read_from_clipboard().and_then(|c| c.text());
@@ -491,13 +530,9 @@ impl Desktop {
         true
     }
 
-    /// The box's ↵ and Send: what's typed goes to Claude (in a folder of its own, `cli::empty_dir`, gh
-    /// pinned to the project's repository by its folder's origin), which may only add or
-    /// change the project's GitHub tickets (`talk_args`), with the whole board (`talk_input`: Find
-    /// doesn't narrow it).
-    /// Its answer shows under the box (`parse_talk`), and in the footer too if you left the page; the
-    /// board is read again. One project's box at a time.
-    fn send_talk(&mut self, w: String, cx: &mut Context<Self>) {
+    /// Send and Apply share the same tracker, folder and busy checks.
+    fn send_talk(&mut self, w: String, apply: bool, cx: &mut Context<Self>) {
+        let choice = self.start.choice(&w);
         let text = (self.start.drafts.get(&w))
             .map_or("", |t| t.trim())
             .to_string();
@@ -505,15 +540,11 @@ impl Desktop {
             return;
         }
         if let Some(other) = &self.start.asking {
-            let why = match *other == w {
-                true => {
-                    "Claude is still on your last message: its answer comes under the box".into()
-                }
-                false => format!(
-                    "Claude is still on {}'s tickets: wait for its answer",
-                    self.project_name(other)
-                ),
-            };
+            let why = format!(
+                "{} is still working on {}’s tickets",
+                self.start.choice(other).label(),
+                self.project_name(other)
+            );
             return self.show(why, false, cx);
         }
         let Some(s) = self.autopilot.as_ref() else {
@@ -566,23 +597,44 @@ impl Desktop {
             Some(Err(e)) => format!("(it couldn't be read: {e})"),
             None => "(not read yet)".into(),
         };
-        let args = talk_args(&repo, self.start.sessions.get(&w).map(String::as_str));
-        let input = talk_input(&board, &text);
+        let preview = self.start.previews.remove(&w);
+        let preview = if apply {
+            let Some(p) = preview.filter(|p| p.sent == text) else {
+                self.start.answers.remove(&w);
+                return self.show("Draft changed. Send again to preview".into(), true, cx);
+            };
+            Some(p)
+        } else {
+            None
+        };
+        let session = self.start.sessions.get(&w).cloned();
+        self.start.picker = None;
         self.start.asking = Some(w.clone());
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let r = cx
+            let result = cx
                 .background_executor()
-                .spawn(async move {
-                    let pinned = branch::origin_gh_repo(Path::new(&folder))?;
-                    cli::claude(&cli::empty_dir()?, &path, &pinned, &args, &input)
+                .spawn({
+                    let text = text.clone();
+                    async move {
+                        let pinned = branch::origin_gh_repo(Path::new(&folder))?;
+                        tickets::check_repo(&repo, &pinned)?;
+                        choice.run(&path, &pinned, session.as_deref(), &board, &text, preview)
+                    }
                 })
-                .await
-                .and_then(|out| parse_talk(&out));
+                .await;
             let _ = this.update(cx, |this, cx| {
                 this.start.asking = None;
+                let r = result
+                    .map(|(answer, preview)| {
+                        if let Some(p) = preview {
+                            this.start.previews.insert(w.clone(), p);
+                        }
+                        answer
+                    })
+                    .map_err(|why| format!("{} · {why}", choice.label()));
                 let draft = this.start.drafts.get(&w).map(String::as_str);
-                if talk_clears(draft, &text, &r) {
+                if !this.start.previews.contains_key(&w) && talk_clears(draft, &text, &r) {
                     this.start.drafts.remove(&w);
                 }
                 match &r {
@@ -598,7 +650,11 @@ impl Desktop {
                         Err(e) => (e.clone(), true),
                     };
                     let name = this.project_name(&w);
-                    this.show(format!("Claude, on {name}'s tickets: {says}"), error, cx);
+                    this.show(
+                        format!("{} on {name}’s tickets · {says}", choice.label()),
+                        error,
+                        cx,
+                    );
                 }
                 this.start.answers.insert(w, r);
                 this.read_board(cx);
@@ -703,7 +759,7 @@ impl Desktop {
             .child(says)
             .child(self.ticket_board(cx))
             .child(self.start_box(w, cx))
-            .children(self.talk_answer(w));
+            .children(self.talk_answer(w, cx));
         body.into_any_element()
     }
 
@@ -722,6 +778,32 @@ impl Desktop {
     fn start_box(&self, w: &str, cx: &mut Context<Self>) -> impl IntoElement {
         let (s, typing) = (&self.start, self.box_typing());
         let draft = s.drafts.get(w).map_or("", String::as_str);
+        let choice = s.choice(w);
+        let open = s.picker.as_deref() == Some(w);
+        let key = w.to_string();
+        let picker = div()
+            .flex()
+            .flex_wrap()
+            .gap(px(5.))
+            .children(Choice::ALL.into_iter().map(|item| {
+                let key = w.to_string();
+                let label = format!("{}{}", if item == choice { "✓ " } else { "" }, item.label());
+                button(item.label(), &label, item == choice, true).on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        let Some(folder) = this.project_folder(&key).map(String::from) else {
+                            return this.show("No project folder".into(), true, cx);
+                        };
+                        if let Err(e) =
+                            this.start
+                                .choose(&crate::settings::path(), &key, &folder, item)
+                        {
+                            this.show(e, true, cx);
+                        }
+                        cx.notify()
+                    },
+                ))
+            }));
         let w = w.to_string();
         div()
             .id("start-box")
@@ -754,14 +836,32 @@ impl Desktop {
                             .child(format!("{draft}{}", if typing { "▏" } else { "" })),
                     }),
             )
+            .when(open, |d| d.child(picker))
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap(px(7.))
-                    .child(icon(agent_icon(Some("claude")), 14., FG))
-                    .child(div().text_color(c(BRIGHT)).child("Claude"))
-                    .child(div().text_color(c(DIM)).child("· tickets only"))
+                    .child(icon(agent_icon(Some(choice.provider())), 14., FG))
+                    .child(
+                        button(
+                            "ticket-model",
+                            &format!("{}  {}", choice.label(), if open { "▴" } else { "▾" }),
+                            false,
+                            s.asking.is_none(),
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _, cx| {
+                                cx.stop_propagation();
+                                if this.start.asking.is_none() {
+                                    this.start.picker = (!open).then(|| key.clone());
+                                    cx.notify()
+                                }
+                            },
+                        )),
+                    )
+                    .child(div().text_color(c(DIM)).child("tickets only"))
                     .child(div().flex_1())
                     .child(
                         button(
@@ -777,7 +877,7 @@ impl Desktop {
                         .on_click(cx.listener(
                             move |this, _: &ClickEvent, _, cx| {
                                 cx.stop_propagation();
-                                this.send_talk(w.clone(), cx)
+                                this.send_talk(w.clone(), false, cx)
                             },
                         )),
                     ),
@@ -792,11 +892,15 @@ impl Desktop {
             }))
     }
 
-    /// Under the box: Claude at work on this project's tickets, then its answer and what it was refused,
-    /// or why it couldn't be asked, until the next message.
-    fn talk_answer(&self, w: &str) -> Option<impl IntoElement> {
+    fn talk_answer(&self, w: &str, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let choice = self.start.choice(w);
+        let busy = format!("{} is working…", choice.label());
+        let key = w.to_string();
+        let preview = self.start.previews.get(w);
+        let current =
+            preview.is_some_and(|p| self.start.drafts.get(w).is_some_and(|d| d.trim() == p.sent));
         let (says, refused, color) = match self.start.answers.get(w) {
-            _ if self.start.asking.as_deref() == Some(w) => ("Claude is on it…", None, DIM),
+            _ if self.start.asking.as_deref() == Some(w) => (busy.as_str(), None, DIM),
             Some(Ok(t)) => (
                 t.says.as_str(),
                 Some(&t.refused).filter(|r| !r.is_empty()),
@@ -814,17 +918,49 @@ impl Desktop {
                 .mx(px(12.))
                 .mb(px(10.))
                 .text_color(c(color))
-                .child(icon(agent_icon(Some("claude")), 14., color))
+                .child(icon(agent_icon(Some(choice.provider())), 14., color))
                 .child(
                     div()
                         .id("talk-answer")
                         .flex_1()
                         .min_w_0()
-                        .max_h(px(80.))
+                        .max_h(px(if preview.is_some() { 160. } else { 80. }))
                         .overflow_y_scroll()
                         .child(says.to_string())
                         .children(refused.map(|r| div().text_color(c(AMBER)).child(r))),
-                ),
+                )
+                .when(preview.is_some(), |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.))
+                            .when(current, |d| {
+                                d.child(
+                                    button(
+                                        "apply-tickets",
+                                        "Apply",
+                                        true,
+                                        self.start.asking.is_none(),
+                                    )
+                                    .on_click(cx.listener({
+                                        let key = key.clone();
+                                        move |this, _: &ClickEvent, _, cx| {
+                                            this.send_talk(key.clone(), true, cx)
+                                        }
+                                    })),
+                                )
+                            })
+                            .when(!current, |d| d.child("Draft changed"))
+                            .child(button("discard-tickets", "Discard", false, true).on_click(
+                                cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.start.previews.remove(&key);
+                                    this.start.answers.remove(&key);
+                                    cx.notify()
+                                }),
+                            )),
+                    )
+                }),
         )
     }
 

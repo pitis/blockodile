@@ -3,10 +3,13 @@ type: architecture
 project: blockodile
 tags: [desktop, projects, board, sessions]
 created: 2026-11-11
-updated: 2026-12-15
+updated: 2026-12-16
 sources:
   [
     apps/desktop/src/project_page.rs,
+    apps/desktop/src/project_page/tickets.rs,
+    apps/desktop/src/project_page/composer_tests.rs,
+    apps/desktop/src/settings.rs,
     apps/desktop/src/ticket_board.rs,
     apps/desktop/src/main.rs,
     apps/desktop/src/menu.rs,
@@ -19,7 +22,7 @@ sources:
 
 # A project's page
 
-A project's board and a box that asks Claude to add or change its tickets, in place of the blocks
+A project's board and a box that asks Claude or Codex to add or change its tickets, in place of the blocks
 (part of [[wiki/decisions/2026-11-11-ticket-first-window|the ticket-first window]]). The owner: "the board should be the first tab in any new session, no? and then we
 go for the real conversation", and on 2026-11-23: "the talk should only be editing the tickets and/or
 create new tickets".
@@ -35,7 +38,7 @@ create new tickets".
 - `page_view`, drawn where the blocks are: the Board's tab with its count, the board's Find and
   Refresh, one line ("New tickets and changes in perch. Write what to add or change."), the
   project's board ([[wiki/architecture/desktop-ticket-board|the ticket board]], the same view as the
-  tab's), the box, and Claude's last answer under it.
+  tab's), the box, and the selected agent's last answer under it.
 - A second tab, **Readiness**, beside Board ([[wiki/architecture/readiness|Readiness]], #36): the
   project's level, criteria and fixes in place of the board and the box, Escape back to the Board.
   The page always opens on the Board. A failed read keeps the report it had, with why above it.
@@ -68,12 +71,34 @@ create new tickets".
 
 The owner picked it from a mockup on 2026-11-23: answers under the box, no session opens.
 
-- **↵ or Send** gives what's typed to Claude Code, headless (`send_talk`, `cli::claude`): `claude -p`
-  with, on its stdin (never a command line), the project's whole board as last read, column by column
-  (`board_text`, tested; Find doesn't narrow it; "not read yet" or why it couldn't be, else), then the
-  text (`talk_input`, tested). Empty sends nothing and Send is off. One message at a time across every
-  project: while one is with Claude, the asking box's Send reads "Sending…" and its line "Claude is on
-  it…"; ↵ or Send anywhere says Claude is still on it, and where.
+Click the model name beside the agent icon to open the wrapping picker. The check marks the
+current choice. Claude default stays the starting choice. The desktop saves the selection by project
+folder under `ticketModels` in desktop settings. Changing it keeps the draft and drops the old answer,
+preview and Claude session. One request runs at a time across projects. The picker locks until it ends.
+A provider error leaves the draft in place. The desktop never retries with a different provider.
+
+### Codex
+
+- **Codex default** leaves the model to the CLI. **Codex GPT-6.3-Astra** adds `-m gpt-6.3-astra`.
+  Send runs ephemeral, read-only `codex exec` in an empty temporary directory with user config
+  ignored, shell and unified execution disabled by config, and a ten-minute limit. Stdin carries
+  the board, the request and issue details read with `gh issue view` for local #numbers in the draft.
+- **Preview** lists the actions parsed from schema-constrained output. A split can create several
+  issues and edit the original. Other supported changes are comments, close and reopen. Codex
+  cannot place cards, change columns or start work. Use local #numbers in place of URLs.
+  An unsupported or malformed plan has no Apply button. A request can reference up to 12 issues
+  and propose up to 12 actions.
+- **Apply** rechecks the draft, model, GitHub tracker and origin. The desktop checks existing targets
+  against their issue URLs before writing. It runs fixed `gh issue` commands pinned to that repository,
+  each limited to 30 seconds. A failure stops the sequence and reports how many calls succeeded.
+  Earlier changes remain. Discard keeps the draft. A new Send requests a fresh preview.
+
+### Claude
+
+- **↵ or Send** gives what's typed to Claude Code, headless (`send_talk`, `cli::claude`) via
+  `claude -p`. Opus, Sonnet and Haiku add `--model` with the selected alias. Claude receives the
+  whole board as last read, column by column (`board_text`, unaffected by Find), then the message
+  (`talk_input`) on stdin. Claude can change tickets directly.
 - **A conversation per project** (`sessions`, `--resume`, tested): its rules let Claude ask instead of
   guessing, so the next message from that project's box continues the same conversation, while the
   window runs. A failed run drops it, and the next message starts afresh.

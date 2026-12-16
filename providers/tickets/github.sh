@@ -207,6 +207,9 @@ case "${1:-}" in
       | {key: (.content.repository + "#" + (.content.number | tostring)), title: .content.title, url: .content.url,
          type: ((.labels // []) | join(", ")), status: (.status // "No status"), assignee: ((.assignees // []) | join(", ")),
          mine: (if $me == "" then null else (.assignees // []) | index([$me]) != null end),
+         prs: (reduce (."linked pull requests" | arrays | .[] | strings
+           | select(test("^https://[a-zA-Z0-9.-]+(:[0-9]+)?/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+/pull/[0-9]+$"))) as $url
+           ([]; if index($url) then . else . + [$url] end)),
          ready: (.status == $s), done: ((.status // "" | ascii_downcase) == "done")})')" || exit 1
     # The closed ones are read while the open ones are.
     pid=""

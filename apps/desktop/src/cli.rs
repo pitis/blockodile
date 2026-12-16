@@ -372,7 +372,7 @@ pub(crate) fn with_input(
 /// hold its pipes open. Past `limit` it's killed too, and that's a `TimedOut` error whose text is its
 /// last stderr line, if any. Its output is waited for only until `limit` too: something that left its
 /// group and still holds a pipe makes that an error, not a call that never returns.
-fn wait_within(mut child: Child, limit: Duration) -> io::Result<Output> {
+pub(crate) fn wait_within(mut child: Child, limit: Duration) -> io::Result<Output> {
     fn drain(r: Option<impl Read + Send + 'static>) -> mpsc::Receiver<Vec<u8>> {
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {

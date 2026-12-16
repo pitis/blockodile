@@ -591,7 +591,7 @@ pub struct BoardTicket {
     /// Assigned to you; none from an engine that doesn't say.
     #[serde(default)]
     pub mine: Option<bool>,
-    /// The links of the PRs that close it, where the tracker says (GitHub's loose issues).
+    /// Linked PRs supplied by the tracker, including GitHub Projects cards.
     #[serde(default)]
     pub prs: Vec<String>,
     /// The project whose own Jira project or Linear team it is from (autopilot.sh's `tagged`).
@@ -2000,8 +2000,7 @@ pub fn refresh_label(reading: bool, frame: usize) -> String {
     }
 }
 
-/// The PRs of a ticket: what the tracker knows, then what its run reported (a card on a board, or a
-/// PR that links the ticket without closing it, is known only to the run).
+/// The tracker's PRs first, then any additional links reported by the ticket run.
 pub fn ticket_prs(ticket: &BoardTicket, run: Option<&Item>) -> Vec<String> {
     let mut prs = ticket.prs.clone();
     for pr in run.map(Item::prs).unwrap_or_default() {
