@@ -109,6 +109,8 @@ elif action == "next":
 
 require(len(files) <= 20000)
 payload = json.dumps({"tracked": list(files), "sources": context}, ensure_ascii=False)
-require(len(payload.encode()) <= 650000)
+if len(payload.encode()) > 650000:
+    # Reject the entire request before replacing the last usable context.
+    sys.exit("SOURCE_LIMIT: tracked list and sources exceed 650000 bytes")
 state.write_text(json.dumps(context))
 (tmp / "input").write_text((tmp / "task").read_text() + "\n" + payload)

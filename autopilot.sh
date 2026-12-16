@@ -1713,7 +1713,8 @@ ticket_timed() {
 codex_ticket() {
   local start=$SECONDS
   local id="$1" repo="$2" logf="$3" limit="$4" clone="$WORKSPACE/${2##*/}" tree="" scratch base config project
-  local publish="" outstanding="" round=0 max priority prior="" prior_log="" url="" original_base=""
+  local publish="" outstanding="" round=0 repairs=0 max priority prior="" prior_log="" url="" original_base=""
+  local source_retries=0 check_rc digest recovered_head="" ticket_key="$5"
   local rc=0 status=failed why="Codex setup failed" answer="" changes wiki actual
   scratch="$(mktemp -d)" || return 1
   while :; do
@@ -1727,11 +1728,17 @@ codex_ticket() {
     if [ -n "$TICKET_PR_REPOS" ] && in_list "$repo" "$TICKET_PR_REPOS"; then
       why="Unverified GitHub ticket or unsupported publishing model"
       [ "$CODE_HOST" = github ] && [ "$ticket_model" = gpt-6.3-astra ] &&
-        [[ "$(get "$id" .key)" = "$repo#"* && "$(get "$id" .key)" =~ \#[1-9][0-9]*$ ]] || break
+        [[ "$ticket_key" = "$repo#"* && "$ticket_key" =~ \#[1-9][0-9]*$ && "$(get "$id" .key)" = "$ticket_key" ]] || break
       case "$(git -C "$clone" remote get-url origin)" in "git@github.com:$repo.git"|"https://github.com/$repo.git"|"https://github.com/$repo") ;; *) break ;; esac
       publish=yes
       . "$HERE/hooks/ticket-delivery.sh" || break
-      if [ -n "$(get "$id" .publication.head)" ]; then
+      if jq -e 'has("verified") or has("publication")' "$(item "$id")" >/dev/null; then
+        why="Cannot resume publication. Verify the ticket, repository, reviewer, worktree and main."
+        project="$(git -C "$clone" show "$base:.blockodile/config.json" | project_config)" &&
+          jq -e '.review.provider=="codex" and .review.enabled!=false' <<<"$project" >/dev/null &&
+          put "$id" --argjson p "$project" '.project=$p' || break
+      fi
+      if jq -e 'has("publication")' "$(item "$id")" >/dev/null; then
         why="Cannot resume publication. Verify the saved commit, branch and main."
         tree="$(get "$id" .publication.tree)"
         ticket_resume_publication >>"$logf.checks" 2>&1
@@ -1739,6 +1746,20 @@ codex_ticket() {
         url="$(get "$id" '.prs[0]')"
         [ -n "$url" ] || break
         status=done; why="Draft PR ready for the owner: $url"
+        break
+      fi
+      if jq -e 'has("verified")' "$(item "$id")" >/dev/null; then
+        tree="$(get "$id" .verified.tree)"
+        why="Cannot resume verified publication. The ticket, main or tested patch changed."
+        ticket_restore_verified >>"$logf.checks" 2>&1 || break
+        ticket_stage "Resuming publication of the checked patch"
+        ticket_live || break
+        ticket_publish >>"$logf.checks" 2>&1
+        [ "$?" = 0 ] || break
+        url="$(get "$id" '.prs[0]')"
+        [ -n "$url" ] || break
+        status=done; why="Draft PR ready for the owner: $url"
+        [ -z "$outstanding" ] || why="Draft PR with remaining P2 findings: $url"
         break
       fi
       prior="$(get "$id" .deliverySource.tree)"
@@ -1763,14 +1784,17 @@ codex_ticket() {
     {
       cat "$HERE/prompts/codex-ticket.md" &&
       printf '\nProject: %s\nWiki: %s\nReview rules: %s\nTicket data (JSON):\n' "$repo" "$wiki" "$(review_rules "$id")" &&
-      jq -c --rawfile text "$STATE/text/$id.txt" '{key,title,text:$text}' "$(item "$id")"
+      jq -ce --arg key "$ticket_key" --rawfile text "$STATE/text/$id.txt" 'select(.key==$key) | {key,title,text:$text}' "$(item "$id")"
     } > "$scratch/task" || break
     local turn seconds mode=read-only retries=0
     mkdir "$scratch/empty" || break
     local broker=(python3 -I "$HERE/hooks/ticket-edits.py")
     local args=("$tree" "$scratch" "$BLOCKODILE_BIN" "$base")
     why="Could not list tracked project source"
-    BLOCKODILE_RUN="$id" "${broker[@]}" init "${args[@]}" || break
+    if ! BLOCKODILE_RUN="$id" "${broker[@]}" init "${args[@]}" 2>"$scratch/error"; then
+      if grep -q '^SOURCE_LIMIT:' "$scratch/error"; then why="Tracked source list exceeds the 650000 byte source limit"; fi
+      break
+    fi
     max="$(review_rounds "$id")"
     # One review, at most one batch of fixes. Respect a project that disables fixes.
     if (( max > 1 )); then max=1; fi
@@ -1796,7 +1820,9 @@ codex_ticket() {
       ticket_stage "Installing locked dependencies from main"
       why="Dependency setup failed (see $logf.checks)"
       (cd "$tree" && ticket_timed pnpm install --frozen-lockfile) >>"$logf.checks" 2>&1 || break
+      ticket_live || { why="Guards or ticket state changed after dependency setup"; break; }
       if [ -n "$prior" ]; then
+        ticket_stage "Verifying the previously reviewed ticket patch"
         why="Cannot verify the previous local handoff"
         [[ "$prior" = "$WORKSPACE/.worktrees/$id-${repo##*/}."* && "${prior##*.}" =~ ^[a-zA-Z0-9]+$ &&
            "$prior_log" = "$LOGS/$id-"*.jsonl && "$original_base" = "$base" ]] &&
@@ -1813,9 +1839,40 @@ codex_ticket() {
         why="Formatting changed the reviewed handoff. Inspect the worktree before delivery."
         (cd "$tree" && ticket_timed pnpm format) >>"$logf.checks" 2>&1 &&
           ticket_snapshot && cmp -s "$scratch/previous" "$scratch/complete" && ticket_verdict_input || break
+      else
+        ticket_stage "Astra reading tracked sources and implementing the ticket"
       fi
     fi
-    for ((turn=1; turn<=7*(max+1); turn++)); do
+    turn=0
+    while :; do
+      if [ "$mode" = checks ]; then
+        ticket_stage "Running project checks before opening the PR"
+        why="Project checks failed (see $logf.checks)"
+        ticket_live || break 2
+        check_rc=0
+        ticket_checks >"$scratch/checks" 2>&1 || check_rc=$?
+        cat "$scratch/checks" >>"$logf.checks" || break 2
+        # A check may itself change files. Only the exact input diff can pass.
+        ticket_unchanged || { why="Worktree changed during checks"; break 2; }
+        if [ "$check_rc" = 0 ]; then
+          why="Could not save the verified ticket patch"
+          ticket_save_verified || break 2
+          break
+        fi
+        [ "$check_rc" != 124 ] && [ "$check_rc" != 143 ] && [ -f "$scratch/make-started" ] || break 2
+        ticket_live && ticket_diagnostics || break 2
+        why="Compiler or Clippy errors remain after two repairs (see $logf.checks)"
+        (( repairs < 2 )) || break 2
+        why="Could not prepare compiler correction"
+        ticket_repair || break 2
+        turn=0; retries=0; source_retries=0
+      fi
+      turn=$((turn + 1))
+      if (( turn > 7*(max+1) )); then
+        why="Codex exceeded the source request limit"
+        if (( source_retries > 0 )); then why="Source requests exhausted the 650000 byte budget. Request fewer or smaller missing files."; fi
+        break 2
+      fi
       why="Guards or ticket state changed"
       guards_hold "$id" before && [ "$(get "$id" .status)" = running ] || break 2
       seconds=$((limit * SECONDS_PER_MINUTE + start - SECONDS))
@@ -1860,13 +1917,21 @@ codex_ticket() {
           ticket_fix || break 2
           continue
         fi
-        break
+        mode=checks
+        continue
       fi
       why="Invalid edits, unavailable source or policy refusal"
       if ! BLOCKODILE_RUN="$id" "${broker[@]}" next "${args[@]}" 2>"$scratch/error"; then
         if [ -s "$scratch/blocked" ]; then
           why="$(jq -Rrs "$JQ_REDACT"'redact | gsub("[[:cntrl:]]";" ") | .[:400]' "$scratch/blocked")"
           status=blocked; break 2
+        fi
+        if grep -q '^SOURCE_LIMIT:' "$scratch/error"; then
+          why="Source limit exceeded (650000 bytes). Request fewer or smaller missing files."
+          (( source_retries < 2 )) || break 2
+          source_retries=$((source_retries + 1))
+          printf '\n%s\n' "The last read exceeded the cumulative 650000 byte source limit. Prior sources are intact. Request fewer or smaller missing paths, or return edits now." >> "$scratch/input" || break 2
+          continue
         fi
         # A malformed response can be corrected. A policy denial always stops the run.
         if [ -n "$publish" ] && (( retries < 2 )) && grep -Eq '^(json.decoder.JSONDecodeError|KeyError|ValueError: Invalid or out-of-scope)' "$scratch/error"; then
@@ -1878,15 +1943,16 @@ codex_ticket() {
       fi
       if [ -s "$scratch/patch" ]; then
         why="Worktree changed or patch failed validation"
+        if (( repairs > 0 )); then ticket_unchanged || break 2; fi
         guards_hold "$id" before && [ "$(get "$id" .status)" = running ] &&
           [ "$(git -C "$tree" rev-parse HEAD)" = "$base" ] &&
-          git -C "$tree" apply --check "$scratch/patch" && git -C "$tree" apply "$scratch/patch" || break 2
+          git -C "$tree" apply --check --whitespace=fix "$scratch/patch" && git -C "$tree" apply --whitespace=fix "$scratch/patch" || break 2
         mode=review
         if [ -n "$publish" ]; then
           why="Formatting or review preparation failed"
           (cd "$tree" && ticket_timed pnpm format) >>"$logf.checks" 2>&1 && ticket_snapshot || break 2
           # After the fix, check and publish this exact patch without another review.
-          if (( round > 0 )); then break; fi
+          if (( round > 0 || repairs > 0 )); then mode=checks; continue; fi
           ticket_review_input || break 2
         else
           git -C "$tree" diff --no-ext-diff --no-textconv "$base" -- > "$scratch/complete" &&
@@ -1899,10 +1965,7 @@ codex_ticket() {
       fi
       why="Codex exceeded the source request limit"
     done
-    (( turn <= 7*(max+1) )) || break
-    ticket_stage "Running project checks before opening the PR"
-    why="Project checks failed (see $logf.checks)"
-    ticket_live && ticket_checks >>"$logf.checks" 2>&1 || break
+    # Only successful full checks reach this point. Save before the guard gate.
     ticket_stage "Publishing the checked branch and opening a draft PR"
     why="Publication stopped. Check main, the branch and $logf.checks"
     ticket_live || break
@@ -1924,9 +1987,9 @@ codex_ticket() {
   put "$id" --arg s "$status" --arg n "$why" --arg t "$(now)" 'if .status=="running" then .status=$s | .note=$n | .finished=$t | del(.pid) else . end'
   [ "$(get "$id" .status)" = "$status" ] || return
   if [ "$status" = done ] && [ -n "$url" ]; then
-    provider tickets review "$(get "$id" .key)" >/dev/null || log "$id: review column update failed"
+    provider tickets review "$ticket_key" >/dev/null || log "$id: review column update failed"
     # Board transition only. The ticket already used its review before publishing.
-    put "$id" 'del(.deliverySource)'
+    put "$id" 'del(.deliverySource,.verified,.publication,.reviewDigest)'
   fi
   log "$id Codex $status: $why"
   ledger "$id" "$status"
@@ -1956,12 +2019,20 @@ work() {
   local reviewer=claude verified_review="" toolkit="" native_codex=""
   kind="$(get "$id" .kind)"
   resume_msg="$(get "$id" .resumeMsg)"
-  local ticket_model="" target previous
+  local ticket_model="" target previous original_key=""
   if [ "$kind" = ticket ]; then
+    original_key="$(get "$id" .key)"
     target="$(project_of "$id")"
     previous="$(get "$id" .provider)"
     ticket_model="$(project_ticket_model "$target")"
     if [ "$ticket_model" = claude ]; then ticket_model=""; fi
+    # A pending publication must never fall back to a fresh implementation.
+    if jq -e 'has("verified") or has("publication")' "$(item "$id")" >/dev/null &&
+       ! { [ "$ticket_model" = gpt-6.3-astra ] && [ "$CODE_HOST" = github ] &&
+           [ -n "$TICKET_PR_REPOS" ] && in_list "$target" "$TICKET_PR_REPOS" && in_list "$target" "$REPOS"; }; then
+      put "$id" --arg t "$(now)" '.status="failed" | .note="Cannot resume publication. Check project PR opt-in and Astra model." | .finished=$t | del(.pid)'
+      continue_after; return
+    fi
     if [ -n "$resume_msg" ] && { [ -n "$ticket_model" ] || [ "$previous" = codex ]; }; then
       put "$id" --arg t "$(now)" '.status="failed" | .note="Cannot resume an ephemeral Codex ticket. Inspect the worktree and Retry for a fresh run." | .finished=$t | del(.pid,.session,.resumeMsg)'
       continue_after; return
@@ -1991,7 +2062,11 @@ work() {
   if [ -z "$resume_msg" ]; then
     put "$id" --arg t "$(now)" '.status="running" | .started=$t | del(.note,.finished,.noteAt,.thread,.wikiAsked,.wikiDone,.costSoFar)'
     mkdir -p "$STATE/text"
-    text="$(source_text "$id")" || text=""
+    if [ -n "$ticket_model" ]; then
+      text="$(provider tickets show "$original_key" | jq -r '.text // empty')" || text=""
+    else
+      text="$(source_text "$id")" || text=""
+    fi
     [ -n "$text" ] || { put "$id" --arg t "$(now)" --arg n "$(case "$kind" in fix) echo "no review findings on the PR, or its reviews couldn't be read (see autopilot.log)" ;;
         automation) echo "its instructions are empty or can't be read" ;;
         *) echo "could not read the ticket or PR" ;; esac)" '.status="failed" | .note=$n | .finished=$t | del(.pid)'; auto_ended "$id"; continue_after; return; }
@@ -2102,7 +2177,7 @@ work() {
   local limit; limit="$(run_limit "$id")"
   if [ -n "$ticket_model" ]; then
     put "$id" --arg log "$logf" --argjson limit "$limit" '.log=$log | .limit=$limit' || return 1
-    codex_ticket "$id" "$target" "$logf" "$limit"
+    codex_ticket "$id" "$target" "$logf" "$limit" "$original_key"
     return
   fi
   if [[ "$kind" =~ ^(findings|review)$ ]]; then
@@ -3913,7 +3988,7 @@ json() {
   for id in $(ids_where '.status=="running"'); do
     logf="$(get "$id" .log)"; kind="$(get "$id" .kind)"
     if [ "$kind" = ticket ] && [ "$(get "$id" .provider)" = codex ]; then
-      live="$(jq --arg id "$id" --arg m "$(get "$id" .model)" '.[$id]={doing:("Codex working · "+(if $m=="codex" then "default model" else $m end))}' <<<"$live")"
+      live="$(jq --arg id "$id" --arg m "$(get "$id" .model)" --arg stage "$(get "$id" .note)" '.[$id]={doing:(if $stage!="" then $stage else "Codex working · "+(if $m=="codex" then "default model" else $m end) end)}' <<<"$live")"
       continue
     fi
     case "$kind" in review) steps="$REVIEW_STEPS" ;; fix) steps="$FIX_STEPS" ;; mention) steps="$MENTION_STEPS" ;; findings) steps="$FINDINGS_STEPS" ;; automation) steps="$AUTOMATION_STEPS" ;; *) steps="$TICKET_STEPS" ;; esac
