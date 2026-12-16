@@ -30,6 +30,82 @@ def read_banner(stream):
             header = False
 
 
+def diagnostics(path):
+    # Rust errors have a code or a source location. Clippy also emits plain
+    # error headings with a lint name. Ignore generic make and test failures.
+    heading = re.compile(r"^error(?:\[E\d{4}\])?: (.+)")
+    typescript = re.compile(r"^.*?\.(?:tsx?|jsx?|vue)(?:\(\d+,\d+\)|:\d+:\d+):?\s*error TS\d+:")
+    location = re.compile(r"^\s*-->\s+.+\.rs:\d+:\d+")
+    # A heading alone can be a fixture printed by a failing test. Require
+    # Cargo's failure summary or a failed TypeScript compiler phase.
+    cargo_failure = re.compile(r'^error: could not compile `[^`]+`.* due to \d+ previous errors?')
+    ts_command = re.compile(r'^\s*(?:>\s*)?(?:(?:pnpm|npm|npx|yarn)\s+(?:exec\s+)?)?(?:vue-)?tsc(?:\s|$)')
+    ts_failure = re.compile(r'(?:ELIFECYCLE.*(?:failed|exit code)|make(?:\[\d+\])?: \*\*\* \[[^]]*(?:typecheck|type-check|tsc)[^]]*\] Error \d+)', re.I)
+    pending = None
+    kept = []
+    ts_errors = []
+    ts_active = cargo_failed = ts_failed = False
+    with open(path, 'rb') as stream:
+        for raw in stream:
+            line = re.sub(r'\x1b\[[0-9;]*m', '', raw.decode('utf8', 'replace')).strip('\r\n')
+            line = re.sub(r'[\x00-\x1f\x7f]', ' ', line)
+            if re.search(r'^\s*(?:test result: FAILED|failures:|error: test failed|FAIL\s|not ok\b|Bail out!|AssertionError\b)', line):
+                return 1
+            if ts_command.match(line):
+                ts_active = True
+                ts_errors.clear()
+                ts_failed = False
+                continue
+            if re.match(r'^\s*(?:Running (?:unittests|tests/)|running \d+ tests?\b|(?:>\s*)?(?:pnpm|npm|yarn|cargo)\s+(?:run\s+)?test\b)', line):
+                ts_active = cargo_failed = ts_failed = False
+                kept.clear()
+                ts_errors.clear()
+                pending = None
+                continue
+            if cargo_failure.match(line):
+                cargo_failed = True
+                continue
+            if ts_active and ts_errors and ts_failure.search(line):
+                ts_failed = True
+            if len(line) > 2000:
+                continue
+            if typescript.match(line):
+                if ts_active and len(ts_errors) < 40:
+                    ts_errors.append(line)
+                continue
+            if len(kept) >= 40:
+                continue
+            if heading.match(line):
+                pending = line
+                if re.match(r'^error\[E\d{4}\]:', line) or 'clippy::' in line:
+                    kept.append(line)
+                    pending = None
+            elif location.match(line):
+                if pending:
+                    kept.append(pending)
+                    pending = None
+                if kept:
+                    kept.append(line.strip())
+            elif kept and re.match(r'^\s*= (?:help|note): .*clippy::', line):
+                kept.append(line.strip())
+    if ts_failed:
+        kept = ts_errors
+    elif not cargo_failed or not kept:
+        return 1
+    # Drop whole lines at the boundary so a secret is never split before redaction.
+    size = 0
+    for line in kept:
+        line = re.sub(r'(?i)(?:bearer\s+|[\w-]*(?:token|password|secret|api_key)\s*[:=]\s*).*', '[REDACTED]', line)
+        size += len(line.encode()) + 1
+        if size > 12000:
+            break
+        print(line)
+    return 0
+
+
+if sys.argv[1] == 'diagnostics':
+    sys.exit(diagnostics(sys.argv[2]))
+
 signal.signal(signal.SIGTERM, cancel)
 seconds = int(sys.argv[1])
 argv = sys.argv[2:]

@@ -29,6 +29,7 @@ provider() {
 case "$1" in
   trust) guard_sums > "$GUARD_MANIFEST" ;;
   work) main _work search ;;
+  retry) main retry search ;;
   review) id=search; mkdir -p "$HOME/review"; echo test > "$HOME/review/input"; codex_call "$HOME/review" 10 /review ;;
   snapshot) json ;;
   expired) limit=1; start=$((SECONDS - SECONDS_PER_MINUTE)); ticket_timed touch "$HOME/late" ;;
@@ -38,7 +39,13 @@ git init -q -b main "$t/work/web"
 echo 'const search = false;' > "$t/work/web/search.ts"
 mkdir "$t/work/web/.blockodile"
 echo '{"review":{"provider":"codex","maxFixRounds":2},"wiki":{"enabled":false}}' > "$t/work/web/.blockodile/config.json"
-git -C "$t/work/web" add search.ts .blockodile/config.json
+python3 - "$t/work/web" <<'PY'
+from pathlib import Path
+import sys
+for name in ('large-a.ts', 'large-b.ts'):
+    (Path(sys.argv[1]) / name).write_text('x' * 330000 + '\n')
+PY
+git -C "$t/work/web" add search.ts .blockodile/config.json large-a.ts large-b.ts
 git -C "$t/work/web" -c user.email=test@example.com -c user.name=Test commit -qm initial
 git -C "$t/work/web" remote add origin "$t/work/web"
 cat > "$t/bin/blockodile" <<'SH'
@@ -61,8 +68,23 @@ input="$(cat)"
 if [[ "$input" == "The text on stdin"* ]]; then echo "VERDICT: OK" > "$2"; exit; fi
 [[ "$dir" != "$HOME/work/"* ]]
 case "$(cat "$HOME/mode")" in
+  oversized|exhausted)
+    if [[ "$input" == "Review this proposed patch"* ]]; then echo 'Review complete' > "$2"
+    elif [[ "$input" != *'const search = false;'* ]]; then echo '{"read":["search.ts"]}' > "$2"
+    elif [[ "$input" == *'Prior sources are intact'* && "$(cat "$HOME/mode")" = oversized ]]; then
+      [[ "$input" != *'xxxxxxxxxxxxxxxx'* ]]
+      echo '{"edits":[{"path":"search.ts","old":"false","new":"true"}]}' > "$2"
+    else echo '{"read":["large-a.ts","large-b.ts"]}' > "$2"; fi ;;
   deliver)
-    if [[ "$input" == "Review this entire"* ]]; then
+    if [[ "$input" == *'compilerDiagnostics'* ]]; then
+      [[ "$input" == *'[REDACTED]'* && "$input" != *'private-value'* && "$input" != *'unrelated output'* ]]
+      echo repair >> "$HOME/repairs"
+      if [[ "$input" == *'const search = 1;'* ]]; then
+        echo '{"edits":[{"path":"search.ts","old":"1","new":"2"}]}' > "$2"
+      elif [[ "$input" == *'const search = 2;'* ]]; then
+        echo '{"edits":[{"path":"search.ts","old":"2","new":"3"}]}' > "$2"
+      else exit 9; fi
+    elif [[ "$input" == "Review this entire"* ]]; then
       if [ -e "$HOME/block-review" ]; then echo "[P1] unresolved problem" > "$2"
       elif [[ "$input" == *"+const search = true;"* ]]; then echo "[P2] use a string" > "$2"
       else echo "No issues" > "$2"; fi
@@ -79,7 +101,7 @@ case "$(cat "$HOME/mode")" in
   *)
     if [[ "$input" == "Review this proposed patch"* ]]; then echo "Review complete" > "$2"
     elif [[ "$input" == *'const search = false;'* ]]; then
-      echo '{"edits":[{"path":"search.ts","old":"false","new":"true"}]}' > "$2"
+      echo '{"edits":[{"path":"search.ts","old":"false;","new":"true;  "}]}' > "$2"
     else echo '{"read":["search.ts"]}' > "$2"; fi ;;
 esac
 SH
@@ -100,7 +122,7 @@ if engine expired; then exit 1; else [ "$?" = 124 ]; fi
 run_fake ok gpt-6.3-astra
 jq -e '.status=="handoff" and .provider=="codex" and .model=="gpt-6.3-astra" and .session==null and .prs==null' "$f"
 jq -e '.reviewDigest|length==64' "$f"
-grep -q "search = true" "$(jq -r .worktree "$f")/search.ts"
+grep -Fxq 'const search = true;' "$(jq -r .worktree "$f")/search.ts"
 [ "$(grep -c -- '--model gpt-6.3-astra' "$t/calls")" = 4 ]
 grep -q 'exec --ignore-user-config --sandbox read-only' "$t/calls"
 grep -q -- '--disable shell_tool review' "$t/calls"
@@ -117,7 +139,38 @@ cp "${!#}" "$HOME/pr-body"
 echo https://github.com/acme/web/pull/42
 SH
 printf '#!/bin/sh\nexit 0\n' > "$t/bin/pnpm"
-printf '#!/bin/sh\ntouch "$HOME/check-ran"\n' > "$t/bin/make"
+cat > "$t/bin/make" <<'SH'
+#!/bin/sh
+[ "$1" = check ] || exit 2
+cat search.ts >> "$HOME/check-ran"
+case "$(cat "$HOME/check-mode" 2>/dev/null)" in
+  compiler)
+    if grep -q 'search = 1' search.ts; then
+      echo 'unrelated output'
+      echo 'error[E0308]: mismatched types token=private-value'
+      echo '  --> src/lib.rs:3:4'
+      echo 'error: could not compile `web` (lib) due to 1 previous error'
+      exit 2
+    fi ;;
+  clippy)
+    echo 'error: needless borrow password=private-value'
+    echo '  --> src/lib.rs:3:4'
+    echo '  = help: for further information see clippy::needless_borrow'
+    echo 'error: could not compile `web` (lib) due to 1 previous error'
+    exit 2 ;;
+  mixed)
+    echo 'error[E0308]: mismatched types token=private-value'
+    echo '  --> src/lib.rs:3:4'
+    echo 'not ok 1 - expected diagnostic fixture'
+    exit 2 ;;
+  changed-key)
+    item="$HOME/state/items/search.json"
+    jq '.key="acme/web#101"' "$item" > "$item.new" && mv "$item.new" "$item" || exit 2 ;;
+  test) echo 'test result: FAILED'; echo 'error: test failed'; exit 2 ;;
+  guard) echo '# changed during checks' >> "$HOME/prompts/codex-ticket.md" ;;
+esac
+exit 0
+SH
 chmod +x "$t/bin/"*
 git -C "$t/work/web" config user.email test@example.com
 git -C "$t/work/web" config user.name Test
@@ -158,6 +211,108 @@ rm "$t/no-pr"
 engine work
 jq -e --arg h "$saved" '.status=="done" and .checkedHead==$h and .publication==null' "$f"
 if grep -q 'shell_tool review' "$t/calls"; then exit 1; fi
+# A compiler repair uses current sources, then repeats the complete checks.
+: > "$t/calls"; : > "$t/check-ran"; : > "$t/repairs"
+echo compiler > "$t/check-mode"
+jq '.key="acme/web#5" | del(.deliverySource)' "$t/seed" > "$f"
+engine work
+jq -e '.status=="done" and .fixRounds==1 and .compilerRepairs==1 and .verified==null' "$f"
+[ "$(grep -c 'shell_tool review' "$t/calls")" = 1 ]
+[ "$(grep -c '^repair' "$t/repairs")" = 1 ]
+[ "$(cat "$t/check-ran")" = $'const search = 1;\nconst search = 2;' ]
+git -C "$t/work/web" show codex/ticket-5:search.ts | grep -q 'search = 2'
+: > "$t/calls"; : > "$t/repairs"; : > "$t/check-ran"
+echo clippy > "$t/check-mode"
+jq '.key="acme/web#6" | del(.deliverySource)' "$t/seed" > "$f"
+engine work
+jq -e '.status=="failed" and .fixRounds==1 and .compilerRepairs==2 and .verified==null' "$f"
+[ "$(grep -c 'shell_tool review' "$t/calls")" = 1 ]
+[ "$(grep -c '^repair' "$t/repairs")" = 2 ]
+[ "$(grep -c 'search =' "$t/check-ran")" = 3 ]
+: > "$t/repairs"; : > "$t/check-ran"
+echo test > "$t/check-mode"
+jq '.key="acme/web#7" | del(.deliverySource)' "$t/seed" > "$f"
+engine work
+jq -e '.status=="failed" and .compilerRepairs==0 and .verified==null' "$f"
+[ ! -s "$t/repairs" ] && [ "$(grep -c 'search =' "$t/check-ran")" = 1 ] || exit 1
+# Compiler-shaped test output is insufficient, even without a known test prefix.
+printf '%s\n' 'error[E0308]: mismatched types' '  --> src/lib.rs:3:4' 'unexpected fixture' > "$t/fixture"
+if python3 -I "$t/hooks/ticket-process.py" diagnostics "$t/fixture"; then exit 1; fi
+: > "$t/calls"; : > "$t/check-ran"
+echo mixed > "$t/check-mode"
+jq '.key="acme/web#10" | del(.deliverySource)' "$t/seed" > "$f"
+engine work
+jq -e '.status=="failed" and .compilerRepairs==0 and .verified==null' "$f"
+[ ! -s "$t/repairs" ] && [ "$(grep -c 'search =' "$t/check-ran")" = 1 ] || exit 1
+[ "$(grep -c 'shell_tool review' "$t/calls")" = 1 ]
+# A replacement ticket cannot inherit a review while checks are running.
+echo changed-key > "$t/check-mode"
+jq '.key="acme/web#11" | del(.deliverySource)' "$t/seed" > "$f"
+engine work
+jq -e '.status=="failed" and .key=="acme/web#101" and .verified==null and .publication==null and .prs==null' "$f"
+if git -C "$t/work/web" show-ref --verify --quiet refs/heads/codex/ticket-101; then exit 1; fi
+# The check succeeds just as a guard changes. Retry must reuse only this patch.
+echo guard > "$t/check-mode"
+jq '.key="acme/web#8" | del(.deliverySource)' "$t/seed" > "$f"
+engine work
+jq -e '.status=="failed" and (.verified.digest|length)==64 and .publication==null' "$f"
+[ -e "$t/state/PAUSED" ]
+cp "$f" "$t/verified"
+verified_tree="$(jq -r .verified.tree "$f")"
+: > "$t/calls"; : > "$t/check-ran"; rm "$t/check-mode"
+engine trust
+echo 'const search = 99;' > "$verified_tree/search.ts"
+engine retry; engine work
+jq -e '.status=="failed" and .verified!=null and .prs==null' "$f"
+grep -q 'search = 99' "$verified_tree/search.ts"
+echo 'const search = 1;' > "$verified_tree/search.ts"
+jq '.key="acme/web#9"' "$t/verified" > "$f"
+engine retry; engine work
+jq -e '.status=="failed" and .verified!=null and .prs==null' "$f"
+jq '.verified.base="stale"' "$t/verified" > "$f"
+engine retry; engine work
+jq -e '.status=="failed" and .verified!=null and .prs==null' "$f"
+cp "$t/verified" "$f"
+engine retry; engine work
+jq -e '.status=="done" and .verified==null and .publication==null and .fixRounds==1' "$f"
+[ ! -s "$t/calls" ] && [ ! -s "$t/check-ran" ] || exit 1
+git -C "$t/work/web" show codex/ticket-8:search.ts | grep -q 'search = 1'
+# A key change immediately after commit prevents promotion. Restoring the
+# original key must recover the exact commit without repeating any work.
+cat > "$t/work/web/.git/hooks/post-commit" <<'SH'
+#!/bin/sh
+item="$HOME/state/items/search.json"
+jq '.key="acme/web#102"' "$item" > "$item.new" && mv "$item.new" "$item"
+SH
+chmod +x "$t/work/web/.git/hooks/post-commit"
+jq '.key="acme/web#12" | del(.deliverySource)' "$t/seed" > "$f"
+engine work
+rm "$t/work/web/.git/hooks/post-commit"
+jq -e '.status=="failed" and .key=="acme/web#102" and .verified.key=="acme/web#12" and .publication==null and .prs==null' "$f"
+committed_tree="$(jq -r .verified.tree "$f")"
+saved="$(git -C "$committed_tree" rev-parse HEAD)"
+[ "$(git -C "$committed_tree" rev-parse HEAD^)" = "$(jq -r .verified.base "$f")" ]
+: > "$t/calls"; : > "$t/check-ran"
+engine retry; engine work
+jq -e '.status=="failed" and .verified!=null and .publication==null' "$f"
+jq '.key=.verified.key' "$f" > "$t/interrupted"
+jq '.verified.digest=("0" * 64)' "$t/interrupted" > "$f"
+engine retry; engine work
+jq -e '.status=="failed" and .verified!=null and .prs==null' "$f"
+cp "$t/interrupted" "$f"
+echo 'const search = 99;' > "$committed_tree/search.ts"
+engine retry; engine work
+jq -e '.status=="failed" and .verified!=null and .prs==null' "$f"
+grep -q 'search = 99' "$committed_tree/search.ts"
+echo 'const search = 1;' > "$committed_tree/search.ts"
+engine retry; engine work
+jq -e --arg h "$saved" '.status=="done" and .checkedHead==$h and .verified==null and .publication==null' "$f"
+[ "$(git -C "$t/work/web" rev-parse codex/ticket-12)" = "$saved" ]
+[ ! -s "$t/calls" ] && [ ! -s "$t/check-ran" ] || exit 1
+run_fake oversized gpt-6.3-astra
+jq -e '.status=="handoff"' "$f"
+run_fake exhausted gpt-6.3-astra
+jq -e '.status=="failed" and (.note|contains("650000"))' "$f"
 run_fake blocked codex
 jq -e '.status=="blocked" and (.note|contains("Missing project requirement"))' "$f"
 run_fake empty codex

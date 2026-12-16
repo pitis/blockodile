@@ -96,3 +96,17 @@ The repository must also appear in `ticketPrRepos` to publish a draft. The ticke
 in `autopilot.sh` reads the verified main configuration and requires an enabled Codex reviewer.
 It runs one review before publication, applies at most one batch of fixes and runs the checks
 in `hooks/ticket-delivery.sh`. A local handoff has no PR. The owner merges a published PR.
+
+An oversized source request leaves the previous context intact. Astra can request fewer or
+smaller files within the 650000-byte budget. Compiler and Clippy errors can trigger up to two
+minimal corrections using redacted diagnostics and current tracked sources. Each correction
+repeats the full checks without another review or findings batch. Test failures stop delivery.
+
+Successful checks save a checkpoint on the ticket before the publication guard gate. If a guard
+changes, inspect it and restore trust before choosing Retry. Publication resumes only for the
+same ticket, opted-in project, Astra model, enabled Codex reviewer, worktree, main commit and
+checked diff. A mismatch leaves the worktree available for inspection. After commit, Retry
+reuses the saved commit. If the worker stopped before recording that commit, Retry checks
+that the worktree is clean and the commit has main as its only parent and exactly the tested
+diff. The ticket key must match the one used for implementation and review both when checks
+finish and when the commit is recorded. Successful draft publication clears the checkpoints.
