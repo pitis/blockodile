@@ -1741,8 +1741,8 @@ pub fn board_open_count(tickets: &[BoardTicket], repo: Option<&str>, trackers: &
 
 /// The project's tickets in columns, in the tracker's order within each: its other statuses (Needs
 /// decision), then To do, In Progress, In Review and Done, which always show. What can start is To do
-/// and what's finished is Done, whatever the tracker calls them; a ticket Autopilot is on is In
-/// Progress, before the tracker has heard. `find` keeps the matches, and the columns stay.
+/// and what's finished is Done, whatever the tracker calls them. Only a locally running ticket
+/// advances from To do to In Progress. `find` keeps the matches, and the columns stay.
 // shortcut: a tracker's other statuses all come first, in the order tickets show them: QA before To
 // do. Read each tracker's own column order when a team needs it.
 pub fn board_lanes(
@@ -1770,13 +1770,15 @@ pub fn board_lanes(
     let mut extra = 0;
     let find = find.trim().to_lowercase();
     for t in tickets.iter().filter(|t| ticket_in_repo(t, repo, trackers)) {
-        let on = holding(items, &t.key).is_some_and(run_going);
-        let at = if on {
+        let on = t.ready
+            && !t.done
+            && holding(items, &t.key).is_some_and(|i| i.kind == "ticket" && i.status == "running");
+        let at = if t.done {
+            extra + 3
+        } else if on {
             extra + 1
         } else if t.ready {
             extra
-        } else if t.done {
-            extra + 3
         } else if let Some(i) = (lanes.iter()).position(|l| l.name.eq_ignore_ascii_case(&t.status))
         {
             i
@@ -6178,27 +6180,69 @@ mod tests {
     }
 
     #[test]
-    fn a_ticket_autopilot_is_on_is_in_progress() {
+    fn only_a_running_ticket_advances_from_to_do() {
         let held = |status: &str| Item {
             id: "x".into(),
+            kind: "ticket".into(),
             key: Some("r#1".into()),
             status: status.into(),
             ..Item::default()
         };
         let t = [board_ticket("r#1", "Todo")];
-        for status in ["running", "queued", "paused"] {
+        let got = lane_keys(&board_lanes(&t, &[held("running")], Some("r"), "", ""));
+        assert_eq!(got[1].1, ["r#1"]);
+        assert!(got[0].1.is_empty());
+        for status in [
+            "queued", "paused", "skipped", "failed", "blocked", "flagged", "behind", "handoff",
+            "cancelled", "done", "unknown",
+        ] {
             let got = lane_keys(&board_lanes(&t, &[held(status)], Some("r"), "", ""));
-            assert_eq!(
-                got[1],
-                ("In Progress".to_string(), vec!["r#1".to_string()]),
-                "{status}"
-            );
+            assert_eq!(got[0].1, ["r#1"], "{status}");
+            assert!(got[1].1.is_empty(), "{status}");
         }
-        let got = lane_keys(&board_lanes(&t, &[held("done")], Some("r"), "", ""));
+        assert!(run_going(&held("queued")));
+    }
+
+    #[test]
+    fn mixed_board_tickets_keep_tracker_columns_and_order() {
+        let tickets = [
+            board_ticket("r#1", "Todo"),
+            board_ticket("r#2", "Todo"),
+            board_ticket("r#3", "Todo"),
+            board_ticket("r#4", "Todo"),
+            board_ticket("r#5", "Todo"),
+            board_ticket("r#6", "In Review"),
+            board_ticket("r#7", "Done"),
+            board_ticket("r#8", "QA"),
+            board_ticket("r#9", "In Progress"),
+        ];
+        let items = [
+            ("r#1", "queued"),
+            ("r#2", "running"),
+            ("r#3", "paused"),
+            ("r#4", "skipped"),
+            ("r#5", "failed"),
+            ("r#6", "running"),
+            ("r#7", "running"),
+            ("r#8", "running"),
+            ("r#9", "queued"),
+        ]
+        .map(|(key, status)| Item {
+            kind: "ticket".into(),
+            key: Some(key.into()),
+            status: status.into(),
+            ..Item::default()
+        });
+        let got = lane_keys(&board_lanes(&tickets, &items, Some("r"), "", ""));
         assert_eq!(
-            got[0],
-            ("To do".to_string(), vec!["r#1".to_string()]),
-            "finished: as the tracker says"
+            got,
+            [
+                ("QA".into(), vec!["r#8".into()]),
+                ("To do".into(), vec!["r#1".into(), "r#3".into(), "r#4".into(), "r#5".into()]),
+                ("In Progress".into(), vec!["r#2".into(), "r#9".into()]),
+                ("In Review".into(), vec!["r#6".into()]),
+                ("Done".into(), vec!["r#7".into()]),
+            ]
         );
     }
 
