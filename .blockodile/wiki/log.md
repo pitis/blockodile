@@ -546,3 +546,11 @@ The [[wiki/architecture/desktop-project-page|Workflow tab]] lets each project ch
 ## [2026-12-17 01:48] fix | Worktree access and bounded corrections (#90)
 
 Claude receives access to the selected external worktree directories on launch and resume. The [[wiki/architecture/desktop-run-page|run page]] discovers managed clones when repositories are unrestricted. Codex can request changed files separately when a correction exceeds the source view.
+
+## [2026-12-17 02:38] feature | Native Codex ticket worktrees
+
+Codex searches and edits the ticket worktree directly. The [[wiki/architecture/autopilot-settings|worker]] checks policy before launch and validates the diff before review. Source size, caching and turn settings have been retired.
+
+## [2026-12-17 03:01] fix | Isolate ticket checks
+
+The [[wiki/architecture/autopilot-settings|ticket worker]] now isolates project commands, checks ignored files and nested build paths, accepts bracket routes and times policy checks against the ticket deadline.
