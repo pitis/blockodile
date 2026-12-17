@@ -558,3 +558,7 @@ The [[wiki/architecture/autopilot-settings|ticket worker]] now isolates project 
 ## [2026-12-17 03:38] feature | Run Blockodile in Herdr
 
 The [[wiki/architecture/herdr-console|Herdr console]] opens Board, Queue and Reviews on the existing engine and shares the window's QA and merge gates. The terminal installation needs no app bundle.
+
+## [2026-12-17 04:00] fix | Herdr review safeguards
+
+The [[wiki/architecture/herdr-console|Herdr console]] verifies PR authorization and ready results, scopes workspaces to the selected settings and disambiguates review files.

@@ -57,7 +57,9 @@ Keep macOS approval dialogs enabled for held items and guard changes.
 From a shell, prefix commands with `blockodile herdr` and use full item IDs, links or
 `owner/repo#number` instead of row numbers. For example, `blockodile herdr queue --json`.
 GitHub QA runs the PR's code locally. Ready, QA and merge require interactive confirmation of
-the exact head. A stale PR needs `sync` and another review before merging.
+the exact head and macOS approval. These three commands use the owner's standard configuration
+and state paths and refuse alternate paths. Other tab actions inherit the selected config,
+state and settings. A stale PR needs `sync` and another review before merging.
 
 ## Install
 

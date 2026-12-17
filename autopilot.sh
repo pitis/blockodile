@@ -1249,7 +1249,17 @@ wiki_since() {
 # Where a PR's findings are kept, for the window's Changes tab (save_findings). The engine writes it with put_file,
 # one writer at a time. shortcut: the window's own writes (a Dismiss, a comment, a focus) take no lock, so one made
 # in the same instant as the engine's can be lost; give the window the lock if that is seen.
-findings_file() { echo "$STATE/findings/$(id_for "$1")-$2.json"; }
+# Keep existing simple keys. A hyphen in either component makes the old separator ambiguous.
+findings_file() {
+  local old="$STATE/findings/$(id_for "$1")-$2.json" file
+  if [[ "$1" != *-* ]]; then echo "$old"; return; fi
+  file="$STATE/findings/${1//\//+}-$2.json"
+  if [ ! -e "$file" ] && [ -f "$old" ] && jq -e --arg url "https://github.com/$1/pull/$2" '.url==$url' "$old" >/dev/null 2>&1; then
+    echo "$old"
+  else
+    echo "$file"
+  fi
+}
 # A PR's findings file ($1), there and readable. One that isn't (a hand edit, a cut write) would make every review of
 # the PR "unreadable" for good: it is moved aside, said in the log and on its review's item ($2), and begun again,
 # reviewed by itself if that item says so.
@@ -4408,7 +4418,11 @@ main() {
   case "${1:-}" in
     _work) work "$2"; if [ "${3:-}" = --linger ]; then sleep "$WINDOW_LINGER"; fi ;;
     _continue) continue_queue ;;
-    console|terminal-pr)
+    report)
+      [[ "${2:-}" =~ ^([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)#([1-9][0-9]{0,8})$ ]] || exit 1
+      repo="${BASH_REMATCH[1]}"; n="${BASH_REMATCH[2]}"
+      jq -e --arg url "https://github.com/$repo/pull/$n" 'if .url==$url then . else error("Report identity mismatch") end' "$(findings_file "$repo" "$n")" ;;
+    console|terminal-pr|terminal-context)
       [ -z "${BLOCKODILE_RUN:-}" ] && ! from_a_run || { echo "a run cannot control the console" >&2; exit 1; }
       if [ "$1" = console ]; then
         . "$HERE/hooks/herdr-console.sh" && console
@@ -4418,7 +4432,15 @@ main() {
         in_list "$repo" "$REPOS" && [ "$CODE_HOST" = github ] || { echo "Not a configured GitHub project" >&2; exit 1; }
         [ -x "$HERE/../terminal-pr" ] || { echo 'Install the PR helper with make terminal' >&2; exit 1; }
         [ -z "$(guard_changes)" ] || { echo "Review changed guards first" >&2; exit 1; }
-        exec "$HERE/../terminal-pr" --terminal-pr "$2" "$3" "$WORKSPACE/${repo##*/}" "$STATE"
+        case "$2" in qa|merge|ready) ;; *) exit 1 ;; esac
+        if [ "$1" = terminal-context ]; then
+          if [ -n "${4:-}" ]; then
+            [[ "$4" =~ ^[0-9a-f]{40}$ ]] && dialog_approves "Allow $2 for $3 at $4?" >&2 || exit 1
+          fi
+          jq -n --arg dir "$WORKSPACE/${repo##*/}" --arg state "$STATE" '{dir:$dir,state:$state}'
+        else
+          exec "$HERE/../terminal-pr" --terminal-pr "$2" "$3"
+        fi
       fi ;;
     herdr) herdr_ready && echo "Herdr session \"$HERDR_SESSION\" ready" ;;
     takeover) take_over "$2" "${3:-}" ;;

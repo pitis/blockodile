@@ -1,6 +1,12 @@
 # Sourced by the installed engine. Never type into a pre-existing pane.
 console_tabs() (
   local ws="" page out tab pane command snapshot first="" saved="$STATE/console-workspace"
+  local config="$AUTOPILOT_CONFIG" state="$STATE" settings="$SETTINGS" scope
+  [[ "$config" = /* ]] || config="$PWD/$config"
+  [[ "$state" = /* ]] || state="$PWD/$state"
+  [[ "$settings" = /* ]] || settings="$PWD/$settings"
+  scope="$(printf '%s\0' "$HERDR_SESSION" "$config" "$state" "$settings" | sha256 | cut -d' ' -f1)" || exit 1
+  saved="$STATE/console-workspace-$scope"
   lock "$STATE/console.lock" || { echo "Workspace setup is already running" >&2; exit 1; }
   trap 'rm -rf "$STATE/console.lock"' EXIT
   snapshot="$(herdr_ api snapshot | jq -ce '.result.snapshot')" || exit 1
@@ -22,7 +28,8 @@ console_tabs() (
       fi
       tab="$(jq -er '.result.tab.tab_id | select(length>0)' <<<"$out")" || exit 1
       pane="$(jq -er '.result.root_pane.pane_id | select(length>0)' <<<"$out")" || exit 1
-      printf -v command 'exec %q herdr view %q' "$BLOCKODILE_BIN" "$page"
+      printf -v command 'exec /usr/bin/env AUTOPILOT_CONFIG=%q AUTOPILOT_STATE=%q BLOCKODILE_SETTINGS=%q %q herdr view %q' \
+        "$config" "$state" "$settings" "$BLOCKODILE_BIN" "$page"
       if ! herdr_ tab rename "$tab" "$page" >/dev/null || ! herdr_ pane run "$pane" "$command" >/dev/null; then
         herdr_ tab close "$tab" >/dev/null 2>&1
         exit 1

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { AGENT_COMMANDS, agentPaths, asRoot, runEngine } from './agent.js';
@@ -156,15 +156,7 @@ function action([cmd, ...args]: string[]): number {
         spawnSync('gh', ['pr', 'diff', m[3], '-R', m[1] + '/' + m[2]], { stdio: 'inherit' })
           .status ?? 1
       );
-    if (cmd === 'report') {
-      const path = join(
-        process.env.AUTOPILOT_STATE || agentPaths().state,
-        'findings',
-        m.slice(1).join('-') + '.json',
-      );
-      console.log(JSON.stringify(JSON.parse(readFileSync(path, 'utf8')), null, 2));
-      return 0;
-    }
+    if (cmd === 'report') return runEngine(['report', args[0]]);
     return runEngine(['terminal-pr', cmd, args[0]]);
   }
   if (Object.hasOwn(AGENT_COMMANDS, cmd)) return runEngine([AGENT_COMMANDS[cmd], ...args]);

@@ -250,7 +250,7 @@ pub fn merge_check(
 
 /// Where `url`'s results are kept, beside its findings: `<state>/qa/<repo>-<n>.json`.
 pub fn path(state: &Path, url: &str) -> Option<PathBuf> {
-    let p = crate::findings::path(state, url)?;
+    let p = crate::findings::legacy_path(state, url)?;
     Some(state.join("qa").join(p.file_name()?))
 }
 

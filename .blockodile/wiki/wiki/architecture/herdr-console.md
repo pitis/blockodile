@@ -24,3 +24,12 @@ the user's editor. Approval still uses the engine's macOS dialog.
 The headless PR entry point checks the configured clone's origin and the GitHub head.
 It calls [[wiki/architecture/qa|QA]] and the same [[wiki/architecture/sync-before-merge|merge preflight]]
 as the window. A behind branch needs a separate sync command and a fresh human confirmation.
+
+Tabs inherit the resolved config, settings and state paths. Workspace reuse is scoped to
+those paths and the Herdr session. The report command uses the engine's findings key and
+checks the stored PR URL. For hyphenated names the owner and repository are joined with
+`+`. A matching legacy report stays readable.
+
+Ready, QA and merge use the owner's installed helper and standard configuration paths.
+The helper asks the installed engine to resolve the allowed clone and state, checks again
+during confirmation and requires macOS approval. Ready rereads the PR after the change.
