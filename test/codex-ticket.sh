@@ -8,9 +8,10 @@ export HOME="$t" PATH="$t/bin:$PATH" AUTOPILOT_STATE="$t/state" AUTOPILOT_CONFIG
 export BLOCKODILE_SETTINGS="$t/settings.json" BLOCKODILE_BIN="$t/bin/blockodile" GH_TOKEN=not-for-workers
 mkdir -p "$t/bin" "$t/work/web/.git"
 cp -R "$root/hooks" "$root/prompts" "$root/providers" "$t/"
+cp "$root/test/codex-session.py" "$t/"
 sed '$d' "$root/autopilot.sh" > "$t/autopilot.sh"
 cat >> "$t/autopilot.sh" <<'SH'
-disk_repo() { echo acme/web; }
+disk_repo() { if [[ "$1" == *"other project" ]]; then echo other/web; else echo acme/web; fi; }
 notify() { :; }
 queue_findings() { echo "$1#$2" > "$HOME/review-queued"; }
 git() {
@@ -32,6 +33,18 @@ case "$1" in
   retry) main retry search ;;
   review) id=search; mkdir -p "$HOME/review"; echo test > "$HOME/review/input"; codex_call "$HOME/review" 10 /review ;;
   snapshot) json ;;
+  disk) disk_scan ;;
+  prompt) render_prompt search ;;
+  launch)
+    args=()
+    run_worktrees search "$2" destinations args
+    printf '%s\n' "${args[@]}" ;;
+  unrestricted) REPOS=""; jq "del(.repo)" "$ITEMS/search.json" > "$ITEMS/unassigned.json"; render_prompt unassigned ticket ;;
+  existing) ticket_tree_path "$2" search acme/web ;;
+  roots) worktree_roots ;;
+  root) worktree_root "$2" ;;
+  legacy) ticket_tree_path "$WORKSPACE/.worktrees/search-web.Ab123456" search acme/web ;;
+  wrong) ticket_tree_path "$WORKSPACE/.worktrees/unrelated/search-web.Ab123456" search acme/web ;;
   expired) limit=1; start=$((SECONDS - SECONDS_PER_MINUTE)); ticket_timed touch "$HOME/late" ;;
 esac
 SH
@@ -64,62 +77,23 @@ if [[ "$*" == *" review -o "* && -z "${BLOCKODILE_LOCAL_TICKET:-}" ]]; then echo
 while [ "$1" != -C ]; do shift; done
 dir="$2"
 [ "$PWD" -ef "$dir" ]
-if [[ "$*" != *"--model"* ]]; then echo "model: gpt-default-example" >&2; else echo "model: gpt-6.3-astra" >&2; fi
-echo "reasoning effort: medium" >&2
+case "$*" in
+  *"--model gpt-6-luna"*) echo "model: gpt-6-luna" >&2; echo "reasoning effort: low" >&2 ;;
+  *"--model gpt-6.3-astra"*) echo "model: gpt-6.3-astra" >&2; echo "reasoning effort: medium" >&2 ;;
+  *) echo "model: gpt-default-example" >&2; echo "reasoning effort: medium" >&2 ;;
+esac
+[[ "$dir" != "$HOME/work/"* ]]
+if [[ "$*" == *"mcp_servers.blockodile.args="* ]]; then exec python3 "$HOME/codex-session.py" "$@"; fi
 while [ "$1" != -o ]; do shift; done
 input="$(cat)"
-if [[ "$input" == "The text on stdin"* ]]; then echo "VERDICT: OK" > "$2"; exit; fi
-[[ "$dir" != "$HOME/work/"* ]]
-case "$(cat "$HOME/mode")" in
-  limits)
-    echo read >> "$HOME/limit-reads"
-    if [[ "$input" == "Review this proposed patch"* ]]; then echo 'Review complete' > "$2"; exit; fi
-    [[ "$input" == *'Source turn '*" of 36."* && "$input" == *'"viewBytes": 250000'* && "$input" == *'"sourceMode": "full"'* ]]
-    echo '{"read":["window1.rs"]}' > "$2" ;;
-  window)
-    if [[ "$input" == "Review this proposed patch"* ]]; then echo 'Review complete' > "$2"
-    elif [[ "$input" == *'let answer = 2;'* ]]; then
-      [[ "$input" == *'const search = false;'* ]]
-      echo '{"edits":[{"path":"window2.rs","old":"let answer = 2;","new":"let answer = 3;"},{"path":"search.ts","old":"false","new":"true"}]}' > "$2"
-    elif [[ "$input" == *'fn window2()'* ]]; then
-      echo '{"focus":{"window2.rs":["fn window2"]}}' > "$2"
-    else echo '{"read":["search.ts","window1.rs","window2.rs"]}' > "$2"; fi ;;
-  oversized|exhausted)
-    if [[ "$input" == "Review this proposed patch"* ]]; then echo 'Review complete' > "$2"
-    elif [[ "$input" != *'const search = false;'* ]]; then echo '{"read":["search.ts"]}' > "$2"
-    elif [[ "$input" == *'Prior sources are intact'* && "$(cat "$HOME/mode")" = oversized ]]; then
-      [[ "$input" != *'xxxxxxxxxxxxxxxx'* ]]
-      echo '{"edits":[{"path":"search.ts","old":"false","new":"true"}]}' > "$2"
-    else echo '{"read":["large-a.ts","large-b.ts"]}' > "$2"; fi ;;
-  deliver)
-    if [[ "$input" == *'compilerDiagnostics'* ]]; then
-      [[ "$input" == *'[REDACTED]'* && "$input" != *'private-value'* && "$input" != *'unrelated output'* ]]
-      echo repair >> "$HOME/repairs"
-      if [[ "$input" == *'const search = 1;'* ]]; then
-        echo '{"edits":[{"path":"search.ts","old":"1","new":"2"}]}' > "$2"
-      elif [[ "$input" == *'const search = 2;'* ]]; then
-        echo '{"edits":[{"path":"search.ts","old":"2","new":"3"}]}' > "$2"
-      else exit 9; fi
-    elif [[ "$input" == "Review this entire"* ]]; then
-      if [ -e "$HOME/block-review" ]; then echo "[P1] unresolved problem" > "$2"
-      elif [[ "$input" == *"+const search = true;"* ]]; then echo "[P2] use a string" > "$2"
-      else echo "No issues" > "$2"; fi
-    elif [[ "$input" == "Classify the following"* ]]; then echo '{"status":"clean"}' > "$2"
-    elif [[ "$input" == *"Fix the review findings"* ]]; then echo '{"edits":[{"path":"search.ts","old":"true","new":"1"}]}' > "$2"
-    elif [[ "$input" == *'const search = false;'* ]]; then
-      echo '{"edits":[{"path":"search.ts","old":"false","new":"true"}]}' > "$2"
-    else echo '{"read":["search.ts"]}' > "$2"; fi ;;
-  timeout) sleep 12 ;;
-  blocked) echo '{"blocked":"Missing project requirement"}' > "$2" ;;
-  error) exit 7 ;;
-  empty) echo '{}' > "$2" ;;
-  outside) echo '{"read":["../bad"]}' > "$2" ;;
-  *)
-    if [[ "$input" == "Review this proposed patch"* ]]; then echo "Review complete" > "$2"
-    elif [[ "$input" == *'const search = false;'* ]]; then
-      echo '{"edits":[{"path":"search.ts","old":"false;","new":"true;  "}]}' > "$2"
-    else echo '{"read":["search.ts"]}' > "$2"; fi ;;
-esac
+if [[ "$input" == "The text on stdin"* ]]; then echo "VERDICT: OK" > "$2"
+elif [[ "$input" == "Review this proposed patch"* ]]; then echo "Review complete" > "$2"
+elif [[ "$input" == "Review this entire"* ]]; then
+  if [ -e "$HOME/block-review" ]; then echo "[P1] unresolved problem" > "$2"
+  elif [[ "$input" == *"+const search = true;"* ]]; then echo "[P2] use a string" > "$2"
+  else echo "No issues" > "$2"; fi
+elif [[ "$input" == "Classify the following"* ]]; then echo '{"status":"clean"}' > "$2"
+else exit 9; fi
 SH
 printf '#!/bin/sh\ntouch "$HOME/bad"\nexit 1\n' > "$t/bin/claude"
 chmod +x "$t/bin/"*
@@ -132,6 +106,10 @@ run_fake() {
     jq '.autopilot.ticketSourcesByRepo="ACME/Web=250,2,0,full,36 acme/web2=900,4,4,window,14"' "$BLOCKODILE_SETTINGS" > "$t/custom"
     mv "$t/custom" "$BLOCKODILE_SETTINGS"
   fi
+  if [ -n "${3:-}" ]; then
+    jq --arg helpers "$3" '.autopilot.codexHelperByRepo=$helpers' "$BLOCKODILE_SETTINGS" > "$t/new"
+    mv "$t/new" "$BLOCKODILE_SETTINGS"
+  fi
   engine trust
   echo '{"id":"search","kind":"ticket","key":"acme/web#1","repo":"acme/web","status":"queued","title":"Search"}' > "$f"
   AUTOPILOT_SECONDS_PER_MINUTE=8 engine work
@@ -139,15 +117,72 @@ run_fake() {
 }
 if engine expired; then exit 1; else [ "$?" = 124 ]; fi
 [ ! -e "$t/late" ]
+# A revision fits the view even when its changed files only fit separately.
+(
+  cd "$t/work/web"
+  mkdir "$t/broker"
+  export BLOCKODILE_RUN=search
+  broker() { python3 -I "$t/hooks/ticket-edits.py" "$1" "$PWD" "$t/broker" "$BLOCKODILE_BIN" HEAD 250 2 full 24; }
+  echo "Fix the review findings" > "$t/broker/task"
+  for n in 1 2; do
+    head -n 10000 "window$n.rs" > "$t/current"
+    echo "fn changed$n() {}" >> "$t/current"
+    mv "$t/current" "window$n.rs"
+  done
+  broker revise
+  [ "$(wc -c < "$t/broker/input")" -lt 250000 ]
+  tail -1 "$t/broker/input" | jq -e '.changed==["window1.rs","window2.rs"]'
+  for n in 1 2; do
+    jq -nc --arg p "window$n.rs" '{read:[$p]}' > "$t/broker/output"
+    broker session
+    grep -Fq "fn changed$n()" "$t/broker/input"
+  done
+  git restore -- window1.rs window2.rs
+)
+project="$t/my project"
+git init -q -b main "$project"
+git init -q -b main "$t/other project"
+mkdir -p "$t/state"
+jq -n --arg web "$project" --arg other "$t/other project" '{folders:{w:{folder:$web}}, kept:[{folder:$other}]}' > "$t/state/projects.json"
 run_fake ok gpt-6.3-astra
+[[ "$(jq -r .worktree "$f")" == "$project/.blockodile/worktrees/search-web."* ]]
+[ -z "$(git -C "$project" status --porcelain)" ]
+[ "$(engine root other/web)" = "$t/other project/.blockodile/worktrees" ]
+[ "$(engine root acme/api)" = "$t/work/api/.blockodile/worktrees" ]
+[ "$(engine launch ticket)" = "$(printf '%s\n' --add-dir "$project/.blockodile/worktrees")" ]
+[ -z "$(engine launch review)" ]
+[ "$(engine launch fix)" = "$(printf '%s\n' --add-dir "$project/.blockodile/worktrees")" ]
+engine legacy
+if engine wrong; then exit 1; fi
+engine prompt | grep -F "$project/.blockodile/worktrees" >/dev/null
+engine disk | jq -e --arg tree "$(jq -r .worktree "$f")" 'any(.[]; .path==$tree and .ticket=="search" and .kind=="worktree")'
+engine unrestricted | grep -F "acme/web => $project/.blockodile/worktrees" >/dev/null
+# A linked checkout can be a saved project too. A second matching origin
+# changes only the next destination, never ownership of the previous tree.
+tree="$(jq -r .worktree "$f")"
+cp "$t/state/projects.json" "$t/projects.saved"
+jq --arg tree "$tree" '.kept += [{folder:$tree}]' "$t/projects.saved" > "$t/state/projects.json"
+[ "$(engine root acme/web)" = "$t/work/web/.blockodile/worktrees" ]
+engine existing "$tree"
+jq --arg tree "$tree" '{folders:{w:{folder:$tree}}}' "$t/projects.saved" > "$t/state/projects.json"
+[ "$(engine root acme/web)" = "$tree/.blockodile/worktrees" ]
+mkdir -p "$tree/.blockodile/worktrees"
+engine roots | grep -Fx "$tree/.blockodile/worktrees" >/dev/null
+rmdir "$tree/.blockodile/worktrees"
+mv "$t/projects.saved" "$t/state/projects.json"
+ln -s "$t/work" "$t/other project/.blockodile"
+if engine root other/web; then exit 1; fi
 jq -e '.status=="handoff" and .provider=="codex" and .model=="gpt-6.3-astra" and .session==null and .prs==null' "$f"
 jq -e '.reviewDigest|length==64' "$f"
 grep -Fxq 'const search = true;' "$(jq -r .worktree "$f")/search.ts"
-[ "$(grep -c -- '--model gpt-6.3-astra' "$t/calls")" = 4 ]
+[ "$(grep -c -- '--model gpt-6.3-astra' "$t/calls")" = 2 ]
 grep -q 'exec --ignore-user-config --sandbox read-only' "$t/calls"
 grep -q -- '--disable shell_tool review' "$t/calls"
 if grep -Eq 'bypass|--add-dir|--trust' "$t/calls"; then exit 1; fi
-[ "$(grep -c -- 'model_reasoning_effort=medium' "$t/calls")" = 4 ]
+[ "$(grep -c -- 'model_reasoning_effort=medium' "$t/calls")" = 2 ]
+[ "$(grep -c -- '--model gpt-6-luna -c model_reasoning_effort=low' "$t/calls")" = 1 ]
+[ "$(grep -c 'mcp_servers.blockodile.args' "$t/calls")" = 1 ]
+grep -q 'mcp_servers.blockodile.tools.ticket.approval_mode="approve"' "$t/calls"
 engine review
 tail -1 "$t/calls" | grep -q -- '--model gpt-6.3-astra -c model_reasoning_effort=medium -c review_model=gpt-6.3-astra review'
 cat > "$t/bin/gh" <<'SH'
@@ -187,7 +222,7 @@ case "$(cat "$HOME/check-mode" 2>/dev/null)" in
     item="$HOME/state/items/search.json"
     jq '.key="acme/web#101"' "$item" > "$item.new" && mv "$item.new" "$item" || exit 2 ;;
   test) echo 'test result: FAILED'; echo 'error: test failed'; exit 2 ;;
-  guard) echo '# changed during checks' >> "$HOME/prompts/codex-ticket.md" ;;
+  guard) echo '# changed during checks' >> "$HOME/prompts/codex-session.md" ;;
 esac
 exit 0
 SH
@@ -239,6 +274,8 @@ engine work
 jq -e '.status=="done" and .fixRounds==1 and .compilerRepairs==1 and .verified==null' "$f"
 [ "$(grep -c 'shell_tool review' "$t/calls")" = 1 ]
 [ "$(grep -c '^repair' "$t/repairs")" = 1 ]
+[ "$(grep -c 'mcp_servers.blockodile.args' "$t/calls")" = 1 ]
+[ "$(grep -c -- '--model gpt-6-luna' "$t/calls")" = 1 ]
 [ "$(cat "$t/check-ran")" = $'const search = 1;\nconst search = 2;' ]
 git -C "$t/work/web" show codex/ticket-5:search.ts | grep -q 'search = 2'
 : > "$t/calls"; : > "$t/repairs"; : > "$t/check-ran"
@@ -336,6 +373,11 @@ run_fake window gpt-6.3-astra
 jq -e '.status=="handoff"' "$f"
 grep -q 'let answer = 3;' "$(jq -r .worktree "$f")/window2.rs"
 grep -q 'const search = true;' "$(jq -r .worktree "$f")/search.ts"
+mv "$t/state/projects.json" "$t/old-projects.json"
+run_fake ok gpt-6.3-astra "ACME/Web=worker other/repo=gpt-6-luna"
+[[ "$(jq -r .worktree "$f")" == "$t/work/web/.blockodile/worktrees/search-web."* ]]
+[ "$(grep -c -- '--model gpt-6.3-astra' "$t/calls")" = 3 ]
+jq -e '.status=="handoff"' "$f"
 run_fake oversized gpt-6.3-astra
 jq -e '.status=="handoff"' "$f"
 run_fake exhausted gpt-6.3-astra
@@ -344,10 +386,12 @@ run_fake blocked codex
 jq -e '.status=="blocked" and (.note|contains("Missing project requirement"))' "$f"
 run_fake empty codex
 jq -e '.status=="failed" and (.note|contains("Invalid edits"))' "$f"
-if grep -q -- '--model' "$t/calls"; then exit 1; fi
+[ "$(grep -c -- '--model' "$t/calls")" = 1 ]
 jq -e '.model=="gpt-default-example"' "$f"
 run_fake outside codex
 jq -e '.status=="failed"' "$f"
+run_fake no-submit codex
+jq -e '.status=="failed" and (.note|contains("without submitting edits"))' "$f"
 run_fake error codex
 jq -e '.status=="failed" and (.note|contains("exited 7"))' "$f"
 run_fake timeout codex

@@ -2696,6 +2696,7 @@ pub fn tail(path: &str, bytes: u64) -> Result<String, String> {
 /// in (the workspace), its own words with when each came, and its result line.
 #[derive(Debug, Default, PartialEq)]
 pub struct Story {
+    pub codex: bool,
     pub model: Option<String>,
     pub cwd: Option<String>,
     /// (this Mac's `HH:MM`, its words on one line).
@@ -2719,6 +2720,15 @@ pub fn story(log: &str) -> Story {
     {
         match v["type"].as_str() {
             Some("system") if v["subtype"] == "init" => {
+                // Review and helper processes log their own model. Keep the worker
+                // on the run page even when classification is the last event.
+                s.codex = v["provider"] == "codex";
+                if s.codex && v["phase"] == "verdict" {
+                    if s.cwd.is_none() {
+                        s.cwd = v["cwd"].as_str().map(String::from);
+                    }
+                    continue;
+                }
                 s.model = v["model"].as_str().map(String::from);
                 s.cwd = v["cwd"].as_str().map(String::from);
             }
@@ -2766,7 +2776,7 @@ pub struct RunPage {
 pub type Worktrees = Vec<(String, Option<String>)>;
 
 /// `log`, item `id`'s, for its page; `repos` are those it may work in (their names), for its worktrees.
-pub fn run_page(id: &str, log: &str, repos: &[&str]) -> RunPage {
+pub fn run_page(id: &str, log: &str, repos: &[&str], folders: &[String]) -> RunPage {
     let len = std::fs::metadata(log).map_or(0, |m| m.len());
     let lines = tail(log, 256 * 1024).map(|t| log_lines(&t, 12));
     let mut story = tail(log, 16 << 20).map(|t| story(&t)).unwrap_or_default();
@@ -2774,10 +2784,11 @@ pub fn run_page(id: &str, log: &str, repos: &[&str]) -> RunPage {
     if story.cwd.is_none()
         && let Ok(first) = head(log, 64 * 1024).map(|h| self::story(&h))
     {
+        story.codex |= first.codex;
         (story.model, story.cwd) = (story.model.or(first.model), first.cwd);
     }
-    // It ran in the workspace, where its worktrees are.
-    let worktrees = (story.cwd.as_deref()).map_or_else(Vec::new, |w| worktrees(w, id, repos));
+    let worktrees =
+        (story.cwd.as_deref()).map_or_else(Vec::new, |w| worktrees(w, id, repos, folders));
     RunPage {
         log: log.to_string(),
         len,
@@ -2887,20 +2898,63 @@ pub fn why_stopped(item: &Item, story: Option<&Story>) -> Option<String> {
     })
 }
 
-/// A run's worktrees in `workspace` (`.worktrees/<id>-<repo>` for a repo in `repos`, any while none is
-/// known, or `<id>` for a PR's fix), with the branch each is on (its `.git` file names its git
-/// folder, relative to it with git's `worktree.useRelativePaths`, whose `HEAD` names the branch).
-pub fn worktrees(workspace: &str, id: &str, repos: &[&str]) -> Worktrees {
-    let dir = Path::new(workspace).join(".worktrees");
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return Vec::new();
+/// Include project checkouts, CLI clones, and older shared worktrees.
+/// Codex logs the actual worktree as its cwd, Claude logs the workspace.
+pub fn worktrees(workspace: &str, id: &str, repos: &[&str], folders: &[String]) -> Worktrees {
+    let ws = Path::new(workspace);
+    let mut roots = vec![ws.join(".worktrees")];
+    if let Some(parent) = ws.parent()
+        && (parent.ends_with(".blockodile/worktrees") || parent.ends_with(".worktrees"))
+    {
+        roots.push(parent.to_path_buf());
+    }
+    let managed = if repos.is_empty() {
+        std::fs::read_dir(ws).ok()
+    } else {
+        None
     };
-    let mut found: Vec<(String, Option<String>)> = entries
+    let clones = managed.into_iter().flatten().flatten().filter_map(|entry| {
+        let path = entry.path();
+        (entry.file_type().ok()?.is_dir() && path.join(".git").is_dir()).then_some(path)
+    });
+    for project in clones
+        .chain(folders.iter().map(std::path::PathBuf::from))
+        .chain(
+            repos
+                .iter()
+                .filter(|r| !r.contains('/') && **r != "..")
+                .map(|r| ws.join(r)),
+        )
+    {
+        let local = project.join(".blockodile");
+        if !project.is_symlink() && !local.is_symlink() {
+            roots.push(local.join("worktrees"));
+        }
+    }
+    roots.sort();
+    roots.dedup();
+    let mut found: Worktrees = roots
+        .into_iter()
+        .filter(|root| !root.is_symlink())
+        .filter_map(|root| std::fs::read_dir(root).ok())
+        .flatten()
         .flatten()
         .filter(|e| {
             let n = e.file_name().to_string_lossy().into_owned();
             let repo = n.strip_prefix(id).and_then(|r| r.strip_prefix('-'));
-            n == id || repo.is_some_and(|r| repos.is_empty() || repos.contains(&r))
+            let matches = n == id
+                || repo.is_some_and(|r| {
+                    repos.is_empty()
+                        || repos.iter().any(|name| {
+                            r == *name
+                                || r.strip_prefix(name)
+                                    .and_then(|s| s.strip_prefix('.'))
+                                    .is_some_and(|s| {
+                                        s.len() == 8 && s.bytes().all(|b| b.is_ascii_alphanumeric())
+                                    })
+                        })
+                });
+            matches && e.file_type().is_ok_and(|t| t.is_dir()) && e.path().join(".git").is_file()
         })
         .map(|e| {
             let path = e.path();
@@ -3620,6 +3674,23 @@ mod tests {
     }
 
     #[test]
+    fn codex_verdict_does_not_replace_the_implementation_model() {
+        let resumed = story(
+            r#"{"type":"system","subtype":"init","provider":"codex","phase":"verdict","model":"gpt-6-luna","cwd":"/tree"}"#,
+        );
+        assert_eq!(resumed.cwd.as_deref(), Some("/tree"));
+        assert!(resumed.model.is_none());
+        let run = story(concat!(
+            r#"{"type":"system","subtype":"init","provider":"codex","phase":"implement","model":"gpt-6.3-astra","cwd":"/work"}"#,
+            "\n",
+            r#"{"type":"system","subtype":"init","provider":"codex","phase":"verdict","model":"gpt-6-luna"}"#,
+        ));
+        assert!(run.codex);
+        assert_eq!(run.model.as_deref(), Some("gpt-6.3-astra"));
+        assert_eq!(run.cwd.as_deref(), Some("/work"));
+    }
+
+    #[test]
     fn a_run_s_worktrees_are_its_own_with_their_branches() {
         let ws = std::env::temp_dir().join(format!("bk-wt-{}", std::process::id()));
         let wt = |name: &str, branch: &str| {
@@ -3648,7 +3719,7 @@ mod tests {
         )
         .unwrap();
         let repos = ["perch", "web-2"];
-        let at = |id: &str| worktrees(ws.to_str().unwrap(), id, &repos);
+        let at = |id: &str| worktrees(ws.to_str().unwrap(), id, &repos, &[]);
         assert_eq!(
             at("pitis-perch-9")[0].1.as_deref(),
             Some("b9"),
@@ -3670,7 +3741,7 @@ mod tests {
             "its own, not perch-2's"
         );
         assert_eq!(
-            worktrees(ws.to_str().unwrap(), "pitis-perch-2", &[]).len(),
+            worktrees(ws.to_str().unwrap(), "pitis-perch-2", &[], &[]).len(),
             2,
             "no repos known: any <id>-<name>"
         );
@@ -3689,11 +3760,31 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            run_page("pitis-perch-20", log.to_str().unwrap(), &repos).worktrees,
+            run_page("pitis-perch-20", log.to_str().unwrap(), &repos, &[]).worktrees,
             at("pitis-perch-20"),
             "found in the folder it ran in"
         );
-        assert!(worktrees("/nowhere", "x", &repos).is_empty());
+        let project = ws.join("personal checkout");
+        let local = project.join(".blockodile/worktrees/pitis-perch-2-perch.aB234567");
+        std::fs::create_dir_all(&local).unwrap();
+        std::fs::write(local.join(".git"), "gitdir: missing").unwrap();
+        let folders = [project.display().to_string()];
+        let trees = worktrees(ws.to_str().unwrap(), "pitis-perch-2", &repos, &folders);
+        assert_eq!(trees.len(), 2);
+        assert!(trees.contains(&(local.display().to_string(), None)));
+        assert_eq!(
+            worktrees(local.to_str().unwrap(), "pitis-perch-2", &repos, &[]).len(),
+            1
+        );
+        let managed = ws.join("repo/.blockodile/worktrees/issue-7-repo");
+        std::fs::create_dir_all(&managed).unwrap();
+        std::fs::write(managed.join(".git"), "gitdir: missing").unwrap();
+        assert_eq!(
+            run_page("issue-7", log.to_str().unwrap(), &[], &[]).worktrees,
+            vec![(managed.display().to_string(), None)]
+        );
+        assert!(at("issue-7").is_empty());
+        assert!(worktrees("/nowhere", "x", &repos, &[]).is_empty());
         std::fs::remove_dir_all(&ws).unwrap();
     }
 
@@ -5976,7 +6067,7 @@ mod tests {
             "/demo/state/logs/BLK-128-20261029-150200.jsonl"
         );
         assert!(tail(log, 256 * 1024).unwrap().contains("AUTOPILOT: DONE"));
-        let page = run_page("BLK-128", log, &[]);
+        let page = run_page("BLK-128", log, &[], &[]);
         assert!(
             page.lines
                 .last()
@@ -5990,7 +6081,7 @@ mod tests {
         assert_eq!(tail(log, 16).unwrap().len(), 16, "only the end");
         let err = tail("/nonexistent/run.jsonl", 1024).unwrap_err();
         assert_eq!(
-            run_page("x", "/nonexistent/run.jsonl", &[]).lines,
+            run_page("x", "/nonexistent/run.jsonl", &[], &[]).lines,
             std::slice::from_ref(&err),
             "said"
         );

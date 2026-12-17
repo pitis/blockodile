@@ -1,6 +1,8 @@
 Write the wiki of {{REPO}}
 
 You are running unattended under autopilot. Nobody will answer questions in this session. {{TIME}}
+
+{{WORKTREE_GUIDE}}
 This is a single non-interactive turn: the session ends the moment you give a final answer, and nothing wakes you up later. Run everything in the foreground: never `run_in_background`, `&`, `nohup`, wakeups or "I'll continue when it finishes". For long commands use a 10-minute Bash timeout. Never write wait loops (`until …; sleep`).
 
 ## The wiki
@@ -62,7 +64,7 @@ Write only what the source, its configuration, its tests, its docs and its git h
 
 ## Workflow
 
-1. `git -C {{WORKSPACE}}/<name> fetch origin`, then a worktree from the latest default branch: `git -C {{WORKSPACE}}/<name> worktree add {{WORKSPACE}}/.worktrees/{{ID}} -b {{BRANCH_PREFIX}}{{ID}}-pages origin/<default branch>`. Work only there: never edit or switch branches in the main clone. If that branch or folder is there from an earlier run, add `-2` (then `-3`, and so on) to both.
+1. `git -C {{WORKSPACE}}/<name> fetch origin`, then a worktree from the latest default branch: `git -C {{WORKSPACE}}/<name> worktree add "<worktree-root>"/{{ID}} -b {{BRANCH_PREFIX}}{{ID}}-pages origin/<default branch>`. Work only there: never edit or switch branches in the main clone. If that branch or folder is there from an earlier run, add `-2` (then `-3`, and so on) to both.
 2. Read the code: its layout, entry points, the modules and how they call each other, the build and test setup, the docs and the git log; for an incremental run, what changed since the recorded commit. Then write the pages, the index, the log entry and the record. Change nothing outside `{{WIKI_DIR}}/`.
 3. Run the repository's formatter or docs checks on the pages if it has them. Fix what fails.
 4. Commit with a clear message (the repository's convention), push the branch. Never force-push, never skip hooks (`--no-verify`).

@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [autopilot, wiki, prompts, cli]
 created: 2026-12-15
-updated: 2026-12-15
+updated: 2026-12-17
 sources:
   [
     autopilot.sh,
@@ -93,7 +93,7 @@ in the folder but one elsewhere writes nothing and fails: "the repository keeps 
 - **The check** (`finalize` → `wiki_missed`): a ticket run that ends done is sent back **once**
   ("The wiki wasn't updated: … Commit and push it to the PR's branch, then end with the AUTOPILOT
   line.") when one of its worktrees meets all of these:
-  - it is in `.worktrees/<id>-…`, on the branch of a PR its DONE line names (each PR's branch read
+  - it is in `.blockodile/worktrees/<id>-…` or the older `.worktrees/<id>-…`, on the branch of a PR its DONE line names (each PR's branch read
     from the code host; a retry leaves the earlier run's worktree beside its own);
   - its clone, read from `git rev-parse --git-common-dir`, has an `origin/HEAD` with the wiki's
     `index.md`;

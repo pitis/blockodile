@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [desktop, autopilot, runs, logs]
 created: 2026-11-09
-updated: 2026-12-03
+updated: 2026-12-17
 sources:
   [
     apps/desktop/src/main.rs,
@@ -48,11 +48,12 @@ that it works in different worktrees per session/ticket and it does the PR".
   - Any other note (autopilot.sh's own, "could not read the ticket or PR"): as it is.
   - Shown once its log is read: until then, a 404's run would read as one that stopped short.
   - A done run has no "why": its own summary line shows instead.
-- **Where it works**: its worktrees, `<workspace>/.worktrees/<id>-<repo>` for a repo in `repos`
+- **Where it works**: its worktrees under `<project>/.blockodile/worktrees` or the legacy
+  `<workspace>/.worktrees`. A ticket uses `<id>-<repo>` with an optional random suffix
   (any name while none is set; `acme-web-2` isn't `acme-web-2-5-web-2`'s), or `<id>` for a fix
   run, each with its branch (`model::worktrees`: the `.git` file names its git folder, relative to
   it with git 2.48's `worktree.useRelativePaths`, whose `HEAD` names the branch). Click one to show
-  it in Finder. The workspace is the `cwd` of the log's `init` line.
+  it in Finder. Claude logs the workspace as its initial folder. Codex logs the worktree itself.
 - **The run**: when it started and finished, its cost, and the model (`chat::model_name`).
 - **What it did**: its own words with when each came, this Mac's time (`model::story`: the
   assistant lines' text and `timestamp`).

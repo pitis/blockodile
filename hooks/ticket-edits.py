@@ -1,4 +1,4 @@
-"""Broker tracked text for a tool-free worker. Only the host constructs a patch."""
+"""Broker tracked text for Codex. Only the host constructs a patch."""
 import difflib
 import json
 import os
@@ -61,10 +61,16 @@ def window(sources, focus):
     def encode(data):
         return json.dumps(data, ensure_ascii=False)
 
-    data = {"tracked": list(files), "sources": sources, "sourceMode": handling, "viewBytes": WINDOW}
+    data = {"sources": sources}
+    if action != "session":
+        data.update(tracked=list(files), sourceMode=handling, viewBytes=WINDOW)
     full = encode(data)
     if len(full.encode()) <= WINDOW and not focus:
         return full
+    # Each changed file may have arrived in a separate read. On a fix,
+    # keep updated originals in the broker and let the worker re-read them.
+    if action == "revise":
+        return encode({"changed": list(sources), "read": "Request CURRENT sources separately with the ticket tool."})
     if handling == "full":
         return full
     # Keep complete originals locally for exact, unique edits and policy checks.
@@ -123,7 +129,7 @@ if action == "revise":
         source = Path(tree) / path
         require(source.is_file() and not source.is_symlink() and source.resolve().is_relative_to(Path(tree).resolve()))
         context[path] = source.read_text()
-elif action == "next":
+elif action in ("next", "session"):
     result = tmp / "output"
     require(0 < result.stat().st_size <= 500000)
     raw = result.read_text().strip()
@@ -143,7 +149,10 @@ elif action == "next":
             require(all(isinstance(t, str) and 0 < len(t) <= 120 for t in terms))
         paths = reply.get("read", [])
         require(isinstance(paths, list) and len(paths) <= 40 and all(isinstance(p, str) for p in paths))
-        require(focus or any(path in files and path not in context for path in paths))
+        if action == "session":
+            require((focus or paths) and all(path in files for path in paths))
+        else:
+            require(focus or any(path in files and path not in context for path in paths))
         paths = paths + list(focus)
         for path in paths:
             if path not in files or path in context:
@@ -177,9 +186,21 @@ elif action == "next":
 require(len(files) <= 20000)
 if sum(len(text.encode()) for text in context.values()) > int(cache) * 1000000:
     sys.exit("SOURCE_LIMIT: local source cache full")
-payload = window(context, focus)
+# The session already has the tracked list and all prior replies. Apply the
+# project's source window to just the paths requested in this exchange.
+sources = context
+if action == "session":
+    sources = {path: context[path] for path in paths}
+    if "lines" in reply:
+        span = reply["lines"]
+        require(len(paths) == 1 and isinstance(span, list) and len(span) == 2)
+        require(all(type(n) is int for n in span) and 1 <= span[0] <= span[1])
+        path = paths[0]
+        sources[path] = "".join(context[path].splitlines(keepends=True)[span[0]-1:span[1]])
+payload = window(sources, focus)
 if len(payload.encode()) > WINDOW:
     # Reject the entire request before replacing the last usable context.
     sys.exit("SOURCE_LIMIT: tracked list and sources exceed the source view")
 state.write_text(json.dumps(context))
-(tmp / "input").write_text((tmp / "task").read_text() + "\n" + payload)
+prefix = "" if action == "session" else (tmp / "task").read_text() + "\n"
+(tmp / "input").write_text(prefix + payload)

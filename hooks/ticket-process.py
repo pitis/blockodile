@@ -23,7 +23,7 @@ def read_banner(stream):
         if line.startswith(b"reasoning effort:") and model:
             if re.fullmatch(rb"[A-Za-z0-9][A-Za-z0-9._:-]{0,99}", model):
                 effort = line.split(b":", 1)[1].strip()
-                if model != b"gpt-6.3-astra" or effort == b"medium":
+                if effort == {b"gpt-6.3-astra": b"medium", b"gpt-6-luna": b"low"}.get(model, effort):
                     print(model.decode(), flush=True)
             model = None
         if line.strip() == b"user":

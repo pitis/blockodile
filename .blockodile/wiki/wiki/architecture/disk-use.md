@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [autopilot, cli, disk, worktrees, cleanup]
 created: 2026-12-15
-updated: 2026-12-15
+updated: 2026-12-17
 sources: [autopilot.sh, test/run.sh, apps/cli/src/commands/agent.ts, https://github.com/pitis/blockodile/pull/67]
 ---
 
@@ -18,7 +18,10 @@ would read. Shares its checks with the Remove of #5 and the retiring of #57, whi
 
 - **clone**: each `WORKSPACE/<clone>` with a `.git` (project from its `origin`): git data, build
   outputs and caches that its worktrees share. Never offered.
-- **worktree**: each `WORKSPACE/.worktrees/<folder>`. Its ticket is the longest item id, of the clone's
+- **worktree**: each `<project>/.blockodile/worktrees/<folder>` and legacy
+  `WORKSPACE/.worktrees/<folder>`. A unique matching origin in the desktop's saved projects
+  selects the destination. Otherwise the managed clone serves as the project folder.
+  Nested worktrees are counted separately from their clone. Its ticket is the longest item id, of the clone's
   repository, that the folder is or starts with plus `-` (a ticket's `<id>-<clone>`, a fix round's or
   a wiki's `<id>`, a wiki's `<id>-2`, an automation's `<id>-<slug>`), else the name less `-<clone>` (the
   clone from `git rev-parse --git-common-dir`); the project that item's, else the clone's `origin`.
@@ -49,7 +52,7 @@ would read. Shares its checks with the Remove of #5 and the retiring of #57, whi
 ## What keeps an entry (`disk_why`), checked again right before removal
 
 A log: its item (`disk_item_why`). A worktree, in order: not a real folder directly under
-`WORKSPACE/.worktrees`; git can't read it; not a worktree of a clone in `WORKSPACE`; then every item
+the matching project, clone or legacy worktree root; git can't read it; not a worktree of a clone in `WORKSPACE`; then every item
 using it (`disk_users`): each whose folder it is, as for its ticket above, **and each whose `.branch` is
 its branch** (a fix, CI, conflict or findings round works in the ticket's worktree under its own id).
 An item holds it (`disk_item_why`) when it is running, queued or paused, or has a live pid (a

@@ -538,3 +538,11 @@ The [[wiki/architecture/desktop-project-page|Workflow tab]] brings repository wo
 ## [2026-12-16 13:15] fix | Workflow review (#81)
 
 The [[wiki/architecture/desktop-project-page|Workflow tab]] refuses to overwrite an unknown inherited repository list. Keyboard users can move through enabled controls and activate the focused choice in each section.
+
+## [2026-12-17 01:11] feature | Continuous Codex sessions and project worktrees
+
+The [[wiki/architecture/desktop-project-page|Workflow tab]] lets each project choose a Codex helper. Implementation and repairs share one session. New [[wiki/architecture/disk-use|worktrees]] live in the project folder, and older shared trees remain discoverable.
+
+## [2026-12-17 01:48] fix | Worktree access and bounded corrections (#90)
+
+Claude receives access to the selected external worktree directories on launch and resume. The [[wiki/architecture/desktop-run-page|run page]] discovers managed clones when repositories are unrestricted. Codex can request changed files separately when a correction exceeds the source view.

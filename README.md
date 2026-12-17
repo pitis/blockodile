@@ -75,7 +75,16 @@ to Done and a Jira or Linear ticket stays): only from
 its start or review status, never a Jira epic. A PR's ticket is its title's key, `KEY: …` as runs write it or `[KEY] …`.
 Each ticket is checked once; the first check looks back 7 days, then from the day of the last one.
 
-Runs never merge or deploy. They work in worktrees under `$WORKSPACE/.worktrees`, never in your clones.
+Runs never merge or deploy. Each project keeps new worktrees under `<project>/.blockodile/worktrees/`.
+Blockodile matches the repository to a saved project folder by its Git origin. If there is no unique
+match, it uses `$WORKSPACE/<repo>/.blockodile/worktrees/`. The managed clone still supplies Git history.
+Existing worktrees under `$WORKSPACE/.worktrees/` stay in place and remain available for cleanup.
+
+For Codex tickets, **Workflow → Development** selects the implementation worker and the model for
+ticket screening and review classification. GPT-6 Luna at low effort handles those short tasks by
+default. Select **Same as implementation** to use the worker model instead. Astra uses one session
+for source reads, edits and any review or compiler fixes. The independent reviewer sees the diff.
+The terminal reports progress without printing the raw ticket or source text.
 
 A run thinks at `runEffort`, or at its kind's own in `runEffortByKind` (`fix=high mention=high`; `bug` is a ticket typed or labelled Bug): fix rounds and bug tickets are small, so they don't need a new ticket's effort. Its model is `runModel`, or its kind's own in `runModelByKind`, the same way (`ci` is a red CI's fix round, checked before `fix`; `wiki` a project's wiki run). By default a CI round and a mention run on Sonnet, cheaper and faster (`ci=sonnet mention=sonnet`); `""` puts every run on `runModel`.
 

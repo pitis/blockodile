@@ -1249,7 +1249,14 @@ impl Desktop {
                         && std::fs::metadata(path).is_ok_and(|m| m.len() == p.len)
                 })
             });
-        // A running ticket's worktrees are under its tab's folder, Autopilot's workspace.
+        // A project may live outside the managed clone workspace.
+        let folders: Vec<_> = self
+            .projects
+            .folders
+            .values()
+            .chain(&self.projects.kept)
+            .map(|project| project.folder.clone())
+            .collect();
         let trees_in = (self.selected_item())
             .filter(|i| i.status == "running" && !i.is_review())
             .and_then(|i| {
@@ -1296,11 +1303,11 @@ impl Desktop {
                         .and_then(|r| herdr::parse_snapshot(&r));
                     let names: Vec<&str> = repos.iter().map(String::as_str).collect();
                     let log = log_path.map(|(id, path)| {
-                        let page = model::run_page(&id, &path, &names);
+                        let page = model::run_page(&id, &path, &names, &folders);
                         (id, page)
                     });
                     let trees = trees_in.map(|(id, workspace)| {
-                        let trees = model::worktrees(&workspace, &id, &names);
+                        let trees = model::worktrees(&workspace, &id, &names, &folders);
                         (id, trees)
                     });
                     (cli.autopilot_snapshot(), hd, log, exited, trees)
