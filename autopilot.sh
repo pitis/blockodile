@@ -1353,16 +1353,28 @@ project_folders() {
     select(startswith("/") and (test("[[:cntrl:]]") | not))) | unique[]' "$STATE/projects.json" 2>/dev/null
 }
 
+project_checkout() {
+  [ ! -L "$1" ] && [ ! -L "$1/.git" ] || return 1
+  [ -d "$1/.git" ] || { [ -f "$1/.git" ] &&
+    [ "$(disk_git -C "$1" rev-parse --show-toplevel 2>/dev/null)" = "$(cd "$1" && pwd -P)" ]; }
+}
+
+matching_projects() {
+  local folder
+  while IFS= read -r folder; do
+    project_checkout "$folder" || continue
+    [ "$(disk_repo "$folder" | tr '[:upper:]' '[:lower:]')" = "${1,,}" ] || continue
+    printf '%s\n' "$folder"
+  done < <(project_folders)
+}
+
 worktree_root() {
   local repo="$1" clone="$WORKSPACE/${1##*/}" folder root candidate=""
-  # A label or basename is not a repository identity. If two checkouts
-  # match, prefer the managed clone rather than guessing between them.
+  # Only new destinations need a unique match. Existing trees keep their owner.
   while IFS= read -r folder; do
-    [ -d "$folder/.git" ] && [ ! -L "$folder" ] && [ ! -L "$folder/.git" ] || continue
-    [ "$(disk_repo "$folder" | tr '[:upper:]' '[:lower:]')" = "${repo,,}" ] || continue
     if [ -n "$candidate" ]; then candidate=""; break; fi
     candidate="$folder"
-  done < <(project_folders)
+  done < <(matching_projects "$repo")
   root="${candidate:-$clone}/.blockodile"
   [ ! -L "$root" ] && [ ! -L "$root/worktrees" ] || return 1
   printf '%s/worktrees\n' "$root"
@@ -1375,7 +1387,10 @@ worktree_parent_matches() {
   [ "$parent" != "$WORKSPACE/.worktrees" ] || return 0
   [ ! -L "${parent%/*}" ] || return 1
   [ "$parent" != "$WORKSPACE/${repo##*/}/.blockodile/worktrees" ] || return 0
-  root="$(worktree_root "$repo")" && [ "$parent" = "$root" ]
+  while IFS= read -r root; do
+    [ "$parent" != "$root/.blockodile/worktrees" ] || return 0
+  done < <(matching_projects "$repo")
+  return 1
 }
 
 ticket_tree_path() {
@@ -1390,15 +1405,23 @@ worktree_roots() {
   [ ! -L "$WORKSPACE/.worktrees" ] && printf '%s\n' "$WORKSPACE/.worktrees"
   while IFS= read -r folder; do
     root="$folder/.blockodile/worktrees"
-    [ -d "$folder/.git" ] && [ ! -L "$folder" ] && [ ! -L "$folder/.blockodile" ] &&
+    project_checkout "$folder" && [ ! -L "$folder/.blockodile" ] &&
       [ -d "$root" ] && [ ! -L "$root" ] && printf '%s\n' "$root"
   done < <(for folder in "$WORKSPACE"/*; do printf '%s\n' "$folder"; done; project_folders) | sort -u
 }
 
 # Claude may select more than one repository for a tracker ticket.
 prompt_worktrees() {
-  local repo root
-  for repo in $1; do
+  local repo root folder repos="$1"
+  if [ -z "$repos" ]; then
+    for folder in "$WORKSPACE"/*; do
+      project_checkout "$folder" || continue
+      repo="$(disk_repo "$folder")"
+      [[ "$repo" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9_-][A-Za-z0-9._-]*$ ]] || continue
+      repos+=" $repo"
+    done
+  fi
+  for repo in $repos; do
     [[ "$repo" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9_-][A-Za-z0-9._-]*$ ]] || continue
     root="$(worktree_root "$repo")" || root="BLOCKED (unsafe project worktree folder)"
     printf '%s => %s\n' "$repo" "$root"
@@ -1422,7 +1445,7 @@ render_prompt() {
   case "$kind" in
     ticket|automation|wiki|fix|fix-findings|ci|conflict|sync)
       selected_repo="$(get "$id" .repo)"
-      destinations="$(prompt_worktrees "${selected_repo:-$repos}")" ;;
+      destinations="$(prompt_worktrees "${selected_repo:-$REPOS}")" ;;
   esac
   jq -r --rawfile paths "$HERE/prompts/worktrees.md" --arg destinations "$destinations" --rawfile tpl "$HERE/prompts/$kind.md" --arg text "$(cat "$STATE/text/$id.txt" 2>/dev/null)" --arg guide "$guide" \
     --rawfile moved "$HERE/prompts/main-moved-$moved.md" --arg ws "$WORKSPACE" --arg repos "$repos" --arg host "${CODE_HOST:-git}" \

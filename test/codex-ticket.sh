@@ -35,6 +35,9 @@ case "$1" in
   snapshot) json ;;
   disk) disk_scan ;;
   prompt) render_prompt search ;;
+  unrestricted) REPOS=""; jq "del(.repo)" "$ITEMS/search.json" > "$ITEMS/unassigned.json"; render_prompt unassigned ticket ;;
+  existing) ticket_tree_path "$2" search acme/web ;;
+  roots) worktree_roots ;;
   root) worktree_root "$2" ;;
   legacy) ticket_tree_path "$WORKSPACE/.worktrees/search-web.Ab123456" search acme/web ;;
   wrong) ticket_tree_path "$WORKSPACE/.worktrees/unrelated/search-web.Ab123456" search acme/web ;;
@@ -124,6 +127,20 @@ engine legacy
 if engine wrong; then exit 1; fi
 engine prompt | grep -F "$project/.blockodile/worktrees" >/dev/null
 engine disk | jq -e --arg tree "$(jq -r .worktree "$f")" 'any(.[]; .path==$tree and .ticket=="search" and .kind=="worktree")'
+engine unrestricted | grep -F "acme/web => $project/.blockodile/worktrees" >/dev/null
+# A linked checkout can be a saved project too. A second matching origin
+# changes only the next destination, never ownership of the previous tree.
+tree="$(jq -r .worktree "$f")"
+cp "$t/state/projects.json" "$t/projects.saved"
+jq --arg tree "$tree" '.kept += [{folder:$tree}]' "$t/projects.saved" > "$t/state/projects.json"
+[ "$(engine root acme/web)" = "$t/work/web/.blockodile/worktrees" ]
+engine existing "$tree"
+jq --arg tree "$tree" '{folders:{w:{folder:$tree}}}' "$t/projects.saved" > "$t/state/projects.json"
+[ "$(engine root acme/web)" = "$tree/.blockodile/worktrees" ]
+mkdir -p "$tree/.blockodile/worktrees"
+engine roots | grep -Fx "$tree/.blockodile/worktrees" >/dev/null
+rmdir "$tree/.blockodile/worktrees"
+mv "$t/projects.saved" "$t/state/projects.json"
 ln -s "$t/work" "$t/other project/.blockodile"
 if engine root other/web; then exit 1; fi
 jq -e '.status=="handoff" and .provider=="codex" and .model=="gpt-6.3-astra" and .session==null and .prs==null' "$f"

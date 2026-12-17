@@ -2724,6 +2724,9 @@ pub fn story(log: &str) -> Story {
                 // on the run page even when classification is the last event.
                 s.codex = v["provider"] == "codex";
                 if s.codex && v["phase"] == "verdict" {
+                    if s.cwd.is_none() {
+                        s.cwd = v["cwd"].as_str().map(String::from);
+                    }
                     continue;
                 }
                 s.model = v["model"].as_str().map(String::from);
@@ -3660,6 +3663,11 @@ mod tests {
 
     #[test]
     fn codex_verdict_does_not_replace_the_implementation_model() {
+        let resumed = story(
+            r#"{"type":"system","subtype":"init","provider":"codex","phase":"verdict","model":"gpt-6-luna","cwd":"/tree"}"#,
+        );
+        assert_eq!(resumed.cwd.as_deref(), Some("/tree"));
+        assert!(resumed.model.is_none());
         let run = story(concat!(
             r#"{"type":"system","subtype":"init","provider":"codex","phase":"implement","model":"gpt-6.3-astra","cwd":"/work"}"#,
             "\n",
