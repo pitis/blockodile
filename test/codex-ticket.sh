@@ -35,6 +35,10 @@ case "$1" in
   snapshot) json ;;
   disk) disk_scan ;;
   prompt) render_prompt search ;;
+  launch)
+    args=()
+    run_worktrees search "$2" destinations args
+    printf '%s\n' "${args[@]}" ;;
   unrestricted) REPOS=""; jq "del(.repo)" "$ITEMS/search.json" > "$ITEMS/unassigned.json"; render_prompt unassigned ticket ;;
   existing) ticket_tree_path "$2" search acme/web ;;
   roots) worktree_roots ;;
@@ -113,6 +117,28 @@ run_fake() {
 }
 if engine expired; then exit 1; else [ "$?" = 124 ]; fi
 [ ! -e "$t/late" ]
+# A revision fits the view even when its changed files only fit separately.
+(
+  cd "$t/work/web"
+  mkdir "$t/broker"
+  export BLOCKODILE_RUN=search
+  broker() { python3 -I "$t/hooks/ticket-edits.py" "$1" "$PWD" "$t/broker" "$BLOCKODILE_BIN" HEAD 250 2 full 24; }
+  echo "Fix the review findings" > "$t/broker/task"
+  for n in 1 2; do
+    head -n 10000 "window$n.rs" > "$t/current"
+    echo "fn changed$n() {}" >> "$t/current"
+    mv "$t/current" "window$n.rs"
+  done
+  broker revise
+  [ "$(wc -c < "$t/broker/input")" -lt 250000 ]
+  tail -1 "$t/broker/input" | jq -e '.changed==["window1.rs","window2.rs"]'
+  for n in 1 2; do
+    jq -nc --arg p "window$n.rs" '{read:[$p]}' > "$t/broker/output"
+    broker session
+    grep -Fq "fn changed$n()" "$t/broker/input"
+  done
+  git restore -- window1.rs window2.rs
+)
 project="$t/my project"
 git init -q -b main "$project"
 git init -q -b main "$t/other project"
@@ -123,6 +149,9 @@ run_fake ok gpt-6.3-astra
 [ -z "$(git -C "$project" status --porcelain)" ]
 [ "$(engine root other/web)" = "$t/other project/.blockodile/worktrees" ]
 [ "$(engine root acme/api)" = "$t/work/api/.blockodile/worktrees" ]
+[ "$(engine launch ticket)" = "$(printf '%s\n' --add-dir "$project/.blockodile/worktrees")" ]
+[ -z "$(engine launch review)" ]
+[ "$(engine launch fix)" = "$(printf '%s\n' --add-dir "$project/.blockodile/worktrees")" ]
 engine legacy
 if engine wrong; then exit 1; fi
 engine prompt | grep -F "$project/.blockodile/worktrees" >/dev/null

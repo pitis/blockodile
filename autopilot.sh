@@ -1410,9 +1410,26 @@ worktree_roots() {
   done < <(for folder in "$WORKSPACE"/*; do printf '%s\n' "$folder"; done; project_folders) | sort -u
 }
 
+prepare_worktree_root() {
+  local root="$1"
+  [ ! -L "${root%/*}" ] && [ ! -L "$root" ] && mkdir -p "$root" || return 1
+  if [ ! -e "$root/.gitignore" ]; then
+    (set -C; printf '*\n' > "$root/.gitignore") || [ -f "$root/.gitignore" ] || return 1
+  fi
+}
+
 # Claude may select more than one repository for a tracker ticket.
-prompt_worktrees() {
-  local repo root folder repos="$1"
+# Build the prompt and CLI arguments from the same validated selection.
+run_worktrees() {
+  local -n paths_out="$3"
+  local repo root folder repos
+  paths_out=""
+  case "$2" in
+    ticket|automation|wiki|fix|fix-findings|ci|conflict|sync) ;;
+    *) return 0 ;;
+  esac
+  repos="$(get "$1" .repo)"
+  repos="${repos:-$REPOS}"
   if [ -z "$repos" ]; then
     for folder in "$WORKSPACE"/*; do
       project_checkout "$folder" || continue
@@ -1424,7 +1441,12 @@ prompt_worktrees() {
   for repo in $repos; do
     [[ "$repo" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9_-][A-Za-z0-9._-]*$ ]] || continue
     root="$(worktree_root "$repo")" || root="BLOCKED (unsafe project worktree folder)"
-    printf '%s => %s\n' "$repo" "$root"
+    if (( $# == 4 )) && [[ "$root" = /* && "$root" != "$WORKSPACE/"* ]]; then
+      prepare_worktree_root "$root" || return 1
+      local -n flags_out="$4"
+      flags_out+=(--add-dir "$root")
+    fi
+    paths_out+="${paths_out:+$'\n'}$repo => $root"
   done
 }
 
@@ -1441,12 +1463,8 @@ render_prompt() {
   case "$(get "$id" .followup)" in ci|conflict|sync) kind="$(get "$id" .followup)" ;; findings) kind=fix-findings ;; esac
   [ -f "$STATE/PAUSED" ] && moved=off
   [ -n "$CODE_HOST" ] && [ -f "$HERE/providers/code/$CODE_HOST.md" ] && guide="$(cat "$HERE/providers/code/$CODE_HOST.md")"
-  local destinations="" selected_repo
-  case "$kind" in
-    ticket|automation|wiki|fix|fix-findings|ci|conflict|sync)
-      selected_repo="$(get "$id" .repo)"
-      destinations="$(prompt_worktrees "${selected_repo:-$REPOS}")" ;;
-  esac
+  local destinations="${3-}"
+  if (( $# < 3 )); then run_worktrees "$id" "$kind" destinations || return 1; fi
   jq -r --rawfile paths "$HERE/prompts/worktrees.md" --arg destinations "$destinations" --rawfile tpl "$HERE/prompts/$kind.md" --arg text "$(cat "$STATE/text/$id.txt" 2>/dev/null)" --arg guide "$guide" \
     --rawfile moved "$HERE/prompts/main-moved-$moved.md" --arg ws "$WORKSPACE" --arg repos "$repos" --arg host "${CODE_HOST:-git}" \
     --arg prefix "$BRANCH_PREFIX" --arg reviewers "$REVIEWERS" --arg limit "$(run_limit "$id")" --arg rules "$(review_rules "$id")" --arg brief "$brief" --arg next "$next" \
@@ -1911,10 +1929,7 @@ codex_ticket() {
       original_base="$(get "$id" .deliverySource.base)"
     fi
     why="Could not create ticket worktree"
-    tree_root="$(worktree_root "$repo")" && mkdir -p "$tree_root" || break
-    if [ ! -e "$tree_root/.gitignore" ]; then
-      (set -C; printf '*\n' > "$tree_root/.gitignore") || [ -f "$tree_root/.gitignore" ] || break
-    fi
+    tree_root="$(worktree_root "$repo")" && prepare_worktree_root "$tree_root" || break
     tree="$(mktemp -d "$tree_root/$id-${repo##*/}.XXXXXXXX")" &&
       put "$id" --arg w "$tree" --arg b "$base" '.worktree=$w | .baseSha=$b' &&
       ticket_timed git -C "$clone" worktree add --detach "$tree" "$base" &&
@@ -2366,7 +2381,11 @@ work() {
     fi
   fi
   put "$id" --arg sid "$sid" --arg log "$logf" --arg t "$(now)" --argjson limit "$limit" '.session=$sid | .log=$log | .started=$t | .status="running" | .limit=$limit | del(.note,.finished,.cost,.questions,.noteAt,.thread)'
-  prompt="$(render_prompt "$id")"
+  local destinations
+  if ! run_worktrees "$id" "$kind" destinations args; then
+    wait_on "$id" "Cannot prepare project worktree directory"; return
+  fi
+  prompt="$(render_prompt "$id" "$kind" "$destinations")"
   local first=(--session-id "$sid")
   if [ -n "$resume_msg" ]; then first=(--resume "$sid"); prompt="$resume_msg"; put "$id" 'del(.resumeMsg)'; fi
   local model; model="$(run_model "$id")"
@@ -4314,7 +4333,9 @@ resume_live() {
   valid_id "$1"
   sid="$(session_of "$1")" || { echo "$1 has no session to resume" >&2; exit 1; }
   mkdir -p "$WORKSPACE"; cd "$WORKSPACE" || exit 1
-  claude --resume "$sid"; rc=$?
+  local destinations args=()
+  run_worktrees "$1" "$(get "$1" .kind)" destinations args || { echo "Cannot prepare project worktree directory" >&2; return 1; }
+  claude --resume "$sid" "${args[@]}"; rc=$?
   # The tab closes when this ends: a failure waits to be read while someone is there.
   [ "$rc" -ne 0 ] && [ -t 0 ] && read -rp "claude exited ($rc): Enter closes this tab "
   # The item is free again, unless another live process holds it.

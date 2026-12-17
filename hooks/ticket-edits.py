@@ -67,6 +67,10 @@ def window(sources, focus):
     full = encode(data)
     if len(full.encode()) <= WINDOW and not focus:
         return full
+    # Each changed file may have arrived in a separate read. On a fix,
+    # keep updated originals in the broker and let the worker re-read them.
+    if action == "revise":
+        return encode({"changed": list(sources), "read": "Request CURRENT sources separately with the ticket tool."})
     if handling == "full":
         return full
     # Keep complete originals locally for exact, unique edits and policy checks.

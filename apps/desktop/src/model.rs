@@ -2908,12 +2908,24 @@ pub fn worktrees(workspace: &str, id: &str, repos: &[&str], folders: &[String]) 
     {
         roots.push(parent.to_path_buf());
     }
-    for project in folders.iter().map(std::path::PathBuf::from).chain(
-        repos
-            .iter()
-            .filter(|r| !r.contains('/') && **r != "..")
-            .map(|r| ws.join(r)),
-    ) {
+    let managed = if repos.is_empty() {
+        std::fs::read_dir(ws).ok()
+    } else {
+        None
+    };
+    let clones = managed.into_iter().flatten().flatten().filter_map(|entry| {
+        let path = entry.path();
+        (entry.file_type().ok()?.is_dir() && path.join(".git").is_dir()).then_some(path)
+    });
+    for project in clones
+        .chain(folders.iter().map(std::path::PathBuf::from))
+        .chain(
+            repos
+                .iter()
+                .filter(|r| !r.contains('/') && **r != "..")
+                .map(|r| ws.join(r)),
+        )
+    {
         let local = project.join(".blockodile");
         if !project.is_symlink() && !local.is_symlink() {
             roots.push(local.join("worktrees"));
@@ -3764,6 +3776,14 @@ mod tests {
             worktrees(local.to_str().unwrap(), "pitis-perch-2", &repos, &[]).len(),
             1
         );
+        let managed = ws.join("repo/.blockodile/worktrees/issue-7-repo");
+        std::fs::create_dir_all(&managed).unwrap();
+        std::fs::write(managed.join(".git"), "gitdir: missing").unwrap();
+        assert_eq!(
+            run_page("issue-7", log.to_str().unwrap(), &[], &[]).worktrees,
+            vec![(managed.display().to_string(), None)]
+        );
+        assert!(at("issue-7").is_empty());
         assert!(worktrees("/nowhere", "x", &repos, &[]).is_empty());
         std::fs::remove_dir_all(&ws).unwrap();
     }
