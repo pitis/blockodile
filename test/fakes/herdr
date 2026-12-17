@@ -12,6 +12,7 @@ fi
 [ "$1 ${2:-}" = "${FAKE_HERDR_FAIL:-}" ] && { echo '{"error":{"code":"failed","message":"failed"}}' >&2; exit 1; }
 case "$1 ${2:-}" in
   "api snapshot")
+    if [ -f "$FAKE_HERDR/console" ]; then cat "$FAKE_HERDR/console"; exit; fi
     jq -nc --rawfile t "$FAKE_HERDR/tabs" '{result: {snapshot: {
       workspaces: [{workspace_id: "w0", label: "Other"}, {workspace_id: "w1", label: "Autopilot"}],
       tabs: ([{tab_id: "w0:t1", workspace_id: "w0", label: "ABC-1"}] + [$t | split("\n")[] | select(. != "")

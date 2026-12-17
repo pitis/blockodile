@@ -226,3 +226,19 @@ it('refuses to run as root: your files would end up owned by root', () => {
   expect(err).toHaveBeenCalledWith(expect.stringContaining('run it as yourself, without sudo'));
   expect(calls()).toEqual([]);
 });
+
+it('drives the existing Herdr engine without a desktop process', async () => {
+  installEngine();
+  expect(await main(['herdr'])).toBe(0);
+  expect(await main(['herdr', 'start', 'https://github.com/acme/demo/issues/42'])).toBe(0);
+  expect(await main(['herdr', 'move', 'ABC-1', 'In review'])).toBe(0);
+  expect(await main(['herdr', 'queue', '--json'])).toBe(0);
+  expect(await main(['herdr', '_work', 'other'])).toBe(1);
+  expect(await main(['herdr', 'trust-guards'])).toBe(1);
+  expect(calls()).toEqual([
+    'console',
+    'run https://github.com/acme/demo/issues/42',
+    'move ABC-1 In review',
+    'json',
+  ]);
+});

@@ -49,3 +49,11 @@ desktop-test:
 	cd apps/desktop && touch src/main.rs && CARGO_TARGET_DIR=$(CARGO_TARGET_DIR) cargo test && \
 		CARGO_TARGET_DIR=$(CARGO_TARGET_DIR) cargo clippy --all-targets -- -D warnings && \
 		node --test examples/examples.test.mjs
+
+# Install the CLI, shared engine and headless PR commands. No .app or extension build.
+.PHONY: terminal
+terminal:
+	pnpm turbo run build --filter=@blockodile/cli
+	cd apps/desktop && touch src/main.rs && CARGO_TARGET_DIR=$(CARGO_TARGET_DIR) cargo build --release
+	cp "$(CARGO_TARGET_DIR)/release/blockodile" apps/cli/dist/terminal-pr
+	node apps/cli/dist/blockodile.mjs apply

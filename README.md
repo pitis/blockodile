@@ -1,11 +1,13 @@
 # Blockodile
 
 A local agentic IDE for macOS. Your coding agents (Claude Code, Codex, Gemini CLI and others) run in
-one window, grouped by project and session, under a policy hook that stops what an agent shouldn't
+Herdr or the optional desktop window, grouped by project and session, under a policy hook that stops what an agent shouldn't
 do: secrets and `.env` reads are blocked, force pushes refused, risky commands asked first. The
 default policy plus your own rules in `~/.blockodile/rules.json` decide, and everything runs on your
 Mac. Free and MIT-licensed.
 
+- **Herdr** (`blockodile herdr`) opens Board, Queue and Reviews together. The same agent
+  runs tickets in the Autopilot workspace, even with the desktop window closed.
 - **The window** (`apps/desktop`, Rust and GPUI): projects, sessions, terminals, the Rules panel,
   and Autopilot's queue.
 - **The policy hook** (`apps/cli`, the `blockodile` CLI, and `packages/core`): installed with
@@ -17,6 +19,45 @@ Mac. Free and MIT-licensed.
   requests into pull requests, unattended.
 
 How the parts fit, and how to work on them: `CLAUDE.md`.
+
+## Run in Herdr
+
+From a checkout on macOS with Git, Herdr, jq, Bash 4.4+, official Node 24, pnpm, Rust and
+Xcode installed, run `pnpm install --frozen-lockfile`, then `make terminal`. This builds the
+CLI and shared Rust PR commands and runs `blockodile apply`. It installs the agent and policy
+hooks without building the app bundle or browser extension. Put `~/.local/bin` on PATH.
+Existing installations keep their state and configuration.
+
+On a new installation, copy `config.example.env` to `~/.config/blockodile/config.env` with
+mode 600, configure your tracker, code host and repositories, then review the config and
+run `blockodile agent install` to trust the initial files and enable scheduled ticks.
+Use `blockodile herdr doctor` and `blockodile herdr clone` to check and prepare the repositories.
+To update an installation, review any changed guards with `blockodile herdr guards`.
+
+Run **`blockodile herdr`** from a terminal to open the Blockodile workspace in the engine's
+Herdr session. From inside another Herdr session the command prints how to attach from a
+separate terminal. Reopening restores missing tabs. Each tab accepts `help`, `/text` to filter,
+`/` to clear, `[` and `]` for pages, Enter to reload and `q` to close that tab. Closing a tab
+leaves workers running.
+
+| Tab | Example commands |
+| --- | --- |
+| Board | `ticket-text @1`, `move @1 In Review`, `start @1` |
+| Queue | `show @1`, `focus @1`, `pause @1`, `retry @1`, `start @1`, `order @1 up`, `reply @1` |
+| Reviews | `diff @1`, `findings @1`, `report @1`, `fix-pr @1`, `sync @1`, `ready @1`, `qa @1`, `merge @1` |
+
+`@1` means the first visible row. Reviews shows PRs followed by review and fix jobs, which use
+queue commands. Queue and Reviews reread the local state every six seconds while the prompt is
+empty. Board reads the tracker on open and reload. `scan` discovers work. `refresh` updates PRs
+and can start work when Autopilot is on. `pause` and `resume` control scheduling. Use
+`settings`, `config`, `rules` or `projects` to open the shared files in `$EDITOR` (default
+`vi`). The editor setting must name an executable. Review guard changes with `guards`.
+Keep macOS approval dialogs enabled for held items and guard changes.
+
+From a shell, prefix commands with `blockodile herdr` and use full item IDs, links or
+`owner/repo#number` instead of row numbers. For example, `blockodile herdr queue --json`.
+GitHub QA runs the PR's code locally. Ready, QA and merge require interactive confirmation of
+the exact head. A stale PR needs `sync` and another review before merging.
 
 ## Install
 

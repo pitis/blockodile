@@ -1,0 +1,26 @@
+import { expect, it } from 'vitest';
+import { lineArgs, rows } from './herdr.js';
+const snapshot = {
+  paused: true,
+  guards: { fresh: false, changed: [] },
+  items: [
+    { id: 'b', status: 'queued', rank: 2 },
+    { id: 'a', status: 'queued', rank: 1 },
+    { id: 'r', kind: 'findings', status: 'running' },
+  ],
+  mine: [{ repo: 'owner/name', number: 8, isDraft: true }],
+};
+it('keeps actionable queue order and separates PR targets from review runs', () => {
+  expect(rows('Queue', snapshot).map((r) => r.target)).toEqual(['r', 'a', 'b']);
+  expect(rows('Reviews', snapshot).map((r) => r.target)).toEqual(['owner/name#8', 'r']);
+});
+it('uses the displayed target verbatim, rejects missing rows and keeps multiword statuses', () => {
+  const url = 'https://github.com/acme/demo/issues/42?a=1&b=2';
+  const targets = rows('Board', snapshot, [{ key: 'ABC-4', title: 'ignored ; command', url }]).map(
+    (r) => r.target,
+  );
+  expect(lineArgs('start @1', targets)).toEqual(['start', url]);
+  expect(lineArgs('move @1 In Review', targets)).toEqual(['move', 'ABC-4', 'In Review']);
+  expect(() => lineArgs('start @2', targets)).toThrow();
+  expect(() => lineArgs('start @1', ['bad\nvalue'])).toThrow();
+});

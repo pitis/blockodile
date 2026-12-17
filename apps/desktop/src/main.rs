@@ -50,6 +50,7 @@ mod spec_edit;
 mod specs;
 mod status_bar;
 mod terminal;
+mod terminal_pr;
 mod ticket_board;
 mod ticket_spec;
 mod usage;
@@ -7314,6 +7315,16 @@ fn restore_main(cx: &gpui::AsyncApp) {
 }
 
 fn main() {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--terminal-pr")
+    {
+        if let Err(why) = terminal_pr::run(&std::env::args().skip(2).collect::<Vec<_>>()) {
+            eprintln!("{why}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let hidden = std::env::args_os().any(|a| a == "--hidden");
     let Some(mut primary) = instance::launch(hidden).expect("coordinate Blockodile launches")
     else {

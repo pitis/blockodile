@@ -1700,6 +1700,7 @@ guard_sums() {
   [ -f "$cli/lib/blockodile.mjs" ] && sha256 "$cli/lib/blockodile.mjs"
   # Its node by size, change time and inode, hashed (its contents would cost 0.24 s on every json poll): no write or
   # swap keeps all three, and nothing running as you can set a change time.
+  [ -f "$cli/lib/terminal-pr" ] && echo "$(sum_of "$(stamp "$cli/lib/terminal-pr")")  $cli/lib/terminal-pr"
   [ -f "$cli/node" ] && echo "$(sum_of "$(stamp "$cli/node")")  $cli/node"
   return 0
 }
@@ -4407,6 +4408,18 @@ main() {
   case "${1:-}" in
     _work) work "$2"; if [ "${3:-}" = --linger ]; then sleep "$WINDOW_LINGER"; fi ;;
     _continue) continue_queue ;;
+    console|terminal-pr)
+      [ -z "${BLOCKODILE_RUN:-}" ] && ! from_a_run || { echo "a run cannot control the console" >&2; exit 1; }
+      if [ "$1" = console ]; then
+        . "$HERE/hooks/herdr-console.sh" && console
+      else
+        [[ "${3:-}" =~ ^([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)#([1-9][0-9]{0,8})$ ]] || { echo 'Expected owner/repo#number' >&2; exit 1; }
+        repo="${BASH_REMATCH[1]}"
+        in_list "$repo" "$REPOS" && [ "$CODE_HOST" = github ] || { echo "Not a configured GitHub project" >&2; exit 1; }
+        [ -x "$HERE/../terminal-pr" ] || { echo 'Install the PR helper with make terminal' >&2; exit 1; }
+        [ -z "$(guard_changes)" ] || { echo "Review changed guards first" >&2; exit 1; }
+        exec "$HERE/../terminal-pr" --terminal-pr "$2" "$3" "$WORKSPACE/${repo##*/}" "$STATE"
+      fi ;;
     herdr) herdr_ready && echo "Herdr session \"$HERDR_SESSION\" ready" ;;
     takeover) take_over "$2" "${3:-}" ;;
     _resume) resume_live "$2" ;;

@@ -535,7 +535,14 @@ function install(io: Io, parents: ParentCheck): number {
     const wrapper = runtime(d, d, 'blockodile apply', put);
     linkOnPath(wrapper, done, io, parents);
 
-    const engine = engineFiles(realpathSync(process.argv[1]!));
+    const bundle = realpathSync(process.argv[1]!);
+    const engine = engineFiles(bundle);
+    // Standalone build or the signed executable in a macOS app bundle.
+    const helper = bundle.endsWith('/Contents/Resources/lib/blockodile.mjs')
+      ? resolve(dirname(bundle), '../../MacOS/blockodile')
+      : join(dirname(bundle), 'terminal-pr');
+    if (lstatOrNull(helper)?.isFile())
+      put(join(d, 'lib', 'terminal-pr'), readFileSync(helper), 0o755);
     if (!engine.length) io.write("no Autopilot engine beside the CLI: the agent isn't installed\n");
     for (const f of engine)
       put(join(engineDir(), f.rel), readFileSync(f.abs), f.rel.endsWith('.sh') ? 0o755 : 0o644);
