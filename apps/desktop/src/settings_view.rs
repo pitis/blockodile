@@ -107,6 +107,7 @@ enum Kind {
     Models,
     TicketSources,
     TicketModels,
+    CodexHelpers,
     /// `owner/repo=skill,skill` pairs, space separated: a project's review skills (`skills::named`).
     Skills,
 }
@@ -128,6 +129,7 @@ impl Kind {
             Kind::Models => "models",
             Kind::TicketSources => "sources",
             Kind::TicketModels => "ticketmodels",
+            Kind::CodexHelpers => "helpers",
             Kind::Skills => "skills",
         }
     }
@@ -161,7 +163,7 @@ type Setting = (&'static str, &'static str, Kind);
 /// Autopilot's settings in settings.json's "autopilot" object (#38), as `autopilot.sh` reads them (a
 /// test holds the two to the same keys and kinds), what each does (config.example.env), and the
 /// page it is on, in the page's order (#153).
-const AUTOPILOT: [(&str, &str, Kind, Tab); 52] = [
+const AUTOPILOT: [(&str, &str, Kind, Tab); 53] = [
     (
         "tickets",
         "Where the tickets are",
@@ -380,6 +382,12 @@ const AUTOPILOT: [(&str, &str, Kind, Tab); 52] = [
         Tab::Runs,
     ),
     (
+        "codexHelperByRepo",
+        "Codex screening and review classification. Use owner/repo=gpt-6-luna (default) or owner/repo=worker to reuse the implementation model.",
+        Kind::CodexHelpers,
+        Tab::Runs,
+    ),
+    (
         "ticketPrRepos",
         "Allow Astra to open a draft PR after project checks (owner/repo, space separated)",
         Kind::Word,
@@ -574,6 +582,12 @@ fn autopilot_value(kind: Kind, typed: &str) -> Result<serde_json::Value, String>
         }
         Kind::TicketSources => {
             crate::project_settings::source_list(&serde_json::json!({"ticketSourcesByRepo":t}))?;
+            Ok(t.into())
+        }
+        Kind::CodexHelpers => {
+            if !crate::project_settings::valid_helpers(t) {
+                return Err("Use space-separated owner/repo=gpt-6-luna or owner/repo=worker".into());
+            }
             Ok(t.into())
         }
         Kind::TicketModels => {
@@ -2852,6 +2866,8 @@ mod tests {
 
     #[test]
     fn ticket_models_are_scoped_to_repositories() {
+        assert!(autopilot_value(Kind::CodexHelpers, "a/b=worker c/d=gpt-6-luna").is_ok());
+        assert!(autopilot_value(Kind::CodexHelpers, "a/b=--help").is_err());
         let k = Kind::TicketModels;
         assert!(autopilot_value(k, "a/b=gpt-6.3-astra c/d=codex e/f=claude").is_ok());
         for bad in ["ticket=codex", "a/b=--help", "a/b=astra", "a/../b=codex"] {
@@ -2906,7 +2922,7 @@ mod tests {
             AUTOPILOT.len(),
             "none left on no page"
         );
-        assert_eq!(on, [23, 15, 10, 4]);
+        assert_eq!(on, [23, 16, 10, 4]);
         for t in TABS {
             assert_eq!(t.autopilot(), pages.contains(&t), "{t:?}");
             assert_eq!(settings_of(t).is_empty(), !t.autopilot(), "{t:?}");

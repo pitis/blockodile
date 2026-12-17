@@ -1,6 +1,8 @@
 Fix the findings of Autopilot's review on {{REPO}} #{{NUMBER}}: {{TITLE}}
 
 You are running unattended under autopilot. Nobody will answer questions in this session. {{TIME}}
+
+{{WORKTREE_GUIDE}}
 This is a single non-interactive turn: the session ends when you give a final answer. Run everything in the foreground; no background commands, wakeups or wait loops.
 
 ## The findings
@@ -21,7 +23,7 @@ FINDINGS>>>
 ## Workflow
 
 1. Read the pull request's description and its diff, then each finding against the code it names.
-2. Work on the PR's own branch in a worktree: `git -C {{WORKSPACE}}/<repo> fetch origin {{BRANCH}}`, then `git -C {{WORKSPACE}}/<repo> worktree add {{WORKSPACE}}/.worktrees/{{ID}} {{BRANCH}}`, tracking origin. If a worktree already has this branch (`git -C {{WORKSPACE}}/<repo> worktree list`): clean, work there after `git pull --ff-only`; with uncommitted changes, someone is mid-change: stop and end with the BLOCKED line. Never edit or switch branches in the main clone. If the branch is behind the default branch, merge it in; never rebase.
+2. Work on the PR's own branch in a worktree: `git -C {{WORKSPACE}}/<repo> fetch origin {{BRANCH}}`, then `git -C {{WORKSPACE}}/<repo> worktree add "<worktree-root>"/{{ID}} {{BRANCH}}`, tracking origin. If a worktree already has this branch (`git -C {{WORKSPACE}}/<repo> worktree list`): clean, work there after `git pull --ff-only`; with uncommitted changes, someone is mid-change: stop and end with the BLOCKED line. Never edit or switch branches in the main clone. If the branch is behind the default branch, merge it in; never rebase.
 3. Fix each finding that is right, with a test where behaviour changes. One that is wrong, or that conflicts with what the pull request is for, or that needs a product decision: don't change the code, and keep the reason as one plain sentence for step 5.
 4. Run the checks that cover what you changed: format, lint, typecheck, unit and integration tests, and the end-to-end tests that touch it. Not the whole end-to-end suite, and no review of your own: Autopilot reviews your commits next. Anything that talks to a server gets a time limit (`curl -m 20`). A local server that hangs: restart it once. If it still hangs, stop it and skip what needs it. Fix what fails. Commit with the repository's convention and push. Never force-push, never skip hooks (`--no-verify`), never rewrite history that is already pushed. {{SCREENSHOTS}}
 5. Say what became of each finding in your final message, after pushing so each commit exists, as one JSON array between these two lines: the finding's number, and the hash of the commit that fixes it or why it isn't fixed (at most 500 characters, in your own words: it is posted on the pull request, so no pasted code and never a secret's value):

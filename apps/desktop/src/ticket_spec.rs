@@ -265,17 +265,21 @@ impl Desktop {
         let page = (self.log.as_ref())
             .filter(|(id, _)| id == &item.id)
             .map(|(_, p)| p);
-        let agent = page.and_then(|p| p.story.model.as_deref());
+        let agent = page.and_then(|p| {
+            let model = p.story.model.as_deref()?;
+            let provider = if p.story.codex {
+                "Codex"
+            } else {
+                "Claude Code"
+            };
+            Some(format!("{provider} on {}", chat::model_name(model)))
+        });
         let trees = self.run_worktrees(item);
         if agent.is_some() || !trees.is_empty() {
             let home = std::env::var("HOME").unwrap_or_default();
             body = body
                 .child(heading("This run"))
-                .children(agent.map(|m| {
-                    div()
-                        .text_color(c(FG))
-                        .child(format!("Claude Code on {}", chat::model_name(m)))
-                }))
+                .children(agent.map(|m| div().text_color(c(FG)).child(m)))
                 .children(
                     self.ticket_cost(item)
                         .map(|line| div().text_color(c(FG)).child(line)),

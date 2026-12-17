@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [desktop, projects, board, sessions]
 created: 2026-11-11
-updated: 2026-12-16
+updated: 2026-12-17
 sources:
   [
     apps/desktop/src/project_page.rs,
@@ -67,7 +67,9 @@ Opening Workflow reads project guidance without starting a ticket, review or QA 
 
 - **Development** selects Claude, default Codex or GPT-6.3-Astra with medium effort through
   `ticketModelByRepo`. The Board's drafting preference stays separate. Claude shows saved ticket
-  and bug overrides. CLI defaults and inherited values can be unknown.
+  and bug overrides. CLI defaults and inherited values can be unknown. Codex tickets offer
+  GPT-6 Luna or the implementation model for screening and review classification. The choice
+  is saved per repository in `codexHelperByRepo` on this Mac.
 - **Review** shares the [[wiki/architecture/project-processes|Processes]] checkout and preview.
   Select a provider, its supported command, priority and zero or one fix batch. Open the config
   draft PR explicitly. Astra requires enabled Codex review on verified main and performs one

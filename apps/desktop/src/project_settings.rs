@@ -143,6 +143,11 @@ fn source_change(file: &Value, repo: &str, index: usize, value: &str) -> Result<
     Ok(change(list, SOURCE_LIMITS, repo, if new == DEFAULT_SOURCES { "" } else { &new }))
 }
 
+const HELPER: ByProject = ("codexHelperByRepo", " ", "=");
+const HELPERS: [(&str, &str); 2] = [
+    ("gpt-6-luna", "GPT-6 Luna · low effort"),
+    ("worker", "Same as implementation"),
+];
 const DELIVERY: &str = "ticketPrRepos";
 const WORKERS: [(&str, &str); 3] = [
     ("claude", "Claude"),
@@ -150,7 +155,29 @@ const WORKERS: [(&str, &str); 3] = [
     ("gpt-6.3-astra", "Codex · GPT-6.3-Astra medium"),
 ];
 
+pub(crate) fn valid_helpers(list: &str) -> bool {
+    list.split(' ').filter(|s| !s.is_empty()).all(|pair| {
+        pair.split_once('=').is_some_and(|(repo, helper)| {
+            model::tracker_pair(&format!("{repo}=github"))
+                && !repo.contains("/.")
+                && HELPERS.iter().any(|(name, _)| *name == helper)
+        })
+    })
+}
+
 fn workflow_list(file: &Value, key: &str) -> Result<String, String> {
+    // Helper preferences exist only in the desktop settings, so first save is safe.
+    if key == HELPER.0 {
+        let list = match file.get(key) {
+            None | Some(Value::Null) => return Ok(String::new()),
+            Some(Value::String(list)) => list,
+            _ => return Err("Invalid Codex helper settings".into()),
+        };
+        if valid_helpers(list) && !crate::modules::hides(list) {
+            return Ok(list.clone());
+        }
+        return Err("Invalid Codex helper settings".into());
+    }
     // A missing or null key inherits the entire config.env list. The desktop snapshot
     // doesn't expose these two lists, so there is no safe baseline for a first write.
     let Some(value) = file.get(key).filter(|v| !v.is_null()) else {
@@ -159,9 +186,8 @@ fn workflow_list(file: &Value, key: &str) -> Result<String, String> {
         ));
     };
     let list = word(Some(value));
-    let valid_repo = |repo: &str| {
-        model::tracker_pair(&format!("{repo}=github")) && !repo.contains("/.")
-    };
+    let valid_repo =
+        |repo: &str| model::tracker_pair(&format!("{repo}=github")) && !repo.contains("/.");
     let valid = match key {
         "ticketModelByRepo" => list.split(' ').filter(|s| !s.is_empty()).all(|pair| {
             pair.split_once('=').is_some_and(|(repo, worker)| {
@@ -172,7 +198,9 @@ fn workflow_list(file: &Value, key: &str) -> Result<String, String> {
         _ => false,
     };
     if !valid || crate::modules::hides(&list) {
-        return Err(format!("Check {key} in Settings → Runs before editing it here"));
+        return Err(format!(
+            "Check {key} in Settings → Runs before editing it here"
+        ));
     }
     Ok(list)
 }
@@ -190,6 +218,9 @@ fn workflow_change(
     match key {
         "ticketModelByRepo" if WORKERS.iter().any(|(name, _)| *name == choice) => {
             Ok(change(&list, WORKER, repo, choice))
+        }
+        "codexHelperByRepo" if HELPERS.iter().any(|(name, _)| *name == choice) => {
+            Ok(change(&list, HELPER, repo, choice))
         }
         DELIVERY if matches!(choice, "on" | "off") => {
             let present = name_in(&list, repo).is_some();
@@ -217,7 +248,11 @@ fn worker_details(file: &Value, worker: Option<&str>) -> String {
             let effective = |key: &str, kind: &str| {
                 let overrides = word(file.get(format!("{key}ByKind")));
                 own(&overrides, WORKER, kind)
-                    .or_else(|| file.get(key).filter(|v| !v.is_null()).map(|v| word(Some(v))))
+                    .or_else(|| {
+                        file.get(key)
+                            .filter(|v| !v.is_null())
+                            .map(|v| word(Some(v)))
+                    })
                     .filter(|s| !s.is_empty())
                     .unwrap_or_else(|| "inherited".into())
             };
@@ -257,6 +292,10 @@ fn entries(list: &str, by: ByProject) -> Vec<&str> {
 
 /// An entry's value when it is `repo`'s.
 fn value_of<'a>(entry: &'a str, by: ByProject, repo: &str) -> Option<&'a str> {
+    if by == HELPER {
+        let (name, value) = entry.split_once('=')?;
+        return name.eq_ignore_ascii_case(repo).then_some(value);
+    }
     entry.strip_prefix(repo)?.strip_prefix(by.2)
 }
 
@@ -514,7 +553,9 @@ impl Desktop {
         if self.gone.contains_key(folder) {
             return Err("Project folder unavailable".into());
         }
-        let (repo, _) = self.project_web(w).ok_or("Refresh the Board for a GitHub origin")?;
+        let (repo, _) = self
+            .project_web(w)
+            .ok_or("Refresh the Board for a GitHub origin")?;
         if let Some(why) = &self.autopilot_error {
             return Err(why.clone());
         }
@@ -529,12 +570,7 @@ impl Desktop {
             .ok_or_else(|| Self::unnamed(&repos, &repo))
     }
 
-    pub(crate) fn workflow_settings(
-        &self,
-        w: &str,
-        delivery: bool,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    pub(crate) fn workflow_settings(&self, w: &str, delivery: bool, cx: &mut Context<Self>) -> Div {
         let key = if delivery { DELIVERY } else { WORKER.0 };
         let mut body = div()
             .flex()
@@ -573,17 +609,12 @@ impl Desktop {
         } else {
             &WORKERS
         };
-        let chips = choices.iter().map(|&(value, label)| {
-            let selected = current.as_deref() == Some(value);
-            let repo = repo.clone();
-            let workspace = w.to_string();
-            self.workflow_button(
-                value,
-                label,
-                selected,
-                !selected,
-                cx,
-                move |this, cx| {
+        let chips = |key: &'static str, choices: &[(&'static str, &str)], active: Option<&str>| {
+            let controls = choices.iter().map(|&(value, label)| {
+                let selected = active == Some(value);
+                let repo = repo.clone();
+                let workspace = w.to_string();
+                self.workflow_button(value, label, selected, !selected, cx, move |this, cx| {
                     let next = read_autopilot().and_then(|file| {
                         if this.page_project() != Some(workspace.as_str())
                             || this.workflow_repo(&workspace, &file)? != repo
@@ -599,15 +630,25 @@ impl Desktop {
                         Ok(None) => this.show("Already saved".into(), false, cx),
                         Err(why) => this.show(why, true, cx),
                     }
-                },
-            )
-        });
+                })
+            });
+            div().flex().flex_wrap().gap(px(6.)).children(controls)
+        };
         body = body
-            .child(format!("{repo} · {key}"))
-            .child(div().flex().flex_wrap().gap(px(6.)).children(chips));
+            .child(repo.clone())
+            .child(chips(key, choices, current.as_deref()));
         if !delivery {
             body = body.child(worker_details(&file, current.as_deref()));
             if matches!(current.as_deref(), Some("codex" | "gpt-6.3-astra")) {
+                let helpers = match workflow_list(&file, HELPER.0) {
+                    Ok(list) => list,
+                    Err(why) => return body.child(div().text_color(c(RED)).child(why)),
+                };
+                let active = own(&helpers, HELPER, &repo).unwrap_or_else(|| "gpt-6-luna".into());
+                body = body
+                    .child("Ticket screening and review classification")
+                    .child(chips(HELPER.0, &HELPERS, Some(&active)))
+                    .child(note("Luna handles these short tasks by default. Implementation and fixes share one Codex session. Code review runs separately."));
                 body = body.child("Advanced · source limits").child(note(
                     "Automatic uses 650 KB for Astra and 400 KB for default Codex. Chunking keeps complete files locally and sends focused excerpts. Source turns include reads and edits. Review runs once."
                 ));
@@ -1536,6 +1577,20 @@ mod tests {
             workflow_change(&file, "a/b", DELIVERY, "on"),
             Ok(Some("a/b".into()))
         );
+    }
+
+    #[test]
+    fn codex_helpers_are_local_to_a_repository() {
+        let save = |file: &Value, choice| workflow_change(file, "a/b", HELPER.0, choice);
+        assert_eq!(save(&json!({}), "worker"), Ok(Some("a/b=worker".into())));
+        let file = json!({"codexHelperByRepo":"A/B=worker a/bc=worker"});
+        assert_eq!(
+            save(&file, "gpt-6-luna"),
+            Ok(Some("a/b=gpt-6-luna a/bc=worker".into()))
+        );
+        assert_eq!(save(&file, "worker"), Ok(None));
+        assert!(save(&file, "unknown").is_err());
+        assert!(save(&json!({"codexHelperByRepo":"other/app=bad"}), "worker").is_err());
     }
 
     #[test]
