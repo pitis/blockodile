@@ -55,18 +55,14 @@ echo '{"review":{"provider":"codex","maxFixRounds":2},"wiki":{"enabled":false}}'
 python3 - "$t/work/web" <<'PY'
 from pathlib import Path
 import sys
-for n in (1, 2):
-    (Path(sys.argv[1]) / f'window{n}.rs').write_text(
-        '// filler text\n' * 24000 + f'fn window{n}() {{\n    let answer = {n};\n}}\n')
-for name in ('large-a.ts', 'large-b.ts'):
-    (Path(sys.argv[1]) / name).write_text('x' * 330000 + '\n')
+(Path(sys.argv[1]) / 'large-a.ts').write_text('x' * 700000 + '\n')
 PY
-git -C "$t/work/web" add search.ts .blockodile/config.json large-a.ts large-b.ts window1.rs window2.rs
+git -C "$t/work/web" add search.ts .blockodile/config.json large-a.ts
 git -C "$t/work/web" -c user.email=test@example.com -c user.name=Test commit -qm initial
 git -C "$t/work/web" remote add origin "$t/work/web"
 cat > "$t/bin/blockodile" <<'SH'
 #!/usr/bin/env bash
-if [ "$1" = status ]; then echo '{"userHook":"on"}'; else cat >/dev/null; fi
+if [ "$1" = status ]; then echo '{"userHook":"on"}'; elif grep -Eq 'forbidden.ts|policy-rejected-content'; then echo denied; fi
 SH
 cat > "$t/bin/codex" <<'SH'
 #!/usr/bin/env bash
@@ -74,6 +70,7 @@ set -eu
 echo "$*" >> "$HOME/calls"
 if [[ "$*" == *" review -o "* && -z "${BLOCKODILE_LOCAL_TICKET:-}" ]]; then echo ok > "$HOME/review/output"; exit; fi
 [[ -z "${GH_TOKEN:-}" && "$BLOCKODILE_RUN" = search && "$BLOCKODILE_LOCAL_TICKET" = 1 ]]
+all=("$@")
 while [ "$1" != -C ]; do shift; done
 dir="$2"
 [ "$PWD" -ef "$dir" ]
@@ -82,8 +79,7 @@ case "$*" in
   *"--model gpt-6.3-astra"*) echo "model: gpt-6.3-astra" >&2; echo "reasoning effort: medium" >&2 ;;
   *) echo "model: gpt-default-example" >&2; echo "reasoning effort: medium" >&2 ;;
 esac
-[[ "$dir" != "$HOME/work/"* ]]
-if [[ "$*" == *"mcp_servers.blockodile.args="* ]]; then exec python3 "$HOME/codex-session.py" "$@"; fi
+if [[ "$*" == *"mcp_servers.blockodile.args="* ]]; then exec python3 "$HOME/codex-session.py" "${all[@]}"; fi
 while [ "$1" != -o ]; do shift; done
 input="$(cat)"
 if [[ "$input" == "The text on stdin"* ]]; then echo "VERDICT: OK" > "$2"
@@ -102,7 +98,7 @@ f="$t/state/items/search.json"
 run_fake() {
   echo "$1" > "$t/mode"; : > "$t/calls"
   echo '{"autopilot":{"workspace":"'"$t"'/work","repos":"acme/web","runMinutes":1,"ticketModelByRepo":"acme/web='"$2"'","screenWithClaude":true}}' > "$BLOCKODILE_SETTINGS"
-  if [ "$1" = limits ]; then
+  if [ "$1" = native ]; then
     jq '.autopilot.ticketSourcesByRepo="ACME/Web=250,2,0,full,36 acme/web2=900,4,4,window,14"' "$BLOCKODILE_SETTINGS" > "$t/custom"
     mv "$t/custom" "$BLOCKODILE_SETTINGS"
   fi
@@ -117,28 +113,6 @@ run_fake() {
 }
 if engine expired; then exit 1; else [ "$?" = 124 ]; fi
 [ ! -e "$t/late" ]
-# A revision fits the view even when its changed files only fit separately.
-(
-  cd "$t/work/web"
-  mkdir "$t/broker"
-  export BLOCKODILE_RUN=search
-  broker() { python3 -I "$t/hooks/ticket-edits.py" "$1" "$PWD" "$t/broker" "$BLOCKODILE_BIN" HEAD 250 2 full 24; }
-  echo "Fix the review findings" > "$t/broker/task"
-  for n in 1 2; do
-    head -n 10000 "window$n.rs" > "$t/current"
-    echo "fn changed$n() {}" >> "$t/current"
-    mv "$t/current" "window$n.rs"
-  done
-  broker revise
-  [ "$(wc -c < "$t/broker/input")" -lt 250000 ]
-  tail -1 "$t/broker/input" | jq -e '.changed==["window1.rs","window2.rs"]'
-  for n in 1 2; do
-    jq -nc --arg p "window$n.rs" '{read:[$p]}' > "$t/broker/output"
-    broker session
-    grep -Fq "fn changed$n()" "$t/broker/input"
-  done
-  git restore -- window1.rs window2.rs
-)
 project="$t/my project"
 git init -q -b main "$project"
 git init -q -b main "$t/other project"
@@ -242,6 +216,12 @@ jq -e '.status=="done" and .fixRounds==1 and .prs==["https://github.com/acme/web
 [ "$(grep -c -- '--disable shell_tool review' "$t/calls")" = 1 ]
 [ ! -e "$t/review-queued" ] && [ -f "$t/check-ran" ] || exit 1
 git -C "$t/work/web" show codex/ticket-1:search.ts | grep -q "search = 1"
+# A worker cannot pass review just by reporting the same diff a second time.
+echo unchanged > "$t/mode"
+jq '.key="acme/web#13" | del(.deliverySource)' "$t/seed" > "$f"
+engine work
+jq -e '.status=="failed" and (.note|contains("did not change")) and .prs==null' "$f"
+echo deliver > "$t/mode"
 # A handed-off review is already the ticket's one review.
 : > "$t/calls"
 prior_log="$(jq -r .deliverySource.log "$t/seed")"
@@ -366,32 +346,29 @@ engine retry; engine work
 jq -e --arg h "$saved" '.status=="done" and .checkedHead==$h and .verified==null and .publication==null' "$f"
 [ "$(git -C "$t/work/web" rev-parse codex/ticket-12)" = "$saved" ]
 [ ! -s "$t/calls" ] && [ ! -s "$t/check-ran" ] || exit 1
-run_fake limits gpt-6.3-astra
-jq -e '.status=="failed" and (.note|contains("250000 byte view, 2 MB cache"))' "$f"
-[ "$(grep -c '^read$' "$t/limit-reads")" = 1 ]
-run_fake window gpt-6.3-astra
+# Even an old saved 250 KB view cannot cap native reads or hide a new file.
+run_fake native gpt-6.3-astra
 jq -e '.status=="handoff"' "$f"
-grep -q 'let answer = 3;' "$(jq -r .worktree "$f")/window2.rs"
-grep -q 'const search = true;' "$(jq -r .worktree "$f")/search.ts"
+git -C "$(jq -r .worktree "$f")" diff HEAD | grep -q '+export const tested = true;'
 mv "$t/state/projects.json" "$t/old-projects.json"
 run_fake ok gpt-6.3-astra "ACME/Web=worker other/repo=gpt-6-luna"
 [[ "$(jq -r .worktree "$f")" == "$t/work/web/.blockodile/worktrees/search-web."* ]]
 [ "$(grep -c -- '--model gpt-6.3-astra' "$t/calls")" = 3 ]
 jq -e '.status=="handoff"' "$f"
-run_fake oversized gpt-6.3-astra
-jq -e '.status=="handoff"' "$f"
-run_fake exhausted gpt-6.3-astra
-jq -e '.status=="failed" and (.note|contains("650000"))' "$f"
+for bad in denied sensitive content; do
+  run_fake "$bad" gpt-6.3-astra
+  jq -e '.status=="failed" and (.note|contains("policy-denied"))' "$f"
+done
 run_fake blocked codex
 jq -e '.status=="blocked" and (.note|contains("Missing project requirement"))' "$f"
 run_fake empty codex
-jq -e '.status=="failed" and (.note|contains("Invalid edits"))' "$f"
+jq -e '.status=="failed" and (.note|contains("Empty, unsafe"))' "$f"
 [ "$(grep -c -- '--model' "$t/calls")" = 1 ]
 jq -e '.model=="gpt-default-example"' "$f"
 run_fake outside codex
 jq -e '.status=="failed"' "$f"
 run_fake no-submit codex
-jq -e '.status=="failed" and (.note|contains("without submitting edits"))' "$f"
+jq -e '.status=="failed" and (.note|contains("without reporting a checkpoint"))' "$f"
 run_fake error codex
 jq -e '.status=="failed" and (.note|contains("exited 7"))' "$f"
 run_fake timeout codex

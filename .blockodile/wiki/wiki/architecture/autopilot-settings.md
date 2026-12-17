@@ -10,7 +10,7 @@ sources:
     providers/common.sh,
     hooks/protect-autopilot.sh,
     hooks/ticket-session.py,
-    hooks/ticket-edits.py,
+    hooks/ticket-policy.py,
     hooks/ticket-delivery.sh,
     test/codex-ticket.sh,
     test/run.sh,
@@ -101,33 +101,23 @@ text when screening is enabled and classifies review findings for draft delivery
 `codexHelperByRepo` to `owner/repo=worker` to reuse the implementation model for both tasks.
 The default is `owner/repo=gpt-6-luna`. The helper never edits code or decides publication.
 
-One ephemeral Codex process handles implementation, review fixes and compiler repairs. Its
-private `ticket` tool in `hooks/ticket-session.py` exchanges requests and replies with the worker.
-The worker checks policy and supplies tracked text or validates edits through
-`hooks/ticket-edits.py`. Only the worker applies patches. Review runs separately while the
-implementation session waits for feedback. The terminal reports stages and file counts without
-streaming raw prompts. Ending the run closes the session. A retry starts fresh unless a
-verified publication checkpoint applies.
+One ephemeral Codex process works in the detached ticket worktree from freshly fetched main.
+It searches files and edits them natively. The worker uses a strict Codex permission profile
+with minimal runtime reads, workspace writes and network access disabled for commands.
+`hooks/ticket-policy.py` checks tracked paths against the local policy before launch. The worker
+excludes Git metadata, sensitive paths and dependencies and keeps build entry points read-only.
+It checks paths and patch contents at each handoff. New files enter the diff with intent to add.
+The private tool in `hooks/ticket-session.py` reports readiness or a blocker. An independent
+reviewer sees the diff while the implementation session waits for feedback. Ending the run
+closes the session. A retry starts fresh unless a verified publication checkpoint applies.
 
 The repository must also appear in `ticketPrRepos` to publish a draft. The ticket worker
 in `autopilot.sh` reads the verified main configuration and requires an enabled Codex reviewer.
 It runs one review before publication, applies at most one batch of fixes and runs the checks
 in `hooks/ticket-delivery.sh`. A local handoff has no PR. The owner merges a published PR.
 
-Workflow → Development → Advanced sets local source limits for Codex tickets per repository.
-Automatic selects 650 KB per request for Astra and 400 KB for default Codex. The default cache
-holds 8 MB. Automatic chunking sends outlines and excerpts for large inputs. Whole files only
-rejects oversized reads. Each implementation or correction phase gets 24 source turns by
-default, including edits and up to two retries for oversized reads. Review and classification
-do not spend source turns. To increase the budget after a failed run, save and approve the
-settings, open Queue, select the failed run in Earlier and choose Retry. When paused, hover
-over the queued ticket and choose Start now. Other projects keep their settings.
-
-The local autopilot setting `ticketSourcesByRepo` uses space-separated entries such as
-`owner/repo=auto,8,2,window,24` (view KB, cache MB, retries, handling, turns).
-Astra can request outlines and literal matches with surrounding
-lines across files. The session can also request a 1-based inclusive line range. The broker checks exact edits against complete originals. A rejected
-request leaves the last usable context intact. Compiler and Clippy errors can trigger up to two
+Older `ticketSourcesByRepo` settings have no effect. File reads consume no Blockodile turn
+budget. The run deadline still applies. Compiler and Clippy errors can trigger up to two
 minimal corrections using redacted diagnostics and current tracked sources. Each correction
 repeats the full checks without another review or findings batch. Test failures stop delivery.
 

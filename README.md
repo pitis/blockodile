@@ -82,8 +82,11 @@ Existing worktrees under `$WORKSPACE/.worktrees/` stay in place and remain avail
 
 For Codex tickets, **Workflow → Development** selects the implementation worker and the model for
 ticket screening and review classification. GPT-6 Luna at low effort handles those short tasks by
-default. Select **Same as implementation** to use the worker model instead. Astra uses one session
-for source reads, edits and any review or compiler fixes. The independent reviewer sees the diff.
+default. Select **Same as implementation** to use the worker model instead. Codex searches and edits the ticket
+worktree directly in one session, including review fixes and compiler repairs. Use a Codex CLI
+that supports custom filesystem permissions. The worker denies network access to shell commands
+and keeps Git metadata and protected files out of reach. Blockodile validates the resulting
+changes before independent review and runs the project checks before publishing a draft.
 The terminal reports progress without printing the raw ticket or source text.
 
 A run thinks at `runEffort`, or at its kind's own in `runEffortByKind` (`fix=high mention=high`; `bug` is a ticket typed or labelled Bug): fix rounds and bug tickets are small, so they don't need a new ticket's effort. Its model is `runModel`, or its kind's own in `runModelByKind`, the same way (`ci` is a red CI's fix round, checked before `fix`; `wiki` a project's wiki run). By default a CI round and a mention run on Sonnet, cheaper and faster (`ci=sonnet mention=sonnet`); `""` puts every run on `runModel`.

@@ -30,44 +30,48 @@ if mode == "timeout":
     time.sleep(12)
 if mode == "error":
     sys.exit(7)
-if mode == "limits":
-    assert "Source turn 1 of 36." in prompt and '"viewBytes": 250000' in prompt and '"sourceMode": "full"' in prompt
-    with (home / "limit-reads").open("a") as out:
-        print("read", file=out)
-    call(read=["window1.rs"])
-elif mode == "window":
-    outline = call(read=["search.ts", "window1.rs", "window2.rs"])
-    assert "fn window2()" in outline and "const search = false;" in outline
-    excerpt = call(focus={"window2.rs": ["fn window2"]})
-    assert "let answer = 2;" in excerpt and "search.ts" not in excerpt
-    call(edits=[dict(path="window2.rs", old="let answer = 2;", new="let answer = 3;"),
-                dict(path="search.ts", old="false", new="true")])
-elif mode == "blocked":
+assert Path(".git").is_file() and Path("search.ts").is_file()
+assert "--sandbox" not in sys.argv and "shell_tool" not in sys.argv
+assert 'default_permissions="blockodile"' in sys.argv
+assert "permissions.blockodile.network.enabled=false" in sys.argv
+assert "source request" not in prompt and "Source turn" not in prompt
+assert call(read=["search.ts"]).startswith("Send ready=true")
+source = Path("search.ts")
+if mode == "blocked":
     call(blocked="Missing project requirement")
 elif mode == "empty":
-    call(edits=[])
+    call(ready=True)
 elif mode == "outside":
-    call(read=["../bad"])
+    Path("escape.ts").symlink_to(home / "mode")
+    call(ready=True)
+elif mode == "denied":
+    Path("forbidden.ts").write_text("no\n")
+    call(ready=True)
+elif mode == "content":
+    source.write_text("policy-rejected-content\n")
+    call(ready=True)
+elif mode == "sensitive":
+    Path(".env").write_text("fixture\n")
+    call(ready=True)
 else:
     if "Fix the review findings" not in prompt and "compilerDiagnostics" not in prompt:
-        prompt = call(read=["search.ts"])
-        assert json.loads(prompt.splitlines()[0]) == {"sources": {"search.ts": "const search = false;\n"}}
-        assert "search.ts" not in call(read=[".blockodile/config.json"])
-        if mode == "ok":
-            assert json.loads(call(read=["search.ts"], lines=[1, 1]).splitlines()[0])["sources"]["search.ts"] == "const search = false;\n"
-        if mode in ("oversized", "exhausted"):
-            for _ in range(1 if mode == "oversized" else 3):
-                prompt = call(read=["large-a.ts", "large-b.ts"])
-                assert "Prior sources are intact" in prompt and "xxxxxxxxxxxxxxxx" not in prompt
-        prompt = call(edits=[dict(path="search.ts", old="false", new="true")])
+        assert source.read_text() == "const search = false;\n"
+        source.write_text("const search = true;\n")
+        if mode == "native":
+            assert len(Path("large-a.ts").read_text()) > 400000
+            Path("new.test.ts").write_text("export const tested = true;\n")
+        prompt = call(ready=True)
     if "Fix the review findings" in prompt:
-        assert "const search = true;" in prompt
-        prompt = call(edits=[dict(path="search.ts", old="true", new="1")])
+        assert "const search = true;" in source.read_text()
+        if mode != "unchanged":
+            source.write_text("const search = 1;\n")
+        prompt = call(ready=True)
     for n in (1, 2):
         if "compilerDiagnostics" not in prompt:
             break
         assert "[REDACTED]" in prompt and "private-value" not in prompt and "unrelated output" not in prompt
-        assert f"const search = {n};" in prompt
+        assert f"const search = {n};" in source.read_text()
         with (home / "repairs").open("a") as out:
             print("repair", file=out)
-        prompt = call(edits=[dict(path="search.ts", old=str(n), new=str(n + 1))])
+        source.write_text(f"const search = {n + 1};\n")
+        prompt = call(ready=True)
