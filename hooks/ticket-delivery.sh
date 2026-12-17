@@ -23,9 +23,17 @@ ticket_fix() {
   mode=implement
 }
 
+ticket_baseline() {
+  ticket_timed "${policy_tool[@]}" baseline "${policy_args[@]}"
+}
+
+ticket_isolated() {
+  ticket_timed python3 -I "$HERE/hooks/ticket-check.py" "$tree" "$@"
+}
+
 ticket_validate() {
   ticket_live && ticket_tree_matches &&
-    BLOCKODILE_RUN="$id" "${policy_tool[@]}" validate "${policy_args[@]}" 2>"$scratch/error"
+    BLOCKODILE_RUN="$id" ticket_timed "${policy_tool[@]}" validate "${policy_args[@]}" 2>"$scratch/error"
 }
 
 ticket_repair() {
@@ -63,9 +71,9 @@ ticket_checks() (
   cd "$tree" || exit 1
   # The opted-in pnpm/Make workflow never takes commands from ticket text.
   export RUST_TEST_THREADS=1
-  rm -f "$scratch/make-started" && ticket_timed pnpm format && git diff --check || exit 1
+  rm -f "$scratch/make-started" && ticket_isolated pnpm format && ticket_validate && git diff --check || exit 1
   local rc=0
-  ticket_timed make check > "$scratch/make-started" 2>&1 || rc=$?
+  ticket_isolated make check > "$scratch/make-started" 2>&1 || rc=$?
   cat "$scratch/make-started" || exit 1
   exit "$rc"
 )
@@ -131,6 +139,26 @@ ticket_restore_verified() {
   get "$id" .verified.report > "$scratch/report"
 }
 
+# Keep Git transport on the host. Project hooks (including Husky) run through
+# the same isolated runner as project checks, with their original args and stdin.
+ticket_git() (
+  local hooks path wrappers
+  hooks="$(git rev-parse --path-format=absolute --git-path hooks)" || exit 1
+  case "$hooks/" in
+    "$(pwd -P)/"*|"$tree/"*)
+      wrappers="$(mktemp -d "$scratch/hooks.XXXXXXXX")" || exit 1
+      for path in "$hooks"/*; do
+        [ -f "$path" ] && [ -x "$path" ] || continue
+        {
+          echo '#!/usr/bin/env bash'
+          printf 'exec python3 -I %q %q %q "$@"\\n' "$HERE/hooks/ticket-check.py" "$tree" "$path"
+        } > "$wrappers/${path##*/}" && chmod +x "$wrappers/${path##*/}" || exit 1
+      done
+      ticket_timed git -c core.hooksPath="$wrappers" "$@" ;;
+    *) ticket_timed git "$@" ;;
+  esac
+)
+
 ticket_publish() (
   set -e
   cd "$tree"
@@ -154,7 +182,7 @@ ticket_publish() (
     # Commit detached so a local branch never blocks a subsequent attempt.
     git add -u
     ticket_live || exit 1
-    ticket_timed git commit -m "$title (#$number)"
+    ticket_git commit -m "$title (#$number)"
   fi
   head="$(git rev-parse HEAD)"
   [ -z "$recovered_head" ] || [ "$head" = "$recovered_head" ] || exit 1
@@ -215,7 +243,7 @@ ticket_resume_publication() (
   [ "$(ticket_timed git ls-remote origin refs/heads/main | cut -f1)" = "$base" ] || exit 1
   existing="$(ticket_timed git ls-remote --heads origin "refs/heads/$branch")"
   if [ -z "$existing" ]; then
-    ticket_timed git push origin "$head:refs/heads/$branch"
+    ticket_git push origin "$head:refs/heads/$branch"
   elif [ "$(cut -f1 <<<"$existing")" != "$head" ]; then
     exit 1
   fi

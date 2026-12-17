@@ -47,6 +47,10 @@ elif mode == "outside":
 elif mode == "denied":
     Path("forbidden.ts").write_text("no\n")
     call(ready=True)
+elif mode in ("ignored", "nested"):
+    source.write_text("const search = true;\\n")
+    Path("hidden.cjs" if mode == "ignored" else "apps/web/package.json").write_text("changed")
+    call(ready=True)
 elif mode == "content":
     source.write_text("policy-rejected-content\n")
     call(ready=True)
@@ -58,6 +62,8 @@ else:
         assert source.read_text() == "const search = false;\n"
         source.write_text("const search = true;\n")
         if mode == "native":
+            assert any('"apps/web/package.json"="read"' in a for a in sys.argv)
+            Path("pages/users/[id].vue").write_text("updated")
             assert len(Path("large-a.ts").read_text()) > 400000
             Path("new.test.ts").write_text("export const tested = true;\n")
         prompt = call(ready=True)

@@ -1950,7 +1950,7 @@ codex_ticket() {
     local seconds mode=implement
     mkdir "$scratch/empty" || break
     local policy_tool=(python3 -I "$HERE/hooks/ticket-policy.py")
-    local policy_args=("$tree" "$BLOCKODILE_BIN" "$base")
+    local policy_args=("$tree" "$BLOCKODILE_BIN" "$base" "$scratch/ignored")
     max="$(review_rounds "$id")"
     # One review, at most one batch of fixes. Respect a project that disables fixes.
     if (( max > 1 )); then max=1; fi
@@ -1977,6 +1977,7 @@ codex_ticket() {
       why="Dependency setup failed (see $logf.checks)"
       (cd "$tree" && ticket_timed pnpm install --frozen-lockfile) >>"$logf.checks" 2>&1 || break
       ticket_live || { why="Guards or ticket state changed after dependency setup"; break; }
+      ticket_baseline || break
       if [ -n "$prior" ]; then
         ticket_stage "Verifying the previously reviewed ticket patch"
         why="Cannot verify the previous local handoff"
@@ -1993,10 +1994,11 @@ codex_ticket() {
         grep -q '[^[:space:]]' "$scratch/report" || break
         answer="$(cat "$scratch/report")"
         why="Formatting changed the reviewed handoff. Inspect the worktree before delivery."
-        (cd "$tree" && ticket_timed pnpm format) >>"$logf.checks" 2>&1 &&
+        (cd "$tree" && ticket_isolated pnpm format) >>"$logf.checks" 2>&1 &&
           ticket_snapshot && cmp -s "$scratch/previous" "$scratch/complete" && ticket_verdict_input || break
       fi
     fi
+    [ -n "$publish" ] || ticket_baseline || break
     while :; do
       if [ "$mode" = checks ]; then
         ticket_stage "Running project checks before opening the PR"
@@ -2017,11 +2019,11 @@ codex_ticket() {
         why="Compiler or Clippy errors remain after two repairs (see $logf.checks)"
         (( repairs < 2 )) || break 2
         why="Could not prepare compiler correction"
-        ticket_repair || break 2
+        ticket_baseline && ticket_repair || break 2
       fi
       if [ "$mode" = implement ] && [ -z "$session_pid" ]; then
         why="Cannot prepare isolated Codex worktree permissions"
-        profile="$(BLOCKODILE_RUN="$id" "${policy_tool[@]}" profile "${policy_args[@]}")" && [ -n "$profile" ] || break 2
+        profile="$(BLOCKODILE_RUN="$id" ticket_timed "${policy_tool[@]}" profile "${policy_args[@]}")" && [ -n "$profile" ] || break 2
       fi
       why="Guards or ticket state changed"
       guards_hold "$id" before && [ "$(get "$id" .status)" = running ] || break 2
@@ -2090,7 +2092,7 @@ codex_ticket() {
       if [ -n "$publish" ]; then
         why="Formatting or review preparation failed"
         if [ -f "$scratch/complete" ]; then cp "$scratch/complete" "$scratch/before-fix" || break 2; fi
-        (cd "$tree" && ticket_timed pnpm format) >>"$logf.checks" 2>&1 &&
+        (cd "$tree" && ticket_isolated pnpm format) >>"$logf.checks" 2>&1 &&
           ticket_validate && ticket_snapshot || break 2
         # After the fix, check and publish this exact patch without another review.
         if (( round > 0 || repairs > 0 )); then

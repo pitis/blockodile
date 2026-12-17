@@ -57,16 +57,30 @@ from pathlib import Path
 import sys
 (Path(sys.argv[1]) / 'large-a.ts').write_text('x' * 700000 + '\n')
 PY
-git -C "$t/work/web" add search.ts .blockodile/config.json large-a.ts
+mkdir -p "$t/work/web/pages/users" "$t/work/web/apps/web"
+echo page > "$t/work/web/pages/users/[id].vue"
+echo '{}' > "$t/work/web/apps/web/package.json"
+echo 'hidden.cjs' > "$t/work/web/.gitignore"
+git -C "$t/work/web" add pages apps .gitignore search.ts .blockodile/config.json large-a.ts
 git -C "$t/work/web" -c user.email=test@example.com -c user.name=Test commit -qm initial
 git -C "$t/work/web" remote add origin "$t/work/web"
 cat > "$t/bin/blockodile" <<'SH'
 #!/usr/bin/env bash
+if [ -f "$HOME/slow-policy" ] && [ "$3" = PreToolUse ]; then sleep 12; fi
 if [ "$1" = status ]; then echo '{"userHook":"on"}'; elif grep -Eq 'forbidden.ts|policy-rejected-content'; then echo denied; fi
 SH
 cat > "$t/bin/codex" <<'SH'
 #!/usr/bin/env bash
 set -eu
+if [ "$1" = sandbox ]; then
+  [[ "$*" == *"permissions.checks.network.enabled=false"* && -z "${GH_TOKEN:-}" ]]
+  # The fake toolchain simulates host-side races from a private test home.
+  export HOME="$(dirname "$(dirname "$0")")"
+  export PATH="$HOME/bin:$PATH"
+  while [ "$1" != -- ]; do shift; done
+  shift
+  exec "$@"
+fi
 echo "$*" >> "$HOME/calls"
 if [[ "$*" == *" review -o "* && -z "${BLOCKODILE_LOCAL_TICKET:-}" ]]; then echo ok > "$HOME/review/output"; exit; fi
 [[ -z "${GH_TOKEN:-}" && "$BLOCKODILE_RUN" = search && "$BLOCKODILE_LOCAL_TICKET" = 1 ]]
@@ -355,7 +369,7 @@ run_fake ok gpt-6.3-astra "ACME/Web=worker other/repo=gpt-6-luna"
 [[ "$(jq -r .worktree "$f")" == "$t/work/web/.blockodile/worktrees/search-web."* ]]
 [ "$(grep -c -- '--model gpt-6.3-astra' "$t/calls")" = 3 ]
 jq -e '.status=="handoff"' "$f"
-for bad in denied sensitive content; do
+for bad in denied sensitive content ignored nested; do
   run_fake "$bad" gpt-6.3-astra
   jq -e '.status=="failed" and (.note|contains("policy-denied"))' "$f"
 done
@@ -372,5 +386,8 @@ jq -e '.status=="failed" and (.note|contains("without reporting a checkpoint"))'
 run_fake error codex
 jq -e '.status=="failed" and (.note|contains("exited 7"))' "$f"
 run_fake timeout codex
+jq -e '.status=="failed" and (.note|contains("timed out"))' "$f"
+touch "$t/slow-policy"
+run_fake ok codex
 jq -e '.status=="failed" and (.note|contains("timed out"))' "$f"
 echo 'ok Codex ticket worker'

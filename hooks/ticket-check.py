@@ -1,0 +1,55 @@
+"""Launch project code with a fresh home, offline tools and only ticket-local writes."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+tree = Path(sys.argv[1]).resolve(strict=True)
+home = Path.home()
+codex = shutil.which("codex") or "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
+with tempfile.TemporaryDirectory() as tmp:
+    private = Path(tmp).resolve()
+    work = private / "home"
+    work.mkdir()
+    # Resolve the profile away from project config. The launcher and the
+    # sandboxed process get no inherited tokens, agent sockets or shell startup.
+    rules = {":minimal": "read", str(tree): "write", str(work): "write"}
+    paths = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+    roots = [Path("/System/Library"), Path("/Library/Developer"), Path("/Applications/Xcode.app"), Path("/opt/homebrew/Cellar"), Path("/opt/homebrew/opt"), Path("/opt/homebrew/bin"),
+             Path("/usr/local/bin"), home / ".cargo/bin", home / ".rustup"]
+    for developer in ("/Applications/Xcode.app/Contents/Developer", "/Library/Developer/CommandLineTools"):
+        if (Path(developer) / "usr/bin/git").is_file():
+            paths.insert(2, developer + "/usr/bin")
+            break
+    node = shutil.which("node")
+    if node and Path(node).parent.parent.parent == home / ".nvm/versions/node":
+        roots.append(Path(node).parent.parent)
+        paths.insert(0, str(Path(node).parent))
+    paths.append(str(home / ".cargo/bin"))
+    corepack = home / ".cache/node/corepack"
+    roots.append(corepack / "v1")
+    env = dict(HOME=str(work), TMPDIR=str(work) + "/", PATH=os.pathsep.join(paths),
+               LANG="en_US.UTF-8", RUST_TEST_THREADS="1", RUSTUP_HOME=str(home / ".rustup"),
+               CARGO_NET_OFFLINE="true", COREPACK_HOME=str(corepack), COREPACK_ENABLE_NETWORK="0",
+               TURBO_TELEMETRY_DISABLED="1", GIT_TERMINAL_PROMPT="0")
+    # Cargo needs writable indices and a private lock, never credentials.toml.
+    if sys.argv[2] == "make":
+        registry = Path(".cargo/registry")
+        for kind in ("index", "cache", "src"):
+            for source in (home / registry / kind).glob("index.crates.io-*"):
+                dest = work / registry / kind
+                dest.mkdir(parents=True, exist_ok=True)
+                subprocess.run(["/bin/cp", "-cR", source, dest], check=True)
+    for root in roots:
+        if root.is_dir():
+            rules[str(root)] = "read"
+    for path in (".git", ".husky", ".codex", ".agents"):
+        rules[str(tree / path)] = "read"
+    profile = "{" + ",".join(json.dumps(k) + "=" + json.dumps(v) for k, v in rules.items()) + "}"
+    command = [codex, "sandbox", "-P", "checks", "-c", "permissions.checks.filesystem=" + profile,
+               "-c", "permissions.checks.network.enabled=false", "--", "/bin/sh", "-ec",
+               'cd "$1"; shift; exec "$@"', "check", str(tree), *sys.argv[2:]]
+    sys.exit(subprocess.run(command, cwd=work, env=env).returncode)

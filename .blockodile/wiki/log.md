@@ -550,3 +550,7 @@ Claude receives access to the selected external worktree directories on launch a
 ## [2026-12-17 02:38] feature | Native Codex ticket worktrees
 
 Codex searches and edits the ticket worktree directly. The [[wiki/architecture/autopilot-settings|worker]] checks policy before launch and validates the diff before review. Source size, caching and turn settings have been retired.
+
+## [2026-12-17 03:01] fix | Isolate ticket checks
+
+The [[wiki/architecture/autopilot-settings|ticket worker]] now isolates project commands, checks ignored files and nested build paths, accepts bracket routes and times policy checks against the ticket deadline.

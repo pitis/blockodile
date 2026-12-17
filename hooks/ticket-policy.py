@@ -1,4 +1,5 @@
 """Host-side policy for the native ticket worktree. No model-supplied paths or commands."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -6,7 +7,7 @@ import re
 import subprocess
 import sys
 
-action, tree, cli, base = sys.argv[1:]
+action, tree, cli, base, manifest = sys.argv[1:]
 root = Path(tree).resolve()
 
 
@@ -45,13 +46,46 @@ def sensitive(name):
 
 
 def safe_name(name):
-    return name == name.strip() and not re.search(r'[\x00-\x1f\x7f*?\[\]\\]', name)
+    return name == name.strip() and not re.search(r'[\x00-\x1f\x7f*?\\]', name)
 
 
 # The worker does not need dependency trees, Git metadata or writable build entry points.
 readonly = {"Makefile", "GNUmakefile", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml",
             ".blockodile/config.json"}
-if action == "profile":
+
+
+def protected(path):
+    return Path(path).name.casefold() in build_names or path.casefold().endswith(".blockodile/config.json")
+
+
+def restrict(path, access):
+    # Codex interprets brackets as globs. Never turn a policy denial into a pattern.
+    parts = []
+    for part in Path(path).parts:
+        if re.search(r"[][?*{}]", part):
+            access = "deny"
+            break
+        parts.append(part)
+    if not parts:
+        sys.exit("Cannot isolate denied root path")
+    name = "/".join(parts)
+    if rules.get(name) != "deny":
+        rules[name] = access
+
+
+def ignored():
+    # ctime also catches in-place changes with a restored size and mtime.
+    digest = hashlib.sha256()
+    for path in paths("ls-files", "--others", "--ignored", "--exclude-standard", "-z"):
+        stat = (root / path).lstat()
+        digest.update(repr((path, stat.st_ino, stat.st_ctime_ns, stat.st_size)).encode())
+    return digest.hexdigest()
+
+
+build_names = {Path(p).name.casefold() for p in readonly if "/" not in p}
+if action == "baseline":
+    Path(manifest).write_text(ignored())
+elif action == "profile":
     rules = {".": "write", **{p: "read" for p in sorted(readonly)}}
     for path in (".git", ".codex", ".agents", ".claude", "**/.git", "**/.env*", "**/*.env",
                  "**/*.pem", "**/*.key", "**/.npmrc", "**/.gitignore", "**/.gitattributes", "**/.gitmodules",
@@ -62,16 +96,20 @@ if action == "profile":
         if not safe_name(path):
             sys.exit("Cannot represent a tracked path in the ticket sandbox")
         if sensitive(path) or (root / path).is_symlink():
-            rules[path] = "deny"
+            restrict(path, "deny")
         else:
+            if protected(path):
+                restrict(path, "read")
             check.append(path)
     for i in range(0, len(check), 256):
         for path in denied(check[i:i + 256]):
-            rules[path] = "deny"
+            restrict(path, "deny")
     # This is a Codex TOML override, not shell text.
     print('{":minimal"="read",":workspace_roots"={' + ",".join(
         json.dumps(k, ensure_ascii=False) + '="' + v + '"' for k, v in rules.items()) + '}}')
 elif action == "validate":
+    if ignored() != Path(manifest).read_text():
+        sys.exit("Ignored files changed during ticket work")
     # Include new files in the exact diff used for review, checks, recovery and commit.
     extra = paths("ls-files", "--others", "--exclude-standard", "-z")
     changed = paths("diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", base, "--")
@@ -81,7 +119,7 @@ elif action == "validate":
         sys.exit("Empty or hidden changes")
     for path in names:
         f = root / path
-        if (not safe_name(path) or sensitive(path) or path in readonly or f.is_symlink()
+        if (not safe_name(path) or sensitive(path) or protected(path) or f.is_symlink()
                 or f.resolve() != f or (f.exists() and (not f.is_file() or f.stat().st_nlink != 1))):
             sys.exit("Unsafe ticket path")
     for i in range(0, len(extra), 256):

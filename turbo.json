@@ -2,6 +2,7 @@
   "$schema": "https://turborepo.com/schema.json",
   "tasks": {
     "build": {
+      "env": ["CODEX_SANDBOX_NETWORK_DISABLED"],
       "dependsOn": ["^build"],
       "outputs": [
         "dist/**",

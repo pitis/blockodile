@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "next dev --port 32569",
-    "build": "next build",
+    "build": "next build ${CODEX_SANDBOX_NETWORK_DISABLED:+--webpack}",
     "start": "node scripts/serve.mjs",
     "deploy": "next build && pnpm dlx wrangler@4.158.0 deploy",
     "lint": "eslint .",

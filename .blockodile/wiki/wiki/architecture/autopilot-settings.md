@@ -106,7 +106,11 @@ It searches files and edits them natively. The worker uses a strict Codex permis
 with minimal runtime reads, workspace writes and network access disabled for commands.
 `hooks/ticket-policy.py` checks tracked paths against the local policy before launch. The worker
 excludes Git metadata, sensitive paths and dependencies and keeps build entry points read-only.
-It checks paths and patch contents at each handoff. New files enter the diff with intent to add.
+It checks paths, patch contents and changes to ignored files at each handoff. Policy checks
+share the ticket deadline. Workspace manifests and Makefiles stay protected at every depth.
+Formatting, checks and in-tree Git hooks use an offline Codex sandbox with a temporary home.
+This repository uses a fixed WXT test port and selects Webpack for the offline Next.js build
+because the default tools probe or open local sockets. Normal builds keep Turbopack. New files enter the diff with intent to add.
 The private tool in `hooks/ticket-session.py` reports readiness or a blocker. An independent
 reviewer sees the diff while the implementation session waits for feedback. Ending the run
 closes the session. A retry starts fresh unless a verified publication checkpoint applies.
