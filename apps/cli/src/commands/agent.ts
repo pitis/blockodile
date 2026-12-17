@@ -30,7 +30,7 @@ const engine = () => join(engineDir(), 'autopilot.sh');
 const NOT_INSTALLED = "the agent isn't installed: run blockodile apply";
 
 /** The installed engine with `args` as its argv, never a shell string; its exit code. */
-function runEngine(args: string[]): number {
+export function runEngine(args: string[]): number {
   if (!existsSync(engine())) {
     process.stderr.write(`blockodile: ${NOT_INSTALLED}\n`);
     return 1;
@@ -39,7 +39,7 @@ function runEngine(args: string[]): number {
 }
 
 /** Under sudo your config, state and tick would end up root's: the agent is yours. */
-function asRoot(): boolean {
+export function asRoot(): boolean {
   if (process.getuid?.() !== 0) return false;
   process.stderr.write(
     'blockodile: run it as yourself, without sudo: the agent and its files are yours\n',

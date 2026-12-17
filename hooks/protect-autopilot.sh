@@ -63,7 +63,7 @@ case "$tool" in
     # backslashes undone. Undoing more than the shell would only refuses more.
     nl=$'\n'; q="'"; norm="${cmd//\\$nl/}"; norm="${norm//\$$q/$q}"; norm="${norm//\\c/}"
     norm="$(printf '%b' "$norm" | tr -d "\"'\\\\")"
-    grep -qE "(autopilot\.sh|blockodile)[[:space:]]+(approve|continue|retry|run|start|next|unpause|_work|_continue|reply|agent|wiki)\b" <<<"$norm" \
+    grep -qE "(autopilot\.sh|blockodile)[[:space:]]+(approve|continue|retry|run|start|next|unpause|_work|_continue|reply|agent|wiki|herdr|console|terminal-pr)\b" <<<"$norm" \
       && block "approve, start or continue an item: that's the owner's"
     # Of `automation`, a run may only read: the word after each mention is one of these.
     while read -r w; do

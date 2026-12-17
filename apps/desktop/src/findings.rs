@@ -174,6 +174,28 @@ pub fn outcome(f: &Finding, fixing: bool) -> String {
 /// Where a GitHub pull request's findings are kept: the name `autopilot.sh` gives them.
 pub fn path(state: &Path, url: &str) -> Option<PathBuf> {
     let (repo, n) = crate::pr::github(url)?;
+    let old = legacy_path(state, url)?;
+    if !repo.contains('-') {
+        return Some(old);
+    }
+    if !repo
+        .bytes()
+        .all(|c| c.is_ascii_alphanumeric() || b"/._-".contains(&c))
+    {
+        return None;
+    }
+    let current = state
+        .join("findings")
+        .join(format!("{}-{n}.json", repo.replace('/', "+")));
+    if !current.exists() && read(&old).is_some_and(|f| f.url == url) {
+        Some(old)
+    } else {
+        Some(current)
+    }
+}
+
+pub fn legacy_path(state: &Path, url: &str) -> Option<PathBuf> {
+    let (repo, n) = crate::pr::github(url)?;
     let id: String = (repo.chars())
         .map(|c| {
             if c.is_ascii_alphanumeric() || "._-".contains(c) {
@@ -568,6 +590,25 @@ mod tests {
             "{m}"
         );
         assert!(m.contains("src/b.rs:9 (my comment)\nRename it."), "{m}");
+    }
+
+    #[test]
+    fn ambiguous_repo_names_keep_only_their_own_legacy_report() {
+        let d = tempfile::tempdir().unwrap();
+        let a = "https://github.com/acme-web/api/pull/8";
+        let b = "https://github.com/acme/web-api/pull/8";
+        assert_ne!(path(d.path(), a), path(d.path(), b));
+        let old = legacy_path(d.path(), a).unwrap();
+        write(
+            &old,
+            &Findings {
+                url: a.into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(path(d.path(), a), Some(old.clone()));
+        assert_ne!(path(d.path(), b), Some(old));
     }
 
     #[test]

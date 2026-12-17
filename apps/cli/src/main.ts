@@ -2,6 +2,7 @@ import { EXTENSION_ORIGIN } from '@blockodile/core';
 import { parseArgs } from 'node:util';
 import { AGENT_COMMANDS, agentCommand, agentSetup } from './commands/agent.js';
 import { applyCommand } from './commands/apply.js';
+import { herdrCommand } from './commands/herdr.js';
 import { hookCommand } from './commands/hook.js';
 import { processesCommand } from './commands/processes.js';
 import { readinessCommand } from './commands/readiness.js';
@@ -9,6 +10,7 @@ import { statusCommand } from './commands/status.js';
 import { nativeHost } from './native-host.js';
 
 const COMMANDS: Record<string, string> = {
+  herdr: 'Open Board, Queue and Reviews in Herdr (herdr help for commands)',
   apply:
     'Install the policy hook for your coding agents (no sudo; sudo blockodile apply --lock locks it)',
   hook: "Run as a coding agent's pre-action hook",
@@ -66,6 +68,7 @@ export async function main(argv: string[]): Promise<number> {
     return 1;
   }
   const rest = argv.slice(argv.indexOf(command) + 1);
+  if (command === 'herdr') return herdrCommand(rest);
   if (command === 'apply') return applyCommand(rest);
   if (command === 'status') return statusCommand(rest);
   if (command === 'agent') return agentSetup(rest);

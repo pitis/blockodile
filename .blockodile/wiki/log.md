@@ -554,3 +554,11 @@ Codex searches and edits the ticket worktree directly. The [[wiki/architecture/a
 ## [2026-12-17 03:01] fix | Isolate ticket checks
 
 The [[wiki/architecture/autopilot-settings|ticket worker]] now isolates project commands, checks ignored files and nested build paths, accepts bracket routes and times policy checks against the ticket deadline.
+
+## [2026-12-17 03:38] feature | Run Blockodile in Herdr
+
+The [[wiki/architecture/herdr-console|Herdr console]] opens Board, Queue and Reviews on the existing engine and shares the window's QA and merge gates. The terminal installation needs no app bundle.
+
+## [2026-12-17 04:00] fix | Herdr review safeguards
+
+The [[wiki/architecture/herdr-console|Herdr console]] verifies PR authorization and ready results, scopes workspaces to the selected settings and disambiguates review files.
