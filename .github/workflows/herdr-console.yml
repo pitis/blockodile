@@ -1,0 +1,19 @@
+name: Herdr console
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  console:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Test Herdr tabs and PR helper guards offline
+        run: bash test/herdr-console.sh
