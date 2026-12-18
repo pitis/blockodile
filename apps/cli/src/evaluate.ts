@@ -506,6 +506,52 @@ const isOption = (w: string) => w.length > 1 && w.startsWith('-');
 /** `--x=y`: an option holding its value, so the next word is not it. */
 const holdsValue = (w: string) => /^--[^=]+=/.test(w);
 
+// Only flags that take no argument can precede an attached upload or output.
+const CURL_TRANSFER = /^-([012346aBfgGiIjJkLlMnNOpqRsSvV#]*)([To])(.*)$/s;
+
+// Exempt only a direct curl with unambiguous options. In particular, "-o -g" names
+// an output file, and --next, config files or a runtime option can change the reading.
+function curlInputs(args: string[], outputs: Set<string>, urls: Set<string>): string[] {
+  const start = args.findIndex((w) => basename(unmarked(w)) === 'curl');
+  const inputs: string[] = [];
+  let off = false;
+  for (let i = start + 1; i < args.length; i++) {
+    const w = args[i]!;
+    const transfer = CURL_TRANSFER.exec(w);
+    if (isRunTimeWord(w)) {
+      // The shell can supply options or extra arguments from here on.
+      for (const arg of args.slice(i)) urls.add(unmarked(arg));
+      return [];
+    } else if (transfer) {
+      off ||= transfer[1]!.includes('g');
+      const value = transfer[3] ? w : args[++i];
+      if (value && transfer[2] === 'T') inputs.push(value);
+      else if (transfer[3]) outputs.add(w);
+    } else if (w === '--globoff') off = true;
+    else if (/^-[gsSLfkvqiIN#]+$/.test(w)) off ||= w.includes('g');
+    else if (CURL_PLAIN.test(w) || BODIES.curl!.takes!.test(w)) i++;
+    else if (w === '--upload-file' || w === '--url') {
+      const value = args[++i];
+      if (value) {
+        inputs.push(value);
+        if (w === '--url') urls.add(unmarked(value));
+      }
+    } else if (!isOption(w) || /^--(?:upload-file|url)=/.test(w)) {
+      inputs.push(w);
+      if (!w.startsWith('--upload-file=')) urls.add(w);
+    } else if (
+      !BODIES.curl!.flags!.test(w) &&
+      !BODIES.curl!.self!.test(w) &&
+      !/^--(?:header|request|output)=/.test(w)
+    ) {
+      // Unknown arity. Any remaining argument might be a URL.
+      for (const arg of args.slice(i)) urls.add(unmarked(arg));
+      return [];
+    }
+  }
+  return off && args[0] === 'curl' && !args.some(isRunTimeWord) ? inputs : [];
+}
+
 /**
  * The quoted words no reader takes as a pattern: each one's only place in the command is a text a
  * program in `BODIES` reads as no glob (`jq '<filter>'`, `curl -d '<body>'`, `grep '<regex>'`). A
@@ -948,12 +994,12 @@ export function decide(
     });
   };
   /** Every way a server may read a `file:` URI: its text, its path without the host, decoded. */
-  const uri = (u: string) => {
-    file(u.replace(/^file:\/*/i, '/'));
+  const uri = (u: string, check: (path: string) => void = file) => {
+    check(u.replace(/^file:\/*/i, '/'));
     const pathname = URL.parse(u)?.pathname;
     let decoded: string | undefined;
     if (pathname !== undefined) {
-      file(pathname);
+      check(pathname);
       try {
         decoded = decodeURIComponent(pathname);
       } catch (e) {
@@ -961,14 +1007,14 @@ export function decide(
       }
     }
     if (decoded === undefined) askGlob(u);
-    else file(decoded);
+    else check(decoded);
     let local: string | undefined;
     try {
       local = fileURLToPath(u);
     } catch {
       // a host or an encoded `/`: the readings above
     }
-    if (local !== undefined) file(local);
+    if (local !== undefined) check(local);
   };
   /** `quoted`: the shell hands the word to its program as written (a jq filter, a regex, or a pattern). */
   const word = (raw: string, base: string, quoted = false) => {
@@ -1205,16 +1251,57 @@ export function decide(
       const bodies = new Set(
         [...bodyWords(parsed.segments, a.command)].filter((w) => written.has(w) && alone(w)),
       );
-      for (const w of [...bodies]) bodies.add(escapeGlob(w));
+      const curlWords = new Set<string>();
+      const curlUrls = new Set<string>();
+      const globoff: string[] = [];
+      const outputs = new Set<string>();
+      const literals = new Set(bodies);
+      for (const seg of parsed.segments) {
+        if (!runsProgram(seg, /^curl$/)) continue;
+        for (const w of seg) curlWords.add(unmarked(w));
+        for (const w of curlInputs(seg, outputs, curlUrls)) globoff.push(w);
+      }
+      for (const w of new Set(globoff))
+        if (written.has(w) && count(flat, w) === count(globoff, w) && alone(w)) literals.add(w);
+      for (const w of [...literals]) literals.add(escapeGlob(w));
       const bases = cdBases(parsed.segments, homes, cwd);
       if (bases === null) askGlob('cd');
       for (const base of bases ?? [cwd])
         for (const w of parsed.words)
           for (const home of homes) {
             const { full, suffixes } = wordPaths(w, home, base);
-            for (const p of full)
-              if (bodies.has(w)) file(p, base);
-              else word(p, base, written.has(w));
+            const check = (p: string) =>
+              literals.has(w) ? file(p, base) : word(p, base, written.has(w));
+            for (const p of full) {
+              check(p);
+              // A file URL's scheme and host aren't part of its absolute path.
+              if (!curlUrls.has(w) || bodies.has(w)) continue;
+              if (literals.has(w) || !/[[{]/.test(p)) {
+                if (/^file:\//i.test(p)) uri(p, check);
+              } else if (/^file:\//i.test(p) || (/^[^:/]*[[{]/.test(p) && p.includes(':')))
+                try {
+                  // curl expands lists and ranges before decoding percent escapes.
+                  const pattern = p.replace(
+                    /\[([a-zA-Z]|\d{1,15})-([a-zA-Z]|\d{1,15})(?::(\d+))?\]/g,
+                    (_, a, b, step) => '{' + a + '..' + b + (step ? '..' + step : '') + '}',
+                  );
+                  for (const alt of expandBraces(pattern)) {
+                    const scheme = /^([^/:]+)(:\/.*)$/s.exec(alt);
+                    if (scheme && matchesGlob('file', scheme[1]!.toLowerCase()))
+                      uri('file' + scheme[2], check);
+                  }
+                } catch (e) {
+                  capped(e, p);
+                }
+            }
+            const transfer = curlWords.has(w) && CURL_TRANSFER.exec(w);
+            if (transfer && transfer[3]) {
+              // -oT.env names T.env. Don't reinterpret letters in the output as options.
+              const output = outputs.has(w) && written.has(w) && count(flat, w) === 1 && alone(w);
+              if (output || transfer[2] === 'T')
+                for (const p of wordPaths(transfer[3], home, base).full) check(p);
+              if (output) continue;
+            }
             if (suffixes === null) askGlob(w);
             // A quoted value is read as written (a long JSON body is one check), through real paths.
             else
