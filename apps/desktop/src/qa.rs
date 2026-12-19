@@ -62,7 +62,11 @@ impl Spec {
 
 /// Workflow has a definition, never a result for a particular PR head.
 pub(crate) fn workflow_status(spec: &Spec, path: Option<&str>) -> String {
-    let required = if spec.required { "required" } else { "optional" };
+    let required = if spec.required {
+        "required"
+    } else {
+        "optional"
+    };
     let availability = match path {
         None if !spec.needs.is_empty() => "PATH unavailable".to_string(),
         Some(path) => {

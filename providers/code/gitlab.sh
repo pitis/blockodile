@@ -16,7 +16,8 @@ case "${1:-}" in
   pr-state)
     safe_repo "$2" "$3"
     mr "$2" "$3" | jq -r '.state | if . == "opened" or . == "locked" then "OPEN" elif . == "merged" then "MERGED" else "CLOSED" end' ;;
-  pr-head) safe_repo "$2" "$3"; mr "$2" "$3" | jq -c '{branch: .source_branch}' ;;
+  pr-head) safe_repo "$2" "$3"; mr "$2" "$3" | jq -c '{branch: .source_branch, sha, url: .web_url,
+    state: (.state | ascii_upcase), fork: (.source_project_id == null or .source_project_id != .target_project_id)}' ;;
   pr-text)
     safe_repo "$2" "$3"
     me="$(api GET "$base/api/v4/user" 2>/dev/null | jq -r '.username // empty')"

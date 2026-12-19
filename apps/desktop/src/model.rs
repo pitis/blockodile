@@ -6284,8 +6284,17 @@ mod tests {
         assert_eq!(got[1].1, ["r#1"]);
         assert!(got[0].1.is_empty());
         for status in [
-            "queued", "paused", "skipped", "failed", "blocked", "flagged", "behind", "handoff",
-            "cancelled", "done", "unknown",
+            "queued",
+            "paused",
+            "skipped",
+            "failed",
+            "blocked",
+            "flagged",
+            "behind",
+            "handoff",
+            "cancelled",
+            "done",
+            "unknown",
         ] {
             let got = lane_keys(&board_lanes(&t, &[held(status)], Some("r"), "", ""));
             assert_eq!(got[0].1, ["r#1"], "{status}");
@@ -6329,7 +6338,10 @@ mod tests {
             got,
             [
                 ("QA".into(), vec!["r#8".into()]),
-                ("To do".into(), vec!["r#1".into(), "r#3".into(), "r#4".into(), "r#5".into()]),
+                (
+                    "To do".into(),
+                    vec!["r#1".into(), "r#3".into(), "r#4".into(), "r#5".into()]
+                ),
                 ("In Progress".into(), vec!["r#2".into(), "r#9".into()]),
                 ("In Review".into(), vec!["r#6".into()]),
                 ("Done".into(), vec!["r#7".into()]),

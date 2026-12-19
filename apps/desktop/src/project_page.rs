@@ -581,7 +581,10 @@ impl Desktop {
                 }
                 match k.key.as_str() {
                     "tab" | "up" | "down" => {
-                        self.start.controls.get_mut().navigate(reverse_tab || k.key == "up");
+                        self.start
+                            .controls
+                            .get_mut()
+                            .navigate(reverse_tab || k.key == "up");
                         cx.notify();
                         return true;
                     }
@@ -887,15 +890,19 @@ impl Desktop {
     fn workflow_view(&self, w: &str, cx: &mut Context<Self>) -> AnyElement {
         self.start.controls.borrow_mut().buttons.clear();
         let section = self.start.workflow;
-        let tabs = WORKFLOW.iter().enumerate().map(|(i, &label)| {
-            button(("workflow-section", i), label, section == i, true).on_click(cx.listener(
-                move |this, _: &ClickEvent, _, cx| {
-                    this.start.workflow = i;
-                    *this.start.controls.get_mut() = WorkflowControls::default();
-                    cx.notify();
-                },
-            ))
-        }).collect::<Vec<_>>();
+        let tabs = WORKFLOW
+            .iter()
+            .enumerate()
+            .map(|(i, &label)| {
+                button(("workflow-section", i), label, section == i, true).on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| {
+                        this.start.workflow = i;
+                        *this.start.controls.get_mut() = WorkflowControls::default();
+                        cx.notify();
+                    },
+                ))
+            })
+            .collect::<Vec<_>>();
         let mut body = div()
             .flex()
             .flex_col()
@@ -981,16 +988,18 @@ impl Desktop {
         } else {
             ("Pause queue", Action::Pause)
         };
-        let mut controls = div().flex().flex_col().gap(px(8.)).child(
-            div().flex().child(self.workflow_button(
+        let mut controls = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(div().flex().child(self.workflow_button(
                 label,
                 label,
                 false,
                 !busy,
                 cx,
                 move |this, cx| this.act(action, None, cx),
-            )),
-        );
+            )));
         for (lane, title) in ["Tickets", "Reviews"].into_iter().enumerate() {
             let ids = [
                 ["tickets-0", "tickets-1", "tickets-2", "tickets-3"],
@@ -1028,7 +1037,10 @@ impl Desktop {
             .child(note(
                 "Run QA in Changes on a same-repository GitHub PR. Required checks must pass on the current head. A push or sync makes previous results stale. This list shows definitions only.",
             ));
-        let Some(folder) = self.project_folder(w).filter(|f| !self.gone.contains_key(*f)) else {
+        let Some(folder) = self
+            .project_folder(w)
+            .filter(|f| !self.gone.contains_key(*f))
+        else {
             return body.child("Project folder unavailable");
         };
         if self.project_web(w).is_none() {
@@ -1061,7 +1073,9 @@ impl Desktop {
             })),
             Some((_, Ok(None))) => body.child("No checks configured on the default branch"),
             Some((_, Err(why))) => body.child(div().text_color(c(RED)).child(why.clone())),
-            None => body.child(note("Read checks fetches the default branch without running QA.")),
+            None => body.child(note(
+                "Read checks fetches the default branch without running QA.",
+            )),
         };
         body.child(note(
             "Opt in by adding a named check with run, needs and required to .blockodile/qa.json and merging it. Each check gets a fresh checkout. Save evidence in $BLOCKODILE_QA_EVIDENCE. Exit 77 if verification is unavailable.",
@@ -1377,7 +1391,10 @@ mod tests {
         assert_eq!(controls.focused, Some("publish"));
         controls.navigate(false);
         assert!(Rc::ptr_eq(&controls.take_action().unwrap(), &first));
-        assert!(controls.take_action().is_none(), "a repeated Enter is inert");
+        assert!(
+            controls.take_action().is_none(),
+            "a repeated Enter is inert"
+        );
         controls.navigate(true);
         assert!(Rc::ptr_eq(&controls.take_action().unwrap(), &last));
         controls.navigate(false);

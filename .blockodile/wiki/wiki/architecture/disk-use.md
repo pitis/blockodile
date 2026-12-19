@@ -3,8 +3,8 @@ type: architecture
 project: blockodile
 tags: [autopilot, cli, disk, worktrees, cleanup]
 created: 2026-12-15
-updated: 2026-12-17
-sources: [autopilot.sh, test/run.sh, apps/cli/src/commands/agent.ts, https://github.com/pitis/blockodile/pull/67]
+updated: 2026-12-19
+sources: [autopilot.sh, test/run.sh, test/merged-worktrees.sh, apps/desktop/src/main.rs, providers/code/github.sh, providers/code/gitlab.sh, providers/code/gitea.sh, providers/code/bitbucket.sh, apps/cli/src/commands/agent.ts, https://github.com/pitis/blockodile/pull/67]
 ---
 
 # Disk use and a safe cleanup
@@ -13,6 +13,24 @@ Ticket #56. What Blockodile keeps on disk, by project and ticket, before anythin
 `autopilot.sh disk [--json]`, `blockodile disk` (the CLI passes it through, as `usage`). Removing:
 `disk clean <path>…`, with the paths `disk` shows. No window page yet: the engine's JSON is what one
 would read. Shares its checks with the Remove of #5 and the retiring of #57, which don't exist yet.
+
+## After a merge
+
+`mark_ended` runs on a scan, refresh or tick and through the active window's minute check
+(`ended`), even with Autopilot off. `clean_merged_worktrees` revisits folders of done or skipped
+items with `prEnded=merged`, including those kept on a previous check. All the item's PRs must
+have merged. A closed PR, a personal checkout or a branch prefix alone cannot trigger cleanup.
+
+The engine skips calls from a run and waits for trusted guards. It checks `disk_why` before
+asking the code host about a PR. The URL, repository and branch must match a merged, same-repo
+PR whose head contains the local commit. A detached Codex ticket instead proves its identity
+with the recorded worktree path and `checkedHead`, then gets the same ancestry check.
+Missing evidence keeps the folder.
+
+Under `disk.lock` the engine checks the item, clone, branch, HEAD, unfinished Git operations
+and `disk_why` again. A busy lock defers cleanup. Git removes only the worktree without force.
+The engine records the result in `autopilot.log` and leaves branches and run logs alone.
+This path avoids the disk inventory's size measurements.
 
 ## What it lists (`disk_scan`, `disk_entries`)
 

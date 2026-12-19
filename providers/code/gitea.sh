@@ -19,7 +19,8 @@ case "${1:-}" in
   pr-state)
     safe_repo "$2" "$3"
     api GET "$base/api/v1/repos/$2/pulls/$3" | jq -r 'if .merged then "MERGED" elif .state == "closed" then "CLOSED" else "OPEN" end' ;;
-  pr-head) safe_repo "$2" "$3"; api GET "$base/api/v1/repos/$2/pulls/$3" | jq -c '{branch: .head.ref}' ;;
+  pr-head) safe_repo "$2" "$3"; api GET "$base/api/v1/repos/$2/pulls/$3" | jq -c '{branch: .head.ref, sha: .head.sha, url: .html_url,
+    state: (if .merged == true then "MERGED" else .state end), fork: (.head.repo.id == null or .head.repo.id != .base.repo.id)}' ;;
   pr-text)
     safe_repo "$2" "$3"
     me="$(api GET "$base/api/v1/user" 2>/dev/null | jq -r '.login // empty')"

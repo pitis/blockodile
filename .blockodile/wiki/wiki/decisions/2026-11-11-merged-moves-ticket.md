@@ -3,8 +3,8 @@ type: decision
 project: blockodile
 tags: [autopilot, tickets, providers]
 created: 2026-11-11
-updated: 2026-12-15
-sources: [autopilot.sh, providers/tickets/jira.sh, providers/tickets/linear.sh, providers/tickets/github.sh, providers/code/github.sh, test/run.sh]
+updated: 2026-12-19
+sources: [autopilot.sh, providers/tickets/jira.sh, providers/tickets/linear.sh, providers/tickets/github.sh, providers/code/github.sh, test/run.sh, test/merged-links.sh, https://github.com/pitis/blockodile/pull/79, https://github.com/pitis/blockodile/pull/94]
 ---
 
 # A merged PR moves its ticket on (2026-11-11)
@@ -18,8 +18,12 @@ from its title (`KEY: …` as runs write it, or `[KEY] …`), only of the tracke
 GitHub, `ABC-1` for Jira and Linear: a title like "UTF-8: …" asks no GitHub board), skips a key one of my open
 PRs in `mine.json` still carries, and calls the tickets provider's `merged <key> <status>`.
 
-- **By the PR, not the ticket**: a PR checked (moved, or skipped) goes to `.state/merged-done` and isn't asked
-  again; a ticket QA sends back moves on again when its next PR merges.
+- **2026-12-19.** PRs #79 and #94 closed issues #78 and #32 without title keys. The cards stayed
+  in review. GitHub's `mine` and `merged` now read up to 50 closing issue references per PR.
+  A merged PR adds closed issues in its own repository to the title matches. An open PR with a
+  closing link holds that issue back even without a key in its title.
+- **One check per PR and ticket pair.** `.state/merged-done` stores the URL and key together so
+  one PR can move several cards independently. Existing URL-only entries still cover the whole PR.
 - **A failed move** (a timeout, an expired token, a status the workflow doesn't have) isn't remembered: it is
   tried again at the next check while its PR is in the search, about two days, and told once in a notification
   (`.state/merged-failed`).
@@ -41,7 +45,7 @@ PRs in `mine.json` still carries, and calls the tickets provider's `merged <key>
   Jira also never an epic (`issuetype` Epic or `hierarchyLevel` > 0). GitHub: a Projects card only, an issue on
   no board has no status.
 - Only GitHub's code host has `merged` so far; GitLab, Gitea and Bitbucket answer nothing.
-- **unverified** against live Jira, Linear and GitHub: tested with the fakes in `test/run.sh`.
+- Verified GitHub closing links and board moves for #32 and #78. Jira and Linear use test fixtures only.
 - Shortcut: an open PR of mine outside `REPOS` isn't in `mine.json`, so it doesn't hold its ticket back.
 - Shortcut: a ticket waiting on a PR that is then closed unmerged is past the search by then and never moves.
 - Shortcut: GitHub moves the card on each board that has it once one has it in start or review; one board is
