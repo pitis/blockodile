@@ -72,7 +72,8 @@ to `apply` exits 1.
    `CLAUDE_CODE_SESSION_ATTENDED`, `TMPDIR`, `LANG`, and the shell's `HOME` as
    `BLOCKODILE_SHELL_HOME` (no `HOME`: node takes the passwd entry's). For `hook` it maps every
    exit status except 0 and 2 to 2 and exits 2 if the bundle is missing. Other subcommands keep
-   the user's env and statuses. A variable an adapter starts to read must be added there.
+   the user's env and statuses. Test the environment filter with library search paths. Injecting
+   a missing library can abort the test shell itself on macOS. A variable an adapter starts to read must be added there.
 3. The **worker** (`worker_threads`) decides; the main thread's 3 s watchdog terminates it and
    exits 2 ("blockodile: timed out"). Slowness becomes a block, never an agent-timeout allow.
 4. `adapter.normalise` (payload + env) gives actions: shell command, file, search, `file:` URI,
