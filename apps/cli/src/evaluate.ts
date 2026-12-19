@@ -132,6 +132,37 @@ export function expandBraces(word: string): string[] {
   return out;
 }
 
+/**
+ * curl's URL globbing, unnested: any `{…}` is a set (`{h}` too) whose `\` escapes the next character,
+ * `[a-z]`, `[01-10]` and `[1-9:2]` are ranges, and `\` before a brace or bracket outside one is
+ * dropped. What curl rejects is read literally. Throws past 256 words.
+ */
+export function expandCurlGlob(word: string): string[] {
+  let out = [''];
+  for (let i = 0; i < word.length;) {
+    let alts = [word[i]!];
+    let end = i + 1;
+    const range = /^\[([a-zA-Z]|\d{1,15})-([a-zA-Z]|\d{1,15})(?::(\d+))?\]/.exec(word.slice(i));
+    if (word[i] === '\\' && /[[\]{}]/.test(word[i + 1] ?? ''))
+      [alts, end] = [[word[i + 1]!], i + 2];
+    else if (range)
+      [alts, end] = [sequence(`${range[1]}..${range[2]}..${range[3] ?? 1}`)!, i + range[0].length];
+    else if (word[i] === '{') {
+      const items = [''];
+      let j = i + 1;
+      for (; j < word.length && word[j] !== '}'; j++)
+        if (word[j] === ',') items.push('');
+        else
+          items[items.length - 1] += word[j] === '\\' && j + 1 < word.length ? word[++j] : word[j];
+      if (j < word.length) [alts, end] = [items, j + 1];
+    }
+    out = out.flatMap((o) => alts.map((a) => o + a));
+    if (out.length > MAX_BRACES) throw tooMany();
+    i = end;
+  }
+  return out;
+}
+
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&');
 
 /**
@@ -511,7 +542,12 @@ const CURL_TRANSFER = /^-([012346aBfgGiIjJkLlMnNOpqRsSvV#]*)([To])(.*)$/s;
 
 // Exempt only a direct curl with unambiguous options. In particular, "-o -g" names
 // an output file, and --next, config files or a runtime option can change the reading.
-function curlInputs(args: string[], outputs: Set<string>, urls: Set<string>): string[] {
+function curlInputs(
+  args: string[],
+  outputs: Set<string>,
+  urls: Set<string>,
+  uploads: Set<string>,
+): string[] {
   const start = args.findIndex((w) => basename(unmarked(w)) === 'curl');
   const inputs: string[] = [];
   let off = false;
@@ -525,8 +561,10 @@ function curlInputs(args: string[], outputs: Set<string>, urls: Set<string>): st
     } else if (transfer) {
       off ||= transfer[1]!.includes('g');
       const value = transfer[3] ? w : args[++i];
-      if (value && transfer[2] === 'T') inputs.push(value);
-      else if (transfer[3]) outputs.add(w);
+      if (value && transfer[2] === 'T') {
+        inputs.push(value);
+        uploads.add(unmarked(value));
+      } else if (transfer[3]) outputs.add(w);
     } else if (w === '--globoff') off = true;
     else if (/^-[gsSLfkvqiIN#]+$/.test(w)) off ||= w.includes('g');
     else if (CURL_PLAIN.test(w) || BODIES.curl!.takes!.test(w)) i++;
@@ -534,11 +572,11 @@ function curlInputs(args: string[], outputs: Set<string>, urls: Set<string>): st
       const value = args[++i];
       if (value) {
         inputs.push(value);
-        if (w === '--url') urls.add(unmarked(value));
+        (w === '--url' ? urls : uploads).add(unmarked(value));
       }
     } else if (!isOption(w) || /^--(?:upload-file|url)=/.test(w)) {
       inputs.push(w);
-      if (!w.startsWith('--upload-file=')) urls.add(w);
+      (w.startsWith('--upload-file=') ? uploads : urls).add(w);
     } else if (
       !BODIES.curl!.flags!.test(w) &&
       !BODIES.curl!.self!.test(w) &&
@@ -1253,13 +1291,14 @@ export function decide(
       );
       const curlWords = new Set<string>();
       const curlUrls = new Set<string>();
+      const uploads = new Set<string>();
       const globoff: string[] = [];
       const outputs = new Set<string>();
       const literals = new Set(bodies);
       for (const seg of parsed.segments) {
         if (!runsProgram(seg, /^curl$/)) continue;
         for (const w of seg) curlWords.add(unmarked(w));
-        for (const w of curlInputs(seg, outputs, curlUrls)) globoff.push(w);
+        for (const w of curlInputs(seg, outputs, curlUrls, uploads)) globoff.push(w);
       }
       for (const w of new Set(globoff))
         if (written.has(w) && count(flat, w) === count(globoff, w) && alone(w)) literals.add(w);
@@ -1272,20 +1311,26 @@ export function decide(
             const { full, suffixes } = wordPaths(w, home, base);
             const check = (p: string) =>
               literals.has(w) ? file(p, base) : word(p, base, written.has(w));
+            // curl globs a file to upload as it does a URL (`-T '.e{n}v'` sends `.env`).
+            const upload = (p: string) => {
+              if (uploads.has(w) && !literals.has(w) && /[[{]/.test(p))
+                try {
+                  for (const alt of expandCurlGlob(p)) check(alt);
+                } catch (e) {
+                  capped(e, p);
+                }
+            };
             for (const p of full) {
               check(p);
+              upload(p);
               // A file URL's scheme and host aren't part of its absolute path.
               if (!curlUrls.has(w) || bodies.has(w)) continue;
               if (literals.has(w) || !/[[{]/.test(p)) {
                 if (/^file:\//i.test(p)) uri(p, check);
-              } else if (/^file:\//i.test(p) || (/^[^:/]*[[{]/.test(p) && p.includes(':')))
+              } else if (/^file:/i.test(p) || (/^[^:/]*[[{]/.test(p) && p.includes(':')))
                 try {
                   // curl expands lists and ranges before decoding percent escapes.
-                  const pattern = p.replace(
-                    /\[([a-zA-Z]|\d{1,15})-([a-zA-Z]|\d{1,15})(?::(\d+))?\]/g,
-                    (_, a, b, step) => '{' + a + '..' + b + (step ? '..' + step : '') + '}',
-                  );
-                  for (const alt of expandBraces(pattern)) {
+                  for (const alt of expandCurlGlob(p)) {
                     const scheme = /^([^/:]+)(:\/.*)$/s.exec(alt);
                     if (scheme && matchesGlob('file', scheme[1]!.toLowerCase()))
                       uri('file' + scheme[2], check);
@@ -1299,7 +1344,10 @@ export function decide(
               // -oT.env names T.env. Don't reinterpret letters in the output as options.
               const output = outputs.has(w) && written.has(w) && count(flat, w) === 1 && alone(w);
               if (output || transfer[2] === 'T')
-                for (const p of wordPaths(transfer[3], home, base).full) check(p);
+                for (const p of wordPaths(transfer[3], home, base).full) {
+                  check(p);
+                  upload(p);
+                }
               if (output) continue;
             }
             if (suffixes === null) askGlob(w);

@@ -175,9 +175,11 @@ to `apply` exits 1.
   Hence exit 2 for every failure, the watchdog, and the wrapper's mapping. Only the `Limit`
   class (a cap) becomes a `files:glob` ask; any other throw in a check is a bug and exits 2.
 - **curl expands quoted URLs and uploads** (#32). The hook checks local `file:` paths
-  and attached `-T` values as patterns. It expands URL alternatives before decoding local
-  paths. Output names and headers stay option values. For a direct curl with recognized
-  options, repeated quoted inputs stay literal when every use has `-g` or `--globoff`.
+  and `-T` values as patterns. It expands URL and upload globs by curl's own rules
+  (`expandCurlGlob`: any `{…}` is a set, `{h}` too, a `\` inside one escapes, `[a-z]` is a
+  range) before decoding local paths. Output names and headers stay option values. For a
+  direct curl with recognized options, repeated quoted inputs stay literal when every use has
+  `-g` or `--globoff`.
   Ambiguous options keep the pattern checks.
 - **A quoted word its program reads as no glob is not a pattern** (#25, `BODIES` and `bodyWords`
   in `evaluate.ts`): in a command made only of `BODIES` programs (`jq`, `grep`, `egrep`, `fgrep`,
