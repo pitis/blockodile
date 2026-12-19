@@ -25,7 +25,10 @@ The engine skips calls from a run and waits for trusted guards. It checks `disk_
 asking the code host about a PR. The URL, repository and branch must match a merged, same-repo
 PR whose head contains the local commit. A detached Codex ticket instead proves its identity
 with the recorded worktree path and `checkedHead`, then gets the same ancestry check.
-Missing evidence keeps the folder.
+GitLab network origins keep their full subgroup path. Bitbucket short hashes must resolve
+to exactly one local object of type commit. Missing evidence keeps the folder. A failed
+verification or Git removal is logged and retried after an hour. A change to the repository,
+branch, HEAD or item bypasses this delay. Retry records never authorize deletion.
 
 Under `disk.lock` the engine checks the item, clone, branch, HEAD, unfinished Git operations
 and `disk_why` again. A busy lock defers cleanup. Git removes only the worktree without force.

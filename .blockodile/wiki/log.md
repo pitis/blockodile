@@ -584,3 +584,8 @@ The engine's PR checks now revisit [[wiki/architecture/disk-use|managed worktree
 
 The [[wiki/architecture/cli|CLI]] tests use one Vitest worker in CI. The wrapper fixture checks
 library search paths without injecting an absent library into the system shell.
+
+## [2026-12-19 05:54] fix | Verify merged worktrees across hosts
+
+[[wiki/architecture/disk-use|Merged worktree cleanup]] checks GitLab subgroup paths and
+Bitbucket object prefixes and delays repeated lookups when it has to keep a checkout.

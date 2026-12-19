@@ -50,12 +50,18 @@ rmdir "$gitdir/rebase-merge"
 git -C "$tree" commit -q --allow-empty -m 'pushed after merge'
 git -C "$tree" push -q origin "$FAKE_GH_BRANCH"
 kept
+: > "$FAKE_LOG"
+kept
+if grep -q headRefName "$FAKE_LOG"; then echo "Repeated host lookup after ancestry failed"; exit 1; fi
+grep -q 'T-1: kept .*after merge' "$tmp/state/autopilot.log"
+
 git -C "$tree" switch -q -c autopilot/replacement "$FAKE_GH_HEAD"
 export FAKE_GH_BRANCH=autopilot/replacement
-FAKE_GH_BRANCH=another kept
-FAKE_GH_HEAD=0000000000000000000000000000000000000000 kept
-FAKE_GH_FORK=true kept
-FAKE_GH_FAIL=headRefName kept
+AUTOPILOT_NOW=10000 FAKE_GH_BRANCH=another kept
+AUTOPILOT_NOW=20000 FAKE_GH_HEAD=0000000000000000000000000000000000000000 kept
+AUTOPILOT_NOW=30000 FAKE_GH_FORK=true kept
+AUTOPILOT_NOW=40000 FAKE_GH_FAIL=headRefName kept
+grep -q "fake gh: failing" "$tmp/state/autopilot.log"
 BLOCKODILE_RUN=T-2 kept
 echo '{"kind":"fix","id":"fix","repo":"acme/web","branch":"autopilot/replacement","status":"running"}' > "$tmp/state/items/fix.json"
 kept
@@ -64,6 +70,15 @@ mkdir "$tmp/state/disk.lock"
 echo $$ > "$tmp/state/disk.lock/pid"
 kept
 rm -r "$tmp/state/disk.lock"
+
+# A Git lock refuses removal. Do not query the host every minute while it stays locked.
+git -C "$clone" worktree lock "$tree"
+AUTOPILOT_NOW=50000 kept
+grep -q 'git kept' "$tmp/state/autopilot.log"
+: > "$FAKE_LOG"
+AUTOPILOT_NOW=50060 kept
+if grep -q headRefName "$FAKE_LOG"; then echo "Repeated host lookup after git kept the tree"; exit 1; fi
+git -C "$clone" worktree unlock "$tree"
 
 # Simulate a user editing while the host is returning the PR head.
 mkdir "$tmp/bin"
@@ -95,10 +110,34 @@ test ! -e "$tree"
 # A fix round has its own folder and may only have its input URL.
 tree="$tmp/ws/.worktrees/fix-acme-web-9"
 git -C "$clone" worktree add -q "$tree" "$FAKE_GH_BRANCH"
-echo '{"kind":"fix","id":"fix-acme-web-9","repo":"acme/web","status":"done","url":"https://github.com/acme/web/pull/9"}' > "$tmp/state/items/fix-acme-web-9.json"
+echo '{"kind":"fix","id":"fix-acme-web-9","branch":"autopilot/replacement","repo":"acme/web","status":"done","url":"https://github.com/acme/web/pull/9"}' > "$tmp/state/items/fix-acme-web-9.json"
 ./autopilot.sh ended
 test ! -e "$tree"
 # A personal folder on the exact same branch stays.
 tree="$tmp/ws/.worktrees/personal"
 git -C "$clone" worktree add -q "$tree" "$FAKE_GH_BRANCH"
 kept
+
+# A subgroup must match the full origin. The same leaf under another group is unrelated.
+tree="$tmp/ws/.worktrees/T-1-web"
+git -C "$clone" worktree add -q -b faster-build "$tree" HEAD
+printf 'CODE_HOST=gitlab\nGITLAB_TOKEN=t\nGITLAB_URL=https://gitlab.example.com\n' >> "$tmp/config"
+./autopilot.sh trust-guards
+echo '{"kind":"ticket","id":"T-1","repo":"group/sub/app","status":"done","prs":["https://gitlab.example.com/group/sub/app/-/merge_requests/7"]}' > "$item"
+export FAKE_MERGED_HEAD="$FAKE_GH_HEAD"
+git -C "$clone" remote set-url origin git@gitlab.example.com:other/sub/app.git
+kept
+git -C "$clone" remote set-url origin https://gitlab.example.com/group/sub/app.git
+./autopilot.sh ended
+test ! -e "$tree"
+
+# Only Bitbucket can return an abbreviated hash, and a ref with that name is not proof.
+git -C "$clone" worktree add -q -b cache-layer "$tree" HEAD
+git -C "$clone" remote set-url origin git@bitbucket.org:ws/svc.git
+printf 'CODE_HOST=bitbucket\nBITBUCKET_USER=u\nBITBUCKET_TOKEN=t\n' >> "$tmp/config"
+./autopilot.sh trust-guards
+echo '{"kind":"ticket","id":"T-1","repo":"ws/svc","status":"done","prs":["https://bitbucket.org/ws/svc/pull-requests/9"]}' > "$item"
+git -C "$clone" branch deadbeef1234 HEAD
+AUTOPILOT_NOW=50000 FAKE_MERGED_HEAD=deadbeef1234 kept
+FAKE_MERGED_HEAD="${FAKE_GH_HEAD:0:12}" ./autopilot.sh ended
+test ! -e "$tree"

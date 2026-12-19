@@ -2535,7 +2535,20 @@ DISK_KEPT="$STATE/disk-kept.json"
 # A clone's config could name a command git runs on status (core.fsmonitor): never here. Nor can it hide untracked
 # files (status.showUntrackedFiles=no) from status or from the check `git worktree remove` makes, which reads this too.
 disk_git() { git -c core.fsmonitor=false -c status.showUntrackedFiles=all "$@"; }
-disk_repo() { disk_git -C "$1" remote get-url origin 2>/dev/null | sed -E 's#\.git$##; s#^.*[:/]([^/:]+/[^/]+)$#\1#'; }
+disk_repo() {
+  local origin
+  origin="$(disk_git -C "$1" remote get-url origin 2>/dev/null)" || return 1
+  origin="${origin%.git}"
+  # A GitLab project can sit under any number of subgroups. Strip only the
+  # transport and host for network origins. Local clones use owner/repo.
+  if [ "$CODE_HOST" = gitlab ]; then
+    case "$origin" in
+      *://*/*) origin="${origin#*://}"; echo "${origin#*/}"; return ;;
+      *@*:*) echo "${origin#*:}"; return ;;
+    esac
+  fi
+  sed -E 's#^.*[:/]([^/:]+/[^/]+)$#\1#' <<<"$origin"
+}
 disk_blocks() { if [ "$(uname)" = Darwin ]; then xargs -0 stat -f %b; else xargs -0 stat -c %b; fi; }
 # Only single-link logs contribute, even when du charged a shared file to this entry.
 disk_log_kb() {
@@ -2632,7 +2645,7 @@ clean_merged_worktrees() {
   local root path clone repo branch users id by before head url why
   [ -z "${BLOCKODILE_RUN:-}" ] || return 0
   [ -n "$(ids_where '.prEnded=="merged"')" ] || return 0
-  local checked=""
+  local checked="" retry key until_time last_key
   while IFS= read -r root; do
     for path in "$root"/*/; do
       path="${path%/}"
@@ -2656,25 +2669,50 @@ clean_merged_worktrees() {
         fi
         # Avoid polling the host every minute for dirty or busy worktrees.
         why="$(disk_why worktree "$path" "$id")" && [ -z "$why" ] || continue
-        url="$(merged_tree_pr "$path" "$repo" "$branch" "$head" "$before")" || continue
-        remove_merged_worktree "$path" "$clone" "$id" "$before" "$branch" "$head" "$url"
+        # A missing commit can arrive on the next fetch. Retry hourly, or
+        # immediately when this checkout, branch, revision or item changes.
+        retry="$STATE/merged-retry/$(printf '%s' "$path" | sha256 | cut -d' ' -f1)" || continue
+        key="$(printf '%s\0' "$repo" "$branch" "$head" "$before" | sha256 | cut -d' ' -f1)" || continue
+        if [ -f "$retry" ] && read -r until_time last_key < "$retry" && [ "$last_key" = "$key" ] &&
+           [[ "$until_time" =~ ^[0-9]{1,12}$ ]] && [ "$until_time" -gt "$(epoch)" ]; then continue; fi
+        if ! url="$(merged_tree_pr "$path" "$repo" "$branch" "$head" "$before")"; then
+          log "$id: kept $path at $head after merge: could not verify PR identity and ancestry"
+          defer_merged_tree "$retry" "$key"
+          continue
+        fi
+        remove_merged_worktree "$path" "$clone" "$id" "$before" "$branch" "$head" "$url" "$retry" "$key"
         break
       done <<<"$users"
     done
   done < <(worktree_roots)
 }
 
+defer_merged_tree() {
+  local tmp
+  mkdir -p "$STATE/merged-retry" && tmp="$(mktemp "$1.XXXXXX")" || return 1
+  echo "$(( $(epoch) + 3600 )) $2" > "$tmp" && mv "$tmp" "$1"
+}
+
 # Match the item's PR against the host again. A later fix can advance the PR,
 # but a new commit on a reused branch must never be treated as merged.
 merged_tree_pr() {
-  local path="$1" repo="$2" branch="$3" head="$4" before="$5" url thread pr sha
+  local path="$1" repo="$2" branch="$3" head="$4" before="$5" url thread pr sha project
   while IFS= read -r url; do
     thread="$(pr_thread "$url")" || continue
-    [ "$(jq -r .repo <<<"$thread")" = "$repo" ] || continue
-    pr="$(provider code pr-head "$repo" "$(jq -r .number <<<"$thread")" </dev/null)" || continue
+    project="$(jq -r .repo <<<"$thread")"
+    [ "${project,,}" = "${repo,,}" ] || continue
+    pr="$(provider code pr-head "$project" "$(jq -r .number <<<"$thread")" </dev/null)" || continue
     sha="$(jq -er --arg b "$branch" --arg url "${url%%#*}" '
       select(.state=="MERGED" and .fork==false and .url==$url and ($b=="" or .branch==$b))
-      | .sha | select(test("^[0-9a-f]{40}$"))' <<<"$pr")" || continue
+      | .sha | select(test("^[0-9a-f]{7,40}$"))' <<<"$pr")" || continue
+    if [ "${#sha}" -lt 40 ]; then
+      [ "$CODE_HOST" = bitbucket ] || continue
+      # Resolve object prefixes only. A matching ref name or multiple objects
+      # must never count as a verified commit.
+      sha="$(disk_git -C "$path" --no-replace-objects rev-parse --disambiguate="$sha")" || continue
+      [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || continue
+    fi
+    [ "$(disk_git -C "$path" --no-replace-objects cat-file -t "$sha" 2>/dev/null)" = commit ] || continue
     disk_git -C "$path" --no-replace-objects merge-base --is-ancestor "$head" "$sha" 2>/dev/null || continue
     echo "$url"
     return 0
@@ -2685,7 +2723,7 @@ merged_tree_pr() {
 # Never hold up a start during a host lookup. Recheck under the same lock as
 # disk clean, in a subshell so the EXIT trap doesn't replace the tick's.
 remove_merged_worktree() (
-  local path="$1" clone="$2" id="$3" before="$4" branch="$5" head="$6" url="$7" current why gitdir op
+  local path="$1" clone="$2" id="$3" before="$4" branch="$5" head="$6" url="$7" retry="$8" key="$9" current why gitdir op
   lock "$STATE/disk.lock" || return 0
   trap 'rm -rf "$STATE/disk.lock"' EXIT
   # A paused rebase or merge can have an entirely clean index.
@@ -2699,9 +2737,11 @@ remove_merged_worktree() (
     current="$(disk_branch "$path")" && [ "$current" = "$branch" ] &&
     why="$(disk_why worktree "$path" "$id")" && [ -z "$why" ] || return 0
   if disk_git -C "$clone" worktree remove "$path" 2>>"$STATE/autopilot.log"; then
+    rm -f "$retry"
     log "$id: removed $path after $url merged"
   else
     log "$id: git kept $path after $url merged"
+    defer_merged_tree "$retry" "$key"
   fi
 )
 
