@@ -579,3 +579,8 @@ The engine's PR checks now revisit [[wiki/architecture/disk-use|managed worktree
 ## [2026-12-19 03:57] fix | Move linked GitHub issues after merge
 
 [[wiki/decisions/2026-11-11-merged-moves-ticket|Merge sync]] reads GitHub closing links even when PR titles have no issue key. Verified #32 and #78 as Done through the installed engine's board command.
+
+## [2026-12-19 04:36] feature | Run Board, Queue and Reviews in Herdr
+
+[[wiki/architecture/herdr-console|Herdr]] replaces the standalone window. The CLI installs
+the headless PR helper and registers the [[wiki/architecture/extension|Chrome host]].

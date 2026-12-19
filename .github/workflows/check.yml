@@ -37,12 +37,12 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            ~/.cache/blockodile/desktop-target
-          key: ${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/Cargo.lock', 'apps/desktop/rust-toolchain.toml') }}
+            apps/terminal-pr/target
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/terminal-pr/Cargo.lock', 'apps/terminal-pr/rust-toolchain.toml') }}
       - run: pnpm install --frozen-lockfile
       - run: cargo fmt --check
-        working-directory: apps/desktop
-      - name: Run engine, desktop and workspace checks
+        working-directory: apps/terminal-pr
+      - name: Run engine, terminal-pr and workspace checks
         id: checks
         run: |
           git config --global user.name 'Blockodile tests'

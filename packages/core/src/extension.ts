@@ -70,7 +70,7 @@ export type HostRequest = z.infer<typeof hostRequestSchema>;
 
 export type HostReply<T> = { ok: true; data: T } | { ok: false; error: string };
 
-/** One item as the engine's JSON names it (`Item` in apps/desktop/src/model.rs); the engine may send null for what it doesn't know. */
+/** One item as the engine's JSON names it; the engine may send null for what it doesn't know. */
 export type PanelItem = {
   id: string;
   kind: string;

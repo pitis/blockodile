@@ -30,7 +30,7 @@ const today = DateTime.now().toFormat('yyyy-MM-dd');
 function deps(
   engine: Engine | null = null,
 ): HostDeps & { spies: Record<string, ReturnType<typeof vi.fn>> } {
-  const spies = { openWindow: vi.fn(async () => {}) };
+  const spies = { openHerdr: vi.fn(async () => {}) };
   return { engine, ...spies, spies };
 }
 const answer = (stdout: string, code = 0, stderr = '') =>
@@ -226,7 +226,7 @@ describe('act', () => {
       expect(d.engine).toHaveBeenLastCalledWith([command], expect.any(Number));
     }
     await handle({ type: 'act', action: 'window' }, d);
-    expect(d.spies.openWindow).toHaveBeenCalledOnce();
+    expect(d.spies.openHerdr).toHaveBeenCalledOnce();
   });
 });
 
@@ -467,7 +467,7 @@ describe('a crafted request', () => {
       });
     }
     expect(engine).not.toHaveBeenCalled();
-    expect(d.spies.openWindow).not.toHaveBeenCalled();
+    expect(d.spies.openHerdr).not.toHaveBeenCalled();
   });
 });
 

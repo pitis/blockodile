@@ -12,7 +12,7 @@ sources: []
 ## Architecture
 
 - [[wiki/architecture/ai-governance|AI governance]]: the policy format, the evaluators, secret types and protected files; the default policy plus this Mac's rules; the decision log; traps.
-- [[wiki/architecture/herdr-console|Herdr console]] — Board, Queue and Reviews with the desktop closed.
+- [[wiki/architecture/herdr-console|Herdr console]] — Board, Queue and Reviews in the native mod and terminal. Desktop pages below describe the retired app.
 - [[wiki/architecture/cli|CLI and agent hooks]]: the default policy plus this Mac's rules, how a hook call flows, where files live, per-agent support (Claude Code dogfooded, others docs-only), traps and accepted limits.
 - [[wiki/architecture/hook-bracket-classes|How the hook reads a bracket class]]: the ways zsh, bash, `find` and git take `[…]`, what the hook reads for each, its caps, the 8,000-word comparison, and what it does not read
 - [[wiki/architecture/extension|Browser extension]]: the menu bar panel in Chrome, in stock heroui-vue with a lime accent; native messaging to `blockodile`, one message per process; the 1 MiB reply cap; why the host manifest is in Chrome's system folder; the key outside the repo; loading it from Settings; checking it in a real browser.

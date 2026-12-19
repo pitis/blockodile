@@ -31,6 +31,8 @@ sources:
   ]
 ---
 
+> Historical architecture. The standalone app was retired. See [[wiki/architecture/herdr-console|Herdr]] for the current interface.
+
 # The desktop window (`apps/desktop`)
 
 **One instance per macOS user (#78).** Before GPUI starts, preview and installed builds

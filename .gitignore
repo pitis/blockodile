@@ -19,8 +19,8 @@ playwright-report/
 config.env
 .state/
 
-# The desktop window (Cargo)
-apps/desktop/target/
+# PR helper (Cargo)
+apps/terminal-pr/target/
 
 # A repo copy keeps its automations beside itself
 /automations/

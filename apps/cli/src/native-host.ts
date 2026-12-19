@@ -25,8 +25,7 @@ const ACT_TIMEOUT = 30_000;
 const DIALOG_TIMEOUT = 130_000;
 /**
  * What reads the trackers: `refresh` (before it detaches the rest), `board`'s `board all` and its
- * `json`, and Queue's `run <link>`; and `resume`, which hands off to Herdr. The window waits for
- * these with no limit.
+ * `json`, and Queue's `run <link>`; and `resume`, which hands off to Herdr.
  */
 const SLOW_TIMEOUT = 300_000;
 const KEEP_FINISHED = 50;
@@ -68,7 +67,7 @@ export type Engine = (
 
 export type HostDeps = {
   engine: Engine | null;
-  openWindow: () => Promise<void>;
+  openHerdr: () => Promise<void>;
 };
 
 const ITEM_KEYS = [
@@ -289,10 +288,13 @@ export async function handle(
   const req = parsed.data;
   if (req.type === 'act' && req.action === 'window') {
     try {
-      await deps.openWindow();
+      await deps.openHerdr();
       return { ok: true, data: null };
     } catch {
-      return { ok: false, error: "Couldn't open Blockodile" };
+      return {
+        ok: false,
+        error: "Couldn't open the Herdr workspace. Run blockodile herdr in a terminal.",
+      };
     }
   }
   if (!deps.engine) return { ok: false, error: 'not-installed' };
@@ -359,9 +361,14 @@ export function hostDeps(): HostDeps {
   const autopilot = join(engineDir(), 'autopilot.sh');
   return {
     engine: existsSync(autopilot) ? realEngine(autopilot) : null,
-    openWindow: () =>
+    openHerdr: () =>
       new Promise((resolve, reject) =>
-        execFile('/usr/bin/open', ['-a', 'Blockodile'], (err) => (err ? reject(err) : resolve())),
+        execFile(
+          join(engineDir(), '../../bin/blockodile'),
+          ['herdr'],
+          { timeout: SLOW_TIMEOUT },
+          (err) => (err ? reject(err) : resolve()),
+        ),
       ),
   };
 }
