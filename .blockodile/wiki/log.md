@@ -562,3 +562,7 @@ The [[wiki/architecture/herdr-console|Herdr console]] opens Board, Queue and Rev
 ## [2026-12-17 04:00] fix | Herdr review safeguards
 
 The [[wiki/architecture/herdr-console|Herdr console]] verifies PR authorization and ready results, scopes workspaces to the selected settings and disambiguates review files.
+
+## [2026-12-19 02:30] plan | One agent configuration for every agent
+
+A proposed plan for `blockodile sync`: one copy of a repository's instructions and skills, linked into the place each agent reads (`docs/superpowers/plans/2026-12-19-agent-config-sync.md`). `AGENTS.md` is now a link to `CLAUDE.md` instead of an `@CLAUDE.md` import, which only Claude Code expands. Not built; no architecture page changes.
