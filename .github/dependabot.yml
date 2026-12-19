@@ -11,11 +11,11 @@ updates:
       - dependency-name: typescript
         update-types: [version-update:semver-major]
   - package-ecosystem: cargo
-    directory: /apps/desktop
+    directory: /apps/terminal-pr
     schedule:
       interval: weekly
     groups:
-      desktop:
+      terminal-pr:
         update-types: [minor, patch]
   - package-ecosystem: github-actions
     directory: /

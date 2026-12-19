@@ -1,7 +1,7 @@
 # Blockodile's website
 
 The presentation site for Blockodile, at blockodile.app: one page that says what Blockodile is (a
-free, local IDE where coding agents work under your rules) and sends people to the code on GitHub.
+free, local Herdr extension where coding agents work under your rules) and sends people to the code on GitHub.
 A fully static Next.js site: every page is rendered at build time and served as plain files
 (`output: "export"`). No analytics, no cookies, no third-party scripts.
 
@@ -24,7 +24,7 @@ Lint, typecheck and test run with the rest of the monorepo (`pnpm quality:check`
 ```
 app/(site)/          the home page, with the nav, footer and scroll reveals
 app/                 icons, share image, manifest, robots, sitemap, the 404
-components/scene/    the opening: the promise, then the film in the desktop window
+components/scene/    the opening: the promise, then the film in a policy walkthrough
 components/sections/ the sections after it: agents, decisions, the log, Autopilot, FAQ
 lib/site.ts          facts more than one place states: the address, the GitHub repo, the contact
 public/brand/        the crocodile, from docs/branding/blockodile
@@ -34,7 +34,7 @@ public/brand/        the crocodile, from docs/branding/blockodile
 
 The opening (`components/scene`) is one pinned section. Scrolling plays a film (`film.ts`): scroll
 sets where the film should be, and the film eases toward it with a speed limit, so flicks glide and
-no chapter is skipped. The film plays in Blockodile's desktop window, drawn from the product in its
+no chapter is skipped. The film plays in an illustrated workspace in its
 own palette: the sessions, the selected agent's Chat over the shell in its folder, the Rules panel
 and the rail. Five chapters: the agents side by side; `blockodile apply` in the shell as the
 Rules panel opens on the default rules and yours; then Claude Code stopped three times (a protected

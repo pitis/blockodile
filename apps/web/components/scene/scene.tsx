@@ -27,7 +27,7 @@ import styles from './scene.module.css';
 
 const COMPACT = '(max-width: 720px)';
 
-const TITLE = 'Every coding agent, in one window on your Mac.';
+const TITLE = 'Your coding agents, together in Herdr.';
 /** The last word of the first clause; the light in the title changes after it. */
 const COMMA = TITLE.split(' ').findIndex((word) => word.endsWith(','));
 
@@ -54,7 +54,7 @@ function useCompact() {
 }
 
 /**
- * The opening of the site: the promise, then Blockodile's desktop window
+ * The opening of the site: the promise, then a policy walkthrough
  * rising into view, an agent at work in it under your rules and stopped by
  * them, each stop landing in the Rules panel.
  *

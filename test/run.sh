@@ -2686,6 +2686,9 @@ out="$("$A" fix-pr acme/web#88 2>&1)"; rc=$?; chmod u+w "$F"
 eq "a round it couldn't write fails" 1 "$rc"
 has "saying so" "couldn't write $F/fix-acme-web-88.json" "$out"
 echo "# sync before merge (#71)"
+for suite in herdr-app herdr-reviews; do
+  node "$ROOT/test/$suite.mjs" && ok "$suite" || bad "$suite"
+done
 bash "$ROOT/test/herdr-console.sh" && ok "Herdr console tabs" || bad "Herdr console tabs"
 bash "$ROOT/test/codex-ticket.sh" && ok "Codex ticket and review model" || bad "Codex ticket and review model"
 bash "$ROOT/test/sync.sh" && ok "sync decisions and review handoff" || bad "sync decisions and review handoff"
@@ -2827,7 +2830,7 @@ jq '.status = "failed" | del(.pid, .followup)' "$F/fix-acme-api-91.json" > "$T/f
 heads aaa8 bbb8 > "$T/heads8.json"; FAKE_GH_MINE="$T/heads8.json" "$A" refresh >/dev/null
 eq "nor a failed review round, whose Retry would be lost" "failed|" "$(jq -r '"\(.status)|\(.followup // "")"' "$F/fix-acme-api-91.json")"
 export AUTOPILOT_STATE="$T/fix"; F="$AUTOPILOT_STATE/items"
-# The desktop's periodic check reconciles external merges while paused.
+# The ended command reconciles external merges while paused.
 held="$F/acme-web-73.json"
 jq -n '{id:"acme-web-73", kind:"ticket", status:"behind", note:"BEHIND main moved",
   questions:["Continue?"], noteAt:"old", prs:["https://github.com/acme/web/pull/75"]}' > "$held"
@@ -3339,7 +3342,7 @@ has "and a name that is the same up to there is refused" "there is an automation
 l() { at "${2:-2026-12-15 10:00}" "$A" automation list --json | jq -r --arg id "$1" '.[] | select(.id == $id) | [.name, .project, .schedule, .state, .why, .nextAt, (.last.status // "none")] | join("|")'; }
 eq "list: name, project, schedule, state, next run, last run" "Daily digest|acme/web|daily at 9am|active||Wed 16 Dec 09:00|none" "$(l daily-digest)"
 has "the table says whose clock" "times are this Mac's local time" "$("$A" automation list)"
-# The window reads these keys (apps/desktop/src/automations.rs: Automation, Last, Run): one renamed here is one it loses.
+# Keep the automation snapshot compatible with existing clients.
 eq "list --json has the keys the window reads" "cron description folder id last model name nextAt project running schedule state why" \
   "$("$A" automation list --json | jq -r '.[0] | keys | join(" ")')"
 

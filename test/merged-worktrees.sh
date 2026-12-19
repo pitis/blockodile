@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Real clones, fake PRs. Exercise the same ended command the desktop runs.
+# Real clones, fake PRs. Exercise the engine’s ended command.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp="$(mktemp -d)"

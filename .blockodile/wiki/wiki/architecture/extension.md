@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [extension, chrome, native-messaging, popup, heroui-vue]
 created: 2026-12-03
-updated: 2026-12-14
+updated: 2026-12-19
 sources:
   [
     apps/extension/wxt.config.ts,
@@ -15,9 +15,6 @@ sources:
     apps/cli/src/native-host.ts,
     apps/cli/src/commands/apply.ts,
     packages/core/src/extension.ts,
-    apps/desktop/src/install.rs,
-    apps/desktop/src/settings_view.rs,
-    scripts/bundle-app.sh,
     docs/superpowers/plans/2026-12-03-browser-extension.md,
   ]
 ---
@@ -36,7 +33,7 @@ against pasting secrets into AI sites; the owner dropped it (2026-12-03), and it
   the read failed, the needs-you count in systemYellow (`!` when only Autopilot's guard approval
   waits), `off` when stopped, the running count on LIME, the queued count on LINE2. The background
   reads it every minute (`alarms`), and the popup asks for a refresh after each action.
-- **The popup** is `Desktop::bar_panel`: Queue and Projects (#31: Queue replaced Tickets, Reviews and Done),
+- **The popup** shows Queue and Projects (#31: Queue replaced Tickets, Reviews and Done),
   Autopilot's switch. Queue (`components/QueueTab.vue`) is one timeline: Earlier (finished, oldest at the top, the
   last 3, "Show N earlier" for the rest, today's count and cost), Now (running: start, step, minutes of its limit,
   Pause; what waits on you, with its actions), Up next (`upNext`: queued and paused by `[queued, rank, id]`, the engine's order, numbered;
@@ -44,7 +41,7 @@ against pasting secrets into AI sites; the owner dropped it (2026-12-03), and it
   `order <id> up|down [<places>]`; a paused row keeps its place and shows Unpause), then My open PRs. It reads every 3 s while open. Approve runs the engine's
   `approve <id>`, which asks in the engine's own macOS dialog (`confirm_approval`), so a page can't
   approve anything. Autopilot's guard approval (`trust-guards`) is never offered: the popup says
-  "Open the window to approve".
+  "blockodile herdr guards".
 - **The look is HeroUI's own** (the owner, 2026-12-03: "i dont see heroui-vue being used as i told
   you"). The popup is made of heroui-vue's components as they ship: `Avatar` and `Switch` in the
   header, `Alert` for a failure or Autopilot's approval, `Tabs` with a count `Chip`, one `Card`
@@ -78,7 +75,7 @@ Native messaging, **one message per process**. Each `sendNativeMessage` makes Ch
   nothing, no JSON, or not that (issue #24). Too large is "Your boards are too large to show here".
 - `act`: an item action (`approve`, `continue`, `retry`, `skip`, `run`, `unpause`, `pause`) with an
   id checked first (`isItemId`: alphanumeric first, then `[A-Za-z0-9._-]`, 200 at most), or an
-  engine action (`stop` → `pause`, `start` → `resume`, `refresh`, `window` → `open -a Blockodile`),
+  engine action (`stop` → `pause`, `start` → `resume`, `refresh`, `window` → `blockodile herdr`),
   or `queue` with a ticket's `url` (`https://`, 2,000 characters at most, no whitespace or control
   character) → `run <url>`, the window's ▶ Start. Engine commands run with `execFile` and an argv
   array, never a shell; the pattern alone doesn't stop shell syntax (`https://x/$(id)` passes), the
@@ -86,7 +83,7 @@ Native messaging, **one message per process**. Each `sendNativeMessage` makes Ch
   tracker it asked, 5 at most), so a Jira link's own reason shows beside GitHub's.
 
 The engine is `engineDir()/autopilot.sh` (installed by `blockodile apply`). Without it, the
-reply is `not-installed` and the popup says to open the window and click Install. Waits: 15 s for
+reply is `not-installed` and the popup says to run make terminal. Waits: 15 s for
 `state`, 30 s for an action, 130 s for `approve` and `retry` (the dialog gives up at 120 s), 300 s
 for `start`, `refresh`, `board` and `queue` (both read the trackers), as the window waits for them with no limit: `resume` hands off to Herdr
 and returns at once; `refresh` reads the tracker and code host, then detaches the rest. An engine
@@ -130,18 +127,12 @@ it, a packed `.crx` with the same ID would. The Chrome Web Store is the owner's 
 
 ## Loading it
 
-Settings → Browser extension (`settings_view.rs`) shows the folder (`install::extension_dir`) with
-Copy, whether it's built, whether Chrome's host is registered (the manifest file exists), and the
-steps: open `chrome://extensions` and turn on Developer mode, Load unpacked and paste the folder
-(⌘⇧G), pin Blockodile. The folder is the app bundle's `Contents/Resources/extension`, which
-`bundle-app.sh` builds and copies, else this checkout's `apps/extension/.output/chrome-mv3`. The path
-stays the same across updates, so the extension needn't be loaded again, but Chrome picks up a
-changed unpacked folder only after Reload on `chrome://extensions` or a restart of Chrome.
+Run `make terminal`, then `pnpm --filter @blockodile/extension build`. Enable Developer mode on
+`chrome://extensions` and load `apps/extension/.output/chrome-mv3` unpacked. Reload after rebuilding.
 
 ## Checking it in a real browser
 
 `pnpm --filter @blockodile/extension test` runs in happy-dom, which has no layout. The end-to-end
-check (2026-12-03) ran Playwright's Chromium against a scratch copy of `apps/desktop/demo/state`
 with the real engine, nothing installed, and opened `chrome-extension://<id>/popup.html` in a tab:
 
 - **Branded Google Chrome ignores `--load-extension`.** Use Playwright's Chromium (`channel:

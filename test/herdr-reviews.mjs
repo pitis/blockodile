@@ -1,0 +1,108 @@
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+const events = [];
+globalThis.nativeExec = async (name, args, options) => {
+  events.push([name, args, options]);
+  return {
+    code: 0,
+    stdout:
+      args[2] === 'qa'
+        ? JSON.stringify({
+            path: '/home/dev/.local/state/blockodile/herdr-qa/result-check',
+            pid: 52,
+          })
+        : 'Merged',
+  };
+};
+const hooks = registerHooks({
+  resolve(name, context, next) {
+    const code = {
+      'gpui-base': 'export const h_flex=null,v_flex=null;',
+      'gpui-kit': 'export const div=null;',
+      herdr:
+        'export const home=()=>"/home/dev",readTextFile=async()=>null,exec=globalThis.nativeExec,focused=()=>({pane:1}),props=()=>({pane:1}),settings=()=>({}),spaces=()=>[{active:true,machine:null}];',
+    }[name];
+    return code
+      ? { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(code) }
+      : next(name, context);
+  },
+});
+const { diffLines, launch, details, prList, qaCompletion } =
+  await import('../integrations/herdr-app/blockodile/reviews.js');
+hooks.deregister();
+delete globalThis.nativeExec;
+const patch = '@@ -1,2 +1,2 @@\n a\n-b\n+c\n@@ -13 +14 @@\n-x\n+y';
+assert.deepEqual(
+  diffLines(patch).map((r) => [r.old, r.next]),
+  [
+    [null, null],
+    [1, 1],
+    [2, null],
+    [null, 2],
+    [null, null],
+    [13, null],
+    [null, 14],
+  ],
+);
+const pr = {
+  repo: 'pitis/blockodile',
+  number: 92,
+  state: 'OPEN',
+  headRefOid: 'a'.repeat(40),
+  baseRefOid: 'b'.repeat(40),
+  isCrossRepository: false,
+  isDraft: false,
+  changedFiles: 1,
+  mergeable: 'MERGEABLE',
+};
+let current = pr;
+const gh = async (args) => {
+  if (args[1] === 'view') return current;
+  if (args[1] === 'list') return [pr];
+  const path = args.at(-1);
+  if (path.includes('/files?')) return [[{ filename: 'a.js', patch }]];
+  return [[{ body: 'Review', user: { login: 'test' } }], [{ body: 'Second page' }]];
+};
+const panel = {
+  gh,
+  cli: async () => JSON.stringify({ head: pr.headRefOid, findings: [{ text: 'Check' }] }),
+};
+const list = await prList(panel, { repos: pr.repo });
+assert.equal(list.rows.length, 1);
+const result = await details(panel, pr);
+assert.equal(result.comments.length, 6);
+assert.equal(result.files.length, 1);
+assert.equal(result.report.findings.length, 1);
+current = { ...pr, headRefOid: 'c'.repeat(40) };
+await assert.rejects(launch(panel, pr, 'merge'), /changed/);
+for (const invalid of [
+  { state: 'MERGED' },
+  { isDraft: true },
+  { isCrossRepository: true },
+  { repo: '../bad repo' },
+  { mergeable: 'CONFLICTING' },
+]) {
+  current = { ...pr, ...invalid };
+  await assert.rejects(launch(panel, current, 'merge'));
+}
+assert.equal(events.length, 0);
+current = pr;
+assert.equal(await launch(panel, pr, 'merge'), 'Merged');
+assert.equal(events[0][0], '/home/dev/Library/Application Support/Blockodile/lib/terminal-pr');
+assert.deepEqual(events[0][1], [
+  '--terminal-pr',
+  '--herdr-app',
+  'merge',
+  'pitis/blockodile#92',
+  pr.headRefOid,
+  pr.baseRefOid,
+]);
+const job = await launch(panel, pr, 'qa');
+assert.equal(job.pid, 52);
+assert.equal(qaCompletion(''), null);
+assert.equal(qaCompletion('{"complete":'), null);
+assert.equal(qaCompletion('{"complete":true,"error":"Cancelled"}\n').error, 'Cancelled');
+assert.deepEqual(qaCompletion('{"checks":[]}\n{"complete":true,"error":null}\n').checks, []);
+current = { ...pr, baseRefOid: 'c'.repeat(40) };
+await assert.rejects(launch(panel, pr, 'qa'), /changed/);
+assert.equal(events.length, 2);

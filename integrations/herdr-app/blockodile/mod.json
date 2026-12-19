@@ -1,0 +1,11 @@
+{
+  "place": "none",
+  "palette": [
+    {
+      "title": "Blockodile Queue",
+      "command": "tab.new",
+      "args": { "name": "Blockodile", "mod": "blockodile" },
+      "words": "tickets board reviews"
+    }
+  ]
+}
