@@ -6,7 +6,7 @@ import { useFakeCli } from '../setup.js';
 
 useFakeCli();
 
-it('scores this checkout at Level 4 or higher and saves the report for the desktop', async () => {
+it('scores this checkout at Level 4 or higher and saves the report for later reads', async () => {
   vi.stubEnv('AUTOPILOT_STATE', join(paths().dir, 'state'));
   const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
   try {

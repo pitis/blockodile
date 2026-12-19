@@ -587,8 +587,9 @@ describe('the wrapper fails closed', () => {
     const body = `/usr/bin/env > '${seen}'`;
     const env = {
       NODE_OPTIONS: '--require /tmp/z',
-      DYLD_INSERT_LIBRARIES: '/tmp/x.dylib',
-      LD_PRELOAD: '/tmp/x.so',
+      // Use search paths. A missing injected library can kill /bin/sh before the wrapper runs.
+      DYLD_LIBRARY_PATH: root,
+      LD_LIBRARY_PATH: root,
       BLOCKODILE_HOME: '/tmp/x',
       BLOCKODILE_ROOT: '/tmp/y',
       BLOCKODILE_RUN: 'PR-1',
@@ -615,8 +616,8 @@ describe('the wrapper fails closed', () => {
       });
       for (const k of [
         'NODE_OPTIONS',
-        'DYLD_INSERT_LIBRARIES',
-        'LD_PRELOAD',
+        'DYLD_LIBRARY_PATH',
+        'LD_LIBRARY_PATH',
         'BLOCKODILE_HOME',
         'BLOCKODILE_ROOT',
         'HOME',

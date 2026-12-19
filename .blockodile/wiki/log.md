@@ -584,3 +584,8 @@ The engine's PR checks now revisit [[wiki/architecture/disk-use|managed worktree
 
 [[wiki/architecture/herdr-console|Herdr]] replaces the standalone window. The CLI installs
 the headless PR helper and registers the [[wiki/architecture/extension|Chrome host]].
+
+## [2026-12-19 04:43] fix | Isolate CLI timing tests in CI
+
+The [[wiki/architecture/cli|CLI]] tests use one Vitest worker in CI. The wrapper fixture checks
+library search paths without injecting an absent library into the system shell.
