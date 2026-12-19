@@ -562,3 +562,7 @@ The [[wiki/architecture/herdr-console|Herdr console]] opens Board, Queue and Rev
 ## [2026-12-17 04:00] fix | Herdr review safeguards
 
 The [[wiki/architecture/herdr-console|Herdr console]] verifies PR authorization and ready results, scopes workspaces to the selected settings and disambiguates review files.
+
+## [2026-12-18 22:00] fix | Check curl's local URL and upload patterns
+
+The [[wiki/architecture/cli|hook]] checks quoted curl file URLs and uploads against protected paths and recognizes explicit glob disabling (#32).
