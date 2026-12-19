@@ -89,10 +89,11 @@ fn review_change(file: &File, pending: Option<&str>, key: &str, value: &str) -> 
             review.insert(key.into(), json!(value));
         }
         ("claude", TOOLKIT) | ("codex", NATIVE) => {
-            review.entry(key).or_insert(json!({})).as_object_mut()?.insert(
-                "command".into(),
-                json!(value),
-            );
+            review
+                .entry(key)
+                .or_insert(json!({}))
+                .as_object_mut()?
+                .insert("command".into(), json!(value));
         }
         ("claude" | "codex", "") => {
             if let Some(provider) = review.get_mut(key) {
@@ -478,9 +479,9 @@ impl Desktop {
                 pending.or(file.text.as_deref()).unwrap_or("{}"),
             );
             let invalid = file.issue.is_some()
-                || !parsed.as_ref().is_ok_and(|v| {
-                    v.is_object() && v.get("review").is_none_or(|r| r.is_object())
-                });
+                || !parsed
+                    .as_ref()
+                    .is_ok_and(|v| v.is_object() && v.get("review").is_none_or(|r| r.is_object()));
             let config = parsed.unwrap_or_else(|_| json!({}));
             let current = config
                 .pointer("/review/provider")
@@ -504,7 +505,9 @@ impl Desktop {
                     let Some(f) = s.files.get(index).filter(|f| f.path == "config.json") else {
                         return;
                     };
-                    if s.busy || !s.request.is_empty() || (s.preview.is_some() && s.selected != index)
+                    if s.busy
+                        || !s.request.is_empty()
+                        || (s.preview.is_some() && s.selected != index)
                     {
                         return;
                     }
@@ -606,8 +609,22 @@ impl Desktop {
                     .child(
                         row()
                             .child(dim("Review"))
-                            .child(choice("review-on", "On", "enabled", "true", enabled == Some(true), true))
-                            .child(choice("review-off", "Off", "enabled", "false", enabled == Some(false), true))
+                            .child(choice(
+                                "review-on",
+                                "On",
+                                "enabled",
+                                "true",
+                                enabled == Some(true),
+                                true,
+                            ))
+                            .child(choice(
+                                "review-off",
+                                "Off",
+                                "enabled",
+                                "false",
+                                enabled == Some(false),
+                                true,
+                            ))
                             .when(enabled.is_none(), |d| d.child(dim("Default"))),
                     )
                     .child(
@@ -621,8 +638,22 @@ impl Desktop {
                     .child(
                         row()
                             .child(dim("Automatic fix batches"))
-                            .child(choice("fix-none", "0", "maxFixRounds", "0", rounds == Some(0), true))
-                            .child(choice("fix-one", "1", "maxFixRounds", "1", rounds == Some(1), true))
+                            .child(choice(
+                                "fix-none",
+                                "0",
+                                "maxFixRounds",
+                                "0",
+                                rounds == Some(0),
+                                true,
+                            ))
+                            .child(choice(
+                                "fix-one",
+                                "1",
+                                "maxFixRounds",
+                                "1",
+                                rounds == Some(1),
+                                true,
+                            ))
                             .when(rounds.is_none(), |d| d.child(dim("Inherited")))
                             .when_some(rounds.filter(|n| *n > 1), |d, n| {
                                 d.child(dim(&format!("Configured {n} · Astra caps this at one")))
@@ -634,7 +665,9 @@ impl Desktop {
                     ));
                 }
                 if !s.request.is_empty() || (s.preview.is_some() && pending.is_none()) {
-                    body = body.child(dim("Finish or discard the pending edit in Processes first."));
+                    body = body.child(dim(
+                        "Finish or discard the pending edit in Processes first.",
+                    ));
                 }
                 if let Some(text) = pending {
                     let github = self.project_web(w).is_some();
@@ -686,7 +719,11 @@ impl Desktop {
                         true,
                     )))
                 })
-                .children(s.message.clone().map(|m| div().text_color(c(LIME)).child(m)))
+                .children(
+                    s.message
+                        .clone()
+                        .map(|m| div().text_color(c(LIME)).child(m)),
+                )
                 .children(s.error.clone().map(|e| div().text_color(c(RED)).child(e)))
                 .into_any_element();
         }
@@ -841,8 +878,7 @@ mod tests {
             path: "config.json".into(),
             issue: None,
             text: Some(
-                json!({"review":{"provider":"claude","codex":{"future":1}},"extra":42})
-                    .to_string(),
+                json!({"review":{"provider":"claude","codex":{"future":1}},"extra":42}).to_string(),
             ),
         };
         let mut pending = None;

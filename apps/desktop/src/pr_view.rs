@@ -1319,16 +1319,18 @@ pub(crate) fn changes_panel<T, R: IntoElement, E: From<Div>>(
     let panel = div().flex().flex_col().flex_1().min_h_0().children(tabs);
     match result {
         Some(Ok(read)) => Ok((panel, read, refresh)),
-        Some(Err(why)) => Err(E::from(panel.child(
-            div()
-                .flex()
-                .flex_col()
-                .items_start()
-                .gap(px(8.))
-                .p(px(12.))
-                .child(div().text_color(c(RED)).child(why.clone()))
-                .child(refresh),
-        ))),
+        Some(Err(why)) => Err(E::from(
+            panel.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(px(8.))
+                    .p(px(12.))
+                    .child(div().text_color(c(RED)).child(why.clone()))
+                    .child(refresh),
+            ),
+        )),
         None => Err(E::from(panel.child(empty("Reading the pull request…")))),
     }
 }

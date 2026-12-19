@@ -606,7 +606,6 @@ impl Desktop {
                     .child(chips(HELPER.0, &HELPERS, Some(&active)))
                     .child(note("Luna handles these short tasks by default. Codex reads and edits the worktree directly. Implementation and fixes share one session. Code review runs separately."));
             }
-
         }
         body.child(note(
             "Changes apply to this repository on this Mac after approval at the top of the window. Saving never starts a ticket.",

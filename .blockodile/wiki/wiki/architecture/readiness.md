@@ -3,10 +3,12 @@ type: architecture
 project: blockodile
 tags: [cli, desktop, readiness, projects]
 created: 2026-12-15
-updated: 2026-12-15
+updated: 2026-12-19
 sources:
   [
     apps/cli/src/readiness.ts,
+    apps/cli/test/integration/repository.test.ts,
+    .github/workflows/check.yml,
     apps/cli/src/commands/readiness.ts,
     apps/cli/test/fixtures/readiness-report.json,
     apps/desktop/src/readiness.rs,
@@ -189,6 +191,17 @@ Board; the kept report is read when the page opens, until one is held.
 - Handing the failing list to the agent to fix one at a time: no existing way of starting a run
   takes a list (a run starts from a ticket); the next ticket.
 - An organisation's average, tags, custom criteria, PDF export: out of #36 by the owner's comment.
+
+## Checking Blockodile itself
+
+The CLI integration test scores the checkout with an isolated home and run history. It requires
+Level 4 or higher and reads the saved JSON back with `--last`. The score includes untracked,
+non-ignored files. A stray manifest can change which apps the checker sees.
+
+GitHub Actions runs `make check` on macOS, checks desktop formatting with the pinned Rust toolchain,
+scans incoming commits with Gitleaks and requires 90% line and branch coverage in core. A diagnostic
+CLI rerun leaves a failing check red. The dev container sets up the TypeScript workspace only.
+The desktop and full engine suite still need macOS.
 
 ## Unverified
 
