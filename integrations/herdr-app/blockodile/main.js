@@ -373,10 +373,6 @@ export default class Blockodile extends View {
           this.preferences.folders.set(scope.repo, scope.folder);
           return;
         }
-        if (this.page === 'Wiki') {
-          await this.wiki.open(this);
-          return;
-        }
         if (action) {
           if (action.length === 1 && ['pause', 'resume', 'refresh'].includes(action[0])) {
             const [cmd] = action;
@@ -415,6 +411,7 @@ export default class Blockodile extends View {
           this.message = action.length === 1 ? '' : clean(output).trim() || 'Updated';
         }
         this.data = await this.snapshot();
+        if (this.page === 'Wiki') await this.wiki.open(this);
         if (this.page === 'Readiness') await this.readiness.open(this);
         if (this.page === 'Settings') await this.preferences.open();
         if (this.page === 'Reviews') {

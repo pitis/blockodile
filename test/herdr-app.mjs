@@ -588,18 +588,17 @@ assert.equal(panel.page, 'Settings');
 await click('save');
 assert.deepEqual(edits.pop(), { model: 'sonnet', effort: 'high', ticket: 'gpt-6.3-astra' });
 await click('settings-review');
-await click('flow-paired');
-assert.equal(panel.preferences.provider, 'claude');
-panel.preferences.reviewers.set_value('sam');
-await click('provider-both');
+buttons.clear();
+panel.render(cx);
+assert.ok(!buttons.has('flow-paired') && !buttons.has('provider-both'));
 panel.preferences.rules.set_value('Check migrations');
 await click('save');
-assert.deepEqual(edits.pop(), {
-  provider: 'both',
-  rules: 'Check migrations',
-  flow: 'paired',
-  reviewers: 'sam',
-});
+assert.deepEqual(edits.pop(), {rules:'Check migrations'});
+await click('scope-project');
+await click('provider-both');
+await click('save');
+assert.deepEqual(edits.pop(), {provider:'both'});
+await click('scope-local');
 await click('settings-qa');
 await click('add-check');
 const row = panel.preferences.rows[0];
@@ -676,9 +675,20 @@ globalThis.store = ({section,page='index.md'})=>{
   return {code:0,stdout:JSON.stringify({pages:['index.md','wiki/setup.md'],page,
     body:page==='index.md'?'[[wiki/setup|Guide]]':'# Set up'})};
 };
+panel.busy = true;
+panel.background = true;
+await click('Wiki');
+assert.equal(panel.page,'Readiness');
+panel.busy = false;
+panel.background = false;
 await click('Wiki');
 panel.render(cx);
 assert.ok(labels.includes('[Guide](wiki:1)'));
+const loadedWiki=panel.wiki.doc;
+panel.wiki.doc=undefined;
+panel.render(cx);
+assert.ok(buttons.has('wiki-home'));
+panel.wiki.doc=loadedWiki;
 mouse.get('link')('wiki:1',cx);
 await task;
 assert.equal(panel.wiki.doc.page,'wiki/setup.md');

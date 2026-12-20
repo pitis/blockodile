@@ -45,40 +45,37 @@ try {
   assert.throws(() => update('models', { model: 'opus', ticket: '', effort: 'unknown' }), /effort/);
   update('models', { model: 'opus', ticket: 'codex', effort: 'high' });
   assert.equal(local('models').effort, 'high');
-  update('review', { provider: 'both', rules: 'Check migrations' });
+  const current=JSON.parse(readFileSync(file,'utf8'));
+  const minimal={name:'lint',run:'make lint'};
+  const custom={provider:'both',reviewFlow:'paired',reviewers:['sam']};
+  current.autopilot.localWorkflows={[repo]:{...custom,qa:{checks:[minimal]}}};
+  writeFileSync(file, JSON.stringify(current));
+  assert.deepEqual(local('qa').checks,[{...minimal,needs:[],timeoutMinutes:20,required:false}]);
+  update('review', { rules: 'Check migrations' });
   assert.equal(local('review', { repo: 'example/other' }).rules, '');
   const other = { repo: 'example/other' };
   local('review', {
     ...other,
     version: local('review', other).version,
-    change: { provider: '', rules: 'Keep me' },
+    change: { rules: 'Keep me' },
   });
-  update('review', { provider: 'both' });
+
   assert.equal(local('review').rules, 'Check migrations');
   assert.throws(
-    () => update('review', { provider: '', rules: 'foo | example/other: test' }),
+    () => update('review', { rules: 'foo | example/other: test' }),
     /one line/,
   );
-  update('review', { provider: 'both', rules: '' });
+  update('review', { rules: '' });
   assert.equal(local('review', other).rules, 'Keep me');
   assert.equal(local('review').rules, '');
-  assert.equal(local('review', { repo: 'example/other' }).provider, '');
+  assert.throws(()=>update('review',{provider:'codex'}),/rules/);
   const extra = { name: 'smoke', run: 'echo local', required: true, needs: [], timeoutMinutes: 10 };
   update('qa', { checks: [extra] });
   assert.deepEqual(local('qa', { repo: 'Example/Shop' }).checks, [extra]);
-  assert.equal(local('review').provider, 'both');
   assert.throws(() => update('qa', { checks: [extra, extra] }), /unique/);
-  const paired = { provider: 'claude', flow: 'paired', reviewers: 'sam, pat' };
-  update('review', paired);
-  assert.equal(local('review').reviewers, 'sam, pat');
-  assert.equal(local('review', other).flow, '');
-  assert.throws(() => update('review', { ...paired, provider: 'codex' }), /Claude/);
-  assert.throws(() => update('review', { ...paired, reviewers: '--bad' }), /GitHub/);
-  update('review', { provider: '', flow: '' });
-  assert.equal(local('review').provider, '');
   assert.deepEqual(local('qa').checks, [extra]);
   update('qa', { checks: [] });
-  assert.equal(JSON.parse(readFileSync(file, 'utf8')).autopilot.localWorkflows, undefined);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).autopilot.localWorkflows, {[repo]:custom});
   execFileSync('/usr/bin/git', ['init', '-q', folder]);
   execFileSync('/usr/bin/git', [
     '-C',
@@ -103,6 +100,13 @@ try {
   for(const page of ['../other.md','private.md','outside/test.md'])
     assert.throws(()=>request('wiki',{page}),/unavailable/);
   assert.throws(()=>request('wiki',{repo:'example/other'}),/Origin/);
+  const override = {wikiDirByRepo:'other/shop=other example/shop=old example/shop=docs/notes'};
+  mkdirSync(join(folder,'docs/notes'),{recursive:true});
+  writeFileSync(join(folder,'docs/notes/index.md'),'# Custom');
+  assert.equal(request('wiki',override).body,'# Custom');
+  symlinkSync(home,join(folder,'linked'));
+  assert.throws(()=>request('wiki',{wikiDirByRepo:'example/shop=linked/shop'}),/directory/);
+  assert.throws(()=>request('wiki',{wikiDirByRepo:'example/shop=../outside'}),/folder/);
   const config = join(dir, 'config.json');
   writeFileSync(config, '{"review":{"enabled":false},"pullRequest":{"requireHumanMerge":true}}');
   assert.throws(() => request('readiness', { repo: 'example/other' }), /checkout/);

@@ -12,7 +12,13 @@ export class Wiki {
 
   async open(panel) {
     const { repo, folder } = panel.scope;
-    this.doc = await store({ section: 'wiki', repo, folder, page: this.page });
+    this.doc = await store({
+      section: 'wiki',
+      repo,
+      folder,
+      wikiDirByRepo: panel.data.wikiDirByRepo,
+      page: this.page,
+    });
     this.page = this.doc.page;
   }
 
@@ -24,19 +30,14 @@ export class Wiki {
       panel.load(cx);
     };
     if (panel.busy) return box.child(line().child(spinner()).child(text('Loading wiki…', t.muted)));
-    if (panel.error)
+    if (panel.error || !this.doc)
       return box
-        .child(text(panel.error, t.blocked))
+        .child(text(panel.error || 'Wiki unavailable. Retry from the index.', t.blocked))
         .child(button('wiki-home', 'Open index', (cx) => select(undefined, cx)));
     const { pages, page, body } = this.doc;
     if (!page)
       return box
-        .child(
-          text(
-            'No Markdown pages in .blockodile/wiki yet. Open AutoWiki to generate them.',
-            t.muted,
-          ),
-        )
+        .child(text('No Markdown pages in this wiki yet. Open AutoWiki to generate them.', t.muted))
         .child(this.auto(button, panel));
     const query = this.search.value().trim().toLowerCase();
     const matches = pages.filter((path) =>

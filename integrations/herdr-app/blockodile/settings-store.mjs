@@ -113,6 +113,12 @@ function validateQA(checks) {
     );
   }
 }
+function qaRows(checks) {
+  ensure(Array.isArray(checks), 'Expected a list of QA checks.');
+  const rows = checks.map((c) => ({ needs: [], required: false, timeoutMinutes: 20, ...c }));
+  if (rows.length) validateQA(rows);
+  return rows;
+}
 function pairs(value = '') {
   ensure(typeof value === 'string', 'Invalid per-project model settings.');
   return value.split(/\s+/).filter(Boolean);
@@ -131,9 +137,6 @@ function wiki(root, requested) {
       else if (entry.isFile() && path.endsWith('.md')) pages.push(path);
     }
   }
-  const stat = lstatSync(root, { throwIfNoEntry: false });
-  if (!stat) return { pages };
-  ensure(stat.isDirectory(), 'Expected a regular wiki directory.');
   collect(root, '', 0);
   pages.sort();
   const page = requested || (pages.includes('index.md') ? 'index.md' : pages[0]);
@@ -147,7 +150,26 @@ function wiki(root, requested) {
 export function settings(req, home = homedir()) {
   const { repo, section, version, change } = req;
   ensure(/^[\w-]+\/[\w.-]+$/.test(repo) && !repo.includes('/.'), 'Select a GitHub repository.');
-  if (section === 'wiki') return wiki(join(checkout(req.folder, repo), 'wiki'), req.page);
+  if (section === 'wiki') {
+    // Match the engine's last mapping for this repository, including config.env overrides.
+    const pair = pairs(req.wikiDirByRepo)
+      .filter((x) => x.startsWith(repo + '='))
+      .at(-1);
+    const dir = pair ? pair.slice(repo.length + 1) : '.blockodile/wiki';
+    const parts = dir.split('/');
+    ensure(
+      dir === '.blockodile/wiki' || parts.every((x) => /^[\w-][\w.-]*$/.test(x)),
+      'Invalid wiki folder.',
+    );
+    let root = dirname(checkout(req.folder, repo));
+    for (const part of parts) {
+      root = join(root, part);
+      const stat = lstatSync(root, { throwIfNoEntry: false });
+      if (!stat) return { pages: [] };
+      ensure(stat.isDirectory(), 'Expected a regular wiki directory.');
+    }
+    return wiki(root, req.page);
+  }
   if (section === 'readiness') {
     const saved = read(join(home, '.local/state/blockodile/projects.json')).value;
     const auto = read(join(home, '.config/blockodile/settings.json')).value.autopilot || {};
@@ -213,44 +235,10 @@ export function settings(req, home = homedir()) {
           .filter((x) => x.startsWith(prefix))
           .map((x) => x.slice(prefix.length))
           .join('; ');
-        if (!change)
-          return {
-            version: doc.version,
-            provider: local.provider ?? '',
-            rules,
-            flow: local.reviewFlow ?? '',
-            reviewers: (local.reviewers ?? []).join(', '),
-          };
-        if (change.flow !== undefined) {
-          ensure(['', 'paired'].includes(change.flow), 'Choose a review workflow.');
-          if (change.flow === 'paired') {
-            ensure(
-              ['claude', 'both'].includes(change.provider),
-              'Select Claude or Both to run the two Claude plugins.',
-            );
-            const names = [
-              ...new Set(
-                (change.reviewers || '')
-                  .trim()
-                  .split(/[,\s]+/)
-                  .filter(Boolean),
-              ),
-            ];
-            ensure(
-              names.length <= 10 && names.every((x) => /^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$/.test(x)),
-              'Enter up to ten GitHub usernames without @.',
-            );
-            local.reviewFlow = 'paired';
-            if (names.length) local.reviewers = names;
-            else delete local.reviewers;
-          } else {
-            delete local.reviewFlow;
-            delete local.reviewers;
-          }
-        }
+        if (!change) return { version: doc.version, rules };
         ensure(
-          local.reviewFlow !== 'paired' || ['claude', 'both'].includes(change.provider),
-          'This workflow requires Claude.',
+          Object.keys(change).every((k) => k === 'rules'),
+          'Only review rules can be changed locally.',
         );
         if (change.rules !== undefined && change.rules !== rules) {
           ensure(
@@ -264,17 +252,12 @@ export function settings(req, home = homedir()) {
           if (rest.length) auto.reviewRulesByRepo = rest.join(' | ');
           else delete auto.reviewRulesByRepo;
         }
-        ensure(
-          ['', 'claude', 'codex', 'both'].includes(change.provider),
-          'Select a review provider.',
-        );
-        if (change.provider) local.provider = change.provider;
-        else delete local.provider;
       } else {
-        if (!change) {
-          if (local.qa !== undefined) validateQA(local.qa.checks);
-          return { version: doc.version, checks: local.qa?.checks ?? [] };
-        }
+        if (!change)
+          return {
+            version: doc.version,
+            checks: local.qa === undefined ? [] : qaRows(local.qa.checks),
+          };
         if (Array.isArray(change.checks) && !change.checks.length) delete local.qa;
         else {
           validateQA(change.checks);
@@ -341,10 +324,7 @@ export function settings(req, home = homedir()) {
     );
     if (!change) {
       const checks = doc.version === 'missing' ? [] : doc.value.checks;
-      ensure(Array.isArray(checks), 'Expected a list of QA checks.');
-      const rows = checks.map((c) => ({ needs: [], required: false, timeoutMinutes: 20, ...c }));
-      if (rows.length) validateQA(rows);
-      return { version: doc.version, checks: rows };
+      return { version: doc.version, checks: qaRows(checks) };
     }
     validateQA(change.checks);
     doc.value.checks = change.checks;

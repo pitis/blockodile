@@ -4,7 +4,7 @@ import { exec, home, spaces } from 'herdr';
 
 const sections = {
   models: 'Models',
-  review: 'Review provider',
+  review: 'Reviews',
   qa: 'QA checks',
 };
 const tickets = {
@@ -78,12 +78,7 @@ export class Preferences {
     if (this.section === 'models')
       return { model: this.model.value().trim(), effort: this.effort, ticket: this.ticket };
     if (this.section === 'review')
-      return {
-        provider: this.provider,
-        ...(this.scope === 'local'
-          ? { rules: this.rules.value(), flow: this.flow, reviewers: this.reviewers.value() }
-          : {}),
-      };
+      return this.scope === 'local' ? { rules: this.rules.value() } : { provider: this.provider };
     return {
       checks: this.rows.map((c) => ({
         name: c.name.value().trim(),
@@ -131,11 +126,6 @@ export class Preferences {
       this.provider = doc.provider;
       if (scope === 'local') {
         this.rules = this.field(doc.rules || '', 'What should reviewers look for?');
-        this.flow = doc.flow || '';
-        this.reviewers = this.field(
-          doc.reviewers || '',
-          'GitHub usernames, comma separated. Leave empty for none.',
-        );
       }
     } else this.rows = doc.checks.map((c) => this.row(c));
     this.doc = doc;
@@ -402,64 +392,29 @@ export class Preferences {
           ),
       );
     } else if (this.section === 'review') {
-      body.child(
-        card('Pull request reviews')
-          .child(
-            group(
-              'provider',
-              local ? { '': 'Use repository', ...providers } : providers,
-              this.provider,
-              (key) => {
+      if (!local)
+        body.child(
+          card('Pull request reviews')
+            .child(
+              group('provider', providers, this.provider, (key) => {
                 this.provider = key;
-              },
-            ),
-          )
-          .child(
-            note(
-              local
-                ? 'Applies to new PR reviews. Project review restrictions and ticket publication checks stay in place.'
-                : this.doc.enabled
+              }),
+            )
+            .child(
+              note(
+                this.doc.enabled
                   ? 'Uses the signed-in CLIs. Merge approval stays unchanged.'
                   : 'Review is disabled in this project. Saving a provider leaves it disabled.',
+              ),
             ),
-          ),
-      );
-      if (local) {
-        const workflow = card('Review workflow').child(
-          group(
-            'flow',
-            { '': 'Standard', paired: 'PR Review Toolkit + Ponytail' },
-            this.flow,
-            (key) => {
-              this.flow = key;
-              if (key && this.provider !== 'both') this.provider = 'claude';
-            },
-          ),
         );
-        if (this.flow) {
-          workflow
-            .child(
-              note(
-                'Wait for green CI, run both Claude skills, fix findings on the same branch and verify CI again.',
-              ),
-            )
-            .child(
-              note(
-                'On ready Blockodile PRs, post one summary after findings clear. Project fix limits still apply.',
-              ),
-            )
-            .child(text('Request reviewers after the summary', t.foreground, 13))
-            .child(line().child(input(this.reviewers)));
-        }
-        body.child(workflow);
-      }
       if (local)
         body.child(
           card('Review instructions for ' + this.repo)
             .child(line().child(input(this.rules)))
             .child(
               note(
-                'These instructions guide PR reviews on this Mac. They don’t run commands or schedule CI.',
+                'These instructions guide PR reviews on this Mac. Choose Repository to set the review provider.',
               ),
             ),
         );
