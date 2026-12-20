@@ -6,7 +6,7 @@ set -uo pipefail
 suites=(automations engine codex reviews sync wiki comments disk providers install)
 if [ "$#" = 0 ] || [ "$1" = --list ]; then
   if [ "$#" = 0 ]; then
-    printf '%s\n' "${suites[@]}" | xargs -P "${TEST_JOBS:-6}" -n 1 "$0"
+    printf '%s\n' "${suites[@]}" | xargs -P "${TEST_JOBS:-6}" -n 1 "$BASH" "$0"
   else
     printf '%s\n' "${suites[@]}"
   fi

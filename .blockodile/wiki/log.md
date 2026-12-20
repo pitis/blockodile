@@ -610,3 +610,5 @@ Combine Dependabot #98–104. Keep saved QA fingerprints compatible with sha2 0.
 ## [2026-12-20 13:29] maintenance | Run independent test suites in parallel
 
 The engine tests use isolated state per suite. Run one with `test/run.sh reviews`, list them with `test/run.sh --list`, or set `TEST_JOBS=1` for serial execution. CI checks the engine, workspace and Rust helper independently.
+
+The commit and push hooks reuse successful workspace tests for matching Turbo inputs, runtime and CI mode. Use `pnpm test` to force a fresh run.
