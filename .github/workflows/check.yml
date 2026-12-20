@@ -1,0 +1,55 @@
+name: Check
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: brew install bash jq gitleaks
+      - name: Scan incoming commits for secrets
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          range=HEAD
+          if git cat-file -e "$BASE^{commit}" 2>/dev/null; then range="$BASE..HEAD"; fi
+          gitleaks git --redact --log-opts="$range" .
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - run: npm install -g "$(node -p 'require("./package.json").packageManager')"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/terminal-pr/target
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/terminal-pr/Cargo.lock', 'apps/terminal-pr/rust-toolchain.toml') }}
+      - run: pnpm install --frozen-lockfile
+      - run: cargo fmt --check
+        working-directory: apps/terminal-pr
+      - name: Run engine, terminal-pr and workspace checks
+        id: checks
+        run: |
+          git config --global user.name 'Blockodile tests'
+          git config --global user.email 'tests@example.invalid'
+          make check
+      - name: Diagnose intermittent CLI failures without clearing the failed check
+        if: failure() && steps.checks.outcome == 'failure'
+        run: pnpm --filter @blockodile/cli test --retry=1 --reporter=verbose
+      - name: Check core coverage
+        run: pnpm --filter @blockodile/core test:coverage

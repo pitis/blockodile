@@ -559,7 +559,7 @@ hasnt "and posts no second comment" "issues/9/comments" "$(calls)"
 : > "$FAKE_LOG"
 eq "merged: my PRs merged since a day" "acme/web#21|ABC-1: Export contacts acme/web#22|[ABC-2] Fix the login acme/api#23|ABC-9: Bulk import, part one acme/api#24|Fix: a typo acme/other#25|ABC-5: Not in REPOS acme/web#26|acme/web#4: A GitHub issue's PR" \
   "$(p code github merged 2026-11-04 | jq -r '"\(.repo)#\(.number)|\(.title)"' | paste -sd' ' -)"
-has "searched for by merge day" "gh search prs --author=@me --merged-at >=2026-11-04" "$(calls)"
+has "searched for by merge day" "is:pr is:merged author:@me merged:>=2026-11-04" "$(calls)"
 fails_ok "merged needs a day" p code github merged 'yesterday; id'
 text="$(p code github pr-text acme/web 12)"
 has "pr-text" $'Adds a search box\n--- comment by dev2:\nnice' "$text"
@@ -617,7 +617,7 @@ cfg 'GITLAB_TOKEN=t' 'GITLAB_URL=https://gitlab.example.com'
 eq "review requests skip drafts, repo from the reference" "group/sub/app|7|dev3|abc777" "$(p code gitlab review-requests | jq -r '[.repo, .number, .author, .sha] | join("|")')"
 has "asks for MRs where I'm reviewer" "reviewer_username=me" "$(calls)"
 eq "pr-state" "MERGED" "$(p code gitlab pr-state group/sub/app 7)"
-eq "pr-head: the branch" "faster-build" "$(p code gitlab pr-head group/sub/app 7 | jq -r .branch)"
+eq "pr-head: branch, commit, state and fork" "faster-build|abc777|MERGED|false" "$(p code gitlab pr-head group/sub/app 7 | jq -r '[.branch,.sha,.state,.fork] | map(tostring) | join("|")')"
 text="$(p code gitlab pr-text group/sub/app 7)"
 has "pr-text has the description" "Uses a cache" "$text"
 hasnt "pr-text drops system notes" "added 1 commit" "$text"
@@ -628,7 +628,7 @@ echo "# code: gitea"
 cfg 'GITEA_URL=https://git.example.com' 'GITEA_TOKEN=t'
 eq "review requests skip WIP, add the head sha" "acme/api|5|dev4|gt5555" "$(p code gitea review-requests | jq -r '[.repo, .number, .author, .sha] | join("|")')"
 eq "pr-state" "MERGED" "$(p code gitea pr-state acme/api 5)"
-eq "pr-head: the branch" "api-docs" "$(p code gitea pr-head acme/api 5 | jq -r .branch)"
+eq "pr-head: branch, commit, state and fork" "api-docs|gt5555|MERGED|false" "$(p code gitea pr-head acme/api 5 | jq -r '[.branch,.sha,.state,.fork] | map(tostring) | join("|")')"
 text="$(p code gitea pr-text acme/api 5)"
 eq "pr-text heads your own unedited comment as yours" 1 "$(grep -c '^--- your comment:$' <<<"$text")"
 eq "a comment of yours edited later is screened" 1 "$(grep -c '^--- comment by me:$' <<<"$text")"
@@ -638,7 +638,7 @@ echo "# code: bitbucket"
 cfg 'BITBUCKET_USER=u' 'BITBUCKET_TOKEN=t' 'REPOS=ws/svc'
 eq "review requests per repo, drafts skipped" "ws/svc|9|dev5|bb9999" "$(p code bitbucket review-requests | jq -r '[.repo, .number, .author, .sha] | join("|")')"
 eq "declined counts as closed" "CLOSED" "$(p code bitbucket pr-state ws/svc 9)"
-eq "pr-head: the branch" "cache-layer" "$(p code bitbucket pr-head ws/svc 9 | jq -r .branch)"
+eq "pr-head: branch, commit, state and fork" "cache-layer|bb9999|DECLINED|true" "$(p code bitbucket pr-head ws/svc 9 | jq -r '[.branch,.sha,.state,.fork] | map(tostring) | join("|")')"
 text="$(p code bitbucket pr-text ws/svc 9)"
 eq "pr-text knows your comments by uuid, and a display name can't fake the header" 1 "$(grep -c '^--- your comment:$' <<<"$text")"
 eq "a comment of yours without dates is screened" 1 "$(grep -c '^--- comment by me:$' <<<"$text")"
@@ -1469,7 +1469,9 @@ eq "and the hook runs from a folder with a space (127 would let every call throu
   "$(echo '{"tool_name":"Read","tool_input":{"file_path":"/etc/hosts"},"cwd":"/tmp"}' | sh -c "$cmd" >/dev/null 2>&1; echo $?)"
 
 echo "# guards"
-cp -R "$ROOT" "$T/copy" && rm -rf "$T/copy/.state"
+# Copy the engine as installed. A checkout can hold many worktrees and their dependencies.
+mkdir -p "$T/copy"
+cp -R "$ROOT/autopilot.sh" "$ROOT/hooks" "$ROOT/prompts" "$ROOT/providers" "$T/copy/" || exit 1
 AUTOPILOT_STATE="$T/state2" "$T/copy/autopilot.sh" trust-guards >/dev/null
 AUTOPILOT_STATE="$T/state2" "$T/copy/autopilot.sh" scan >/dev/null; touch "$T/state2/PAUSED"
 AUTOPILOT_STATE="$T/state2" "$T/copy/autopilot.sh" _work ABC-1 >/dev/null 2>&1
@@ -2521,13 +2523,14 @@ eq "a quoted line isn't a mention, nor @me-bot" "0" \
   "$(FAKE_GH_COMMENTS="$T/comments.json" p code github mentions 2026-11-10T10:45:00Z 2>/dev/null | grep -c .)"
 
 echo "# merged PRs move their tickets on"
+bash "$ROOT/test/merged-links.sh" && ok "linked GitHub tickets move independently" || bad "linked GitHub tickets move independently"
 merged_cfg() { cfg 'TICKETS=jira' 'JIRA_URL=https://acme.atlassian.net' 'JIRA_EMAIL=a@b.c' 'JIRA_TOKEN=t' 'CODE_HOST=github' 'REPOS="acme/web acme/api"' \
   "WORKSPACE=$T/ws" "HERDR_SESSION=autopilot-test-$$" "$@"; "$A" trust-guards >/dev/null; }
 export AUTOPILOT_STATE="$T/merged"; mkdir -p "$AUTOPILOT_STATE" && touch "$AUTOPILOT_STATE/PAUSED"
 merged_cfg; : > "$FAKE_LOG"; "$A" refresh >/dev/null 2>&1
-hasnt "with no merged status set, no merged PR is even read (Jira)" "--merged-at" "$(calls)"
+hasnt "with no merged status set, no merged PR is even read (Jira)" "merged:>=" "$(calls)"
 merged_cfg 'JIRA_MERGED_STATUS="Merged to Main"'; : > "$FAKE_LOG"; "$A" refresh >/dev/null 2>&1
-has "the first check looks back 7 days" "--merged-at >=$(date -u -v-7d +%F 2>/dev/null || date -u -d '7 days ago' +%F)" "$(calls)"
+has "the first check looks back 7 days" "merged:>=$(date -u -v-7d +%F 2>/dev/null || date -u -d '7 days ago' +%F)" "$(calls)"
 has "a merged PR's ticket moves on, by its title as a run writes it" '/issue/ABC-1/transitions {"transition":{"id":"71"}}' "$(calls)"
 has "or as [KEY]" '/issue/ABC-2/transitions {"transition":{"id":"71"}}' "$(calls)"
 hasnt "one with a PR of mine still open waits for it" "/issue/ABC-9" "$(calls)"
@@ -2535,16 +2538,16 @@ hasnt "and a title with no ticket's key asks no tracker" "/issue/Fix" "$(calls)"
 hasnt "nor a PR outside REPOS: a project switched off stays off" "/issue/ABC-5" "$(calls)"
 hasnt "nor a key of another tracker's" "/issue/acme" "$(calls)"
 told "a move says so" "ABC-1 → Merged to Main"
-eq "checked PRs are remembered" "https://github.com/acme/web/pull/21 https://github.com/acme/web/pull/22" "$(paste -sd' ' - < "$AUTOPILOT_STATE/merged-done")"
+eq "checked PRs are remembered" "https://github.com/acme/web/pull/21 ABC-1 https://github.com/acme/web/pull/22 ABC-2" "$(paste -sd' ' - < "$AUTOPILOT_STATE/merged-done")"
 : > "$FAKE_LOG"; "$A" refresh >/dev/null 2>&1
-has "then it looks from the day before the last check: a PR merged at midnight may not be found yet" "--merged-at >=$(date -u -v-1d +%F 2>/dev/null || date -u -d '1 day ago' +%F)" "$(calls)"
+has "then it looks from the day before the last check: a PR merged at midnight may not be found yet" "merged:>=$(date -u -v-1d +%F 2>/dev/null || date -u -d '1 day ago' +%F)" "$(calls)"
 hasnt "and doesn't move a ticket again for a PR it checked" "/issue/ABC-1/transitions" "$(calls)"
 jq '. + [{"number": 27, "repository": {"nameWithOwner": "acme/web"}, "url": "https://github.com/acme/web/pull/27", "title": "ABC-1: What QA sent back"}]' \
   "$ROOT/test/fixtures/gh-merged.json" > "$T/merged-again.json"
 : > "$FAKE_LOG"; FAKE_GH_MERGED="$T/merged-again.json" "$A" refresh >/dev/null 2>&1
 has "a ticket sent back moves on again with its next PR" '/issue/ABC-1/transitions {"transition":{"id":"71"}}' "$(calls)"
 echo 2026-10-01 > "$AUTOPILOT_STATE/merged-since"; : > "$FAKE_LOG"; "$A" refresh >/dev/null 2>&1
-has "off for weeks, it looks back a week at most" "--merged-at >=$(date -u -v-7d +%F 2>/dev/null || date -u -d '7 days ago' +%F)" "$(calls)"
+has "off for weeks, it looks back a week at most" "merged:>=$(date -u -v-7d +%F 2>/dev/null || date -u -d '7 days ago' +%F)" "$(calls)"
 echo '{"data": {"viewer": {"login": "me"}, "search": {"nodes": []}}}' > "$T/mine-none.json"
 : > "$FAKE_LOG"; FAKE_JIRA_STATUS=Done FAKE_GH_MINE="$T/mine-none.json" "$A" refresh >/dev/null 2>&1
 has "once its last PR is merged, the ticket that waited is checked" "/issue/ABC-9?fields=status,issuetype" "$(calls)"
@@ -2573,11 +2576,11 @@ eq "and its board's cards are read once for it, not again for the move (the othe
 rm -f "$AUTOPILOT_STATE/merged-done" "$AUTOPILOT_STATE/merged-since"
 merged_cfg 'TICKETS=github'
 : > "$FAKE_LOG"; "$A" refresh >/dev/null 2>&1
-hasnt "GitHub issues on no board have no card to move: no merged PR is read" "--merged-at" "$(calls)"
+hasnt "GitHub issues on no board have no card to move: no merged PR is read" "merged:>=" "$(calls)"
 merged_cfg 'JIRA_MERGED_STATUS="Merged to Main"'
 
 rm -f "$AUTOPILOT_STATE/merged-done" "$AUTOPILOT_STATE/merged-since"
-: > "$FAKE_LOG"; FAKE_GH_FAIL="merged-at" "$A" refresh >/dev/null 2>&1
+: > "$FAKE_LOG"; FAKE_GH_FAIL="MergedTickets" "$A" refresh >/dev/null 2>&1
 eq "merged PRs that can't be read move nothing and leave the next check where it was" "|" \
   "$(cat "$AUTOPILOT_STATE/merged-done" 2>/dev/null)|$(cat "$AUTOPILOT_STATE/merged-since" 2>/dev/null)"
 
@@ -2683,6 +2686,9 @@ out="$("$A" fix-pr acme/web#88 2>&1)"; rc=$?; chmod u+w "$F"
 eq "a round it couldn't write fails" 1 "$rc"
 has "saying so" "couldn't write $F/fix-acme-web-88.json" "$out"
 echo "# sync before merge (#71)"
+for suite in herdr-app herdr-reviews; do
+  node "$ROOT/test/$suite.mjs" && ok "$suite" || bad "$suite"
+done
 bash "$ROOT/test/herdr-console.sh" && ok "Herdr console tabs" || bad "Herdr console tabs"
 bash "$ROOT/test/codex-ticket.sh" && ok "Codex ticket and review model" || bad "Codex ticket and review model"
 bash "$ROOT/test/sync.sh" && ok "sync decisions and review handoff" || bad "sync decisions and review handoff"
@@ -2824,7 +2830,7 @@ jq '.status = "failed" | del(.pid, .followup)' "$F/fix-acme-api-91.json" > "$T/f
 heads aaa8 bbb8 > "$T/heads8.json"; FAKE_GH_MINE="$T/heads8.json" "$A" refresh >/dev/null
 eq "nor a failed review round, whose Retry would be lost" "failed|" "$(jq -r '"\(.status)|\(.followup // "")"' "$F/fix-acme-api-91.json")"
 export AUTOPILOT_STATE="$T/fix"; F="$AUTOPILOT_STATE/items"
-# The desktop's periodic check reconciles external merges while paused.
+# The ended command reconciles external merges while paused.
 held="$F/acme-web-73.json"
 jq -n '{id:"acme-web-73", kind:"ticket", status:"behind", note:"BEHIND main moved",
   questions:["Continue?"], noteAt:"old", prs:["https://github.com/acme/web/pull/75"]}' > "$held"
@@ -3336,7 +3342,7 @@ has "and a name that is the same up to there is refused" "there is an automation
 l() { at "${2:-2026-12-15 10:00}" "$A" automation list --json | jq -r --arg id "$1" '.[] | select(.id == $id) | [.name, .project, .schedule, .state, .why, .nextAt, (.last.status // "none")] | join("|")'; }
 eq "list: name, project, schedule, state, next run, last run" "Daily digest|acme/web|daily at 9am|active||Wed 16 Dec 09:00|none" "$(l daily-digest)"
 has "the table says whose clock" "times are this Mac's local time" "$("$A" automation list)"
-# The window reads these keys (apps/desktop/src/automations.rs: Automation, Last, Run): one renamed here is one it loses.
+# Keep the automation snapshot compatible with existing clients.
 eq "list --json has the keys the window reads" "cron description folder id last model name nextAt project running schedule state why" \
   "$("$A" automation list --json | jq -r '.[0] | keys | join(" ")')"
 
@@ -3713,6 +3719,7 @@ fails_ok "and its waiting run" test -e "$I"
 fails_ok "one that isn't there is refused" "$A" automation remove daily-digest
 fails_ok "and a name that is a path" "$A" automation remove ../automations
 eq "the others stay" "ci-failure-triage nightly" "$(ls "$AU" | paste -sd' ' -)"
+bash "$ROOT/test/merged-worktrees.sh" && ok "merged worktree cleanup" || bad "merged worktree cleanup"
 echo "# disk use by project and ticket, and a cleanup checked again first (#56)"
 cfg 'CODE_HOST=github' "WORKSPACE=$T/dws" "HERDR_SESSION=autopilot-test-$$"
 D() { AUTOPILOT_STATE="$T/dstate" "$A" "$@"; }

@@ -1,31 +1,26 @@
 # Blockodile
 
-A local agentic IDE for macOS. Your coding agents (Claude Code, Codex, Gemini CLI and others) run in
-Herdr or the optional desktop window, grouped by project and session, under a policy hook that stops what an agent shouldn't
-do: secrets and `.env` reads are blocked, force pushes refused, risky commands asked first. The
-default policy plus your own rules in `~/.blockodile/rules.json` decide, and everything runs on your
-Mac. Free and MIT-licensed.
+Manage coding agents in Herdr on macOS. **Board** shows tracker tickets, **Queue** tracks agent
+runs, and **Reviews** lets you inspect pull requests, run QA and confirm a merge. Autopilot
+keeps working when you close the tab. The CLI, agent, policy hooks and Chrome extension share
+the same local installation.
 
-- **Herdr** (`blockodile herdr`) opens Board, Queue and Reviews together. The same agent
-  runs tickets in the Autopilot workspace, even with the desktop window closed.
-- **The window** (`apps/desktop`, Rust and GPUI): projects, sessions, terminals, the Rules panel,
-  and Autopilot's queue.
-- **The policy hook** (`apps/cli`, the `blockodile` CLI, and `packages/core`): installed with
-  `blockodile apply`, no password, it answers every agent's tool calls. Settings → Safety can lock it
-  behind your admin password (`sudo blockodile apply --lock`).
-- **The browser extension** (`apps/extension`, for Chrome): Autopilot's queue in the toolbar. It
-  talks only to this Mac; Settings → Browser extension in the window shows how to load it.
-- **Autopilot** (everything else at the root, documented below): works your tickets and review
-  requests into pull requests, unattended.
-
-How the parts fit, and how to work on them: `CLAUDE.md`.
+The policy hook checks tool calls against the default policy and your rules in
+`~/.blockodile/rules.json`. Use `sudo blockodile apply --lock` for the optional administrator lock.
 
 ## Run in Herdr
 
 From a checkout on macOS with Git, Herdr, jq, Bash 4.4+, official Node 24, pnpm, Rust and
-Xcode installed, run `pnpm install --frozen-lockfile`, then `make terminal`. This builds the
-CLI and shared Rust PR commands and runs `blockodile apply`. It installs the agent and policy
-hooks without building the app bundle or browser extension. Put `~/.local/bin` on PATH.
+the Xcode command line tools installed, clone this repository and run
+
+```sh
+pnpm install --frozen-lockfile
+make herdr-app
+```
+
+This installs the native tab in `~/.config/herdr-app/mods/blockodile`. For terminal use alone,
+run `make terminal` instead. Both targets build the
+CLI and shared Rust PR commands and run `blockodile apply` to install the agent and policy hooks. Put `~/.local/bin` on PATH.
 Existing installations keep their state and configuration.
 
 On a new installation, copy `config.example.env` to `~/.config/blockodile/config.env` with
@@ -33,6 +28,16 @@ mode 600, configure your tracker, code host and repositories, then review the co
 run `blockodile agent install` to trust the initial files and enable scheduled ticks.
 Use `blockodile herdr doctor` and `blockodile herdr clone` to check and prepare the repositories.
 To update an installation, review any changed guards with `blockodile herdr guards`.
+
+### Herdr on Mac
+
+Reload Herdr and use **Search or run** (Shift-Command-P) → **Blockodile Queue** in a project
+space. The tab uses the GitHub origin of the current checkout or the single checkout it can
+identify among the space's terminals. Add the repository to Blockodile first. Switch between
+Queue, Board and Reviews from the tab. Dragging a ticket in Queue changes priority immediately.
+Board asks before moving a tracker card. Review actions check the PR revisions again on confirmation.
+
+### Terminal
 
 Run **`blockodile herdr`** from a terminal to open the Blockodile workspace in the engine's
 Herdr session. From inside another Herdr session the command prints how to attach from a
@@ -61,27 +66,14 @@ the exact head and macOS approval. These three commands use the owner's standard
 and state paths and refuse alternate paths. Other tab actions inherit the selected config,
 state and settings. A stale PR needs `sync` and another review before merging.
 
-## Install
+## Chrome extension
 
-```sh
-brew install pitis/tap/blockodile
-```
-
-On an Apple Silicon Mac with macOS 13 or newer, that puts the window in `/Applications` and `blockodile` on your
-PATH, and brings `jq`, bash, `herdr` and Node with it. It installs the latest release on this repo's Releases page;
-before the first one is out, build from source (below).
-
-- **Blockodile isn't signed yet.** The first time you open it, macOS blocks it: open System Settings → Privacy &
-  Security and click Open Anyway.
-- **Then the Welcome guide's "Install Blockodile" step** installs the policy hook and the agent with one click, no
-  password. Until then no run starts. After a `brew upgrade`, Settings → General offers Install again: it brings
-  your copy up to the new app's.
-- **Install needs a Node 24 or newer that isn't Homebrew's** (nvm's, fnm's or nodejs.org's), first on your login
-  shell's PATH. Blockodile keeps its own copy of the Node it runs the hook with, and Homebrew's can't be copied:
-  with only that one, Install stops and says to install the official Node.
-
-From source: clone this repo, `pnpm install`, then `make app` builds the same app into `/Applications` (it needs
-Rust, pnpm and a Node 24 that isn't Homebrew's: the build runs `apply`, which copies it).
+After installing the CLI, run `pnpm --filter @blockodile/extension build`. Open
+`chrome://extensions`, enable Developer mode, choose **Load unpacked** and select
+`apps/extension/.output/chrome-mv3` in this checkout. Keep the folder in place.
+Rebuild and click **Reload** after updates. The local native messaging host is registered
+by `blockodile apply`. **Open in Herdr** prepares the terminal workspace. Attach with
+`blockodile herdr` if the session isn't visible.
 
 ## Autopilot
 
@@ -91,7 +83,7 @@ writes the change with tests, opens the pull request and asks for reviewers. It 
 people ask you to review. You approve what it flags, answer what it can't decide, and merge.
 
 Tickets come from **Jira, Linear or GitHub (issues or a Projects board)**, each project its own
-(`TRACKER_BY_REPO`, or its page in the window's Settings) or the Mac's one (`TICKETS`); Jira works through
+(`TRACKER_BY_REPO`) or the Mac's one (`TICKETS`); Jira works through
 Claude Code's own Atlassian connection when no token is set. Code lives on **GitHub, GitLab,
 Gitea/Forgejo or Bitbucket Cloud**. Everything else is plain bash, `jq` and [Herdr](https://herdr.dev).
 
@@ -115,13 +107,18 @@ every few minutes (launchd / cron)
 Once a ticket's PRs of mine are merged (none still open), Autopilot moves it on to the tracker's merged status
 (`JIRA_MERGED_STATUS`, `LINEAR_MERGED_STATUS`, `GITHUB_MERGED_STATUS` for a Projects card; unset, a Projects card goes
 to Done and a Jira or Linear ticket stays): only from
-its start or review status, never a Jira epic. A PR's ticket is its title's key, `KEY: …` as runs write it or `[KEY] …`.
-Each ticket is checked once; the first check looks back 7 days, then from the day of the last one.
+its start or review status, never a Jira epic. On each tick or Refresh, Blockodile checks the ticket key in
+the PR title (`KEY: …` or `[KEY] …`) and the closed issues that GitHub links to the merged PR
+in the same repository. Each PR and ticket pair is checked independently. The first check looks
+back seven days and later checks include the day before the last check.
 
 Runs never merge or deploy. Each project keeps new worktrees under `<project>/.blockodile/worktrees/`.
 Blockodile matches the repository to a saved project folder by its Git origin. If there is no unique
 match, it uses `$WORKSPACE/<repo>/.blockodile/worktrees/`. The managed clone still supplies Git history.
-Existing worktrees under `$WORKSPACE/.worktrees/` stay in place and remain available for cleanup.
+Blockodile checks for merged PRs during scans and on an explicit `ended` check, even when paused. Once all of a run's PRs have merged, it removes clean, idle worktrees
+that it can match to those PRs, including older ones under `$WORKSPACE/.worktrees/`. It keeps
+branches and logs. A worktree with local edits, unpushed commits or private ignored files stays
+in place and gets checked again later. Use `blockodile disk` to see what the cleanup checks found.
 
 For Codex tickets, **Workflow → Development** selects the implementation worker and the model for
 ticket screening and review classification. GPT-6 Luna at low effort handles those short tasks by
@@ -145,7 +142,7 @@ A review, and a ticket run's review of its own diff, also follows your rules: `r
 A PR that a ticket's run opened is reviewed by itself, and again whenever its branch gets new commits. Only one of Autopilot's own: on GitHub (only GitHub, for now), in a repository of `REPOS` or the ticket's own, opened by you, on a branch that starts with `BRANCH_PREFIX` (with none set, no PR is), not from a fork, not a draft. Any other PR a run names gets no review by itself and no fix round. The ticket's run is told which of the two it is: where a review follows it runs no review suite or skill of its own, and where none does it says in the PR that only its own review of the diff ran. Nothing of it is posted as a review, and a clean one never approves or merges: that stays yours.
 
 - **Two passes.** The run lists candidates, then checks each one again in the same session, and each earlier finding it calls fixed; only what it kept is a finding, and a second pass that didn't answer fails the review. The two share the run's time limit. The first review reads the whole diff, a later one only what the branch's own commits changed since the last (not what a merge of the default branch brought in; the whole diff again after a rebase). No finding is listed twice: not in the same words, and not in other words on the same file within 3 lines of an earlier one that is still open or that you dismissed. So one you dismissed stays dismissed, and an earlier one is closed only when the review confirms its fix. What that can't tell: a finding whose lines moved further and that is worded anew comes back, and a new bug right beside an open or dismissed one is taken for it.
-- **A review that didn't finish** (it failed, ran out of time, was held for your Approve, or its answer couldn't be read) is said at the top of the PR's summary and in the window, with the head it was of: what is listed under it is an earlier head's. That head is tried once more at the next check, then waits for new commits or Review again.
+- **A review that didn't finish** (it failed, ran out of time, was held for your Approve, or its answer couldn't be read) is said at the top of the PR's summary, with the head it was of: what is listed under it is an earlier head's. That head is tried once more at the next check, then waits for new commits or Review again.
 - **Priorities.** Each finding is P0 (must not merge), P1 (a real bug) or P2 (worth fixing); `reviewPriority` is the lowest one kept (`P2` by default).
 - **Fixes.** The findings start a fix round on the PR's branch with no click (`prompts/fix-findings.md`), one round per review and `reviewRounds` at most (2 by default; 0, or a value that isn't a number, only lists them). The findings are screened first, as any text a run acts on: one that trips the screen holds the round for your Approve (the screen's patterns match plain words such as `.env`, `sudo ` and `DROP TABLE`, so a finding that names one waits for you). A round that pushed nothing fixed nothing, whatever it says, and the summary says so. A reviewer's fix round that failed is never written over by a round on the findings: they wait. After the last round what is left stays listed for you, each with why. With Autopilot off, the PR of a ticket you started by hand (▶ Start) still gets its review and its rounds, as the ticket got its run; any other waits until Autopilot is on.
 - **The summary.** One comment on the PR, edited in place: the verdict, what the PR changes, the chosen skills that didn't run, and each finding with its priority and what became of it (40 at most, the open ones first, with how many more there are). It is posted as you, in the run's words: each cut to one line, `@name` broken so nobody is notified, and whatever has a secret's shape (the hook's scanner's patterns) replaced by `[REDACTED]`, in the kept findings too. It is written again whenever it no longer says what is so (a fix round held or dead, a finding you dismissed), and a post that failed is tried again at each check; only a comment GitHub says is gone gets a new one.
@@ -153,9 +150,9 @@ A PR that a ticket's run opened is reviewed by itself, and again whenever its br
 - **Screening.** Pattern checks cover PR text and project guidance. When GitHub confirms the target is the current default branch tip, the model checks the PR text alone for instructions. Other targets and unverified revisions keep the combined check. Both review passes still receive the project guidance.
 - **Skills and focus.** Project settings list installed Claude Code skills for `reviewSkillsByRepo` (for example `owner/repo=review-pr,toolkit:deep-review`). The last entry for a project wins. A focus entered on the PR page applies to that PR alone.
 
-The window's Changes tab shows the review's state, each finding and what became of it, and has Review again (`findings <owner/repo>#<n>`: the whole diff once more, and its findings may be fixed again).
+Reviews shows the review state and findings. Request another review with the CLI (`findings <owner/repo>#<n>`: the whole diff once more, and its findings may be fixed again).
 
-Merge in the window (the Changes tab and the board) reads the PR's head and its base branch's current tip again at the click. Behind it, on your own branch in the repository itself, the merge waits and `sync <owner/repo>#<n>` queues a round that merges the base in (`prompts/sync.md`), even with Autopilot paused; the new head gets the project's review, and merging it is a new click. A fork's, someone else's, a busy PR or a worktree with uncommitted changes is refused, saying why.
+Merge in Reviews reads the PR's head and its base branch's current tip again at the click. Behind it, on your own branch in the repository itself, the merge waits and `sync <owner/repo>#<n>` queues a round that merges the base in (`prompts/sync.md`), even with Autopilot paused; the new head gets the project's review, and merging it is a new click. A fork's, someone else's, a busy PR or a worktree with uncommitted changes is refused, saying why.
 
 If main moved while a ticket's run worked: with Autopilot on, the run merges it and tests again before going on. Started with ▶ Start while Autopilot is off, it stops once its work is pushed and tells you (`behind`).
 
@@ -250,7 +247,7 @@ between runs:
   `hourly`. With no time it runs at 09:00. Anything else is refused with that list. Times are this Mac's local time.
 - **When it runs.** The tick queues a run when a scheduled time has passed since it last looked, so a time missed
   while the Mac slept or Autopilot was off is made up **once** when it's back, however many were missed. A scheduled
-  run waits while Autopilot is off; `automation run` (the window's Run now) starts even then, like ▶ Start. One
+  run waits while Autopilot is off; `automation run` starts even then, like ▶ Start. One
   automation runs at a time, in a lane of its own beside tickets and reviews, and one automation never has two runs
   at once: a time that comes while its last run is still going is skipped.
 - **A run** is an item like any other (`automation-<id>`: a Herdr tab, the policy hook, the denied tools, `runMinutes`,
@@ -267,10 +264,9 @@ between runs:
 - **Remove** deletes its folder: its reports and its memory too.
 - **Starters** (`prompts/starter-*.md`): Daily status digest, Code health, Wiki refresh, CI failure triage, Test
   coverage. Each is a name, a schedule and a prompt, copied into the new automation, which is added **paused**: read
-  or edit its `instructions.md` (the window's page shows them, with Edit instructions), then `resume`, which asks
+  or edit its `instructions.md`, then `resume`, which asks
   you to confirm in a dialog.
 
-In the window: the sidebar's Automations button (beside Usage), with the list, New automation and each one's page.
 
 ## Requirements
 
@@ -280,7 +276,7 @@ In the window: the sidebar's Automations button (beside Usage), with the list, N
   so when that folder isn't on your PATH (a stock Mac's isn't). Each run carries the policy hook in its
   own `--settings`, so a run waits, queued, only where the installed CLI is missing, older than this engine, or can't
   read `rules.json`, or where the policy locks hooks (`lockHooks`, left behind by an earlier Lock, until it's verified
-  that Autopilot's own guard hook still runs there); you're told once. The window says why on each waiting item (its
+  that Autopilot's own guard hook still runs there); you're told once. Queue says why on each waiting item (its
   `json` gives queued items the current `wait`, asking the CLI again only while a wait was told). Your own Claude Code
   sessions get the hook from `blockodile apply` too: without it, or with `disableAllHooks` on in your settings, you're
   warned (`json`'s `warn`, the menu bar, `doctor`) and runs go on.
@@ -291,10 +287,10 @@ In the window: the sidebar's Automations button (beside Usage), with the list, N
 
 `blockodile apply` installs this engine beside the `blockodile` CLI (in `lib/agent/` of
 `~/Library/Application Support/Blockodile/`), and `blockodile` then runs it: `blockodile start <ticket>`, `approve`, `reply`, `continue`, `retry`,
-`skip`, `cancel`, `pause`, `resume`, `tail`, `usage [week|month|all] [--json|--csv]` (runs, PRs and cost per project), `disk [--json]` and `disk clean <path>…` (worktrees, build outputs, caches and logs by project and ticket, and removing what is safe, each checked again first), and `automation list | add | edit | run | pause | resume | remove | log` (prompts of yours on a schedule: Automations, above). `blockodile readiness [<folder>] [--json] [--last]` is the CLI's own: how ready a repository is for an agent, read from its files (a level of five, each failing criterion with its fix, its last 200 runs kept; `--last` prints the kept report; the window shows it on a project's Readiness tab). Level 5 also reads this Mac's record of the agent's runs there. Installed, it keeps your config in `~/.config/blockodile/config.env`
+`skip`, `cancel`, `pause`, `resume`, `tail`, `usage [week|month|all] [--json|--csv]` (runs, PRs and cost per project), `disk [--json]` and `disk clean <path>…` (worktrees, build outputs, caches and logs by project and ticket, and removing what is safe, each checked again first), and `automation list | add | edit | run | pause | resume | remove | log` (prompts of yours on a schedule: Automations, above). `blockodile readiness [<folder>] [--json] [--last]` is the CLI's own: how ready a repository is for an agent, read from its files (a level of five, each failing criterion with its fix, its last 200 runs kept; `--last` prints the kept report). Level 5 also reads this Mac's record of the agent's runs there. Installed, it keeps your config in `~/.config/blockodile/config.env`
 and its state in `~/.local/state/blockodile/`. To move an Autopilot you run from this folder in:
 `blockodile agent install --from <this folder>` copies its `config.env`, `.state/` and `automations/` (never over files already
-there), trusts the guards and installs the tick in place of this folder's (the same launchd job). The window drives
+there), trusts the guards and installs the tick in place of this folder's (the same launchd job). Herdr uses
 the installed engine when there is one. Run from this folder, as below, it keeps everything beside itself.
 
 ### Disk cleanup
@@ -338,7 +334,7 @@ Each person picks how a held item of theirs reaches them: `talk` in settings.jso
 
 ```sh
 cp config.example.env config.env      # pick TICKETS + CODE_HOST, fill in their section
-./autopilot.sh trust-guards           # now, and after every edit of config.env (nothing runs until you do; the Blockodile window asks instead)
+./autopilot.sh trust-guards           # now, and after every edit of config.env (nothing runs until you do)
 ./autopilot.sh doctor                 # tools, config, and whether both providers answer
 ./autopilot.sh clone                  # clones REPOS into $WORKSPACE
 ./autopilot.sh scan                   # queue what's there now and show it, without starting anything
@@ -347,10 +343,10 @@ cp config.example.env config.env      # pick TICKETS + CODE_HOST, fill in their 
 ```
 
 Watch the runs with `herdr --session autopilot`: each is a tab named after its item in the Autopilot workspace,
-open for `WINDOW_LINGER` seconds after it ends. The Blockodile window (`make desktop`) shows a run while it runs.
+open for `WINDOW_LINGER` seconds after it ends.
 
 On macOS runs inherit the permissions (Full Disk Access and the like) of whatever started the session's server:
-your terminal's only when `./autopilot.sh herdr` started it. If a tick or the window started it first, stop it
+your terminal's only when `./autopilot.sh herdr` started it. If a tick or the CLI started it first, stop it
 with `herdr session stop autopilot` while no run is in flight (it ends them), then run `./autopilot.sh herdr`.
 
 ## Commands
@@ -358,23 +354,23 @@ with `herdr session stop autopilot` while no run is in flight (it ends them), th
 | | |
 |---|---|
 | `scan` / `refresh` | queue new tickets and review requests (`refresh` also starts what fits) |
-| `status`, `json` | the queue as a table / as JSON (the Blockodile window reads this) |
-| `check <tracker> <owner/repo>` | what `github`, `jira:KEY` or `linear:KEY` would put on that project's Board, before it's chosen (the window's New project): `{"todo", "mine"}`, or why it can't be read |
-| `board [all]` | the To Do tickets on the team's board, or with `all` every status, a board with sprints: its active sprint only (Jira `JIRA_BOARD`, Linear `LINEAR_TEAM`, GitHub `GITHUB_PROJECT` and the open issues of a repo in `REPOS` with no card on them), as a JSON array: the window's Board tab and the panel's Tickets tab, whose ▶ is `run <ticket link>` |
-| `move <key> <status>` | move a ticket on the tracker (the window's Board tab, by dragging) |
+| `status`, `json` | the queue as a table / as JSON |
+| `check <tracker> <owner/repo>` | what `github`, `jira:KEY` or `linear:KEY` would put on that project's Board, before it's chosen: `{"todo", "mine"}`, or why it can't be read |
+| `board [all]` | the To Do tickets on the team's board, or with `all` every status, a board with sprints: its active sprint only (Jira `JIRA_BOARD`, Linear `LINEAR_TEAM`, GitHub `GITHUB_PROJECT` and the open issues of a repo in `REPOS` with no card on them), as a JSON array: the Herdr Board tab and the panel's Tickets tab, whose ▶ is `run <ticket link>` |
+| `move <key> <status>` | move a ticket on the tracker (the Herdr Board tab, by dragging) |
 | `ticket-text <key>` | a ticket's description and comments (the Board tab's details) |
 | `run <id>`, `next` | start one now (the caps still apply). An item you `run` (▶ Start), `next`, `unpause` or `continue` is `manual`: waiting for a slot, it starts when one frees, even while the switch is off. `retry` and `approve` clear that |
 | `run <ticket link>` | start the ticket a link from your tracker (`TICKETS`) points at, queued first if Autopilot hasn't got it; GitHub issues only in `REPOS` |
 | `pause [<id>]`, `resume` | without an id: autopilot off / on; with one: stop that run but keep its session |
 | `unpause <id>`, `continue <id>` | resume a paused / stopped run in the same session |
-| `reply <id>` | resume a stopped run's session with your words, read from stdin, as its next message (the window's reply box: the answer to what a blocked run asked). Refused with no session, with a run going or about to (queued: what waits there isn't written over), in a session you took over, once its PR is merged or closed, empty, or over 20,000 bytes. The words stay in the item's record and only `run <id>` goes to Herdr; when Herdr can't start it, the record is put back as it was. A run is denied the command by its text, as it is `move`: one that builds the word another way isn't stopped |
+| `reply <id>` | resume a stopped run's session with your words, read from stdin, as its next message (the answer to what a blocked run asked). Refused with no session, with a run going or about to (queued: what waits there isn't written over), in a session you took over, once its PR is merged or closed, empty, or over 20,000 bytes. The words stay in the item's record and only `run <id>` goes to Herdr; when Herdr can't start it, the record is put back as it was. A run is denied the command by its text, as it is `move`: one that builds the word another way isn't stopped |
 | `approve <id>` | run a flagged item anyway |
 | `fix-pr <owner/repo>#<n>` | a fix round on one of your open PRs now: a run reads its reviews, fixes them on its branch, pushes, answers each finding and asks for review again (Autopilot also queues one by itself for each new change request; one only people off the team asked for waits for your OK). One of Autopilot's own PRs (its branch starts with `BRANCH_PREFIX`; not a draft) whose GitHub Actions jobs fail (external gates like SonarCloud don't count), or that has merge conflicts, gets a round too, once per head commit, with a notification (`prompts/ci.md`, `prompts/conflict.md`; handled heads in the state dir's `ci-handled` and `conflict-handled`; the first check only records the heads already there). After 3 CI rounds on a PR, the next red head waits for `approve` |
-| `wiki <owner/repo>` | a run writes the project's wiki into its repository, in `.blockodile/wiki/` or the project's own folder in `WIKI_DIR_BY_REPO` / `wikiDirByRepo` (`owner/repo=docs/vault`), and opens its PR: an index linking every page, a log, pages by kind (overview, architecture, modules, APIs, conventions, setup, decisions) with frontmatter, and the record of the generation (`generatedCommit`, `generatedBranch`, `generatedAt`) in the index. A later run updates only what changed since the recorded commit. It starts as you asked, even with Autopilot off, in the tickets' lane (`MAX_TICKETS`); a project in `REPOS` only (any project when `REPOS` is empty). Never from a run, and not while its last wiki PR is still open. A run that says DONE without its PR, and a full `generatedCommit` of the default branch on that PR's branch, fails. From then on each ticket run's PR updates the pages its change touched and adds a log entry (`prompts/ticket.md`); a ticket run that ends done, whose PR's branch (as pushed) changed files but nothing in the wiki's folder, is sent back once (its PR and cost kept), and a second miss, or a follow-up turn that doesn't end done, ends it done with why in its note. The window's Wiki tab shows the wiki and has Write it and Refresh |
+| `wiki <owner/repo>` | a run writes the project's wiki into its repository, in `.blockodile/wiki/` or the project's own folder in `WIKI_DIR_BY_REPO` / `wikiDirByRepo` (`owner/repo=docs/vault`), and opens its PR: an index linking every page, a log, pages by kind (overview, architecture, modules, APIs, conventions, setup, decisions) with frontmatter, and the record of the generation (`generatedCommit`, `generatedBranch`, `generatedAt`) in the index. A later run updates only what changed since the recorded commit. It starts as you asked, even with Autopilot off, in the tickets' lane (`MAX_TICKETS`); a project in `REPOS` only (any project when `REPOS` is empty). Never from a run, and not while its last wiki PR is still open. A run that says DONE without its PR, and a full `generatedCommit` of the default branch on that PR's branch, fails. From then on each ticket run's PR updates the pages its change touched and adds a log entry (`prompts/ticket.md`); a ticket run that ends done, whose PR's branch (as pushed) changed files but nothing in the wiki's folder, is sent back once (its PR and cost kept), and a second miss, or a follow-up turn that doesn't end done, ends it done with why in its note. |
 | `mentions-on`, `mentions-off` | whether @mentions of you become items: **off until you switch it on** (the panel's Reviews switch too), and off means left alone: on starts from that moment, and off skips the mention items waiting to start. Someone else's comment, or a new issue's or PR's text, that tags you on a PR or issue in `REPOS` (only there) becomes `mention-<repo>-<n>`, in the reviews' lane: its run answers on the thread what it can (it can't commit, push, approve, merge, close or edit), posts nothing for a cc or a thanks, or ends BLOCKED, so it waits in Needs you. A thread anyone off the team wrote in, or a 4th round on one thread, waits for your OK. A waiting one closes by itself once you reply on the thread after it (not a run's post as you), or once its PR is merged or closed |
 | `retry <id>`, `skip <id>`, `cancel <id>` | start over / drop it / kill a running one |
 | `tail <id>` | follow a run's log |
-| `automation list \| starters \| check \| add \| edit \| run \| pause \| resume \| remove \| log` | prompts of yours on a schedule (Automations, above); `list`, `starters` and `log <id>` take `--json` (the window reads those) |
+| `automation list \| starters \| check \| add \| edit \| run \| pause \| resume \| remove \| log` | prompts of yours on a schedule (Automations, above); `list`, `starters` and `log <id>` take `--json` |
 | `focus <id>` | bring a run's tab to the front of the Herdr session |
 | `takeover <id>` | carry a run's session on yourself: `claude --resume` in `WORKSPACE`, in a tab named after the item (a running or queued one is paused first and stays paused; while you're in it nothing starts the item; an open take-over is brought forward) |
 | `prompt <id>` | print the prompt a run gets |
@@ -384,9 +380,9 @@ with `herdr session stop autopilot` while no run is in flight (it ends them), th
 
 | | Config | What the runs use | Checked |
 |---|---|---|---|
-| tickets: `jira` | `JIRA_URL`, `JIRA_EMAIL`, `JIRA_TOKEN`, `JIRA_JQL`, `JIRA_BOARD` (optional: the window's Board tab and the panel's Tickets tab) | nothing: autopilot reads and moves the ticket | fixtures |
-| tickets: `linear` | `LINEAR_API_KEY`, `LINEAR_FILTER`, `LINEAR_TEAM` (optional: the window's Board tab and the panel's Tickets tab) | nothing | fixtures |
-| tickets: `github` | `GITHUB_ISSUES_QUERY` or `GITHUB_PROJECT`, one board or several, space separated (with `REPOS` set, only their cards of those repos; a repo in `REPOS` with no card on them counts by its open issues). The window's Board tab and the panel's Tickets tab need `GITHUB_PROJECT` or `REPOS` | nothing | fixtures + live read-only |
+| tickets: `jira` | `JIRA_URL`, `JIRA_EMAIL`, `JIRA_TOKEN`, `JIRA_JQL`, `JIRA_BOARD` (optional: the Herdr Board tab and the panel's Tickets tab) | nothing: autopilot reads and moves the ticket | fixtures |
+| tickets: `linear` | `LINEAR_API_KEY`, `LINEAR_FILTER`, `LINEAR_TEAM` (optional: the Herdr Board tab and the panel's Tickets tab) | nothing | fixtures |
+| tickets: `github` | `GITHUB_ISSUES_QUERY` or `GITHUB_PROJECT`, one board or several, space separated (with `REPOS` set, only their cards of those repos; a repo in `REPOS` with no card on them counts by its open issues). The Herdr Board tab and the panel's Tickets tab need `GITHUB_PROJECT` or `REPOS` | nothing | fixtures + live read-only |
 | code: `github` | `GITHUB_OWNER` (optional) | `gh` | fixtures + live read-only |
 | code: `gitlab` | `GITLAB_URL`, `GITLAB_TOKEN` | `glab` | fixtures |
 | code: `gitea` | `GITEA_URL`, `GITEA_TOKEN` | `curl -n` | fixtures |
@@ -405,10 +401,10 @@ A provider is one executable script; autopilot calls it with a command and reads
   - `list` → one line per ticket ready to work on: `{"key", "title", "url", "type"}`, most important first
   - `board [all]` → one line per not-yet-started ticket on the team's board, or with `all` per ticket in any status, anyone's,
     in the board's order: `{"key", "title", "url", "type", "status", "assignee", "mine", "ready", "done"}`, and optionally `"prs"`, the links of PRs that close it, with `key` as `list` gives
-    it, `url` an `https://` link this provider's `key <link>` reads (the window's ▶ sends it to `run <link>`), `assignee` empty
+    it, `url` an `https://` link this provider's `key <link>` reads (Board sends it to `run <link>`), `assignee` empty
     when nobody has it, `mine` when it's assigned to you (the Board's Mine), `ready` when ▶ can start it, `done` when it's finished; fails saying why. Optional (Jira, Linear and
     GitHub have it)
-  - `move <key> <status>` → move it to that status (the window's Board tab, by dragging); fails saying why. Optional
+  - `move <key> <status>` → move it to that status (the Herdr Board tab, by dragging); fails saying why. Optional
   - `show <key>` → `{"key", "title", "url", "type", "text"}`, where `text` is the description and comments as plain text
   - `done <key>` → `true` when the ticket is finished (closed, in a Done status, completed or cancelled), else `false`,
     from its state alone; nothing when it can't say. A held ticket that's done is dropped, never run again. Optional
@@ -429,7 +425,9 @@ A provider is one executable script; autopilot calls it with a command and reads
   - `pr-state <repo> <n>` → `OPEN`, `MERGED` or `CLOSED`
   - `pr-head <repo> <n>` → `{"sha", "branch", "base", "draft", "state", "title", "url", "mine", "fork"}`: what a PR's
     own review is keyed on (`mine`: you opened it; `fork`: its branch is another repository's). It fails when your
-    login can't be read. GitHub only, for now: the review by itself also asks for `CODE_HOST=github`. The other hosts print only `{"branch"}`, which is all the wiki's check reads
+    login can't be read. GitHub only, for now: the review by itself also asks for `CODE_HOST=github`. Other hosts supply
+    `{"branch", "sha", "state", "url", "fork"}` for the wiki and merged worktree cleanup. Cleanup requires
+    `MERGED`, a matching URL, a full commit ID and an explicit `false` for `fork`
   - `pr-behind <repo> <n> <head> <base>` → `{"behind", "ahead", "baseTip"}`: how far the head is behind the base
     branch as GitHub has it now (its compare), never the PR's cached base commit. GitHub only: what `sync` checks
   - `rules-file <repo> <ref> [path]` → the requested project file (default `.blockodile/review.md`) on that branch; nothing, and exit 0, when the
@@ -440,19 +438,18 @@ A provider is one executable script; autopilot calls it with a command and reads
     from `providers/common.sh` (your own comments that nobody else edited are headed `--- your comment:`,
     which nobody else's text can produce)
   - `mine` → one line per open PR of mine, most recently updated first: `{"repo", "number", "url", "title", "isDraft",
-    "updatedAt", "branch", "sha", "decision", "ci", "ciRed", "mergeable", "requested", "reviewers", "commented", "asks"}` (GitHub's review
+    "updatedAt", "branch", "sha", "decision", "ci", "ciRed", "mergeable", "requested", "reviewers", "commented", "asks", "closing"}` (GitHub's review
     decision, status-check rollup and mergeable state; `requested` the logins asked to review, `reviewers` each one's
     latest `{"login", "state"}`, `commented` how many comment reviews others left, `asks` the reviews a fix round answers
     as `{"at", "by", "trusted"}`: change requests, and comments that open a thread or hold a question, a "must fix",
     "important" or "blocking", not a plain reply in a thread; `trusted` when the reviewer is the repository's owner, a
-    member or a collaborator). The window's My
-    open PRs and the fix rounds; asked on every tick, so a host without it answers nothing (`mine) ;;`), as GitLab,
+    member or a collaborator). Open PRs in Reviews and the fix rounds; asked on every tick, so a host without it answers nothing (`mine) ;;`), as GitLab,
     Gitea and Bitbucket do so far
   - `review-text <repo> <n> [<logins>]` → the team's reviews of a PR of mine that ask or say something (owner, members,
     collaborators, and the comma-separated outsiders a round took), with their inline comments, as plain text built
     with `PR_TEXT_JQ`: what a fix round reads and what is screened. Needed only by a host with
     `mine`
-  - `merged <YYYY-MM-DD>` → one line per PR of mine merged since that day: `{"repo", "number", "url", "title"}` (GitHub;
+  - `merged <YYYY-MM-DD>` → one line per PR of mine merged since that day: `{"repo", "number", "url", "title", "closing"}` (GitHub supplies closed issue keys in `closing`,
     the others answer nothing so far)
   - `mentions <since>` → one line per comment by someone else that @-mentions me, made after `since` (an ISO time):
     `{"repo", "number", "url", "title", "by", "trusted", "at", "link", "body", "threadOutsiders"}`, `trusted` when its
@@ -488,7 +485,7 @@ a design system rule), more tools to `EXTRA_ALLOWED_TOOLS`, more lanes to the en
   `REVIEW_AUTHORS` empty, every review request waits for your approval.
 - **Denied tools.** Runs can't force-push, skip hooks, merge, delete branches or repositories, `rm -rf`, `sudo`,
   or schedule wake-ups. Reviews can't push or commit at all. Add your own with `EXTRA_DENIED_TOOLS`.
-- **Approving takes your click.** `approve` (the window's Approve too) shows a macOS dialog with the item's id,
+- **Approving takes your click.** `approve` shows a macOS dialog with the item's id,
   title and why it was held; only Approve moves it, and Cancel, a 2-minute timeout or a failure leave it flagged.
   A held item stays held: `run`, `continue`, a reply and `_work` refuse it, and `retry` asks in the same dialog. Runs
   are denied `approve`, `continue`, `retry`, `run`, `next`, `unpause`, `_work` and `_continue` (through `autopilot.sh`
@@ -505,13 +502,12 @@ a design system rule), more tools to `EXTRA_ALLOWED_TOOLS`, more lanes to the en
 - **Guards.** The hook also refuses edits to autopilot's own files. Autopilot hashes them (engine, hook,
   prompts, providers, `config.env`, `~/.blockodile/rules.json`, and the wrapper, bundle and Node of the CLI the
   policy hook runs) before and after every run; any change switches autopilot off until you
-  review it and approve it: Approve in the Blockodile window, which lists what changed, or `trust-guards`. Autopilot
+  review it and approve it: `blockodile herdr guards` or `trust-guards`. Autopilot
   stays off after that until you turn it on. `config.env` is code (bash sources it), so a changed one is not even read
   until you trust it: a run can't loosen the settings of the runs after it. Without the trusted manifest
-  (`.state/guards.sha256`, which only `trust-guards` writes) nothing is trusted and nothing runs. The Blockodile
-  window's at-once chips write `.state/limits.env`, which is parsed for two numbers, capped at 3 and never executed;
+  (`.state/guards.sha256`, which only `trust-guards` writes) nothing is trusted and nothing runs. The engine stores concurrency limits in `.state/limits.env`, which is parsed for two numbers, capped at 3 and never executed;
   the hook refuses commands that write any of these.
-- **Settings in `settings.json`.** Autopilot's own settings can also live in the desktop window's
+- **Settings in `settings.json`.** Autopilot's own settings can also live in
   `~/.config/blockodile/settings.json` (or `BLOCKODILE_SETTINGS`), under `"autopilot"`, on top of `config.env`
   (tokens, and the URLs and logins they are sent with, stay there): `tickets`, `codeHost`, `workspace`,
   `repos`, `trackerByRepo`, `reviewAuthors`, `reviewers`, `branchPrefix`, `maxTickets`, `maxReviews`, `tickEvery`, `runModel`, `runModelByKind`,
@@ -523,7 +519,7 @@ a design system rule), more tools to `EXTRA_ALLOWED_TOOLS`, more lanes to the en
   `config.env` themselves.
   That object is a guard too: its hash is in the manifest, so a changed, broken or removed one stops
   commands until you approve it (Cancel, Pause, Skip, Focus and Tail still work, so a run that changes it
-  can't keep you from stopping one); the window's own keys around it (chords) can change freely. It is read as
+  can't keep you from stopping one); unrelated keys can change freely. It is read as
   data, never sourced: each value is checked for its kind (whole numbers, true or false, an absolute or `~/`
   workspace, lists for the tool lists; `null` keeps the default) and quoted, and anything else stops commands the
   same way. limits.env's limits still win over `maxTickets` and `maxReviews`. The hook refuses writes to it.
@@ -571,7 +567,7 @@ a design system rule), more tools to `EXTRA_ALLOWED_TOOLS`, more lanes to the en
   around, and a run is a program running as you: it can reach whatever your user can. For real isolation, run
   autopilot as its own OS user (its own home, `gh`/`glab` logins and `config.env`) or in a VM, and give that
   user only the repositories and tokens it needs.
-- **Take over is you, unguarded.** `takeover <id>`, and Open session on the window's Board for a run that isn't going, resumes a run's session as your own interactive `claude`:
+- **Take over is you, unguarded.** `takeover <id>`, and Open session on the Herdr Board for a run that isn't going, resumes a run's session as your own interactive `claude`:
   none of the run's guards apply (no run hook, denied tools or `PERMISSION_MODE`), and it works on a
   transcript the run wrote, in a `WORKSPACE` whose `CLAUDE.md` and `.claude/` settings a run could have
   edited. Read what it proposes as you would a stranger's.
@@ -586,7 +582,7 @@ a design system rule), more tools to `EXTRA_ALLOWED_TOOLS`, more lanes to the en
   → Lock with admin password (`sudo blockodile apply --lock`) writes each agent's managed settings with a root-owned
   copy of the CLI, which nothing running as you can switch off; Unlock (`--unlock`) takes it out.
   **Limits:** a run that gets past the text checks can still change `rules.json` (the guards catch it after the run)
-  or your settings (after it, only a hook taken out or `disableAllHooks` turned on is noticed, as the warning). Sessions you start outside the window get only the hook in your own settings, which a repo's settings can switch
+  or your settings (after it, only a hook taken out or `disableAllHooks` turned on is noticed, as the warning). Sessions you start outside Autopilot get only the hook in your own settings, which a repo's settings can switch
   off. A determined run can get past the text checks (`claude -p --settings '{"disableAllHooks":true}'`, built at run
   time, leaves no file changed for the guards to catch). The Lock closes the last two. And a run can start a plain
   `claude -p` of its own: that session carries only your own settings' hook, so it is unguarded where you haven't run

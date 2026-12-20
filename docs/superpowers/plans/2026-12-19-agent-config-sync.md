@@ -69,9 +69,14 @@ this one is built and used.
   scratch repository: links are created and relative; a differing real file stops the run and
   changes nothing; an excluded skill gets no link and a stale link to it is removed; a second
   run changes nothing.
-- [ ] **4. `--check`.** Same plan, no changes, exit 1 on any difference. Test: clean repository
+- [ ] **4. Verify import after sync.** In a scratch repository without
+  `.blockodile/instructions.md`, run `blockodile processes import` after syncing in each
+  direction. Check that the importer in `apps/cli/src/commands/processes.ts` skips the
+  relative alias and imports the regular file once. Keep the tests for dangling links,
+  cycles and targets outside the repository.
+- [ ] **5. `--check`.** Same plan, no changes, exit 1 on any difference. Test: clean repository
   exits 0; one stale copy exits 1 and names it.
-- [ ] **5. Docs.** README command list; `wiki/architecture/cli.md` and a link in `index.md`;
+- [ ] **6. Docs.** README command list; `wiki/architecture/cli.md` and a link in `index.md`;
   `log.md`.
 
 ## Success criteria

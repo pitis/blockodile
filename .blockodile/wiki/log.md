@@ -563,6 +563,38 @@ The [[wiki/architecture/herdr-console|Herdr console]] opens Board, Queue and Rev
 
 The [[wiki/architecture/herdr-console|Herdr console]] verifies PR authorization and ready results, scopes workspaces to the selected settings and disambiguates review files.
 
+## [2026-12-18 22:00] fix | Check curl's local URL and upload patterns
+
+The [[wiki/architecture/cli|hook]] checks quoted curl file URLs and uploads against protected paths and recognizes explicit glob disabling (#32).
+
 ## [2026-12-19 02:30] plan | One agent configuration for every agent
 
-A proposed plan for `blockodile sync`: one copy of a repository's instructions and skills, linked into the place each agent reads (`docs/superpowers/plans/2026-12-19-agent-config-sync.md`). `AGENTS.md` is now a link to `CLAUDE.md` instead of an `@CLAUDE.md` import, which only Claude Code expands. Not built; no architecture page changes.
+A proposed plan for `blockodile sync`: one copy of a repository's instructions and skills, linked into the place each agent reads (`docs/superpowers/plans/2026-12-19-agent-config-sync.md`). `AGENTS.md` is now a link to `CLAUDE.md` instead of an `@CLAUDE.md` import, which only Claude Code expands. The [[wiki/architecture/cli|CLI]] imports the linked instructions once. The sync command remains proposed.
+
+## [2026-12-19 03:16] chore | Check Blockodile's own readiness
+
+The [[wiki/architecture/readiness|readiness]] integration test checks Level 4 and the saved report. Added macOS CI, core coverage, Rust formatting and a toolchain pin, contributor templates, ownership, Dependabot and a TypeScript dev container.
+The guard fixture in `test/run.sh` now copies just the installed engine files so local worktrees and dependencies stay out of the temporary directory.
+
+## [2026-12-19 03:41] feat | Remove clean managed worktrees after merge
+
+The engine's PR checks now revisit [[wiki/architecture/disk-use|managed worktrees]] after merge. The code host confirms the PR head, and the engine checks for local work and active runs under the cleanup lock before removal.
+
+## [2026-12-19 03:57] fix | Move linked GitHub issues after merge
+
+[[wiki/decisions/2026-11-11-merged-moves-ticket|Merge sync]] reads GitHub closing links even when PR titles have no issue key. Verified #32 and #78 as Done through the installed engine's board command.
+
+## [2026-12-19 04:36] feature | Run Board, Queue and Reviews in Herdr
+
+[[wiki/architecture/herdr-console|Herdr]] replaces the standalone window. The CLI installs
+the headless PR helper and registers the [[wiki/architecture/extension|Chrome host]].
+
+## [2026-12-19 04:43] fix | Isolate CLI timing tests in CI
+
+The [[wiki/architecture/cli|CLI]] tests use one Vitest worker in CI. The wrapper fixture checks
+library search paths without injecting an absent library into the system shell.
+
+## [2026-12-19 05:54] fix | Verify merged worktrees across hosts
+
+[[wiki/architecture/disk-use|Merged worktree cleanup]] checks GitLab subgroup paths and
+Bitbucket object prefixes and delays repeated lookups when it has to keep a checkout.

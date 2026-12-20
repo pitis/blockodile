@@ -14,16 +14,21 @@ export type Question = {
 
 export const QUESTIONS: Question[] = [
   {
+    q: 'How do I set up Blockodile?',
+    a: 'On macOS, install the prerequisites in the README. From the checkout, run pnpm install --frozen-lockfile and make herdr-app. Reload Herdr and select Blockodile Queue to open Queue, Board and Reviews.',
+    more: { href: site.repo + '#run-in-herdr', label: 'Setup instructions' },
+  },
+  {
     q: 'Does my code leave my Mac?',
-    a: 'Not through Blockodile. The window, the hook and Autopilot all run on your Mac, and nothing is sent to us. When the hook asks or blocks, it writes the time, the agent and the rule to a log in ~/.blockodile, never the command.',
+    a: 'Not through Blockodile. Herdr, the hook and Autopilot all run on your Mac, and nothing is sent to us. When the hook asks or blocks, it writes the time, the agent and the rule to a log in ~/.blockodile, never the command.',
   },
   {
     q: 'Which agents does it work with?',
-    a: "Any agent that runs in a terminal runs in the window. The hook guards Claude Code, which we use under it every day. Codex, Gemini CLI and Cursor are in preview: their hooks follow each vendor's documentation.",
+    a: "Any agent that runs in a terminal runs in Herdr. The hook guards Claude Code, which we use under it every day. Codex, Gemini CLI and Cursor are in preview: their hooks follow each vendor's documentation.",
   },
   {
     q: 'Can an agent turn it off?',
-    a: "No. The hook is installed where only an administrator can change it, in each agent's managed settings, which win over the agent's own. Your rules in ~/.blockodile are always out of an agent's reach, and if the check can't run, the agent is blocked. Gemini CLI is the exception for now: you can still switch its hooks off.",
+    a: "With the optional administrator lock, the hook is installed where only an administrator can change it, in each agent's managed settings, which win over the agent's own. Your rules in ~/.blockodile are always out of an agent's reach, and if the check can't run, the agent is blocked. Gemini CLI is the exception for now: you can still switch its hooks off.",
   },
   {
     q: 'What happens when nobody is at the keyboard?',

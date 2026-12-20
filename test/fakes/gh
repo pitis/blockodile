@@ -21,7 +21,7 @@ done
 set -- "${args[@]}"
 out() { if [ -n "$filter" ]; then jq -r "$filter"; else cat; fi; }
 case "$1 $2" in
-  "search prs") case "$*" in *--merged-at*) cat "${FAKE_GH_MERGED:-$F/gh-merged.json}" ;; *) cat "$F/gh-prs.json" ;; esac ;;
+  "search prs") cat "$F/gh-prs.json" ;;
   "search issues") cat "${FAKE_GH_ISSUES_SEARCH:-$F/gh-issues.json}" ;;
   "pr diff") echo "diff --git a/src/a.ts b/src/a.ts" ;;
   "api repos/"*/pulls/*/reviews) cat >> "$FAKE_LOG"; echo '{}' ;;
@@ -34,7 +34,7 @@ case "$1 $2" in
       *state*) echo "{\"state\": \"${FAKE_GH_STATE:-OPEN}\"}" | out ;;
       *) echo "fake gh: unexpected $*" >&2; exit 1 ;;
     esac ;;
-  "api graphql") case "$*" in *DefaultReviewBase*) echo "${FAKE_DEFAULT_BASE:-}"; exit "${FAKE_DEFAULT_RC:-0}" ;; *author:@me*) cat "${FAKE_GH_MINE:-$F/gh-mine.json}" ;; *ReviewText*) cat "${FAKE_GH_REVIEWS:-$F/gh-review-text.json}" ;;
+  "api graphql") case "$*" in *DefaultReviewBase*) echo "${FAKE_DEFAULT_BASE:-}"; exit "${FAKE_DEFAULT_RC:-0}" ;; *MergedTickets*) jq '{data:{search:{nodes:.}}}' "${FAKE_GH_MERGED:-$F/gh-merged.json}" ;; *author:@me*) cat "${FAKE_GH_MINE:-$F/gh-mine.json}" ;; *ReviewText*) cat "${FAKE_GH_REVIEWS:-$F/gh-review-text.json}" ;;
     *"issue(number:"*) cat "${FAKE_GH_ISSUE:-$F/gh-issue-text.json}" ;; *) cat "$F/gh-pr-text.json" ;; esac ;;
   "issue view") jq --arg s "${FAKE_ISSUE_STATE:-OPEN}" '. + {state: $s}' "$F/gh-issue.json" | out ;;
   "issue list") out < "${FAKE_ISSUES:-$F/gh-issue-list.json}" ;;

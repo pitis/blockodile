@@ -115,12 +115,13 @@ describe('the popup', () => {
     expect(acts()).toEqual([{ type: 'act', action: 'start' }]);
   });
 
-  it('approval for Autopilot itself goes to the window', async () => {
+  it('guard approval stays in the CLI', async () => {
     vi.spyOn(window, 'close').mockImplementation(() => {});
     serve(state({ guardsWaiting: true, items: [ticket({ status: 'failed' })] }));
     const popup = await open();
     expect(popup.text()).toContain('Autopilot needs your approval');
-    await button(popup, 'Open the window to approve')!.trigger('click');
+    expect(popup.text()).toContain('blockodile herdr guards');
+    await button(popup, 'Open in Herdr')!.trigger('click');
     await flushPromises();
     expect(acts()).toContainEqual({ type: 'act', action: 'window' });
 
@@ -136,7 +137,7 @@ describe('the popup', () => {
     vi.mocked(host).mockResolvedValue({ ok: false, error: 'not-installed' });
     const popup = await open();
     expect(popup.text()).toContain(
-      "Blockodile isn't installed on this Mac yet. Open Blockodile from Applications and click Install.",
+      "Blockodile isn't installed on this Mac yet. Run make terminal in the Blockodile checkout.",
     );
   });
 

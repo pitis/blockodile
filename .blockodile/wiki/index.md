@@ -3,7 +3,7 @@ type: index
 project: blockodile
 tags: [index]
 created: 2026-10-29
-updated: 2026-12-15
+updated: 2026-12-19
 sources: []
 ---
 
@@ -12,7 +12,7 @@ sources: []
 ## Architecture
 
 - [[wiki/architecture/ai-governance|AI governance]]: the policy format, the evaluators, secret types and protected files; the default policy plus this Mac's rules; the decision log; traps.
-- [[wiki/architecture/herdr-console|Herdr console]] — Board, Queue and Reviews with the desktop closed.
+- [[wiki/architecture/herdr-console|Herdr console]] — Board, Queue and Reviews in the native mod and terminal. Desktop pages below describe the retired app.
 - [[wiki/architecture/cli|CLI and agent hooks]]: the default policy plus this Mac's rules, how a hook call flows, where files live, per-agent support (Claude Code dogfooded, others docs-only), traps and accepted limits.
 - [[wiki/architecture/hook-bracket-classes|How the hook reads a bracket class]]: the ways zsh, bash, `find` and git take `[…]`, what the hook reads for each, its caps, the 8,000-word comparison, and what it does not read
 - [[wiki/architecture/extension|Browser extension]]: the menu bar panel in Chrome, in stock heroui-vue with a lime accent; native messaging to `blockodile`, one message per process; the 1 MiB reply cap; why the host manifest is in Chrome's system folder; the key outside the repo; loading it from Settings; checking it in a real browser.
@@ -48,7 +48,7 @@ sources: []
 - [[wiki/architecture/auto-review|A PR Autopilot opened is reviewed by itself]]: a ticket's PR gets a two-pass review with no click (again on new commits), findings with a priority, fix rounds on its branch (2 at most), one summary comment kept up to date, which also says when a review didn't finish; `.blockodile/review.md` from the base branch, each project's review skills; the Changes tab's state, outcomes, focus and Edit (#16, first PR)
 - [[wiki/architecture/automations|Automations]]: a prompt of yours on a schedule, run as an item of its own kind in the project's clone; the schedule in bash, missed runs made up once, pausing after 5 failures, what a run may write, `blockodile automation` and the window's Automations page.
 - [[wiki/architecture/usage|Usage]]: runs, PRs opened and merged, run time and cost per project, from the engine's `usage.jsonl`; `blockodile usage` and the window's Usage page.
-- [[wiki/architecture/disk-use|Disk use and a safe cleanup]]: worktrees, ignored build outputs and caches, and run logs by project and ticket, shared files counted once and unknown sizes said; what may go and why the rest stays, checked again right before `disk clean` removes it; the APFS clone trap (#56).
+- [[wiki/architecture/disk-use|Disk use and a safe cleanup]]: worktrees, ignored build outputs and caches, and run logs by project and ticket, shared files counted once and unknown sizes said; automatic cleanup after a merge and the checks shared with `disk clean`; the APFS clone trap (#56).
 - [[wiki/architecture/readiness|Readiness]]: how ready a repository is for an agent: five levels by the 80% rule, nine pillars, 28 criteria read from its files (no model, no network; Level 5 also from this Mac's record of the agent's runs); `blockodile readiness`, the 200 runs it keeps, and the Readiness tab of a project's page.
 - [[wiki/architecture/desktop-cost|What a pull request cost]]: its AI usage at API prices from Claude Code's transcripts, Autopilot's runs by their sessions (they record `gitBranch` HEAD), the price table and its sources, and its check against `total_cost_usd`.
 - [[wiki/architecture/desktop-settings|Settings]]: its pages in a list on the left, grouped by what a setting applies to, each saying its scope; the keys on the list and in a page; General's Shortcut key, Open at login and Health; Keyboard's search and recording; Autopilot's settings as Tracker, Runs, Reviews and Safety, with chips and switches; a page for each project (its tickets, time limit, review rules and review skills).

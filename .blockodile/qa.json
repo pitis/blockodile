@@ -3,13 +3,13 @@
     {
       "name": "engine",
       "run": "test/run.sh",
-      "needs": ["bash", "jq", "git"],
+      "needs": ["bash", "jq", "git", "node"],
       "required": true,
       "timeoutMinutes": 30
     },
     {
-      "name": "desktop",
-      "run": "cd apps/desktop && touch src/main.rs && CARGO_TARGET_DIR=\"$HOME/.cache/blockodile/desktop-target\" cargo test",
+      "name": "terminal-pr",
+      "run": "cd apps/terminal-pr && cargo test --locked",
       "needs": ["cargo"],
       "required": true,
       "timeoutMinutes": 40

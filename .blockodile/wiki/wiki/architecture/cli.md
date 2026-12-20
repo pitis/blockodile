@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [cli, hooks, agents, apply, traps]
 created: 2026-10-30
-updated: 2026-12-15
+updated: 2026-12-18
 sources:
   [
     apps/cli/src/main.ts,
@@ -72,7 +72,8 @@ to `apply` exits 1.
    `CLAUDE_CODE_SESSION_ATTENDED`, `TMPDIR`, `LANG`, and the shell's `HOME` as
    `BLOCKODILE_SHELL_HOME` (no `HOME`: node takes the passwd entry's). For `hook` it maps every
    exit status except 0 and 2 to 2 and exits 2 if the bundle is missing. Other subcommands keep
-   the user's env and statuses. A variable an adapter starts to read must be added there.
+   the user's env and statuses. Test the environment filter with library search paths. Injecting
+   a missing library can abort the test shell itself on macOS. A variable an adapter starts to read must be added there.
 3. The **worker** (`worker_threads`) decides; the main thread's 3 s watchdog terminates it and
    exits 2 ("blockodile: timed out"). Slowness becomes a block, never an agent-timeout allow.
 4. `adapter.normalise` (payload + env) gives actions: shell command, file, search, `file:` URI,
@@ -174,6 +175,13 @@ to `apply` exits 1.
 - **Exit 1 is an allow in every agent**, and so is a hook that times out or is not found.
   Hence exit 2 for every failure, the watchdog, and the wrapper's mapping. Only the `Limit`
   class (a cap) becomes a `files:glob` ask; any other throw in a check is a bug and exits 2.
+- **curl expands quoted URLs and uploads** (#32). The hook checks local `file:` paths
+  and `-T` values as patterns. It expands URL and upload globs by curl's own rules
+  (`expandCurlGlob`: any `{…}` is a set, `{h}` too, a `\` inside one escapes, `[a-z]` is a
+  range) before decoding local paths. Output names and headers stay option values. For a
+  direct curl with recognized options, repeated quoted inputs stay literal when every use has
+  `-g` or `--globoff`.
+  Ambiguous options keep the pattern checks.
 - **A quoted word its program reads as no glob is not a pattern** (#25, `BODIES` and `bodyWords`
   in `evaluate.ts`): in a command made only of `BODIES` programs (`jq`, `grep`, `egrep`, `fgrep`,
   `rg`, `curl`, `gh` with one of its own commands) and `PLAIN` ones (`cat`, `head`, `sort`, …),

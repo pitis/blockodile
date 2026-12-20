@@ -66,7 +66,7 @@ export function Agents() {
     >
       <header className={styles.head}>
         <h2 id="agents-title" data-reveal>
-          Every agent, one window.
+          Every agent, one Herdr session.
         </h2>
         <p data-reveal style={{ '--delay': '0.08s' } as CSSProperties}>
           Agents run in terminals, grouped by project and session. One hook, written into each
@@ -135,8 +135,7 @@ export function Log() {
           Every stop, written down.
         </h2>
         <p data-reveal style={{ '--delay': '0.08s' } as CSSProperties}>
-          Each ask, warning and block lands in a log on your Mac, and the latest show in the Rules
-          panel.
+          Each ask, warning and block lands in a log on your Mac.
         </p>
       </header>
 

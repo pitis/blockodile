@@ -50,5 +50,12 @@ trap 'chflags nouchg "$AUTOPILOT_STATE/guards.sha256" 2>/dev/null || true; rm -r
 installed terminal-context qa acme/web#7 | jq -e --arg d "$t/work/web" --arg s "$AUTOPILOT_STATE" '.state==$s and .dir==$d'
 if BLOCKODILE_RUN=test installed terminal-context qa acme/web#7; then exit 1; fi
 if installed terminal-context qa other/web#7; then exit 1; fi
+# A local workflow must be approved and QA and merge must see the same checks.
+echo '{"autopilot":{"localWorkflows":{"acme/web":{"provider":"codex","qa":{"checks":[{"name":"local","run":"true","required":true}]}}}}}' > "$BLOCKODILE_SETTINGS"
+if installed terminal-context qa acme/web#7; then exit 1; fi
+installed trust-guards
+for action in qa merge; do
+  installed terminal-context "$action" acme/web#7 | jq -e '.qa.checks[0].name=="local" and .qa.checks[0].required'
+done
 echo changed >> "$t/lib/terminal-pr"
 if installed terminal-context qa acme/web#7; then exit 1; fi

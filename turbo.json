@@ -26,6 +26,7 @@
       "outputs": []
     },
     "test": {
+      "passThroughEnv": ["CI"],
       "dependsOn": ["^build"],
       "outputs": [],
       "cache": false

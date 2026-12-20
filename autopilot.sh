@@ -157,11 +157,14 @@ settings_shell() {
             elif $kind == "path" then path elif $kind == "efforts" then efforts elif $kind == "models" then models elif $kind == "helpers" then helpers elif $kind == "ticketmodels" then ticketmodels elif $kind == "trackers" then trackers elif $kind == "wikidirs" then wikidirs
             elif $kind == "skills" then skills elif $kind == "priority" then priority else word end) as $v | "\($var)=\($v | @sh)" end' <<<"$1"
 }
+# Only take local workflows from the exact settings snapshot covered by the guard.
+LOCAL_WORKFLOWS='{}'
 if [ -z "$CONFIG_UNTRUSTED" ]; then
   if ! auto="$(settings_autopilot)"; then auto=""; [ -f "$SETTINGS" ] && SETTINGS_UNTRUSTED="can't be read"; fi
   if [ -n "$auto" ]; then
     if [ -f "$GUARD_MANIFEST" ] && grep -qxF "$(settings_sum "$auto")" "$GUARD_MANIFEST"; then
-      SETTINGS_SH="$(settings_shell "$auto")" && eval "$SETTINGS_SH" || { SETTINGS_SH=""; SETTINGS_UNTRUSTED="can't be read"; }
+      SETTINGS_SH="$(settings_shell "$auto")" && eval "$SETTINGS_SH" &&
+        LOCAL_WORKFLOWS="$(jq -ce '.localWorkflows // {} | objects' <<<"$auto")" || { SETTINGS_SH=""; SETTINGS_UNTRUSTED="can't be read"; }
     else SETTINGS_UNTRUSTED="aren't trusted"; fi
   # Trusted settings that went (the file broke, or the object was removed) would quietly stop applying.
   elif ! grep -qF "  $SETTINGS#autopilot" "$GUARD_MANIFEST" 2>/dev/null; then SETTINGS_UNTRUSTED=""
@@ -873,7 +876,7 @@ take_replies() {
   done
 }
 
-# The desktop calls ended even while Autopilot is off. A merge outside the app
+# The ended command runs even while Autopilot is off. An external merge
 # also settles a held run. Don't consume a retry or a worker's live session.
 mark_ended() {
   local id before links url th state result failed=()
@@ -910,6 +913,7 @@ mark_ended() {
         | del(.noteAt,.questions,.resumeMsg,.manual)
       else . end' || failed+=("$id")
   done
+  clean_merged_worktrees
   # The window's rows say a PR is "ready for you" on this: one that couldn't be looked up is said, not only logged.
   [ "${#failed[@]}" -eq 0 ] || { echo "couldn't look up the PR of ${failed[*]} (autopilot.log says why)" >&2; return 1; }
 }
@@ -971,7 +975,8 @@ public_words() { jq -rn --arg w "$1" "$JQ_PLAIN"'$w | if plain and length <= 500
 # The ticket a PR is for, from its title as a run writes it ("KEY: …") or as "[KEY] …": a Jira or Linear key, or a GitHub
 # issue's owner/repo#N. jq, on objects with a title.
 TITLE_KEY_JQ='def title_key: "[A-Z][A-Z0-9_]*-[0-9]+|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+" as $k
-  | [(.title // "") | match("^(?:\\[(" + $k + ")\\]|(" + $k + "):)\\s").captures[].string | values][0] // empty;'
+  | [(.title // "") | match("^(?:\\[(" + $k + ")\\]|(" + $k + "):)\\s").captures[].string | values][0] // empty;
+  def ticket_keys: [title_key, .closing[]?] | unique[];'
 
 # A merged PR of mine moves its ticket to the tracker's merged status (JIRA_MERGED_STATUS, LINEAR_…, GITHUB_…), once
 # none of my open PRs (mine.json, just read) is for it. Unset: a GitHub card goes to Done, as it went to In Progress and
@@ -1002,16 +1007,17 @@ sync_merged() {
   today="$(date -u +%F)"
   merged="$(provider code merged "$since" | jq -r --arg repos "$REPOS" "$TITLE_KEY_JQ"'
       select($repos == "" or (.repo as $r | $repos | split(" ") | index($r)))
-      | select(title_key | length > 0) | "\(title_key) \(.url)"' | sort -u)" \
+      | ticket_keys as $key | "\($key) \(.url)"' | sort -u)" \
     || { log "merged: my merged PRs couldn't be read"; return 0; }
-  open="$(jq -r "$TITLE_KEY_JQ"'.[] | title_key' "$STATE/mine.json")" || { log "merged: mine.json unreadable"; return 0; }
+  open="$(jq -r "$TITLE_KEY_JQ"'.[] | ticket_keys' "$STATE/mine.json")" || { log "merged: mine.json unreadable"; return 0; }
   touch "$STATE/merged-done"
   # A board's cards are read once a check, not once a ticket (PROJECT_ITEMS_CACHE, the GitHub provider's): the first
   # check goes through a week of merged PRs.
   cards="$(mktemp -d)" || return 0
   while read -r key url <&3; do
     [ -n "$url" ] || continue
-    grep -qxF -- "$url" "$STATE/merged-done" && continue
+    # Older receipts contain just the URL. New ones allow several issues per PR.
+    grep -qxF -e "$url" -e "$url $key" "$STATE/merged-done" && continue
     grep -qxF -- "$key" <<<"$open" && continue  # it waits for its open PR
     # Its tracker's merged status, where the key is of that tracker's shape: GitHub's owner/repo#n, Jira's and Linear's ABC-1.
     read -r name _ <<<"$(tracker_of "$key")"
@@ -1026,7 +1032,7 @@ sync_merged() {
       }
       continue
     fi
-    echo "$url" >> "$STATE/merged-done"
+    echo "$url $key" >> "$STATE/merged-done"
     log "merged: $key $out"
     case "$out" in moved*) notify "$key → $status" "All its PRs are merged." ;; esac
   done 3<<<"$merged"
@@ -2532,7 +2538,20 @@ DISK_KEPT="$STATE/disk-kept.json"
 # A clone's config could name a command git runs on status (core.fsmonitor): never here. Nor can it hide untracked
 # files (status.showUntrackedFiles=no) from status or from the check `git worktree remove` makes, which reads this too.
 disk_git() { git -c core.fsmonitor=false -c status.showUntrackedFiles=all "$@"; }
-disk_repo() { disk_git -C "$1" remote get-url origin 2>/dev/null | sed -E 's#\.git$##; s#^.*[:/]([^/:]+/[^/]+)$#\1#'; }
+disk_repo() {
+  local origin
+  origin="$(disk_git -C "$1" remote get-url origin 2>/dev/null)" || return 1
+  origin="${origin%.git}"
+  # A GitLab project can sit under any number of subgroups. Strip only the
+  # transport and host for network origins. Local clones use owner/repo.
+  if [ "$CODE_HOST" = gitlab ]; then
+    case "$origin" in
+      *://*/*) origin="${origin#*://}"; echo "${origin#*/}"; return ;;
+      *@*:*) echo "${origin#*:}"; return ;;
+    esac
+  fi
+  sed -E 's#^.*[:/]([^/:]+/[^/]+)$#\1#' <<<"$origin"
+}
 disk_blocks() { if [ "$(uname)" = Darwin ]; then xargs -0 stat -f %b; else xargs -0 stat -c %b; fi; }
 # Only single-link logs contribute, even when du charged a shared file to this entry.
 disk_log_kb() {
@@ -2623,6 +2642,112 @@ disk_why() {
   n="$(disk_git -C "$p" rev-list --count HEAD --not --remotes 2>/dev/null)" || { echo "git couldn't read its commits"; return; }
   [ "$n" = 0 ] || echo "$n commit$([ "$n" = 1 ] || echo s) not on a remote"
 }
+# Only an ended item's own folder can go automatically. A branch prefix alone is
+# sufficient for manual cleanup, but doesn't identify the PR that was merged.
+clean_merged_worktrees() {
+  local root path clone repo branch users id by before head url why
+  [ -z "${BLOCKODILE_RUN:-}" ] || return 0
+  [ -n "$(ids_where '.prEnded=="merged"')" ] || return 0
+  local checked="" retry key until_time last_key
+  while IFS= read -r root; do
+    for path in "$root"/*/; do
+      path="${path%/}"
+      [ -f "$path/.git" ] && [ ! -L "$path" ] && [ ! -L "$path/.git" ] || continue
+      clone="$(disk_git -C "$path" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || continue
+      clone="${clone%/.git}"
+      repo="$(disk_repo "$clone")" && [[ "$repo" == */* ]] || continue
+      branch="$(disk_branch "$path")" || continue
+      head="$(disk_git -C "$path" rev-parse --verify HEAD 2>/dev/null)" || continue
+      users="$(disk_users "${path##*/}" "$branch" "${clone##*/}")" || continue
+      while IFS=$'\t' read -r id by; do
+        [ "$by" = folder ] && [[ "$id" =~ ^[A-Za-z0-9._-]+$ ]] || continue
+        before="$(jq -ce --arg id "$id" 'select(.id==$id and .prEnded=="merged" and .pid==null
+          and (.status | IN("done","skipped")))' "$(item "$id")")" || continue
+        if [ -z "$branch" ]; then
+          jq -e --arg p "$path" --arg h "$head" '.worktree==$p and .checkedHead==$h' <<<"$before" >/dev/null || continue
+        fi
+        if [ -z "$checked" ]; then
+          ! from_a_run && [ -z "$(guard_changes)" ] || return 0
+          checked=1
+        fi
+        # Avoid polling the host every minute for dirty or busy worktrees.
+        why="$(disk_why worktree "$path" "$id")" && [ -z "$why" ] || continue
+        # A missing commit can arrive on the next fetch. Retry hourly, or
+        # immediately when this checkout, branch, revision or item changes.
+        retry="$STATE/merged-retry/$(printf '%s' "$path" | sha256 | cut -d' ' -f1)" || continue
+        key="$(printf '%s\0' "$repo" "$branch" "$head" "$before" | sha256 | cut -d' ' -f1)" || continue
+        if [ -f "$retry" ] && read -r until_time last_key < "$retry" && [ "$last_key" = "$key" ] &&
+           [[ "$until_time" =~ ^[0-9]{1,12}$ ]] && [ "$until_time" -gt "$(epoch)" ]; then continue; fi
+        if ! url="$(merged_tree_pr "$path" "$repo" "$branch" "$head" "$before")"; then
+          log "$id: kept $path at $head after merge: could not verify PR identity and ancestry"
+          defer_merged_tree "$retry" "$key"
+          continue
+        fi
+        remove_merged_worktree "$path" "$clone" "$id" "$before" "$branch" "$head" "$url" "$retry" "$key"
+        break
+      done <<<"$users"
+    done
+  done < <(worktree_roots)
+}
+
+defer_merged_tree() {
+  local tmp
+  mkdir -p "$STATE/merged-retry" && tmp="$(mktemp "$1.XXXXXX")" || return 1
+  echo "$(( $(epoch) + 3600 )) $2" > "$tmp" && mv "$tmp" "$1"
+}
+
+# Match the item's PR against the host again. A later fix can advance the PR,
+# but a new commit on a reused branch must never be treated as merged.
+merged_tree_pr() {
+  local path="$1" repo="$2" branch="$3" head="$4" before="$5" url thread pr sha project
+  while IFS= read -r url; do
+    thread="$(pr_thread "$url")" || continue
+    project="$(jq -r .repo <<<"$thread")"
+    [ "${project,,}" = "${repo,,}" ] || continue
+    pr="$(provider code pr-head "$project" "$(jq -r .number <<<"$thread")" </dev/null)" || continue
+    sha="$(jq -er --arg b "$branch" --arg url "${url%%#*}" '
+      select(.state=="MERGED" and .fork==false and .url==$url and ($b=="" or .branch==$b))
+      | .sha | select(test("^[0-9a-f]{7,40}$"))' <<<"$pr")" || continue
+    if [ "${#sha}" -lt 40 ]; then
+      [ "$CODE_HOST" = bitbucket ] || continue
+      # Resolve object prefixes only. A matching ref name or multiple objects
+      # must never count as a verified commit.
+      sha="$(disk_git -C "$path" --no-replace-objects rev-parse --disambiguate="$sha")" || continue
+      [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || continue
+    fi
+    [ "$(disk_git -C "$path" --no-replace-objects cat-file -t "$sha" 2>/dev/null)" = commit ] || continue
+    disk_git -C "$path" --no-replace-objects merge-base --is-ancestor "$head" "$sha" 2>/dev/null || continue
+    echo "$url"
+    return 0
+  done < <(jq -r 'if (.prs|length)>0 then .prs[] else .url end' <<<"$before")
+  return 1
+}
+
+# Never hold up a start during a host lookup. Recheck under the same lock as
+# disk clean, in a subshell so the EXIT trap doesn't replace the tick's.
+remove_merged_worktree() (
+  local path="$1" clone="$2" id="$3" before="$4" branch="$5" head="$6" url="$7" retry="$8" key="$9" current why gitdir op
+  lock "$STATE/disk.lock" || return 0
+  trap 'rm -rf "$STATE/disk.lock"' EXIT
+  # A paused rebase or merge can have an entirely clean index.
+  gitdir="$(disk_git -C "$path" rev-parse --absolute-git-dir)" || return 0
+  for op in rebase-apply rebase-merge sequencer MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_START; do
+    [ ! -e "$gitdir/$op" ] || return 0
+  done
+  [ "$(jq -c . "$(item "$id")")" = "$before" ] &&
+    [ "$(disk_git -C "$path" rev-parse --path-format=absolute --git-common-dir)" = "$clone/.git" ] &&
+    [ "$(disk_git -C "$path" rev-parse HEAD)" = "$head" ] &&
+    current="$(disk_branch "$path")" && [ "$current" = "$branch" ] &&
+    why="$(disk_why worktree "$path" "$id")" && [ -z "$why" ] || return 0
+  if disk_git -C "$clone" worktree remove "$path" 2>>"$STATE/autopilot.log"; then
+    rm -f "$retry"
+    log "$id: removed $path after $url merged"
+  else
+    log "$id: git kept $path after $url merged"
+    defer_merged_tree "$retry" "$key"
+  fi
+)
+
 # The entries as a JSON array: {kind, project, ticket, path, files, kb, exact, build, buildExact, reclaimable, why,
 # clone, failed}. A size that couldn't be measured is null (unknown); one measured in part is "at least" (exact false).
 disk_scan() {
@@ -3250,7 +3375,7 @@ auto_remove() {
   log "automation $1 removed"; echo "removed $1, with its reports and memory"
 }
 
-# Every automation as the window lists it (apps/desktop/src/automations.rs reads these keys), in this Mac's local time:
+# Every automation in the engine snapshot, in this Mac's local time:
 # its state as the tick takes it (broken when it leaves it alone; paused, by you, by itself or by its run paused in
 # the Queue; blocked while its last run waits for your answer; else failed when its latest run failed; else active),
 # its next run and its last.
@@ -4392,6 +4517,10 @@ EOF
   launchctl load "$PLIST" && echo "installed: a check every $((TICK_EVERY / 60)) minutes"
 }
 
+local_workflow() {
+  jq -ce --arg repo "${1,,}" '.[$repo] // {} | objects' <<<"$LOCAL_WORKFLOWS"
+}
+
 main() {
   # Untrusted, nothing that starts or shapes a run goes; reading state and stopping runs (deleting a removed project's
   # tickets too: the window writes the settings that wait, then deletes them) still do, so a run
@@ -4430,23 +4559,30 @@ main() {
         [[ "${3:-}" =~ ^([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)#([1-9][0-9]{0,8})$ ]] || { echo 'Expected owner/repo#number' >&2; exit 1; }
         repo="${BASH_REMATCH[1]}"
         in_list "$repo" "$REPOS" && [ "$CODE_HOST" = github ] || { echo "Not a configured GitHub project" >&2; exit 1; }
-        [ -x "$HERE/../terminal-pr" ] || { echo 'Install the PR helper with make terminal' >&2; exit 1; }
+        [ -x "${HERE%/*}/terminal-pr" ] || { echo 'Install the PR helper with make terminal' >&2; exit 1; }
         [ -z "$(guard_changes)" ] || { echo "Review changed guards first" >&2; exit 1; }
         case "$2" in qa|merge|ready) ;; *) exit 1 ;; esac
         if [ "$1" = terminal-context ]; then
           if [ -n "${4:-}" ]; then
             [[ "$4" =~ ^[0-9a-f]{40}$ ]] && dialog_approves "Allow $2 for $3 at $4?" >&2 || exit 1
           fi
-          jq -n --arg dir "$WORKSPACE/${repo##*/}" --arg state "$STATE" '{dir:$dir,state:$state}'
+          [ -z "$SETTINGS_UNTRUSTED" ] || { echo "Review local settings first" >&2; exit 1; }
+          local_workflow "$repo" | jq -e --arg dir "$WORKSPACE/${repo##*/}" --arg state "$STATE" '{dir:$dir,state:$state,qa:.qa}'
         else
-          exec "$HERE/../terminal-pr" --terminal-pr "$2" "$3"
+          if [ "$2" = ready ] && [ "$#" = 5 ]; then
+            exec "${HERE%/*}/terminal-pr" --terminal-pr --herdr-app ready "$3" "$4" "$5"
+          fi
+          exec "${HERE%/*}/terminal-pr" --terminal-pr "$2" "$3"
         fi
       fi ;;
     herdr) herdr_ready && echo "Herdr session \"$HERDR_SESSION\" ready" ;;
     takeover) take_over "$2" "${3:-}" ;;
     _resume) resume_live "$2" ;;
     focus) valid_id "$2"; t="$(run_tabs "$2" | head -1)"; [ -n "$t" ] || { echo "no Herdr tab for $2" >&2; exit 1; }
-      herdr_ tab focus "$t" >/dev/null ;;
+      herdr_ tab focus "$t" >/dev/null || return 1
+      if [ "${3:-}" = --attach-info ]; then
+        jq -cn --arg bin "$(command -v herdr)" --arg session "$HERDR_SESSION" '{bin:$bin,session:$session}'
+      fi ;;
     tick) tick "${2:-}" ;;
     scan) reap; prune_closed; close_answered; take_replies; enqueue_reviews; enqueue_mentions; enqueue_tickets; status ;;
     fix-pr) [[ "${2:-}" =~ ^([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)#([0-9]{1,9})$ ]] || { echo "usage: fix-pr <owner/repo>#<number>" >&2; exit 1; }

@@ -27,6 +27,29 @@ it('imports guidance explicitly and preserves the source and an existing destina
   expect(existsSync(join(dir, 'AGENTS.md'))).toBe(true);
   expect(() => inspect(dir, 'import')).toThrow('preserved');
 });
+it.each([
+  ['AGENTS.md', 'CLAUDE.md', 'CLAUDE.md'],
+  ['CLAUDE.md', 'AGENTS.md', './AGENTS.md'],
+])('imports %s through its regular peer exactly once', (alias, source, target) => {
+  writeFileSync(join(dir, source), 'Use make');
+  symlinkSync(target, join(dir, alias));
+  expect(inspect(dir, 'import')[0].text).toBe(
+    '# Project instructions\n\n## From ' + source + '\n\nUse make\n',
+  );
+});
+it.each(['CLAUDE.md', '../CLAUDE.md', 'other.md'])(
+  'rejects a dangling or unrelated alias to %s',
+  (target) => {
+    writeFileSync(join(dir, 'other.md'), 'Private');
+    symlinkSync(target, join(dir, 'AGENTS.md'));
+    expect(() => inspect(dir, 'import')).toThrow('regular file');
+  },
+);
+it('rejects an instruction link cycle', () => {
+  symlinkSync('AGENTS.md', join(dir, 'CLAUDE.md'));
+  symlinkSync('CLAUDE.md', join(dir, 'AGENTS.md'));
+  expect(() => inspect(dir, 'import')).toThrow('regular file');
+});
 it('does not follow a linked project folder', () => {
   symlinkSync(tmpdir(), join(dir, '.blockodile'));
   expect(() => inspect(dir, 'init')).toThrow('link');
