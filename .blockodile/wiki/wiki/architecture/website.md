@@ -19,25 +19,22 @@ sources:
     apps/web/public/_headers,
     apps/cli/src/evaluate.ts,
     apps/cli/src/commands/hook.ts,
-    apps/desktop/src/rules.rs,
-    apps/desktop/src/rules_view.rs,
   ]
 ---
 
 # The website (`apps/web`)
 
 Blockodile's presentation site for blockodile.app: one page that presents Blockodile as a free,
-local agentic IDE for one developer on their own Mac, and sends them to the code. Every call to
+local Herdr extension for one developer on their own Mac, and sends them to the code. Every call to
 action links to the GitHub repo (`site.repo` in `lib/site.ts`, https://github.com/pitis/blockodile).
 Next.js 16, static export (`output: "export"`), the monorepo's one React app. No analytics, no
 cookies, no third-party scripts.
 
 ## What it says
 
-- **Title:** "Blockodile: the free, local IDE for coding agents". **Tagline:** "A free, local IDE for
-  your coding agents." **Headline:** "Every coding agent, in one window on your Mac." All three, the
-  description and the contact address live in `lib/site.ts`, which the metadata, the manifest, the
-  structured data and the footer read.
+- The homepage introduces coding agents in Herdr. The headline lives in `scene.tsx`.
+  The title, tagline, description and contact address live in `lib/site.ts`. The FAQ links
+  to installation instructions in the repository.
 - **Main call to action:** "Get it on GitHub", in the nav, the hero, the footer and the FAQ's last
   answer. The hero's chip says "Free and open source". The footer's note: "Free and MIT-licensed,
   for macOS. Nothing to register."
@@ -52,14 +49,9 @@ cookies, no third-party scripts.
   secret, ask), an exponential ease toward the scroll's goal at most 2.2 chapters a second, captions
   and step dots that scroll to a chapter's rest. The film ends on the ask chapter, with the IDE and
   its Rules panel in view; the scene's height follows from the chapter count (`SCENE_SCREENS`).
-- **The film's window** (`product-window.tsx`): Blockodile's desktop window, drawn from the demo
-  window (`apps/desktop/demo/run.sh`) in its palette from [[wiki/architecture/desktop|desktop]]:
-  title bar chips (Project, Workspace, Branch, Remote, with Remote's ↑1 in amber), the Queue's row
-  ("2 need you", 3 once claude asks), the Projects tree with the project's Board first, then its
-  tickets whose runs started, above its sessions, each with what it's doing and Reply or Review where
-  the window has them, 280 wide as the window's [[wiki/architecture/desktop-sidebar|sidebar]]; the
-  selected agent's Chat over the shell in its folder, the Rules panel and the rail.
-- **The Rules panel** shows what the window's panel shows (`apps/desktop/src/rules_view.rs`): "The
+- The policy demo in `product-window.tsx` illustrates agent actions and decisions with
+  fictional content. Its layout reflects the [[wiki/architecture/desktop|retired app]].
+- **The Rules panel** illustrates the policy decisions. "The
   default" (core's default policy as `rules.rs` lists it: `~/.blockodile/**` protected always, a
   secret blocked, an ask nobody can answer blocked), "Yours · ~/.blockodile/rules.json" (commands
   blocked, commands asked about, protected files), then Decisions: time, decision, rule, kind and

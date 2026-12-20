@@ -157,11 +157,14 @@ settings_shell() {
             elif $kind == "path" then path elif $kind == "efforts" then efforts elif $kind == "models" then models elif $kind == "helpers" then helpers elif $kind == "ticketmodels" then ticketmodels elif $kind == "trackers" then trackers elif $kind == "wikidirs" then wikidirs
             elif $kind == "skills" then skills elif $kind == "priority" then priority else word end) as $v | "\($var)=\($v | @sh)" end' <<<"$1"
 }
+# Only take local workflows from the exact settings snapshot covered by the guard.
+LOCAL_WORKFLOWS='{}'
 if [ -z "$CONFIG_UNTRUSTED" ]; then
   if ! auto="$(settings_autopilot)"; then auto=""; [ -f "$SETTINGS" ] && SETTINGS_UNTRUSTED="can't be read"; fi
   if [ -n "$auto" ]; then
     if [ -f "$GUARD_MANIFEST" ] && grep -qxF "$(settings_sum "$auto")" "$GUARD_MANIFEST"; then
-      SETTINGS_SH="$(settings_shell "$auto")" && eval "$SETTINGS_SH" || { SETTINGS_SH=""; SETTINGS_UNTRUSTED="can't be read"; }
+      SETTINGS_SH="$(settings_shell "$auto")" && eval "$SETTINGS_SH" &&
+        LOCAL_WORKFLOWS="$(jq -ce '.localWorkflows // {} | objects' <<<"$auto")" || { SETTINGS_SH=""; SETTINGS_UNTRUSTED="can't be read"; }
     else SETTINGS_UNTRUSTED="aren't trusted"; fi
   # Trusted settings that went (the file broke, or the object was removed) would quietly stop applying.
   elif ! grep -qF "  $SETTINGS#autopilot" "$GUARD_MANIFEST" 2>/dev/null; then SETTINGS_UNTRUSTED=""
@@ -873,7 +876,7 @@ take_replies() {
   done
 }
 
-# The desktop calls ended even while Autopilot is off. A merge outside the app
+# The ended command runs even while Autopilot is off. An external merge
 # also settles a held run. Don't consume a retry or a worker's live session.
 mark_ended() {
   local id before links url th state result failed=()
@@ -3372,7 +3375,7 @@ auto_remove() {
   log "automation $1 removed"; echo "removed $1, with its reports and memory"
 }
 
-# Every automation as the window lists it (apps/desktop/src/automations.rs reads these keys), in this Mac's local time:
+# Every automation in the engine snapshot, in this Mac's local time:
 # its state as the tick takes it (broken when it leaves it alone; paused, by you, by itself or by its run paused in
 # the Queue; blocked while its last run waits for your answer; else failed when its latest run failed; else active),
 # its next run and its last.
@@ -4514,6 +4517,10 @@ EOF
   launchctl load "$PLIST" && echo "installed: a check every $((TICK_EVERY / 60)) minutes"
 }
 
+local_workflow() {
+  jq -ce --arg repo "${1,,}" '.[$repo] // {} | objects' <<<"$LOCAL_WORKFLOWS"
+}
+
 main() {
   # Untrusted, nothing that starts or shapes a run goes; reading state and stopping runs (deleting a removed project's
   # tickets too: the window writes the settings that wait, then deletes them) still do, so a run
@@ -4552,23 +4559,30 @@ main() {
         [[ "${3:-}" =~ ^([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)#([1-9][0-9]{0,8})$ ]] || { echo 'Expected owner/repo#number' >&2; exit 1; }
         repo="${BASH_REMATCH[1]}"
         in_list "$repo" "$REPOS" && [ "$CODE_HOST" = github ] || { echo "Not a configured GitHub project" >&2; exit 1; }
-        [ -x "$HERE/../terminal-pr" ] || { echo 'Install the PR helper with make terminal' >&2; exit 1; }
+        [ -x "${HERE%/*}/terminal-pr" ] || { echo 'Install the PR helper with make terminal' >&2; exit 1; }
         [ -z "$(guard_changes)" ] || { echo "Review changed guards first" >&2; exit 1; }
         case "$2" in qa|merge|ready) ;; *) exit 1 ;; esac
         if [ "$1" = terminal-context ]; then
           if [ -n "${4:-}" ]; then
             [[ "$4" =~ ^[0-9a-f]{40}$ ]] && dialog_approves "Allow $2 for $3 at $4?" >&2 || exit 1
           fi
-          jq -n --arg dir "$WORKSPACE/${repo##*/}" --arg state "$STATE" '{dir:$dir,state:$state}'
+          [ -z "$SETTINGS_UNTRUSTED" ] || { echo "Review local settings first" >&2; exit 1; }
+          local_workflow "$repo" | jq -e --arg dir "$WORKSPACE/${repo##*/}" --arg state "$STATE" '{dir:$dir,state:$state,qa:.qa}'
         else
-          exec "$HERE/../terminal-pr" --terminal-pr "$2" "$3"
+          if [ "$2" = ready ] && [ "$#" = 5 ]; then
+            exec "${HERE%/*}/terminal-pr" --terminal-pr --herdr-app ready "$3" "$4" "$5"
+          fi
+          exec "${HERE%/*}/terminal-pr" --terminal-pr "$2" "$3"
         fi
       fi ;;
     herdr) herdr_ready && echo "Herdr session \"$HERDR_SESSION\" ready" ;;
     takeover) take_over "$2" "${3:-}" ;;
     _resume) resume_live "$2" ;;
     focus) valid_id "$2"; t="$(run_tabs "$2" | head -1)"; [ -n "$t" ] || { echo "no Herdr tab for $2" >&2; exit 1; }
-      herdr_ tab focus "$t" >/dev/null ;;
+      herdr_ tab focus "$t" >/dev/null || return 1
+      if [ "${3:-}" = --attach-info ]; then
+        jq -cn --arg bin "$(command -v herdr)" --arg session "$HERDR_SESSION" '{bin:$bin,session:$session}'
+      fi ;;
     tick) tick "${2:-}" ;;
     scan) reap; prune_closed; close_answered; take_replies; enqueue_reviews; enqueue_mentions; enqueue_tickets; status ;;
     fix-pr) [[ "${2:-}" =~ ^([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)#([0-9]{1,9})$ ]] || { echo "usage: fix-pr <owner/repo>#<number>" >&2; exit 1; }

@@ -312,7 +312,7 @@ describe('the Projects tab', () => {
   it("puts the host's codes in words", () => {
     expect(inWords('not-installed')).toContain("isn't installed on this Mac");
     expect(inWords('refused')).toBe(
-      'Blockodile on this Mac is older than this extension. Open Blockodile from Applications and click Install.',
+      'Blockodile on this Mac is older than this extension. Run make terminal in the Blockodile checkout.',
     );
     expect(inWords('Autopilot refused (exit 1)')).toBe('Autopilot refused (exit 1)');
   });

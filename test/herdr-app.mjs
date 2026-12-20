@@ -1,0 +1,570 @@
+// Exercise the native view's input handlers without a window or access to live tickets.
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+
+const labels = [];
+const mouse = new Map();
+const buttons = new Map();
+function element() {
+  let id;
+  return new Proxy(
+    {},
+    {
+      get: (_, method) =>
+        function (value, handler) {
+          if (String(method).includes('mouse')) mouse.set(method + ':' + id, handler ?? value);
+          if (method === 'on_size_change') mouse.set('size:'+id,value);
+          if (method === 'child' && typeof value === 'string') labels.push(value);
+          if (method === 'id') id = value;
+          if (method === 'on_item_click') mouse.set('item:' + id, value);
+          if (method === 'on_click') buttons.set(id, value);
+          return this;
+        },
+    },
+  );
+}
+const input = {
+  on(event, handler) {
+    this[event] = handler;
+  },
+  value() {
+    return this.text;
+  },
+  set_value(text) {
+    this.text = text;
+    this.change(null, cx);
+  },
+};
+globalThis.input = input;
+globalThis.element = element;
+const mocks = {
+  'gpui-base':
+    'export const TextView={markdown:(id,s)=>h_flex().child(s)},VirtualListScrollHandle={new:()=>({offset:()=>({y:304}),release(){},scroll_to_item(){}})}, Scrollbar={vertical:globalThis.element}, v_virtual_list=(id,count,height,key,render)=>{render({start:0,end:Math.min(count,6)});return h_flex().id(id);}, h_flex = globalThis.element, v_flex = h_flex, InputState={new:(opts)=>globalThis.input||globalThis.makeField(opts)}, Input={new:h_flex}, Textarea=Input, TextareaState=InputState, Popup=Input;',
+  'gpui-kit': 'export class View {} export const div = globalThis.element, svg=div;',
+  herdr:
+    'export const checking=()=>false, theme=()=>({background:"#151515"}), exec=async(cmd,args)=>cmd.endsWith("/git")?globalThis.git(args):args[0]==="readiness"?globalThis.readiness(args):cmd.endsWith("/python3")?globalThis.lab(args):cmd.endsWith("/node")?globalThis.store(JSON.parse(args[1])):({code:0,stdout:JSON.stringify({pid:52,path:"/home/dev/.local/state/blockodile/herdr-qa/result-test"})}), readTextFile=async path=>globalThis.qaResult, run=(...a)=>globalThis.commands.push(a),settings=()=>({}),spaces=()=>globalThis.spaces,focused=()=>({pane:1}), home=()=>"/home/dev", panes=()=>globalThis.panes, props=()=>null, window=null;',
+};
+const hooks = registerHooks({
+  resolve(name, context, next) {
+    return Object.hasOwn(mocks, name)
+      ? { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(mocks[name]) }
+      : next(name, context);
+  },
+});
+const { default: Panel } = await import('../integrations/herdr-app/blockodile/main.js');
+const { ticketFlows } = await import('../integrations/herdr-app/blockodile/workflow.js');
+function flowFixture(check, state = 'OPEN', head = 'abc') {
+  const url = 'https://github.com/one/a/pull/94';
+  const items = [
+    {id:'ticket',kind:'ticket',key:'one/a#32',prs:[url],status:'done',title:'Example'},
+    {id:'fix',kind:'fix',url,status:'done',followup:'findings'},
+    {id:'review',kind:'findings',url,status:'done',sha:'abc',since:'prior'},
+  ];
+  ticketFlows({repos:'one/a',items}, [{url, head:'abc', base:'base', ...check}],
+    [{number:94,state,headRefOid:head,baseRefOid:'base'}]);
+  return items;
+}
+const progressing = flowFixture({in_progress:true});
+assert.equal(progressing[0].flow.key, 'one/a#32');
+assert.equal(progressing[0].flow.index, 4);
+assert.deepEqual(progressing[0].flow.done, [0,1,2,3]);
+assert.equal(progressing[0].status, 'running');
+assert.ok(progressing.slice(1).every(row => row.inFlow));
+const passedQA = {checks:[{name:'engine',required:true,state:'passed'}]};
+assert.equal(flowFixture(passedQA)[0].flow.index, 5);
+assert.equal(flowFixture(passedQA)[0].status, 'waiting');
+assert.equal(flowFixture(passedQA,'MERGED')[0].status, 'done');
+assert.equal(flowFixture(passedQA,'OPEN','new')[0].flow.index, 3);
+assert.equal(flowFixture({checks:[{required:true,state:'failed'}]})[0].status,'blocked');
+const { trackerText } = await import('../integrations/herdr-app/blockodile/ticket.js');
+assert.deepEqual(
+  trackerText('# Example\n\nRequirements\n--- comment by Alex:\nHello\n--- your comment:\nReply'),
+  {
+    body: 'Requirements',
+    comments: [
+      { author: 'Alex', body: 'Hello' },
+      { author: 'You', body: 'Reply' },
+    ],
+  },
+);
+const {resolveProject,scoped}=await import('../integrations/herdr-app/blockodile/project.js');
+hooks.deregister();
+delete globalThis.element;
+globalThis.spaces = [{active:true,machine:null,folder:'/other',tabs:[{id:2}]},{active:false,machine:null,folder:'/home/dev/a',tabs:[{id:1}]}];
+globalThis.panes = [{pane:1,tab:1,mod:'blockodile'}];
+globalThis.git = ([,folder,cmd])=>({code:0,stdout:cmd==='rev-parse'?folder:'git@github.com:One/A.git'});
+const panel = new Panel();
+const items = ['third', 'first', 'second'].map((id, rank) => ({
+  id, repo:'one/a',
+  status: 'queued',
+  queued: 'same',
+  rank: [3, 1, 2][rank],
+}));
+const calls = [];
+let paused = true;
+panel.cli = async (args) => {
+  if (args[0] === 'queue') return JSON.stringify({ paused, repos:'two/b one/a',items:[...items,{repo:'two/b',status:'queued',id:'hidden',queued:'same',rank:1.5}],mine:[{repo:'two/b'}] });
+  calls.push(args);
+  return 'ok';
+};
+let task;
+const cx = {
+  notify() {},
+  timer: {
+    every(ms, fn) {
+      this[ms] = fn;
+    },
+  },
+  spawn(fn) {
+    task = fn(cx);
+  },
+};
+items.push({ id: 'archived',url:'https://github.com/one/a/issues/8', status: 'done', title: 'Previous result' });
+panel.init({}, cx);
+assert.equal(task,undefined);
+panel.render(cx);
+mouse.get('size:panel')({},cx);
+delete globalThis.input;
+globalThis.makeField = ({ value }) => ({ ...input, text: value, release() {} });
+await task;
+assert.deepEqual(panel.scope,{repo:'one/a',folder:'/home/dev/a'});
+globalThis.spaces.reverse();
+globalThis.spaces[0].active=true;
+assert.deepEqual(panel.data.mine,[]);
+assert.deepEqual(panel.data.items.map(x=>x.id),['first','second','third','archived']);
+async function click(id) {
+  buttons.clear();
+  panel.render(cx);
+  assert.ok(buttons.has(id), id);
+  buttons.get(id)(null, cx);
+  await task;
+}
+panel.render(cx);
+assert.ok(!buttons.has('row-3'), 'history stays out of the active queue');
+await click('autopilot');
+await click('cancel-global');
+assert.deepEqual(calls, []);
+await click('autopilot');
+paused = false;
+await click('confirm-global');
+assert.deepEqual(calls, [], 'cancel stale toggle');
+await click('refresh');
+await click('autopilot');
+await click('confirm-global');
+assert.deepEqual(calls.shift(), ['pause']);
+paused = true;
+await click('refresh');
+await click('autopilot');
+await click('confirm-global');
+assert.deepEqual(calls.shift(), ['resume']);
+await click('check-tracker');
+await click('confirm-global');
+assert.deepEqual(calls.shift(), ['refresh']);
+function drag(source, target, release = { x: 20, y: 80 }) {
+  mouse.clear();
+  panel.render(cx);
+  mouse.get('on_mouse_down:grip-' + source)({}, cx);
+  mouse.get('on_mouse_move:drop-' + target)(
+    { pressed_button: 'left', bounds: { x: 0, y: 50, width: 300, height: 60 } },
+    cx,
+  );
+  mouse.get('on_window_mouse_up:panel')({ position: release }, cx);
+}
+drag('third', 'third');
+drag('first', 'third', { x: 20, y: 180 });
+assert.equal(panel.drag, null);
+assert.deepEqual(calls, []);
+drag('first', 'third');
+await task;
+assert.deepEqual(calls.shift(), ['order', 'first', 'down', '3']);
+await click('filter-history');
+await click('row-0');
+assert.equal(panel.selected, 'archived');
+await click('filter-queued');
+input.set_value('  SECOND ');
+await click('row-0');
+assert.equal(panel.selected, 'second');
+await click('clear');
+items[0].rank = 0;
+drag('second', 'first');
+await task;
+assert.deepEqual(calls, [], 'a changed queue order invalidates the move');
+items[0].rank = 3;
+await click('refresh');
+drag('third', 'first');
+await task;
+assert.deepEqual(calls.shift(), ['order', 'third', 'up', '3']);
+await click('quick-third');
+await click('cancel');
+assert.equal(calls.length, 0);
+await click('quick-third');
+items[0].status = 'paused';
+await click('confirm');
+assert.deepEqual(calls, [], 'a stale confirmation must not start a paused ticket');
+assert.match(panel.error, /changed/i);
+await click('refresh');
+await click('filter-paused');
+await click('row-0');
+await click('quick-third');
+await click('confirm');
+assert.deepEqual(calls, [['unpause', 'third']]);
+await click('quick-third');
+buttons.clear();
+panel.render(cx);
+const confirm = buttons.get('confirm');
+confirm(null, cx);
+confirm(null, cx);
+await task;
+assert.equal(calls.length, 2, 'double click must send just one more request');
+
+await click('filter-queued');
+await click('row-0');
+await click('act-Pause');
+await click('confirm');
+assert.deepEqual(calls.at(-1), ['pause', 'first']);
+panel.cli = async ([cmd]) =>
+  cmd === 'board'
+    ? JSON.stringify([{ key: 'ticket',repo:'one/a', url: 'https://example.org/ticket' }])
+    : JSON.stringify({
+        items,
+        repos: 'one/a',
+        mine: [{ repo: 'one/a', number: 92 }],
+      });
+await click('Board');
+await click('row-0');
+await click('act-Start ticket');
+assert.deepEqual(panel.pending, ['start', 'https://example.org/ticket']);
+const pr = {
+  number: 92,
+  title: 'Test',
+  state: 'OPEN',
+  isDraft: false,
+  isCrossRepository: false,
+  headRefOid: 'a'.repeat(40),
+  baseRefOid: 'b'.repeat(40),
+  changedFiles: 0,
+  updatedAt: 'test',
+};
+panel.gh = async (args) => (args[1] === 'list' ? [pr] : args[1] === 'view' ? pr : [[]]);
+await click('Reviews');
+assert.equal(panel.pending, null);
+await click('row-0');
+await click('section-Comments');
+assert.equal(panel.section, 'Comments');
+await click('section-Findings');
+assert.equal(panel.section, 'Findings');
+await click('section-Diff');
+await click('act-Merge PR');
+assert.deepEqual(panel.pending, ['merge', 'one/a#92']);
+await click('cancel');
+await click('act-Run QA');
+await click('confirm');
+buttons.clear();
+panel.render(cx);
+assert.equal(panel.qaRuns.size, 1, panel.error);
+assert.ok(!buttons.has('act-Merge PR'));
+globalThis.qaResult =
+  JSON.stringify({
+    checks: [{ name: 'Unit tests', required: true, state: 'failed', seconds: 2, why: 'Exit 1' }],
+  }) + '\n{"complete":true}\n';
+cx.timer[2000](cx);
+await task;
+delete globalThis.qaResult;
+buttons.clear();
+panel.render(cx);
+assert.ok(labels.includes('Unit tests'));
+assert.ok(!buttons.has('act-Merge PR'));
+panel.review.pr.isDraft = true;
+buttons.clear();
+panel.render(cx);
+assert.ok(!buttons.has('act-Review PR'));
+assert.ok(buttons.has('act-Mark ready'));
+panel.review.pr.isDraft = false;
+await click('act-Review PR');
+assert.deepEqual(panel.pending, ['findings', 'one/a#92']);
+
+await click('Queue');
+await click('filter-active');
+panel.data.items.unshift(
+  {
+    id: 'run',
+    status: 'running',
+    kind: 'ticket', key: 'one/a#32',
+    title: 'Live ticket',
+    doing: 'Testing changes',
+    limit: 30,
+    elapsed: 12,
+  },
+  { id: 'held', status: 'flagged', note: 'Needs review' },
+);
+labels.length = 0;
+buttons.clear();
+panel.render(cx);
+panel.data.items.unshift(progressing[0]);
+panel.render(cx);
+assert.ok(labels.includes('✓ Re-review'));
+assert.ok(labels.includes('QA'));
+assert.ok(buttons.has('review-workflow-ticket-94'));
+assert.ok(!buttons.has('pause-workflow-ticket-94'));
+assert.ok(!buttons.has('focus-workflow-ticket-94'));
+panel.data.items.shift();
+assert.ok(labels.includes('12 of 30 min'));
+assert.ok(labels.includes('Testing changes'));
+assert.ok(labels.includes('Needs review'));
+assert.ok(buttons.has('focus-run'));
+assert.ok(buttons.has('pause-run'));
+assert.ok(labels.includes('Ticket implementation   ·   a #32'));
+const review = {
+  id: 'check', kind: 'findings', status: 'running', title: 'Review title',
+  repo: 'one/a', number: 94, doing: 'Running', project: { review: { paired: true } },
+};
+panel.data.items.unshift(review);
+labels.length = 0;
+panel.render(cx);
+assert.ok(labels.includes('PR review   ·   a PR #94'));
+review.since = '9c025a30768';
+panel.selected = review.id;
+labels.length = 0;
+panel.render(cx);
+assert.ok(labels.includes('PR re-review   ·   a PR #94'));
+assert.ok(labels.includes('Checking changes since 9c025a3'));
+assert.ok(labels.includes('PR Review Toolkit + Ponytail'));
+assert.equal(labels.filter(label => label === review.title).length, 1);
+Object.assign(review, {kind: 'fix', followup: 'findings'});
+labels.length = 0;
+panel.render(cx);
+assert.ok(labels.includes('PR fixes   ·   a PR #94'));
+assert.ok(!labels.includes('PR Review Toolkit + Ponytail'));
+panel.data.items.shift();
+panel.selected = null;
+globalThis.commands = [];
+globalThis.spaces[0].id = 'project';
+const info = JSON.stringify({bin:'/opt/homebrew/bin/herdr',session:'autopilot'});
+const originalCLI = panel.cli;
+const liveData = panel.data;
+panel.cli = async (args) => {
+  if (args[0] === 'queue') return JSON.stringify({...liveData,items:liveData.items.map(row=>({...row,repo:'one/a'}))});
+  assert.deepEqual(args,['focus','run','--attach-info']);
+  return info;
+};
+await click('focus-run');
+panel.cli = originalCLI;
+assert.deepEqual(globalThis.commands[0], ['tab.new', {space:'project',folder:'/home/dev/a',name:'Runs · autopilot',argv:['/opt/homebrew/bin/herdr','--session','autopilot']}]);
+globalThis.spaces[0].tabs.push({id:3,name:'Runs · autopilot'});
+panel.openSession(info);
+assert.deepEqual(globalThis.commands[1], ['tab.select',{id:3}]);
+assert.throws(()=>panel.openSession(''), /Update/);
+assert.ok(buttons.has('approve-held'));
+assert.ok(!mouse.has('on_mouse_down:grip-run'));
+
+panel.page = 'Board';
+panel.board = [];
+panel.busy = true;
+labels.length = 0;
+panel.render(cx);
+assert.ok(labels.includes('Loading tickets…'));
+assert.ok(!labels.includes('0 tickets'));
+panel.board = [{ key: 'demo', title: 'Cached ticket' }];
+labels.length = 0;
+panel.render(cx);
+assert.ok(labels.includes('Cached ticket'));
+assert.ok(!labels.includes('Loading tickets…'));
+panel.busy = false;
+panel.setBoard([
+  { key: 'one/a#1', title: 'Implement', status: 'Todo', type: 'enhancement, P1' },
+  { key: 'two/b#2', title: 'Review me', status: 'Open' },
+  { key: 'one/a#3', status: 'Done', title: 'Shipped' },
+]);
+labels.length = 0;
+panel.render(cx);
+assert.ok(labels.includes('Todo') && labels.includes('Done') && !labels.includes('Open'));
+assert.ok(labels.includes('P1'));
+assert.ok(!buttons.has('project-all'));
+labels.length = 0;
+panel.render(cx);
+assert.ok(labels.includes('Implement') && !labels.includes('Review me'));
+function dropTicket(lane) {
+  mouse.clear();
+  panel.render(cx);
+  mouse.get('on_mouse_down:row-0')({ position: { x: 10, y: 30 } }, cx);
+  mouse.get('on_mouse_move:lane-' + lane)(
+    { pressed_button: 'left', bounds: { x: 250, y: 0, width: 230, height: 500 } },
+    cx,
+  );
+  mouse.get('on_window_mouse_up:panel')({ position: { x: 300, y: 80 } }, cx);
+}
+dropTicket('Done');
+assert.deepEqual(panel.pending, ['move', 'one/a#1', 'Done']);
+await click('cancel');
+dropTicket('Done');
+const source = structuredClone(panel.board);
+panel.cli = async (args) => {
+  if (args[0] === 'board') return JSON.stringify(source);
+  if (args[0] === 'queue') return JSON.stringify({ repos:'one/a',paused: true, items: [], mine: [] });
+  calls.push(args);
+  return 'ok';
+};
+source[0].status = 'In Progress';
+await click('confirm');
+assert.match(panel.error, /Ticket changed/);
+assert.notEqual(calls.at(-1)[0], 'move');
+await click('refresh');
+dropTicket('Done');
+await click('confirm');
+assert.deepEqual(calls.at(-1), ['move', 'one/a#1', 'Done']);
+
+// The large lane renders just the requested window. Hit testing must include the scroll offset.
+await task;
+panel.setBoard([
+  ...Array.from({ length: 1000 }, (_, i) => ({
+    key: 'one/a#' + i,
+    status: 'Todo',
+    title: 'Large ticket ' + i,
+    url: 'https://example.org/' + i,
+  })),
+  { key: 'one/a#done', status: 'Done' },
+]);
+panel.pending = null;
+panel.selected = null;
+labels.length = 0;
+panel.render(cx);
+assert.equal(labels.filter((x) => x.startsWith('Large ticket ')).length, 6);
+mouse.get('on_mouse_down:stack-Todo-all-area')({
+  position: { x: 10, y: 30 },
+  local_position: { x: 10, y: 20 },
+  bounds: { width: 220 },
+});
+assert.equal(panel.drag.ticket.key, 'one/a#2');
+panel.drag = null;
+const activate = (key) => mouse.get('item:stack-Todo-all')(key, cx);
+let releaseIssue;
+const issueCalls = [];
+panel.gh = async (args) => {
+  const path = args.at(-1);
+  issueCalls.push(path);
+  if (path.includes('/comments?'))
+    return [
+      [{ user: { login: 'sam' }, created_at: '2026-12-17T10:00:00Z', body: 'First comment' }],
+      [{ body: 'Last comment' }],
+    ];
+  if (path.endsWith('/1'))
+    return new Promise((resolve) => {
+      releaseIssue = resolve;
+    });
+  return { body: 'Acceptance criteria', user: { login: 'dev' } };
+};
+activate('ticket:one/a#1');
+const olderIssue = task;
+activate('ticket:one/a#2');
+await task;
+assert.equal(issueCalls.length, 4);
+releaseIssue({ body: 'Wrong ticket' });
+await olderIssue;
+labels.length = 0;
+panel.render(cx);
+assert.ok(labels.includes('Acceptance criteria'));
+assert.ok(labels.includes('First comment') && labels.includes('Last comment'));
+assert.ok(!labels.includes('Wrong ticket'));
+await click('ticket-thread');
+labels.length = 0;
+panel.render(cx);
+assert.ok(labels.includes('Last comment') && !labels.includes('Acceptance criteria'));
+await click('ticket-overview');
+assert.equal(issueCalls.length, 4);
+labels.length = 0;
+panel.render(cx);
+assert.ok(labels.indexOf('Start ticket') > labels.indexOf('Large ticket 2'));
+assert.ok(labels.indexOf('Start ticket') < labels.indexOf('Large ticket 3'));
+const field = panel.ticket.draft.field;
+const literal = '@file **test**\n$(echo hello)';
+field.set_value(literal);
+panel.render(cx);
+const post = buttons.get('ticket-post');
+const posts = [];
+panel.gh = async (args) => {
+  posts.push(args);
+  if (posts.length === 1) throw Error('offline');
+  return { id: 123, body: literal, user: { login: 'me' } };
+};
+post(null, cx);
+post(null, cx);
+await task;
+assert.equal(posts.length, 1);
+assert.deepEqual(posts[0], [
+  'api',
+  '--method',
+  'POST',
+  'repos/one/a/issues/2/comments',
+  '--raw-field',
+  'body=' + literal,
+]);
+assert.equal(field.value(), literal);
+assert.match(panel.ticket.draft.error, /offline/);
+await click('ticket-post');
+assert.equal(field.value(), '');
+assert.equal(panel.ticket.comments.at(-1).body, literal);
+post(null, cx);
+assert.equal(posts.length, 2);
+activate('start:one/a#2');
+assert.deepEqual(panel.pending, ['start', 'https://example.org/2']);
+labels.length = 0;
+panel.render(cx);
+assert.ok(labels.includes('Confirm'));
+activate('cancel:one/a#2');
+assert.equal(panel.pending, null);
+panel.gh = async (args) => {
+  if (args.at(-1).includes('/comments?')) throw Error('Could not read thread');
+  return { body: 'Still available' };
+};
+activate('ticket:one/a#3');
+await task;
+labels.length = 0;
+panel.render(cx);
+assert.ok(labels.includes('Still available'));
+assert.ok(labels.some((label) => label.includes('Could not read thread')));
+await click('ticket-close');
+assert.equal(panel.selected, null);
+const savedBoard = panel.board;
+
+let resolveBoard,
+  reads = 0;
+panel.cli = async ([cmd]) => {
+  if (cmd === 'board') {
+    reads++;
+    return new Promise((resolve) => {
+      resolveBoard = resolve;
+    });
+  }
+  return JSON.stringify({ repos:'one/a',items: [], mine: [] });
+};
+panel.load(cx, null, true);
+assert.equal(reads, 0);
+panel.load(cx);
+const flight = task;
+panel.load(cx, null, true);
+assert.equal(reads, 1);
+assert.equal(panel.busy, false);
+assert.equal(panel.board, savedBoard);
+await click('Queue');
+resolveBoard(JSON.stringify(source));
+await flight;
+assert.equal(panel.page, 'Queue');
+assert.deepEqual(panel.board, source);
+assert.equal(panel.scope.repo,'one/a');
+await click('Board');
+assert.equal(reads, 1);
+
+panel.cli = async () =>
+  JSON.stringify({ repos: 'one/a', items: [], mine: [], guards: { changed: [] } });
+
+
+// A home-based space uses only its own terminal folders. Never guess across checkouts.
+globalThis.git = ([,folder,cmd])=>({code:folder==='/home/dev'?1:0,stdout:cmd==='rev-parse'?folder:'https://github.com/two/b.git'});
+globalThis.spaces[0].folder='/home/dev';
+globalThis.panes.push({tab:2,cwd:'/other'}, {tab:1,cwd:'/work'});
+assert.deepEqual(await resolveProject(1),{repo:'two/b',folder:'/work'});
+globalThis.panes.push({tab:1,cwd:'/another'});
+await assert.rejects(resolveProject(1),/Multiple checkouts/);
+globalThis.spaces[0].machine='remote';
+await assert.rejects(resolveProject(1),/local Herdr/);
+assert.throws(()=>scoped({repos:'one/a'},'two/b'),/Add two/);

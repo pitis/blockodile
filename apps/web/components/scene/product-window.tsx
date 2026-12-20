@@ -363,7 +363,7 @@ const RAIL: { icon: IconSvgElement; label: string }[] = [
   { icon: Shield01Icon, label: 'Rules' },
 ];
 
-/** Blockodile's desktop window: the sessions, the selected agent's chat over its shell, the dock. */
+/** A policy walkthrough: the sessions, the selected agent's chat over its shell, the dock. */
 function Ide({ flags }: { flags: Flags }) {
   const { printed } = flags;
   return (
@@ -371,7 +371,7 @@ function Ide({ flags }: { flags: Flags }) {
       <div className={styles.titlebar}>
         <Lights />
         <BlockodileLogo size={30} className={styles.titleLogo} />
-        <Chip label="Project">{PROJECT}</Chip>
+        <Chip label="Policy demo">{PROJECT}</Chip>
         <span className={styles.wide}>
           <Chip label="Workspace">claude</Chip>
           <Chip label="Branch">
@@ -382,7 +382,6 @@ function Ide({ flags }: { flags: Flags }) {
             <span className={styles.ahead}>↑1 · Push</span>
           </Chip>
         </span>
-        {/* Autopilot's switch and Start copied ticket are the Queue page's since the window's #150. */}
         <span className={styles.titleEnd}>
           <Icon icon={Search01Icon} />
           <Icon icon={Settings01Icon} />
@@ -431,7 +430,7 @@ function Ide({ flags }: { flags: Flags }) {
 }
 
 /**
- * Blockodile's desktop window, drawn from the product at 1196 x 700 design
+ * an illustrated workspace at 1196 x 700 design
  * pixels: an agent at work under your rules, and the Rules panel listing the
  * default, yours and what the hook decided. The film decides what has
  * happened. Everything it shows is made up but the CLI's own words.
@@ -440,7 +439,7 @@ export function ProductWindow({ flags, compact = false }: { flags: Flags; compac
   return (
     <div
       role="img"
-      aria-label="Blockodile's desktop window: Claude Code fixes a test while the hook blocks it from reading .env and from sending a key, and asks before a git push; the Rules panel shows the default rules, yours, and each decision."
+      aria-label="Policy walkthrough: Claude Code fixes a test while the hook blocks it from reading .env and from sending a key, and asks before a git push; the Rules panel shows the default rules, yours, and each decision."
       className={styles.desk}
       data-compact={compact || undefined}
     >

@@ -101,7 +101,7 @@ async function act(a: Act) {
 }
 
 // A failure stays on screen: closing would hide it.
-async function openWindow() {
+async function openHerdr() {
   if (await act({ type: 'act', action: 'window' })) window.close();
 }
 
@@ -178,14 +178,7 @@ onUnmounted(() => {
       <Alert.Indicator />
       <Alert.Content>
         <Alert.Title>Autopilot needs your approval</Alert.Title>
-        <Button
-          size="sm"
-          variant="secondary"
-          class="mt-2 self-start"
-          :is-disabled="busy({ type: 'act', action: 'window' })"
-          @click="act({ type: 'act', action: 'window' })"
-          >Open the window to approve</Button
-        >
+        <p>Review changes in a terminal with <code>blockodile herdr guards</code>.</p>
       </Alert.Content>
     </Alert>
 
@@ -223,8 +216,8 @@ onUnmounted(() => {
         variant="secondary"
         full-width
         :is-disabled="busy({ type: 'act', action: 'window' })"
-        @click="openWindow"
-        >Open</Button
+        @click="openHerdr"
+        >Open in Herdr</Button
       >
       <Button
         variant="secondary"

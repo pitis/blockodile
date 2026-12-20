@@ -1,6 +1,6 @@
 # Blockodile
 
-A local agentic IDE: an agent that works each developer's tickets and reviews on their own Mac,
+A Herdr extension and local agent that works each developer's tickets and reviews on their own Mac,
 under a policy that stops what an agent shouldn't do.
 
 ## What Blockodile is
@@ -12,34 +12,28 @@ developer's Mac.** **The default policy** (core's
 `~/.blockodile/rules.json` (stricter only) governs it and every other coding agent, enforced
 locally by the hook, which logs its asks, warns and blocks on the Mac. Built: shared logic in
 `@blockodile/core` (policy evaluators, secret scanning), the `blockodile` CLI (hooks, `apply`, and
-the agent's commands), steering by comments (`talk`), the desktop window and the browser
-extension, installing without `sudo` (an opt-in Lock behind the admin password), and the Homebrew
-cask (`brew install pitis/tap/blockodile`: the app carries the CLI and the engine; unsigned, and
-nothing is released yet). **Next**
-(`docs/superpowers/specs/2026-12-02-local-agentic-ide-design.md`): the first release, on the
-owner's go, once Install works with Homebrew's Node
-(`.blockodile/wiki/wiki/decisions/2026-12-06-brew-install.md`).
+the agent's commands), steering by comments (`talk`), the Herdr tab and the browser
+extension. Install with `make herdr-app` using official Node 24. The optional Lock needs
+administrator approval. See the README for CLI and Chrome setup.
 
 **This repo is `pitis/blockodile`, the product's home.**
-Blockodile builds itself: a ticket here can be ▶ Started in the window like any other, in a clone
+Blockodile builds itself: a ticket here can be ▶ Started in Herdr like any other, in a clone
 under Autopilot's workspace. Autopilot, the shell engine that works your
 tickets with Claude Code and reviews with the project’s selected reviewers, stays at the root (`autopilot.sh`,
 `providers/`, `prompts/`, `hooks/`, `test/run.sh`; its own README is `README.md`).
 The pnpm monorepo (`apps/`, `packages/`) sits beside it. Prettier skips Autopilot's files, and
-editing them trips its guard hashes (Approve in the window, or `./autopilot.sh trust-guards`). Autopilot runs each item in
-a tab of its Herdr session; the desktop window (`apps/desktop`) shows them. Each run carries the policy hook in its own
+editing them trips its guard hashes (Approve in Herdr, or `./autopilot.sh trust-guards`). Autopilot runs each item in
+a tab of its Herdr session; Queue shows them. Each run carries the policy hook in its own
 `--settings`; a run waits only where the installed CLI (asked by its path) is missing, older, or can't read
 `rules.json`, or under `lockHooks`. Your own sessions get the hook from `blockodile apply`; without it you're warned. Approving a held item takes a click in a macOS dialog. Under `talk: comments` a held
 item of yours gets a note on its ticket or PR, and your next reply there resumes it (README, "Steering by comments"). `blockodile apply`
 installs the engine in `<install dir>/lib/agent/`; installed, it keeps your config in
 `~/.config/blockodile/config.env` and its state in `~/.local/state/blockodile/` (a repo copy keeps them beside
-itself), and the window drives it when it's there, else the copy its own app bundle carries (whose runs wait for an install; a window run from a checkout: that checkout's). The window is an optional viewer.
+itself). The Herdr mod in `integrations/herdr-app/blockodile` uses that installed engine.
+The headless Rust helper in `apps/terminal-pr` checks QA and merge requests for both Herdr clients.
 
-- **The website** (`apps/web`, Next.js static export, the one React app): blockodile.app's
-  one page, a scroll film in the desktop window (the IDE) of an agent stopped by the default policy
-  and your own rules, with the Rules panel open; every call to action links to the GitHub repo.
-  Its words reuse the
-  CLI's own strings and its IDE follows `apps/desktop`'s look: change them together. Live on
+- **The website** (`apps/web`, Next.js static export, the one React app) illustrates an agent
+  stopped by policy. Keep its examples in sync with the CLI. Live on
   Cloudflare (Workers static assets; Cloudflare also runs the domain's DNS);
   `pnpm --filter @blockodile/web run deploy` publishes it by hand.
   Details: `.blockodile/wiki/wiki/architecture/website.md`.
@@ -50,7 +44,7 @@ itself), and the window drives it when it's there, else the copy its own app bun
   1 MiB), whose host `blockodile apply` registers in
   `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/`. Permissions exactly `nativeMessaging`, `storage`,
   `alarms`: widening them disables the installed extension until it's approved again. Loaded
-  unpacked from the folder Settings → Browser extension shows; the app bundle carries the build.
+  unpacked from `apps/extension/.output/chrome-mv3` after `pnpm --filter @blockodile/extension build`.
   The ID is pinned; its key stays outside the repo. Details: `.blockodile/wiki/wiki/architecture/extension.md`.
 - **Enforcement points**: each agent has a blocking pre-action hook, which `apply` merges into
   its own settings; the Lock (`sudo blockodile apply --lock`) writes native managed settings instead. Claude Code is recorded and
@@ -95,8 +89,7 @@ mechanics.
    `base=origin/<branch>` to stack on an open PR. An existing branch: its worktree, then
    **`make update` before writing code**. Move the card to In progress.
 3. Implement test-first. A test proves a fix only if it failed before the fix.
-4. Verify: `pnpm format && make check`, then check the change where it shows: the window
-   (`make desktop`), the CLI with `BLOCKODILE_HOME` set to a scratch folder, or the website
+4. Verify: `pnpm format && make check`, then check the change where it shows: the native Herdr tab, the CLI with `BLOCKODILE_HOME` set to a scratch folder, or the website
    (below).
 5. Update the vault on this branch (.blockodile/wiki/CLAUDE.md).
 6. Push and open the PR: `gh pr create`. Title: the effect in a plain sentence. Body: what
@@ -141,13 +134,13 @@ git merge origin/main`. Same for `commit --amend` or `reset --hard` on pushed co
   never the PR page's cached base or its mergeability. Behind: `make update` in the PR's own
   worktree, resolve conflicts there keeping both sides (appended logs keep every entry), rerun
   `make check`, push normally, review the new head, then check freshness again before the merge.
-  Never rewrite published history. The window's Merge does the same check
+  Never rewrite published history. Merge in Reviews does the same check
   (`.blockodile/wiki/wiki/architecture/sync-before-merge.md`).
 - No AI attribution anywhere (no `Co-Authored-By`, no "Generated with").
 - Screenshots and test evidence stay out of the repo.
 - **Before/after screenshots in every PR that changes the UI:** the same states from `origin/main` and the
   branch, as a `| Before | After |` table: `gh pr comment <n> --body-file body.md --attach ./before-01.png
---attach ./after-01.png`. The desktop window needs Screen Recording for whatever runs the command: without it,
+--attach ./after-01.png`. Herdr needs Screen Recording for whatever runs the command: without it,
   the PR says it wasn't captured.
 
 ## Stack rules
@@ -161,10 +154,10 @@ git merge origin/main`. Same for `commit --amend` or `reset --hard` on pushed co
 | Validation      | Zod 4                                                                                                |
 | Dates           | **Luxon only**, everywhere, tests included                                                           |
 | Website         | Next.js 16 static export (`apps/web`), React 19; linted by the root config                           |
-| Window          | Rust + GPUI (`apps/desktop`)                                                                         |
+| Herdr           | Native JS mod and Rust PR helper (`apps/terminal-pr`)                                                |
 | Extension       | WXT + Vue 3 + heroui-vue (`apps/extension`), Chrome MV3                                              |
 | Styling         | Tailwind 4                                                                                           |
-| Tests           | Vitest; the engine's `test/run.sh`; the window's `cargo test`                                        |
+| Tests           | Vitest; the engine's `test/run.sh`; the helper's `cargo test`                                        |
 | Quality         | ESLint flat config, Prettier, husky hooks                                                            |
 
 ### Luxon only
@@ -181,11 +174,8 @@ recurses forever).
 
 ## Commands
 
-`pnpm dev` · `pnpm quality:check` · `make check` (all of the gate: `test/run.sh`, the window's
-tests when it or the engine changed, quality:check) · `make desktop` · `make app` (the window in
-/Applications, from the main checkout) · `make release` (by hand, from `main`: the app onto GitHub
-Releases and its cask into `pitis/homebrew-tap`; `make release-dry` builds both and uploads
-nothing).
+`pnpm dev` · `pnpm quality:check` · `make check` (engine, Herdr, Rust and workspace checks).
+`make terminal` installs the CLI, PR helper and engine. `make herdr-app` also installs the native tab.
 
 ## Traps
 

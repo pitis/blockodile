@@ -1,4 +1,4 @@
-// A port of the window's panel logic (apps/desktop/src/model.rs): same rules, same names.
+// Presentation helpers for the local engine snapshot.
 import {
   panelBoardSchema,
   type BoardProject,
@@ -124,7 +124,7 @@ export function stateText(s: PanelState | null, error: boolean) {
   return parts.join(' · ');
 }
 
-// The window's palette (apps/desktop/src/main.rs), and the amber the menu bar icon uses.
+// Toolbar badge colors.
 const RED = '#ff6b5e';
 const YELLOW = '#ffd60a';
 const LIME = '#b4ee35';
@@ -132,7 +132,7 @@ const LINE2 = '#303030';
 const INK = '#0a0a0a';
 const FG = '#d0d0d0';
 
-/** The menu bar icon's states, as the toolbar badge. `error`: the last read of Autopilot failed. */
+/** Toolbar states. `error`: the last read of Autopilot failed. */
 export function badge(s: PanelState | null, error: boolean) {
   const count = (status: string) => s?.items.filter((i) => i.status === status).length ?? 0;
   const shown = (text: string, color: string, textColor: string) => ({ text, color, textColor });
@@ -180,10 +180,10 @@ export function keptBoard(v: unknown): { data: PanelBoard; at: string } | null {
 }
 
 const NOT_INSTALLED =
-  "Blockodile isn't installed on this Mac yet. Open Blockodile from Applications and click Install.";
+  "Blockodile isn't installed on this Mac yet. Run make terminal in the Blockodile checkout.";
 // The host's answer to a request it doesn't know, as a CLI older than the extension gives `board` and `queue`.
 const REFUSED =
-  'Blockodile on this Mac is older than this extension. Open Blockodile from Applications and click Install.';
+  'Blockodile on this Mac is older than this extension. Run make terminal in the Blockodile checkout.';
 
 /** A host's failure in words: its codes `not-installed` and `refused` as what to do. */
 export const inWords = (e: string) =>

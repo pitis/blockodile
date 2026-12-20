@@ -1,0 +1,48 @@
+id = "blockodile"
+name = "Blockodile"
+version = "0.1.0"
+min_herdr_version = "0.9.5"
+description = "Manage tickets, queue and reviews with the installed Blockodile engine."
+platforms = ["macos"]
+
+[[actions]]
+id = "open"
+title = "Open Blockodile workspace"
+contexts = ["workspace"]
+command = ["/bin/sh", "-c", 'exec "$HOME/Library/Application Support/Blockodile/bin/blockodile" herdr']
+
+[[actions]]
+id = "queue"
+title = "Blockodile Queue"
+contexts = ["workspace"]
+command = ["/bin/sh", "-c", 'exec "$HERDR_BIN_PATH" plugin pane open --plugin blockodile --entrypoint queue --focus']
+
+[[panes]]
+id = "queue"
+title = "Blockodile Queue"
+placement = "overlay"
+command = ["/bin/sh", "-c", 'exec "$HOME/Library/Application Support/Blockodile/bin/blockodile" herdr view Queue']
+
+[[actions]]
+id = "board"
+title = "Blockodile Board"
+contexts = ["workspace"]
+command = ["/bin/sh", "-c", 'exec "$HERDR_BIN_PATH" plugin pane open --plugin blockodile --entrypoint board --focus']
+
+[[panes]]
+id = "board"
+title = "Blockodile Board"
+placement = "overlay"
+command = ["/bin/sh", "-c", 'exec "$HOME/Library/Application Support/Blockodile/bin/blockodile" herdr view Board']
+
+[[actions]]
+id = "reviews"
+title = "Blockodile Reviews"
+contexts = ["workspace"]
+command = ["/bin/sh", "-c", 'exec "$HERDR_BIN_PATH" plugin pane open --plugin blockodile --entrypoint reviews --focus']
+
+[[panes]]
+id = "reviews"
+title = "Blockodile Reviews"
+placement = "overlay"
+command = ["/bin/sh", "-c", 'exec "$HOME/Library/Application Support/Blockodile/bin/blockodile" herdr view Reviews']

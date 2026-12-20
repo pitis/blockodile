@@ -1,0 +1,1081 @@
+import { Input, InputState, VirtualListScrollHandle, h_flex, v_flex } from 'gpui-base';
+import { View, div, svg } from 'gpui-kit';
+import { checking, exec, focused, home, panes, props, run, spaces, theme, window } from 'herdr';
+import { kanban, loadingBoard, statusOf } from './board.js';
+import { belongs, resolveProject, scoped } from './project.js';
+import { details, gh, launch, pollQA, key as prKey, prList, reviews } from './reviews.js';
+import {
+  annotate,
+  archived,
+  byFinish,
+  lime,
+  runningBar,
+  ticketLimit,
+  timeline,
+} from './timeline.js';
+
+import { qaRecords, stepDetails, ticketFlows } from './workflow.js';
+
+function queueWork(r) {
+  switch (r.kind) {
+    case 'workflow':
+      return [r.flow.labels[r.flow.index], r.doing];
+    case 'ticket':
+      return ['Ticket implementation', 'Working on the ticket'];
+    case 'findings':
+    case 'review':
+      return r.since
+        ? ['PR re-review', 'Checking changes since ' + r.since.slice(0, 7)]
+        : ['PR review', 'Reviewing the pull request'];
+    case 'fix':
+      switch (r.followup) {
+        case 'ci':
+          return ['CI fix', 'Fixing failing checks'];
+        case 'conflict':
+          return ['Conflict resolution', 'Resolving merge conflicts'];
+        case 'sync':
+          return ['Branch sync', 'Updating the PR branch'];
+        default:
+          return ['PR fixes', 'Addressing review comments'];
+      }
+    case 'mention':
+      return ['Mention', 'Responding to a mention'];
+    case 'wiki':
+      return ['AutoWiki', 'Updating project documentation'];
+    case 'automation':
+      return ['Automation', 'Running the automation'];
+    default:
+      return [r.kind || 'Task', 'Waiting for a progress update'];
+  }
+}
+
+function inside(point, bounds) {
+  return (
+    bounds &&
+    point.x >= bounds.x &&
+    point.x < bounds.x + bounds.width &&
+    point.y >= bounds.y &&
+    point.y < bounds.y + bounds.height
+  );
+}
+
+const priorities = ['running', 'queued', 'paused', 'blocked', 'flagged', 'failed', 'handoff'];
+const clean = (value) => String(value ?? '').replace(/\p{Cc}/gu, ' ');
+const rank = (row) => (priorities.includes(row.status) ? priorities.indexOf(row.status) : 99);
+function order(a, b) {
+  return (
+    rank(a) - rank(b) ||
+    (a.status === 'queued'
+      ? String(a.queued).localeCompare(String(b.queued)) ||
+        (a.rank || 0) - (b.rank || 0) ||
+        a.id.localeCompare(b.id)
+      : 0)
+  );
+}
+const queuedIds = (items) => items.filter((r) => r.status === 'queued').map((r) => r.id);
+export default class Blockodile extends View {
+  init(_, cx) {
+    this.page = 'Queue';
+    this.filter = 'active';
+    this.query = '';
+    this.input = InputState.new({ placeholder: 'Search by title, repo or ID' });
+    this.input.on('change', (_, cx) => {
+      if (this.page === 'Board')
+        for (const handle of this.boardHandles.values()) handle.scroll_to_item(0);
+      this.drag = null;
+      this.query = this.input.value().trim().toLowerCase();
+      this.globalAction = this.pending = null;
+      if (this.page !== 'Reviews') this.selected = null;
+      cx.notify();
+    });
+    this.board = [];
+    this.boardHandles = new Map();
+    this.boardRequest = 0;
+    this.pulls = [];
+    this.gh = gh;
+    this.commentDrafts = new Map();
+    this.request = 0;
+    this.qaRuns = new Map();
+    this.data = { items: [], mine: [] };
+    if (checking()) return;
+    // Palette tabs have no props. Wait until the panel is laid out so an
+    // inactive tab restored in the background cannot bind to the visible space.
+    this.pane = props()?.pane;
+    if (this.pane) this.load(cx);
+    cx.timer.every(2000, (cx) => {
+      if (this.boardFreshMs > 0) this.boardFreshMs -= 2000;
+      if (
+        this.scope &&
+        !this.boardRequested &&
+        this.page === 'Queue' &&
+        !this.busy &&
+        window()?.visible &&
+        panes().some((p) => p.pane === this.pane && p.tab === focused()?.tab)
+      )
+        this.fetchBoard(cx);
+      for (const [id, job] of this.qaRuns) {
+        if (!job.pid || job.polling) continue;
+        job.polling = true;
+        cx.spawn(async (cx) => {
+          try {
+            const result = await pollQA(job);
+            if (!result) return;
+            this.qaRuns.set(id, result);
+          } catch (e) {
+            this.qaRuns.set(id, { error: clean(e) });
+          } finally {
+            job.polling = false;
+          }
+          cx.notify();
+        });
+      }
+    });
+    cx.timer.every(10000, (cx) => {
+      if (
+        this.scope &&
+        this.page === 'Queue' &&
+        !this.drag &&
+        !this.globalAction &&
+        !this.pending &&
+        (focused()?.pane === this.pane ||
+          (window()?.visible &&
+            panes().some((p) => p.pane === this.pane && p.tab === focused()?.tab)))
+      )
+        this.load(cx, null, true);
+    });
+  }
+  openReview(cx, pr) {
+    const request = ++this.request;
+    this.selected = prKey(pr);
+    this.pending = this.review = null;
+    this.error = this.message = '';
+    this.section = 'Diff';
+    this.highlight = null;
+    this.fileIndex = this.offset = 0;
+    this.fetching = true;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        const result = await details(this, pr);
+        if (this.request === request) this.review = result;
+      } catch (e) {
+        if (this.request === request) this.error = clean(e);
+      } finally {
+        if (this.request === request) {
+          this.fetching = false;
+          cx.notify();
+        }
+      }
+    });
+  }
+  deliver(cx, pr, action) {
+    if (this.busy || this.delivering || this.selected !== prKey(pr)) return;
+    this.delivering = action;
+    this.busy = true;
+    this.pending = null;
+    this.error = this.message = '';
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        if (action === 'findings') {
+          this.message = clean(await this.cli([action, prKey(pr)])) || 'Review requested';
+        } else {
+          const result = await launch(this, pr, action);
+          if (action === 'qa') {
+            const id = prKey(pr) + '@' + pr.headRefOid;
+            this.qaRuns.set(id, result);
+          } else {
+            this.message = clean(result);
+            if (action === 'merge') {
+              this.flowTTL = 0;
+              pr.state = 'MERGED';
+              const entry = this.pulls.find((p) => prKey(p) === prKey(pr));
+              if (entry) entry.state = 'MERGED';
+            } else {
+              pr.isDraft = false;
+              const entry = this.pulls.find((p) => prKey(p) === prKey(pr));
+              if (entry) entry.isDraft = false;
+            }
+          }
+        }
+      } catch (e) {
+        this.error = clean(e);
+      } finally {
+        this.busy = false;
+        this.delivering = null;
+        cx.notify();
+      }
+    });
+  }
+  openSession(output) {
+    // Engine focus selects the worker inside the TUI. Show its client in this Mac space too.
+    if (!output.trim()) throw Error('Update the Blockodile engine to open sessions in Herdr.');
+    const { bin, session } = JSON.parse(output);
+    const tab = panes().find((p) => p.pane === this.pane)?.tab;
+    const space = spaces().find((s) => s.tabs.some((t) => t.id === tab));
+    if (!space || space.machine !== null || !bin?.endsWith('/herdr') || !session)
+      throw Error('Unable to attach to the local Herdr session.');
+    const name = 'Runs · ' + session;
+    const client = space.tabs.find((t) => t.name === name);
+    if (client) run('tab.select', { id: client.id });
+    else
+      run('tab.new', {
+        space: space.id,
+        folder: this.scope.folder,
+        name,
+        argv: [bin, '--session', session],
+      });
+  }
+  async cli(args) {
+    const result = await exec(
+      home() + '/Library/Application Support/Blockodile/bin/blockodile',
+      ['herdr', ...args],
+      { timeout: 50000 },
+    );
+    if (result.code !== 0)
+      throw Error(clean(result.stderr || result.stdout || 'Engine unavailable'));
+    return result.stdout;
+  }
+  async snapshot(repo = this.scope.repo) {
+    const data = JSON.parse(await this.cli(['queue', '--json']));
+    data.items.sort(order);
+    const project = scoped(data, repo);
+    if (this.page === 'Queue') {
+      const records = await qaRecords(project.repos).catch(() => []);
+      if (project.items.some((r) => r.kind === 'ticket' && r.prs?.length)) {
+        if (
+          !this.flowTTL ||
+          this.flowRepo !== project.repos ||
+          records.some((q) => q.in_progress !== this.qaProgress?.get(q.url))
+        ) {
+          this.flowRepo = project.repos;
+          this.flowTTL = 6;
+          this.flowPulls = await this.gh([
+            'pr',
+            'list',
+            '-R',
+            project.repos,
+            '--state',
+            'all',
+            '--limit',
+            '100',
+            '--json',
+            'number,state,isDraft,headRefOid,baseRefOid,mergedAt',
+          ]).catch(() => []);
+        }
+        this.qaProgress = new Map(records.map((q) => [q.url, q.in_progress]));
+        this.flowTTL--;
+      }
+      ticketFlows(project, records, this.flowPulls || []);
+      await stepDetails(project);
+      project.items.sort(order);
+    }
+    return project;
+  }
+  setBoard(rows) {
+    this.board = rows.filter((row) => belongs(row, this.scope.repo));
+    rows = this.board;
+    this.boardFreshMs = 60000;
+    const statuses = new Set(rows.map(statusOf));
+    for (const [status, handle] of this.boardHandles) {
+      if (!statuses.has(status)) {
+        handle.release();
+        this.boardHandles.delete(status);
+      }
+    }
+    for (const status of statuses) {
+      if (!this.boardHandles.has(status))
+        this.boardHandles.set(status, VirtualListScrollHandle.new());
+    }
+  }
+  // Tracker calls may take seconds. Never lock navigation or replace a ticket
+  // under the pointer while a drag or confirmation is in progress.
+  fetchBoard(cx) {
+    if (this.boardLoading) return;
+    this.boardRequested = true;
+    const token = ++this.boardRequest;
+    this.boardLoading = true;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        const rows = JSON.parse(await this.cli(['board']));
+        if (token !== this.boardRequest) return;
+        if (this.page === 'Board' && (this.drag || this.pending)) {
+          this.boardFreshMs = 0;
+          return;
+        }
+        this.setBoard(rows);
+      } catch (e) {
+        if (token === this.boardRequest && this.page === 'Board') this.error = clean(e);
+      } finally {
+        if (token === this.boardRequest) {
+          this.boardLoading = false;
+          if (this.page === 'Board') cx.notify();
+        }
+      }
+    });
+  }
+  load(cx, action, background = false) {
+    if (this.busy || checking()) return;
+    this.drag = null;
+    if (this.page === 'Board') {
+      if (!action) {
+        const request = ++this.request;
+        this.fetching = false;
+        this.error = this.reviewWarning = this.message = '';
+        this.pending = this.globalAction = null;
+        if (!background || !this.boardFreshMs) {
+          cx.spawn(async (cx) => {
+            try {
+              const data = await this.snapshot();
+              if (this.request === request && this.page === 'Board') {
+                this.data = data;
+                cx.notify();
+              }
+            } catch (e) {
+              if (this.request === request && this.page === 'Board') {
+                this.error = clean(e);
+                cx.notify();
+              }
+            }
+          });
+          this.fetchBoard(cx);
+        }
+        return;
+      }
+      this.boardRequest++;
+      this.boardLoading = false;
+      this.boardFreshMs = 0;
+    }
+    this.busy = true;
+    this.background = background;
+    this.request++;
+    this.message = '';
+    this.fetching = false;
+    this.review = null;
+    this.reviewWarning = '';
+    this.error = '';
+    this.globalAction = this.pending = null;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        if (!this.scope) {
+          const scope = await resolveProject(this.pane);
+          this.data = await this.snapshot(scope.repo);
+          this.scope = scope;
+          scope.repo = this.data.repos;
+          return;
+        }
+        if (action) {
+          if (action.length === 1 && ['pause', 'resume', 'refresh'].includes(action[0])) {
+            const [cmd] = action;
+            this.data = await this.snapshot();
+            if (cmd !== 'refresh' && this.data.paused !== (cmd === 'resume'))
+              throw Error('Autopilot changed. Check its current state.');
+          } else if (action[0] === 'move') {
+            const before = this.board.find((r) => r.key === action[1]);
+            this.setBoard(JSON.parse(await this.cli(['board'])));
+            const after = this.board.find((r) => r.key === action[1]);
+            if (!before || !after || statusOf(before) !== statusOf(after))
+              throw Error('Ticket changed. Check its current status.');
+          } else if (this.page === 'Queue') {
+            // A confirmation can stay open while another client changes the ticket.
+            const id = action[1];
+            const previous = this.data.items;
+            const orderBefore = this.data.queueOrder;
+            const before = previous.find((item) => item.id === id);
+            this.data = await this.snapshot();
+            const current = this.data.items.find((item) => item.id === id);
+            if (
+              !id ||
+              !current ||
+              (action[0] === 'order' && orderBefore.join(',') !== this.data.queueOrder.join(',')) ||
+              !before ||
+              current.status !== before.status ||
+              current.started !== before.started
+            )
+              throw Error('Queue changed. Select the ticket again.');
+          }
+          const output = await this.cli(action);
+          if (action[0] === 'focus') {
+            this.openSession(output);
+            return;
+          }
+          this.message = action.length === 1 ? '' : clean(output).trim() || 'Updated';
+        }
+        this.data = await this.snapshot();
+        if (this.page === 'Reviews') {
+          const { rows, warning } = await prList(this, this.data);
+          this.pulls = rows;
+          this.reviewWarning = warning;
+          const preferred = rows.find((p) => prKey(p) === this.selected) || rows[0];
+          if (preferred) this.openReview(cx, preferred);
+        }
+        if (this.page === 'Board') this.fetchBoard(cx);
+      } catch (e) {
+        this.error = clean(e);
+      } finally {
+        if (this.page === 'Queue') {
+          await annotate(this.data).catch(() => {
+            this.data.clock = '';
+          });
+          this.limit = await ticketLimit().catch(() => null);
+        }
+        this.busy = false;
+        cx.notify();
+      }
+    });
+  }
+  finishDrag(point, cx) {
+    const drag = this.drag;
+    if (!drag) return;
+    this.drag = null;
+    cx.notify();
+    if (!point || !drag.to || !inside(point, drag.bounds)) return;
+    if (drag.ticket) {
+      if (Math.abs(point.x - drag.origin.x) < 5) return;
+      this.selected = drag.ticket.key;
+      this.pending = ['move', drag.ticket.key, drag.to];
+      return;
+    }
+    // Engine moves count every queued ticket, including other projects.
+    const ids = queuedIds(this.data.items);
+    const order = this.data.queueOrder;
+    const distance = order.indexOf(ids[drag.to - 1]) - order.indexOf(drag.id);
+    if (distance)
+      this.load(cx, ['order', drag.id, distance < 0 ? 'up' : 'down', String(Math.abs(distance))]);
+  }
+  close() {
+    this.boardRequest++;
+    for (const handle of this.boardHandles.values()) handle.release();
+    for (const draft of this.commentDrafts.values()) draft.field.release();
+    this.commentDrafts.clear();
+    this.input.release();
+  }
+
+  render() {
+    const t = theme(),
+      s = this.data;
+    const queue = this.page === 'Queue',
+      board = this.page === 'Board';
+    const rows = queue ? s.items : board ? this.board : this.pulls;
+    const matches = (r, filter) =>
+      filter === 'active'
+        ? !archived(r)
+        : filter === 'history'
+          ? archived(r) && r.kind !== 'workflow'
+          : r.status === filter;
+    const positions = new Map(queuedIds(s.items).map((id, i) => [id, i + 1]));
+    const keyOf = (r) => (queue ? r.id : board ? r.key : r.repo + '#' + r.number);
+    const visible = rows.filter(
+      (r) =>
+        (!queue || matches(r, this.filter)) &&
+        (!this.query ||
+          [
+            keyOf(r),
+            r.title,
+            r.key,
+            r.repo,
+            r.number,
+            r.model,
+            r.status,
+            r.kind,
+            r.assignee,
+            r.type,
+            r.state,
+            r.author?.login,
+            r.headRefName,
+          ]
+            .join(' ')
+            .toLowerCase()
+            .includes(this.query)),
+    );
+    const text = (value, color = t.foreground, size = 13) =>
+      div().text_size(size).text_color(color).child(clean(value));
+    const track = timeline(t, text);
+    const line = () => h_flex().items_center().gap(8);
+    const click = (id, fn) =>
+      line()
+        .id(id)
+        .cursor_pointer()
+        .on_click((_, cx) => {
+          if (this.busy) return;
+          fn(cx);
+          cx.notify();
+        });
+    const button = (id, label, fn, primary = false) =>
+      click(id, fn)
+        .h(28)
+        .px(10)
+        .rounded(6)
+        .justify_center()
+        .bg(primary ? t.accent : t.raised)
+        .hover((st) =>
+          st
+            .bg(primary ? t.solid : t.selected)
+            .text_color(primary ? t.solid_foreground : t.foreground),
+        )
+        .text_color(primary ? t.accent_foreground : t.foreground)
+        .text_size(12.5)
+        .font_medium()
+        .child(label);
+    const reset = () => {
+      this.globalAction = this.selected = this.pending = null;
+      this.ticket = null;
+      this.message = '';
+    };
+    const root = v_flex()
+      .id('panel')
+      .on_window_mouse_up('left', (e, cx) => this.finishDrag(e.position, cx))
+      .on_window_mouse_move((e, cx) => {
+        if (!this.drag) return;
+        if (e.pressed_button !== 'left') this.finishDrag(null, cx);
+        else if (this.drag.bounds && !inside(e.position, this.drag.bounds)) {
+          this.drag.to = null;
+          this.drag.bounds = null;
+          cx.notify();
+        }
+      })
+      .size_full()
+      .p(20)
+      .gap(16)
+      .bg(t.background);
+    if (!this.scope) {
+      const mount = (cx) => {
+        if (checking() || this.busy) return;
+        this.pane ??= panes().find(
+          (p) => p.mod === 'blockodile' && p.pane === focused()?.pane,
+        )?.pane;
+        this.load(cx);
+      };
+      if (!this.pane) root.on_size_change((_, cx) => mount(cx));
+      if (this.error) return root.child(text(this.error)).child(button('retry', 'Retry', mount));
+      return root.child(
+        line()
+          .child(svg('mods/workspace-chrome/spinner.svg').size(16).spin(850))
+          .child(text('Opening project…')),
+      );
+    }
+    const nav = line().gap(18).border_b(1).border_color(t.border).flex_wrap();
+    for (const page of ['Queue', 'Board', 'Reviews']) {
+      const active = page === this.page;
+      nav.child(
+        click(page, (cx) => {
+          reset();
+          this.page = page;
+          this.query = '';
+          this.input.set_value('');
+          this.load(cx, null, page === 'Board');
+        })
+          .h(42)
+          .border_b(2)
+          .border_color(active ? t.accent : t.background)
+          .hover((st) => st.border_color(t.accent))
+          .child(text(page, active ? t.foreground : t.muted, 15).font_semibold()),
+      );
+    }
+    nav.child(div().flex_1()).child(text(this.scope.repo, t.muted, 12).tooltip(this.scope.folder));
+    const loading = (this.busy && !this.background) || (board && this.boardLoading);
+    const spinner = () =>
+      svg('mods/workspace-chrome/spinner.svg').size(16).text_color(lime(t)).spin(850);
+    if (loading && rows.length)
+      nav.child(
+        line()
+          .h(28)
+          .child(spinner())
+          .child(text('Updating…', t.muted, 12)),
+      );
+    else if (!loading) nav.child(button('refresh', 'Refresh', (cx) => this.load(cx)));
+    root.child(nav);
+    if (loading && !rows.length) {
+      const what = board ? 'tickets' : queue ? 'queue' : 'reviews';
+      root.child(
+        line()
+          .h(32)
+          .child(spinner())
+          .child(text('Loading ' + what + '…', t.muted)),
+      );
+      if (board) return root.child(loadingBoard(t));
+      const placeholders = v_flex()
+        .flex_1()
+        .min_h(0)
+        .overflow_hidden()
+        .loop('opacity', { from: 0.38, to: 0.95, period: 1450 });
+      for (const width of [310, 430, 250, 375, 290, 400]) {
+        const bar = (w, h) => div().w(w).max_w_full().h(h).rounded(4).bg(t.raised);
+        placeholders.child(
+          line()
+            .flex_none()
+            .h(64)
+            .gap(18)
+            .px(10)
+            .border_b(1)
+            .border_color(t.border)
+            .child(bar(60, 10))
+            .child(v_flex().flex_1().min_w(0).gap(9).child(bar(width, 12)).child(bar(125, 9))),
+        );
+      }
+      return root.child(placeholders);
+    }
+    if (queue) {
+      const on = s.paused === false;
+      const ask = (cmd) => {
+        if (typeof s.paused !== 'boolean' || this.error) return;
+        reset();
+        this.globalAction = cmd;
+      };
+      const controls = line().flex_wrap();
+      const toggle = click('autopilot', () => ask(on ? 'pause' : 'resume'))
+        .w(34)
+        .h(20)
+        .p(3)
+        .rounded(10)
+        .bg(on ? lime(t) : t.muted)
+        .tooltip(on ? 'Turn Autopilot off' : 'Turn Autopilot on');
+      if (on) toggle.justify_end();
+      toggle.child(div().size(14).rounded(7).bg('#ffffff'));
+      controls
+        .child(toggle)
+        .child(
+          text('Autopilot ' + (s.paused === undefined ? '…' : on ? 'on' : 'off')).font_medium(),
+        )
+        .child(text(on ? 'All projects' : 'All projects · automatic starts paused', t.muted, 12));
+      if (this.limit != null) controls.child(text('·   ' + this.limit + ' at once', t.muted, 12));
+      controls
+        .child(div().flex_1())
+        .child(button('check-tracker', 'Check GitHub', () => ask('refresh')));
+      root.child(controls);
+      if (this.globalAction) {
+        const cmd = this.globalAction;
+        const prompt = {
+          resume: 'Turn on Autopilot for all projects? Queued work can start immediately.',
+          pause:
+            'Turn off Autopilot for all projects? Running jobs finish. Manual requests can still start.',
+          refresh:
+            'Check trackers for all projects? This can queue work and start jobs if Autopilot is on.',
+        }[cmd];
+        root.child(
+          line()
+            .flex_wrap()
+            .child(text(prompt).flex_1())
+            .child(button('cancel-global', 'Cancel', reset))
+            .child(button('confirm-global', 'Confirm', (cx) => this.load(cx, [cmd]), true)),
+        );
+      }
+    }
+    const toolbar = line().flex_wrap();
+    if (queue) {
+      for (const filter of ['active', ...priorities, 'waiting', 'history']) {
+        const count = rows.filter((r) => matches(r, filter)).length;
+        if (
+          !count &&
+          (priorities.includes(filter) || filter === 'waiting') &&
+          this.filter !== filter
+        )
+          continue;
+        const active = filter === this.filter;
+        toolbar.child(
+          click('filter-' + filter, () => {
+            reset();
+            this.filter = filter;
+          })
+            .rounded(6)
+            .px(10)
+            .h(30)
+            .bg(active ? t.selected : t.background)
+            .hover((st) => st.bg(t.hover))
+            .child(
+              text(
+                filter[0].toUpperCase() + filter.slice(1),
+                active ? t.foreground : t.muted,
+              ).font_medium(),
+            )
+            .child(text(count, active ? t.accent : t.muted, 12)),
+        );
+      }
+    } else if (board) {
+      toolbar.child(text(visible.length + ' tickets', t.muted, 12));
+    } else
+      toolbar.child(
+        text(visible.length + (visible.length === 1 ? ' pull request' : ' pull requests'), t.muted),
+      );
+    toolbar
+      .child(div().flex_1())
+      .child(
+        Input.new(this.input)
+          .w(240)
+          .h(31)
+          .px(10)
+          .rounded(6)
+          .border_1()
+          .border_color(t.border)
+          .bg(t.canvas)
+          .text_size(13)
+          .text_color(t.foreground),
+      );
+    if (this.query)
+      toolbar.child(
+        button('clear', 'Clear', () => {
+          this.input.set_value('');
+          this.query = '';
+          reset();
+        }),
+      );
+    root.child(toolbar);
+    const note =
+      this.error ||
+      this.reviewWarning ||
+      (s.guards?.fresh || s.guards?.changed?.length
+        ? 'Guard approval required in Blockodile'
+        : s.warn) ||
+      this.message;
+    if (note)
+      root.child(
+        text(note, this.error ? t.blocked : t.accent)
+          .truncate()
+          .tooltip(clean(note)),
+      );
+    if (this.page === 'Reviews')
+      return root.child(reviews(this, visible, { t, text, line, button, click, spinner }));
+    if (board && rows.length)
+      return root.child(kanban(this, rows, visible, { t, text, line, button, reset, spinner }));
+    const list = v_flex()
+      .id(this.page + '-' + this.filter)
+      .flex_1()
+      .min_h(0)
+      .overflow_y_scrollbar();
+    if (
+      (!queue || this.filter !== 'active' || this.query) &&
+      !visible.length &&
+      !this.busy &&
+      !this.error
+    )
+      list.child(
+        text(
+          this.query
+            ? 'No matches in this view'
+            : queue && this.filter === 'active'
+              ? 'Queue clear. Find past runs in History.'
+              : 'No entries',
+          t.muted,
+        ).py(20),
+      );
+    const recent =
+      queue && this.filter === 'active' && !this.query
+        ? rows.filter((r) => archived(r) && !r.inFlow && r.today).sort(byFinish)
+        : [];
+    const earlier = this.earlier ? recent : recent.slice(-3);
+    const queued = visible.filter((r) => r.status === 'queued');
+    const current = visible.filter((r) => r.status !== 'queued');
+    const history = queue && this.filter === 'history';
+    if (recent.length > 3)
+      list.child(
+        click('earlier', () => {
+          this.earlier = !this.earlier;
+        })
+          .pl(82)
+          .py(6)
+          .child(
+            text(
+              this.earlier ? 'Hide earlier runs' : 'Show ' + (recent.length - 3) + ' earlier today',
+              t.muted,
+              12,
+            ),
+          ),
+      );
+    const display = !queue
+      ? visible
+      : history
+        ? visible.sort(byFinish).reverse()
+        : [...earlier, ...current, ...queued];
+    const reorderable =
+      queue && !this.error && !this.globalAction && !this.pending && queued.length > 1;
+    const showNow = queue && !history && this.filter === 'active';
+    display.forEach((r, index) => {
+      if (showNow && index === earlier.length) list.child(track.now(s.clock));
+      if (queue && r === queued[0]) list.child(track.next(reorderable));
+      const key = keyOf(r);
+      const status =
+        r.status || (board ? (r.ready ? 'ready' : 'open') : r.isDraft ? 'draft' : 'open');
+      const color =
+        status === 'queued'
+          ? t.accent
+          : status === 'paused'
+            ? t.ansi3
+            : status === 'running'
+              ? t.working
+              : ['failed', 'blocked', 'flagged'].includes(status)
+                ? t.blocked
+                : t.muted;
+      const selected = this.selected === key;
+      const pos = queue && positions.get(key);
+      const card = queue && !pos && !archived(r);
+      const running = queue && status === 'running';
+      const row = v_flex()
+        .flex_none()
+        .border_b(queue ? 0 : 1)
+        .border_color(t.border)
+        .bg(selected ? t.raised : t.background);
+      const top = line()
+        .pr(10)
+        .hover((st) => st.bg(t.hover))
+        .gap(5);
+      if (pos && reorderable) {
+        const dragging = this.drag?.id === key;
+        const grip = v_flex()
+          .id('grip-' + key)
+          .w(28)
+          .h(40)
+          .items_center()
+          .justify_center()
+          .gap(2)
+          .rounded(5)
+          .cursor_grab()
+          .hover((st) => st.bg(t.selected))
+          .on_mouse_down('left', (_, cx) => {
+            if (this.busy) return;
+            this.drag = { id: key, from: pos, to: null };
+            cx.notify();
+          });
+        for (let i = 0; i < 3; i++) {
+          const dot = () =>
+            div()
+              .size(3)
+              .rounded(2)
+              .bg(dragging ? t.accent : t.muted);
+          grip.child(line().gap(2).child(dot()).child(dot()));
+        }
+        top.child(grip);
+        row
+          .relative()
+          .id('drop-' + key)
+          .on_mouse_move((e, cx) => {
+            if (!this.drag || e.pressed_button !== 'left') return;
+            this.drag.bounds = e.bounds;
+            if (this.drag.to !== pos) {
+              this.drag.to = pos;
+              cx.notify();
+            }
+          });
+        if (dragging) row.opacity(0.55);
+        else if (this.drag?.to === pos) {
+          const marker = div().absolute().left(0).right(0).h(2).bg(t.accent);
+          row.child(this.drag.from < pos ? marker.bottom(0) : marker.top(0));
+        }
+      }
+      const title = click('row-' + index, () => {
+        reset();
+        if (!selected) this.selected = key;
+      })
+        .flex_1()
+        .min_w(0)
+        .gap(12)
+        .px(10)
+        .py(10);
+      if (!queue) title.child(text(status, color, 12).w(78).truncate());
+      const ref = r.key || (r.repo && r.number ? r.repo + '#' + r.number : key);
+      const shortRef = String(ref).replace(/^([^/]+\/)?([^/#]+)#(\d+)$/, '$2 #$3');
+      const [work, fallback] = queueWork(r);
+      const pr = ['review', 'findings', 'fix', 'workflow'].includes(r.kind);
+      const target = r.flow?.number
+        ? r.flow.key.split('/').pop() + '  →  PR #' + r.flow.number
+        : pr && r.number
+          ? (r.repo || '').split('/').pop() + ' PR #' + r.number
+          : shortRef;
+      const paired = ['review', 'findings'].includes(r.kind) && r.project?.review?.paired;
+      const meta = [
+        queue && !card && (r.kind === 'workflow' ? 'Merged' : work),
+        !card && (queue ? target : ref),
+        queue && !pos && !running && status,
+        card && r.branch,
+        card && r.sha?.slice(0, 7),
+        card && paired && 'PR Review Toolkit + Ponytail',
+        r.model,
+        r.ci,
+        r.decision,
+        pos && r.manual && 'Manual start requested',
+      ]
+        .filter(Boolean)
+        .join('   ·   ');
+      const heading = v_flex().flex_1().min_w(0).gap(3);
+      if (card)
+        heading.child(
+          text(work + '   ·   ' + target, running ? lime(t) : color, 12)
+            .font_medium()
+            .truncate(),
+        );
+      heading.child(
+        text(r.title || key, t.foreground, 14)
+          .font_medium()
+          .truncate(),
+      );
+      if (meta) heading.child(text(meta, t.muted, 12).truncate().tooltip(clean(meta)));
+      title.child(heading);
+      top.child(title);
+      if (running && r.elapsed != null)
+        top.child(text(r.elapsed + (r.limit > 0 ? ' of ' + r.limit : '') + ' min', t.muted, 12));
+      const request = (...args) => {
+        this.globalAction = null;
+        this.selected = key;
+        this.pending = args;
+        this.message = '';
+      };
+      if (queue && !this.error && !this.pending && !this.globalAction) {
+        if (pos || status === 'paused')
+          top.child(
+            button(
+              'quick-' + key,
+              pos ? 'Start' : 'Resume',
+              () => request(pos ? 'start' : 'unpause', key),
+              pos === 1,
+            ).w(78),
+          );
+      }
+      row.child(top);
+      if (card || r.kind === 'workflow' || (r.flow?.number && pos)) {
+        const content = v_flex().px(12).pb(12).gap(10);
+        if (r.flow) {
+          const steps = line().flex_wrap().gap(6);
+          r.flow.labels.forEach((name, i) => {
+            const complete = r.flow.done.includes(i);
+            const here = i === r.flow.index;
+            // A clean first pass skips both optional steps.
+            if ((i === 2 || i === 3) && !complete && !here && !(i === 3 && r.flow.index === 2))
+              return;
+            if (i) steps.child(text('›', t.muted, 12));
+            const chip = line().gap(4).px(6).py(3).rounded(5);
+            if (here) chip.bg(t.selected);
+            if (here && running) chip.child(spinner());
+            chip.child(
+              text(
+                (complete ? '✓ ' : '') + name,
+                here ? (running ? lime(t) : t.foreground) : complete ? t.accent : t.muted,
+                12,
+              ).font_medium(),
+            );
+            steps.child(chip);
+          });
+          content.child(steps);
+          if (r.flow.open > 0)
+            content.child(
+              text(
+                r.flow.open + ' open review finding' + (r.flow.open === 1 ? '' : 's'),
+                t.ansi3,
+                12,
+              ),
+            );
+        }
+        const activity =
+          [r.doing, r.wait, r.note].find((value) => value && !/^running[. …]*$/i.test(value)) ||
+          (running ? fallback : status);
+        content.child(
+          text(activity, running ? t.foreground : r.status === 'failed' ? t.ansi1 : t.ansi3)
+            .truncate()
+            .tooltip(clean(activity)),
+        );
+        if (running && r.limit > 0 && r.elapsed != null)
+          content.child(runningBar(t, r.elapsed, r.limit));
+        if (!this.error && !this.pending && !this.globalAction) {
+          const actions = line().flex_wrap();
+          if (r.flow?.number)
+            actions.child(
+              button('review-' + key, 'View PR #' + r.flow.number, (cx) => {
+                reset();
+                this.page = 'Reviews';
+                this.selected = r.repo + '#' + r.flow.number;
+                this.query = '';
+                this.input.set_value('');
+                this.load(cx);
+              }),
+            );
+          if (running && r.kind !== 'workflow')
+            actions.child(
+              button('focus-' + key, 'Open session', (cx) =>
+                this.load(cx, ['focus', key, '--attach-info']),
+              ),
+            );
+          if (running && r.kind !== 'workflow')
+            actions.child(button('pause-' + key, 'Pause', () => request('pause', key)));
+          if (status === 'flagged')
+            actions
+              .child(button('approve-' + key, 'Approve', () => request('approve', key), true))
+              .child(button('skip-' + key, 'Skip', () => request('skip', key)));
+          if (status === 'failed')
+            actions.child(button('retry-' + key, 'Retry', () => request('retry', key)));
+          if (r.flow?.number || running || ['flagged', 'failed'].includes(status))
+            content.child(actions);
+        }
+        row.child(content);
+      }
+      if (selected && !this.globalAction) {
+        const detail = v_flex().pl(46).pr(14).pb(12).gap(10);
+        if (!queue) detail.child(text(r.title || key).font_medium());
+        const info = [!card && (r.wait || r.doing || r.note), r.url || key]
+          .filter(Boolean)
+          .join('   ·   ');
+        detail.child(text(info, t.muted, 12));
+        const actions = line().flex_wrap();
+        if (this.pending) {
+          const action = this.pending;
+          const [cmd, target] = action;
+          const verb = {
+            start: 'Start',
+            unpause: 'Resume',
+            retry: 'Retry',
+            pause: 'Pause',
+            approve: 'Approve',
+            skip: 'Skip',
+          }[cmd];
+          detail.child(
+            text(
+              verb +
+                ' ' +
+                target +
+                '?' +
+                (['start', 'unpause'].includes(cmd)
+                  ? ' This can run even with Autopilot off.'
+                  : ''),
+            ),
+          );
+          actions
+            .child(
+              button('cancel', 'Cancel', () => {
+                this.pending = null;
+              }),
+            )
+            .child(button('confirm', 'Confirm', (cx) => this.load(cx, action), true));
+        } else if (!this.error) {
+          const add = (name, ...args) =>
+            actions.child(button('act-' + name, name, () => request(...args)));
+          if (queue) {
+            if (pos) add('Pause', 'pause', key);
+          }
+        }
+        row.child(detail.child(actions));
+      }
+      list.child(queue ? track.wrap(r, pos, row) : row);
+    });
+    if (showNow && !visible.length && !this.busy && !this.error && !this.query)
+      list.child(track.now(s.clock)).child(text('Queue clear', t.muted).pl(82));
+    root.child(list);
+    if (queue)
+      root.child(
+        line()
+          .border_t(1)
+          .border_color(t.border)
+          .pt(10)
+          .justify_end()
+          .child(
+            text(
+              rows.filter((r) => r.status === 'running').length +
+                ' running   ·   ' +
+                positions.size +
+                ' waiting',
+              t.muted,
+              12,
+            ),
+          ),
+      );
+    return root;
+  }
+}
