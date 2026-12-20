@@ -1,0 +1,9 @@
+{
+  "name": "Blockodile TypeScript workspace",
+  "image": "node:24-bookworm",
+  "remoteUser": "node",
+  "remoteEnv": {
+    "PATH": "/home/node/.local/bin:${containerEnv:PATH}"
+  },
+  "postCreateCommand": "npm install -g --prefix ~/.local \"$(node -p 'require(\"./package.json\").packageManager')\" && pnpm install --frozen-lockfile && pnpm --filter @blockodile/core build"
+}

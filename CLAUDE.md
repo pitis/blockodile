@@ -129,8 +129,8 @@ The website: `pnpm --filter @blockodile/web dev`, at
 
 ## Git
 
-- **Never `--no-verify`.** There is no CI: the husky hooks (`quality:check`) and `make check`
-  before every push are the whole gate. Fix the cause or stop and ask.
+- **Never `--no-verify`.** Keep the husky hooks (`quality:check`) and run `make check` before every
+  push. GitHub Actions also checks pull requests and pushes to main on macOS. Fix the cause or stop and ask.
 - **Never force-push, never rebase a pushed branch.** To catch up: `git fetch origin main &&
 git merge origin/main`. Same for `commit --amend` or `reset --hard` on pushed commits.
 - One feature = one PR; review fixes go on the same branch.

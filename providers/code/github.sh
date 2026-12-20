@@ -80,6 +80,7 @@ case "${1:-}" in
     gh api graphql -f q="is:pr is:open author:@me sort:updated-desc${GITHUB_OWNER:+ user:$GITHUB_OWNER}" \
       -f query='query($q: String!) { viewer { login } search(query: $q, type: ISSUE, first: 100) {
       nodes { ... on PullRequest { number url title isDraft updatedAt headRefName headRefOid repository { nameWithOwner } reviewDecision mergeable
+        closingIssuesReferences(first: 50) { nodes { number repository { nameWithOwner } } }
         reviewRequests(first: 10) { nodes { requestedReviewer { ... on User { login } } } }
         reviews(last: 40) { nodes { author { login } authorAssociation state body submittedAt
           comments(first: 30) { nodes { body replyTo { id } } } } }
@@ -88,6 +89,7 @@ case "${1:-}" in
       | jq -c '.data.viewer.login as $me | .data.search.nodes[] | select(.number)
         | [.reviews.nodes[] | select(.author.login != null and .author.login != $me)] as $others
         | {repo: .repository.nameWithOwner, number, url, title, isDraft, updatedAt, branch: .headRefName, sha: (.headRefOid // ""),
+           closing: [.closingIssuesReferences.nodes[]? | select(.number) | "\(.repository.nameWithOwner)#\(.number)"],
            decision: (.reviewDecision // ""),
            ci: (.commits.nodes[0].commit.statusCheckRollup.state // ""), mergeable: (.mergeable // ""),
            # A failed GitHub Actions job starts a CI round (#118); an external gate (SonarCloud) does not.
@@ -105,9 +107,15 @@ case "${1:-}" in
   merged)  # My PRs merged since the day $2 (YYYY-MM-DD), GITHUB_OWNER's as review-requests' are: what moves their tickets on.
     # shortcut: the first 100; a check runs every few minutes, so only a week's catch-up on the first one could have more.
     [[ "${2:-}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || die "usage: merged <YYYY-MM-DD>"
-    gh search prs --author=@me --merged-at ">=$2" ${GITHUB_OWNER:+--owner "$GITHUB_OWNER"} \
-      --json number,repository,url,title --limit 100 \
-      | jq -c '.[] | {repo: .repository.nameWithOwner, number, url, title}' ;;
+    # Read closing links in the search itself, including PRs with a plain-language title.
+    api graphql -f q="is:pr is:merged author:@me merged:>=$2${GITHUB_OWNER:+ user:$GITHUB_OWNER}" \
+      -f query='query MergedTickets($q: String!) { search(query: $q, type: ISSUE, first: 100) {
+        nodes { ... on PullRequest { number url title repository { nameWithOwner }
+          closingIssuesReferences(first: 50) { nodes { number state repository { nameWithOwner } } }
+        } } } }' | jq -c '.data.search.nodes[] | select(.number)
+        | .repository.nameWithOwner as $repo
+        | {repo:$repo, number, url, title, closing: [.closingIssuesReferences.nodes[]?
+            | select(.state=="CLOSED" and .repository.nameWithOwner==$repo) | "\($repo)#\(.number)"]}' ;;
   review-text)
     safe_repo "$2" "$3"
     # The team's reviews that ask or say something, with their inline comments: what a fix round answers. Only the

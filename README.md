@@ -115,13 +115,19 @@ every few minutes (launchd / cron)
 Once a ticket's PRs of mine are merged (none still open), Autopilot moves it on to the tracker's merged status
 (`JIRA_MERGED_STATUS`, `LINEAR_MERGED_STATUS`, `GITHUB_MERGED_STATUS` for a Projects card; unset, a Projects card goes
 to Done and a Jira or Linear ticket stays): only from
-its start or review status, never a Jira epic. A PR's ticket is its title's key, `KEY: …` as runs write it or `[KEY] …`.
-Each ticket is checked once; the first check looks back 7 days, then from the day of the last one.
+its start or review status, never a Jira epic. On each tick or Refresh, Blockodile checks the ticket key in
+the PR title (`KEY: …` or `[KEY] …`) and the closed issues that GitHub links to the merged PR
+in the same repository. Each PR and ticket pair is checked independently. The first check looks
+back seven days and later checks include the day before the last check.
 
 Runs never merge or deploy. Each project keeps new worktrees under `<project>/.blockodile/worktrees/`.
 Blockodile matches the repository to a saved project folder by its Git origin. If there is no unique
 match, it uses `$WORKSPACE/<repo>/.blockodile/worktrees/`. The managed clone still supplies Git history.
-Existing worktrees under `$WORKSPACE/.worktrees/` stay in place and remain available for cleanup.
+Blockodile checks for merged PRs during scans and once a minute while the desktop window is active,
+even with Autopilot paused. Once all of a run's PRs have merged, it removes clean, idle worktrees
+that it can match to those PRs, including older ones under `$WORKSPACE/.worktrees/`. It keeps
+branches and logs. A worktree with local edits, unpushed commits or private ignored files stays
+in place and gets checked again later. Use `blockodile disk` to see what the cleanup checks found.
 
 For Codex tickets, **Workflow → Development** selects the implementation worker and the model for
 ticket screening and review classification. GPT-6 Luna at low effort handles those short tasks by
@@ -429,7 +435,9 @@ A provider is one executable script; autopilot calls it with a command and reads
   - `pr-state <repo> <n>` → `OPEN`, `MERGED` or `CLOSED`
   - `pr-head <repo> <n>` → `{"sha", "branch", "base", "draft", "state", "title", "url", "mine", "fork"}`: what a PR's
     own review is keyed on (`mine`: you opened it; `fork`: its branch is another repository's). It fails when your
-    login can't be read. GitHub only, for now: the review by itself also asks for `CODE_HOST=github`. The other hosts print only `{"branch"}`, which is all the wiki's check reads
+    login can't be read. GitHub only, for now: the review by itself also asks for `CODE_HOST=github`. Other hosts supply
+    `{"branch", "sha", "state", "url", "fork"}` for the wiki and merged worktree cleanup. Cleanup requires
+    `MERGED`, a matching URL, a full commit ID and an explicit `false` for `fork`
   - `pr-behind <repo> <n> <head> <base>` → `{"behind", "ahead", "baseTip"}`: how far the head is behind the base
     branch as GitHub has it now (its compare), never the PR's cached base commit. GitHub only: what `sync` checks
   - `rules-file <repo> <ref> [path]` → the requested project file (default `.blockodile/review.md`) on that branch; nothing, and exit 0, when the
@@ -440,7 +448,7 @@ A provider is one executable script; autopilot calls it with a command and reads
     from `providers/common.sh` (your own comments that nobody else edited are headed `--- your comment:`,
     which nobody else's text can produce)
   - `mine` → one line per open PR of mine, most recently updated first: `{"repo", "number", "url", "title", "isDraft",
-    "updatedAt", "branch", "sha", "decision", "ci", "ciRed", "mergeable", "requested", "reviewers", "commented", "asks"}` (GitHub's review
+    "updatedAt", "branch", "sha", "decision", "ci", "ciRed", "mergeable", "requested", "reviewers", "commented", "asks", "closing"}` (GitHub's review
     decision, status-check rollup and mergeable state; `requested` the logins asked to review, `reviewers` each one's
     latest `{"login", "state"}`, `commented` how many comment reviews others left, `asks` the reviews a fix round answers
     as `{"at", "by", "trusted"}`: change requests, and comments that open a thread or hold a question, a "must fix",
@@ -452,7 +460,7 @@ A provider is one executable script; autopilot calls it with a command and reads
     collaborators, and the comma-separated outsiders a round took), with their inline comments, as plain text built
     with `PR_TEXT_JQ`: what a fix round reads and what is screened. Needed only by a host with
     `mine`
-  - `merged <YYYY-MM-DD>` → one line per PR of mine merged since that day: `{"repo", "number", "url", "title"}` (GitHub;
+  - `merged <YYYY-MM-DD>` → one line per PR of mine merged since that day: `{"repo", "number", "url", "title", "closing"}` (GitHub supplies closed issue keys in `closing`,
     the others answer nothing so far)
   - `mentions <since>` → one line per comment by someone else that @-mentions me, made after `since` (an ISO time):
     `{"repo", "number", "url", "title", "by", "trusted", "at", "link", "body", "threadOutsiders"}`, `trusted` when its
