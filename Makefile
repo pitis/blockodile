@@ -1,4 +1,4 @@
-.PHONY: worktree worktree-setup update check
+.PHONY: worktree worktree-setup update check check-engine check-terminal check-workspace
 
 worktree:
 	scripts/worktree.sh new "$(name)" "$(branch)" $(base)
@@ -10,8 +10,15 @@ update:
 	scripts/update.sh
 
 check:
+	$(MAKE) -j3 check-engine check-terminal check-workspace
+
+check-engine:
 	test/run.sh
+
+check-terminal:
 	cd apps/terminal-pr && cargo fmt --check && cargo test --locked && cargo clippy --locked --all-targets -- -D warnings
+
+check-workspace:
 	pnpm quality:check
 
 .PHONY: terminal herdr-app

@@ -26,10 +26,9 @@
       "outputs": []
     },
     "test": {
-      "passThroughEnv": ["CI"],
+      "env": ["CI", "BLOCKODILE_TEST_RUNTIME", "CODEX_SANDBOX_NETWORK_DISABLED"],
       "dependsOn": ["^build"],
-      "outputs": [],
-      "cache": false
+      "outputs": []
     }
   }
 }

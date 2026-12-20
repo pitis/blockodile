@@ -2,6 +2,16 @@
 # Offline tests: fake curl, gh and claude answer from test/fixtures, so no accounts are needed.
 # Run: test/run.sh (bash 5+)
 set -uo pipefail
+# Each suite runs in a separate process with its own fixtures and state.
+suites=(automations engine codex reviews sync wiki comments disk providers install)
+if [ "$#" = 0 ] || [ "$1" = --list ]; then
+  if [ "$#" = 0 ]; then
+    printf '%s\n' "${suites[@]}" | xargs -P "${TEST_JOBS:-6}" -n 1 "$BASH" "$0"
+  else
+    printf '%s\n' "${suites[@]}"
+  fi
+  exit $?
+fi
 ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
 T="$(mktemp -d)"
 trap 'chflags -R nouchg "$T" 2>/dev/null; rm -rf "$T"' EXIT
@@ -35,6 +45,25 @@ for n in osascript terminal-notifier notify-send; do
 done
 [ "$fails" = 0 ] || { echo "stopping: the tests would notify on this screen"; exit 1; }
 
+A="$ROOT/autopilot.sh"
+ask() { jq --argjson n "$1" --arg who "$2" --arg as "$3" --arg st "$4" --arg b "$5" --arg at "$6" --argjson c "${7:-[]}" \
+  '.data.search.nodes[$n].reviews.nodes += [{author: {login: $who}, authorAssociation: $as, state: $st, body: $b, submittedAt: $at, comments: {nodes: $c}}]'; }
+gh_issue() { jq -n --args 'def n($w; $b): ($w | split(":")) as [$a, $e] | {body: $b, author: {login: $a},
+    userContentEdits: ([($e // "") | split(",")[]] | {totalCount: length, nodes: map({editor: {login: .}})})};
+  $ARGS.positional as $p | {data: {repository: {issue: (n($p[0]; $p[1]) + {title: "Dark mode", url: "https://github.com/acme/web/issues/4",
+    comments: {pageInfo: {hasNextPage: false}, nodes: [range(2; $p | length; 2) as $i | n($p[$i]; $p[$i + 1])]}})}}}' "$@" > "$T/issue.json"; }
+jq -n '{issues: [{key: "ABC-5", fields: {summary: "Going", status: {name: "In Progress", statusCategory: {key: "indeterminate"}}, assignee: null}},
+  {key: "ABC-6", fields: {summary: "Shipped", status: {name: "Closed", statusCategory: {key: "done"}}, assignee: null}}]}' > "$T/jira-rest.json"
+jq '.items[0].status = "In Review"' "$ROOT/test/fixtures/gh-project-items.json" > "$T/in-review.json"
+
+H="$ROOT/hooks/protect-autopilot.sh"
+hook() { jq -nc --arg c "${3:-$T}" --arg t "$1" --arg v "$2" \
+  'if $t == "Bash" then {tool_name: $t, tool_input: {command: $v}, cwd: $c}
+   elif ($t | IN("Grep", "Glob", "LS")) then {tool_name: $t, tool_input: {path: $v, pattern: "TOKEN"}, cwd: $c}
+   else {tool_name: $t, tool_input: {file_path: $v}, cwd: $c} end' \
+  | "$H" >/dev/null 2>&1; echo $?; }
+
+providers_tests() {
 echo "# tickets: jira"
 cfg 'JIRA_URL=https://acme.atlassian.net' 'JIRA_EMAIL=a@b.c' 'JIRA_TOKEN=t'
 eq "list" 'ABC-1|Story|https://acme.atlassian.net/browse/ABC-1 ABC-2|Bug|https://acme.atlassian.net/browse/ABC-2' \
@@ -102,8 +131,6 @@ eq "so does a board whose issues Jira won't give" "jira.sh: couldn't read board 
 eq "with Jira's own reason when it gives one" "jira.sh: couldn't read board 7: Board 7 does not exist" \
   "$(FAKE_CURL_FAIL='board/7 ' FAKE_CURL_FAIL_BODY='{"errorMessages":["Board 7 does not exist"]}' JIRA_BOARD=7 p tickets jira board 2>&1 | tail -1)"
 fails_ok "the board needs JIRA_BOARD" p tickets jira board
-jq -n '{issues: [{key: "ABC-5", fields: {summary: "Going", status: {name: "In Progress", statusCategory: {key: "indeterminate"}}, assignee: null}},
-  {key: "ABC-6", fields: {summary: "Shipped", status: {name: "Closed", statusCategory: {key: "done"}}, assignee: null}}]}' > "$T/jira-rest.json"
 : > "$FAKE_LOG"
 eq "board all lists every status, saying what can start and what's done" "ABC-3|To Do|true|false ABC-4|Selected|true|false ABC-5|In Progress|false|false ABC-6|Closed|false|true" \
   "$(FAKE_JIRA_REST="$T/jira-rest.json" JIRA_BOARD=7 p tickets jira board all | jq -r '[.key, .status, .ready, .done] | join("|")' | paste -sd' ' -)"
@@ -305,10 +332,6 @@ eq "github: a closed issue is done" "false|true" \
   "$(p tickets github done 'acme/web#4')|$(FAKE_ISSUE_STATE=CLOSED p tickets github done 'acme/web#4')"
 has "show has body and comments" $'Follow the OS setting.\n--- comment by dev2:\nAnd a toggle' "$text"
 # A GitHub ticket as GraphQL gives it: $1 the description's "author:editor,editor", $2 its text, then a comment's each.
-gh_issue() { jq -n --args 'def n($w; $b): ($w | split(":")) as [$a, $e] | {body: $b, author: {login: $a},
-    userContentEdits: ([($e // "") | split(",")[]] | {totalCount: length, nodes: map({editor: {login: .}})})};
-  $ARGS.positional as $p | {data: {repository: {issue: (n($p[0]; $p[1]) + {title: "Dark mode", url: "https://github.com/acme/web/issues/4",
-    comments: {pageInfo: {hasNextPage: false}, nodes: [range(2; $p | length; 2) as $i | n($p[$i]; $p[$i + 1])]}})}}}' "$@" > "$T/issue.json"; }
 gh_issue me "Don't touch .env" me "nor .env.local" 'me:me' "fixed .env typo"
 text="$(FAKE_GH_ISSUE="$T/issue.json" p tickets github show 'acme/web#4' | jq -r .text)"
 eq "show heads your own description and comments as yours, also ones only you edited" 3 "$(grep -c '^--- your comment:$' <<<"$text")"
@@ -366,7 +389,6 @@ eq "list: Todo issues assigned to me only" "acme/web#4" "$(p tickets github list
 has "start moves the card" "gh project item-edit --id PVTI_1 --project-id PVT_3 --field-id F_status --single-select-option-id o2" "$(calls)"
 : > "$FAKE_LOG"; GITHUB_REVIEW_STATUS='in review' p tickets github review 'acme/web#4'
 has "review moves it to the review status, whatever its case" "--single-select-option-id o3" "$(calls)"
-jq '.items[0].status = "In Review"' "$ROOT/test/fixtures/gh-project-items.json" > "$T/in-review.json"
 : > "$FAKE_LOG"
 eq "merged moves a card in review to the merged status" "moved from In Review" "$(FAKE_PROJECT_ITEMS="$T/in-review.json" p tickets github merged 'acme/web#4' Merged)"
 has "on its board" "gh project item-edit --id PVTI_1 --project-id PVT_3 --field-id F_status --single-select-option-id o4" "$(calls)"
@@ -580,8 +602,6 @@ eq "asks: change requests and comments with something to act on, who asked and w
   '[{"at":"2026-11-03T08:00:00Z","by":"dev5","trusted":true},{"at":"2026-11-03T08:50:00Z","by":"dev8","trusted":false}]|retry-502' \
   "$(p code github mine | sed -n 2p | jq -r '[(.asks | sort_by(.at) | tojson), .branch] | join("|")')"
 eq "an empty comment, a reply in a thread or one without anything to act on isn't one" '["dev2"]' "$(p code github mine | head -1 | jq -c '[.asks[].by]')"
-ask() { jq --argjson n "$1" --arg who "$2" --arg as "$3" --arg st "$4" --arg b "$5" --arg at "$6" --argjson c "${7:-[]}" \
-  '.data.search.nodes[$n].reviews.nodes += [{author: {login: $who}, authorAssociation: $as, state: $st, body: $b, submittedAt: $at, comments: {nodes: $c}}]'; }
 ask 2 a1 CONTRIBUTOR COMMENTED "must-fix the typo" 2026-11-05T01:00:00Z < "$ROOT/test/fixtures/gh-mine.json" \
   | ask 2 a2 FIRST_TIME_CONTRIBUTOR COMMENTED "Blocking." 2026-11-05T01:01:00Z \
   | ask 2 a3 COLLABORATOR COMMENTED "" 2026-11-05T01:02:00Z '[{"body": "this leaks", "replyTo": null}]' \
@@ -645,8 +665,10 @@ eq "a comment of yours without dates is screened" 1 "$(grep -c '^--- comment by 
 cfg 'BITBUCKET_USER=u' 'BITBUCKET_TOKEN=t'
 fails_ok "needs REPOS" p code bitbucket review-requests
 
+}
+
+engine_tests() {
 echo "# engine"
-A="$ROOT/autopilot.sh"
 cfg 'RUN_EFFORT=xhigh' 'RUN_EFFORT_BY_KIND="bug=high ticket=medium ticket=highest"' 'RUN_MODEL=opus' 'RUN_MODEL_BY_KIND="ticket=sonnet bug=opus[1m] fix=--evil"' 'RUN_MINUTES_BY_REPO="other/repo=9 ABC=2"' 'REVIEW_RULES="no debug logs"' 'REVIEW_RULES_BY_REPO="other/repo: not this one | ABC: every fix has a test | group/sub/app: check the migrations"' 'TICKETS=jira' 'CODE_HOST=gitlab' 'JIRA_URL=https://acme.atlassian.net' 'JIRA_EMAIL=a@b.c' 'JIRA_TOKEN=t' \
     'GITLAB_TOKEN=t' 'GITLAB_URL=https://gitlab.example.com' "WORKSPACE=$T/ws" "HERDR_SESSION=autopilot-test-$$" 'SHELL_WAIT=1' 'JIRA_BOARD=7'
 mkdir -p "$T/state" && touch "$T/state/PAUSED"    # nothing may start on its own during the tests
@@ -1555,12 +1577,6 @@ eq "no run when the workspace holds autopilot" "failed|WORKSPACE contains autopi
   "$(jq -r '[.status, .note] | join("|")' "$T/state2/items/ABC-1.json")"
 
 echo "# hook"
-H="$ROOT/hooks/protect-autopilot.sh"
-hook() { jq -nc --arg c "${3:-$T}" --arg t "$1" --arg v "$2" \
-  'if $t == "Bash" then {tool_name: $t, tool_input: {command: $v}, cwd: $c}
-   elif ($t | IN("Grep", "Glob", "LS")) then {tool_name: $t, tool_input: {path: $v, pattern: "TOKEN"}, cwd: $c}
-   else {tool_name: $t, tool_input: {file_path: $v}, cwd: $c} end' \
-  | "$H" >/dev/null 2>&1; echo $?; }
 eq "Edit of autopilot.sh is refused" 2 "$(hook Edit "$ROOT/autopilot.sh")"
 eq "Edit through ../ is refused too" 2 "$(hook Edit "../autopilot.sh" "$ROOT/test")"
 eq "Edit in the workspace is fine" 0 "$(hook Edit "$T/ws/app/src/a.ts")"
@@ -1605,6 +1621,9 @@ eq "writing settings.json is refused" 2 "$(hook Write "$T/settings.json")"
 eq "reading it is fine (no tokens there)" 0 "$(hook Read "$T/settings.json")"
 eq "so is editing it from a shell" 2 "$(hook Bash "jq . x > ~/.config/blockodile/settings.json")"
 
+}
+
+wiki_tests() {
 echo "# my PRs"
 cfg 'CODE_HOST=github' 'REPOS="acme/web acme/api"' "WORKSPACE=$T/ws" "HERDR_SESSION=autopilot-test-$$"
 export AUTOPILOT_STATE="$T/mine" BLOCKODILE_SETTINGS="$T/mine-settings.json"
@@ -1936,6 +1955,9 @@ tk acme-web-25; wt web acme-web-25 src/a.ts; "$A" _work acme-web-25 >/dev/null 2
 eq "a project can opt out of wiki updates" done "$(jq -r .status "$F/acme-web-25.json")"
 rm -f "$BLOCKODILE_SETTINGS" "$FAKE_HERDR/up"; unset FAKE_GH_BRANCH
 
+}
+
+reviews_tests() {
 echo "# a PR Autopilot opened is reviewed by itself (#16)"
 auto_cfg() { cfg 'PR_SCREENSHOTS=0' 'TICKETS=github' 'CODE_HOST=github' 'REPOS="acme/web acme/api"' "WORKSPACE=$T/ws" "HERDR_SESSION=autopilot-test-$$" \
   'REVIEW_SKILLS_BY_REPO="acme/api=other acme/web=review-pr,toolkit:deep-review,--evil"' "$@"; "$A" trust-guards >/dev/null; }
@@ -2418,6 +2440,9 @@ jq '.status = "flagged" | .note = "Needs approval: a pull request contains: sudo
 has "a review held for your Approve is said on the PR too, without what held it" \
   "issues/31/comments -f body=**The review of \`sha12\` did not finish** (it waits for the owner's Approve): nothing of this pull request is reviewed yet." "$(gh_calls)"
 rm -f "$FAKE_HERDR/up"
+}
+
+sync_tests() {
 echo "# mentions"
 cfg 'PR_SCREENSHOTS=0' 'CODE_HOST=github' 'REPOS="acme/web acme/api"' "WORKSPACE=$T/ws" "HERDR_SESSION=autopilot-test-$$"
 export AUTOPILOT_STATE="$T/mention"; F="$AUTOPILOT_STATE/items"
@@ -2686,11 +2711,10 @@ out="$("$A" fix-pr acme/web#88 2>&1)"; rc=$?; chmod u+w "$F"
 eq "a round it couldn't write fails" 1 "$rc"
 has "saying so" "couldn't write $F/fix-acme-web-88.json" "$out"
 echo "# sync before merge (#71)"
-for suite in herdr-app herdr-reviews herdr-settings; do
-  node "$ROOT/test/$suite.mjs" && ok "$suite" || bad "$suite"
+for herdr_suite in herdr-app herdr-reviews herdr-settings; do
+  node "$ROOT/test/$herdr_suite.mjs" && ok "$herdr_suite" || bad "$herdr_suite"
 done
 bash "$ROOT/test/herdr-console.sh" && ok "Herdr console tabs" || bad "Herdr console tabs"
-bash "$ROOT/test/codex-ticket.sh" && ok "Codex ticket and review model" || bad "Codex ticket and review model"
 bash "$ROOT/test/sync.sh" && ok "sync decisions and review handoff" || bad "sync decisions and review handoff"
 S="$F/fix-acme-web-9.json"
 eq "sync wants owner/repo#number" "usage: sync <owner/repo>#<number>" "$("$A" sync 'acme/web#1;x' 2>&1)"
@@ -2936,6 +2960,9 @@ fails_ok "an item file it can't read fails the move: it isn't 'already first'" "
 rm -f "$F/zz-broken.json" "$AUTOPILOT_STATE/PAUSED"
 rm -f "$AUTOPILOT_STATE/limits.env"
 
+}
+
+install_tests() {
 echo "# the agent's launchd job"
 # A new account's Library has no LaunchAgents folder (macOS's user template). launchctl is a fake first on PATH:
 # the real one would load the job into this Mac's own session.
@@ -2986,6 +3013,9 @@ else
   has "and so do its providers" '/issue/ABC-1/transitions {"transition":{"id":"31"}}' "$(calls)"
 fi
 
+}
+
+comments_tests() {
 echo "# steering by comments"
 # talk: comments puts a note on a held item's ticket or PR, and your reply there resumes it.
 export AUTOPILOT_STATE="$T/talk"; F="$AUTOPILOT_STATE/items"
@@ -3283,6 +3313,9 @@ eq "one that can't answer says why" "linear.sh: set LINEAR_API_KEY in config.env
 fails_ok "a key is only a key" "$A" check 'jira:ABC;id' acme/ls
 fails_ok "a repository only a repository" "$A" check jira:ABC 'acme/ls --x'
 
+}
+
+automations_tests() {
 echo "# automations"
 # A prompt of yours on a schedule (#48). The engine's clock is AUTOPILOT_NOW (seconds); days and hours are the zone's.
 export AUTOPILOT_STATE="$T/auto" TZ=Europe/Bucharest LC_ALL=C; F="$AUTOPILOT_STATE/items"; AU="$T/automations"
@@ -3723,7 +3756,11 @@ fails_ok "and its waiting run" test -e "$I"
 fails_ok "one that isn't there is refused" "$A" automation remove daily-digest
 fails_ok "and a name that is a path" "$A" automation remove ../automations
 eq "the others stay" "ci-failure-triage nightly" "$(ls "$AU" | paste -sd' ' -)"
+}
+
+disk_tests() {
 bash "$ROOT/test/merged-worktrees.sh" && ok "merged worktree cleanup" || bad "merged worktree cleanup"
+export LC_ALL=C  # Stable ordering of mixed-case worktree names.
 echo "# disk use by project and ticket, and a cleanup checked again first (#56)"
 cfg 'CODE_HOST=github' "WORKSPACE=$T/dws" "HERDR_SESSION=autopilot-test-$$"
 D() { AUTOPILOT_STATE="$T/dstate" "$A" "$@"; }
@@ -3923,6 +3960,19 @@ eq "group removal clears concrete failures" null "$(jq --arg p "$l2" '.[$p]' "$T
 orphan="$T/dstate/logs/T-12-20261202-101010.jsonl"
 echo orphan > "$orphan"
 has "a genuinely missing item allows log removal" "removed $orphan" "$(D disk clean "$orphan" 2>&1)"
-unset TZ LC_ALL
-echo
-[ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
+}
+
+codex_tests() {
+bash "$ROOT/test/codex-ticket.sh" && ok "Codex ticket and review model" || bad "Codex ticket and review model"
+}
+
+for suite in "${suites[@]}"; do
+  if [ "$suite" = "$1" ]; then
+    declare -F "${suite}_tests" >/dev/null || exit 2
+    "${suite}_tests"
+    [ "$fails" = 0 ] && echo "$suite passed" || { echo "$fails failed"; exit 1; }
+    exit 0
+  fi
+done
+echo "unknown test suite: $1" >&2
+exit 2
