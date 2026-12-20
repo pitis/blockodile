@@ -44,6 +44,9 @@ jobs:
         working-directory: apps/terminal-pr
       - name: Run engine, terminal-pr and workspace checks
         id: checks
+        env:
+          # Keep the CLI watchdog tests from competing with builds on the macOS runner.
+          TURBO_CONCURRENCY: '1'
         run: |
           git config --global user.name 'Blockodile tests'
           git config --global user.email 'tests@example.invalid'
