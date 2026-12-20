@@ -1,0 +1,542 @@
+import { Input, InputState, Popup, Textarea, TextareaState, v_flex } from 'gpui-base';
+import { div } from 'gpui-kit';
+import { exec, home, spaces } from 'herdr';
+
+const sections = {
+  models: 'Models',
+  review: 'Review provider',
+  qa: 'QA checks',
+};
+const tickets = {
+  '': 'Inherit',
+  claude: 'Claude',
+  codex: 'Codex',
+  'gpt-6.3-astra': 'GPT-6.3 Astra',
+};
+const models = {
+  '': 'CLI default',
+  'claude-opus-5-5': 'Opus 5.5',
+  fable: 'Fable',
+  opus: 'Opus',
+  sonnet: 'Sonnet',
+  haiku: 'Haiku',
+};
+const efforts = {
+  '': 'CLI default',
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  xhigh: 'Extra high',
+  max: 'Max',
+};
+const providers = { claude: 'Claude', codex: 'Codex', both: 'Both' };
+export async function store(request) {
+  if (!spaces().some((s) => s.active && s.machine === null))
+    throw Error('Open a local Herdr space to access Blockodile.');
+  const result = await exec(
+    home() + '/Library/Application Support/Blockodile/node',
+    [home() + '/.config/herdr-app/mods/blockodile/settings-store.mjs', JSON.stringify(request)],
+    { timeout: 10000 },
+  );
+  if (result.code !== 0) throw Error(result.stderr || 'Unable to open settings.');
+  return JSON.parse(result.stdout);
+}
+
+export class Preferences {
+  constructor(panel) {
+    this.panel = panel;
+    this.section = 'models';
+    this.scope = 'local';
+    this.folders = new Map();
+    this.fields = [];
+  }
+  release() {
+    for (const field of this.fields) field.release();
+    this.fields = [];
+  }
+  field(value, placeholder, multi = false) {
+    const state = multi
+      ? TextareaState.new({ value, placeholder, rows: 2 })
+      : InputState.new({ value, placeholder });
+    state.on('change', (_, cx) => {
+      this.error = this.message = '';
+      cx.notify();
+    });
+    this.fields.push(state);
+    return state;
+  }
+  row(c) {
+    return {
+      name: this.field(c.name, 'Check name'),
+      run: this.field(c.run, 'Command to run from the project root', true),
+      needs: this.field(c.needs.join(', '), 'Tools, separated by commas'),
+      minutes: this.field(String(c.timeoutMinutes), 'Minutes'),
+      required: c.required,
+    };
+  }
+  draft() {
+    if (this.section === 'models')
+      return { model: this.model.value().trim(), effort: this.effort, ticket: this.ticket };
+    if (this.section === 'review')
+      return {
+        provider: this.provider,
+        ...(this.scope === 'local'
+          ? { rules: this.rules.value(), flow: this.flow, reviewers: this.reviewers.value() }
+          : {}),
+      };
+    return {
+      checks: this.rows.map((c) => ({
+        name: c.name.value().trim(),
+        run: c.run.value(),
+        needs: c.needs
+          .value()
+          .split(',')
+          .map((x) => x.trim())
+          .filter(Boolean),
+        timeoutMinutes: Number(c.minutes.value()),
+        required: c.required,
+      })),
+    };
+  }
+  dirty() {
+    return !!this.doc && JSON.stringify(this.draft()) !== this.saved;
+  }
+  async open(
+    repo = this.repo,
+    section = this.section,
+    folder = this.folders.get(repo),
+    scope = this.scope,
+  ) {
+    this.scope = scope;
+    this.menu = null;
+    this.release();
+    this.doc = null;
+    this.error = this.message = '';
+    this.section = section;
+    this.repo = this.panel.scope.repo;
+    this.folder = folder || this.panel.scope.folder;
+    this.location = this.field(this.folder, 'Absolute checkout path');
+    const doc = await store(this.request());
+    if (section === 'models') {
+      this.model = this.field(doc.model, 'Claude model ID or alias');
+      this.ticket = doc.ticket;
+      this.effort = doc.effort ?? '';
+      this.custom = false;
+      this.models = {
+        ...models,
+        ...(doc.model ? { [doc.model]: models[doc.model] || doc.model } : {}),
+        custom: 'Custom model…',
+      };
+    } else if (section === 'review') {
+      this.provider = doc.provider;
+      if (scope === 'local') {
+        this.rules = this.field(doc.rules || '', 'What should reviewers look for?');
+        this.flow = doc.flow || '';
+        this.reviewers = this.field(
+          doc.reviewers || '',
+          'GitHub usernames, comma separated. Leave empty for none.',
+        );
+      }
+    } else this.rows = doc.checks.map((c) => this.row(c));
+    this.doc = doc;
+    this.saved = JSON.stringify(this.draft());
+    if (section !== 'models' && scope === 'project') this.folders.set(this.repo, this.folder);
+  }
+  request() {
+    return { scope: this.scope, repo: this.repo, folder: this.folder, section: this.section };
+  }
+  run(cx, fn) {
+    this.panel.busy = true;
+    this.panel.background = false;
+    this.panel.error = this.error = this.message = '';
+    cx.spawn(async (cx) => {
+      try {
+        await fn();
+      } catch (e) {
+        this.error = e.message || String(e);
+      } finally {
+        this.panel.busy = false;
+        cx.notify();
+      }
+    });
+  }
+  async save() {
+    if (
+      this.section !== 'models' &&
+      this.scope === 'project' &&
+      this.location.value().trim() !== this.folder
+    )
+      throw Error(
+        'The checkout path changed. Restore it before saving or discard and load the other checkout.',
+      );
+    const change = this.draft();
+    const result = await store({ ...this.request(), version: this.doc.version, change });
+    this.doc.version = result.version;
+    this.saved = JSON.stringify(change);
+    this.message =
+      this.section === 'models' || this.scope === 'local'
+        ? 'Saved locally. Review the changed settings before new runs.'
+        : 'Saved in this checkout. Merge the changes into the default branch to activate them.';
+    if (this.section === 'models' || this.scope === 'local')
+      this.panel.data = await this.panel.snapshot();
+  }
+
+  render({ line, button, text, t, spinner }) {
+    const box = v_flex().flex_1().min_h(0).gap(12);
+    if (this.panel.busy)
+      return box.child(line().child(spinner()).child(text('Updating settings…', t.muted)));
+    const note = (msg, color = t.muted) => text(msg, color, 12);
+    const input = (state, multi = false) =>
+      (multi ? Textarea : Input)
+        .new(state)
+        .flex_1()
+        .min_w(0)
+        .h(multi ? 60 : 32)
+        .px(10)
+        .rounded(6)
+        .border_1()
+        .border_color(t.border)
+        .bg(t.canvas)
+        .text_size(13)
+        .text_color(t.foreground);
+    const group = (id, choices, selected, fn) => {
+      const row = line().flex_wrap();
+      for (const [key, label] of Object.entries(choices))
+        row.child(
+          button(
+            id + '-' + key,
+            label,
+            () => {
+              fn(key);
+              this.message = '';
+            },
+            selected === key,
+          ),
+        );
+      return row;
+    };
+    const dropdown = (id, label, options, selected, choose) => {
+      const trigger = button(id, (options[selected] || selected) + '   ▾', () => {
+        this.menu = this.menu === id ? null : id;
+      })
+        .w(200)
+        .justify_between();
+      const popup = Popup.new(id + '-menu', trigger).anchor('top_left');
+      if (this.menu === id) {
+        const list = v_flex()
+          .w(210)
+          .gap(2)
+          .p(4)
+          .rounded(7)
+          .border_1()
+          .border_color(t.border)
+          .bg(t.canvas)
+          .on_mouse_down_out((_, cx) => {
+            if (this.menu === id) {
+              this.menu = null;
+              cx.notify();
+            }
+          });
+        for (const [key, name] of Object.entries(options)) {
+          list.child(
+            button(
+              id + '-' + key,
+              name,
+              () => {
+                this.menu = null;
+                choose(key);
+                this.message = '';
+              },
+              selected === key,
+            ).justify_start(),
+          );
+        }
+        popup.content(list);
+      }
+      return v_flex().gap(6).child(note(label)).child(popup);
+    };
+    const dirty = this.dirty();
+    const switchTo = (cx, repo, section, folder, scope = this.scope) => {
+      if (dirty) {
+        this.error = 'Save or discard your edits before switching.';
+        return;
+      }
+      this.run(cx, () => this.open(repo, section, folder, scope));
+    };
+    const tabs = line().flex_wrap();
+    for (const [key, label] of Object.entries(sections))
+      tabs.child(
+        button(
+          'settings-' + key,
+          label,
+          (cx) => switchTo(cx, this.repo, key),
+          key === this.section,
+        ),
+      );
+    tabs.child(div().flex_1());
+    if (dirty)
+      tabs
+        .child(note('Unsaved changes', t.blocked))
+        .child(
+          button('discard', 'Discard', (cx) =>
+            this.run(cx, () => this.open(this.repo, this.section, this.folder)),
+          ),
+        )
+        .child(button('save', 'Save changes', (cx) => this.run(cx, () => this.save()), true));
+    box.child(tabs);
+    const local = this.section === 'models' || this.scope === 'local';
+    if (this.section !== 'models') {
+      const scope = line().flex_wrap().child(note('Save to'));
+      for (const [key, label] of Object.entries({ local: 'This Mac', project: 'Repository' }))
+        scope.child(
+          button(
+            'scope-' + key,
+            label,
+            (cx) => switchTo(cx, this.repo, this.section, undefined, key),
+            key === this.scope,
+          ),
+        );
+      if (local) scope.child(note('Only for ' + this.repo + ' · No commit needed'));
+      box.child(scope);
+    }
+    if (!local && this.location) {
+      box.child(
+        line()
+          .child(note('Local checkout'))
+          .child(input(this.location))
+          .child(
+            button('load-folder', 'Load checkout', (cx) =>
+              switchTo(cx, this.repo, this.section, this.location.value().trim()),
+            ),
+          ),
+      );
+      box.child(
+        note(
+          'Editing ' +
+            this.folder +
+            '/.blockodile/' +
+            (this.section === 'qa' ? 'qa.json' : 'config.json') +
+            ' · Takes effect on the default branch.',
+        ),
+      );
+    }
+    const error = this.error || this.panel.error;
+    if (error) box.child(note(error, t.blocked));
+    else if (this.message) box.child(note(this.message, t.ansi2));
+    if (local) {
+      const changes = this.panel.data.guards?.changed || [];
+      if (changes.length)
+        box.child(
+          line()
+            .flex_wrap()
+            .child(note('Pending approval · ' + changes.join(', '), t.blocked))
+            .child(
+              button('approve', 'Review changes', (cx) =>
+                this.run(cx, async () => {
+                  this.message = await this.panel.cli(['guards']);
+                  this.panel.data = await this.panel.snapshot();
+                  if (!this.doc && this.panel.data.repos) await this.open();
+                }),
+              ),
+            ),
+        );
+      else box.child(note('Local changes require approval before new runs can start.'));
+    }
+    if (!this.doc) return box;
+    const body = v_flex()
+      .id('settings-body-' + this.section)
+      .flex_1()
+      .min_h(0)
+      .overflow_y_scrollbar()
+      .gap(14);
+
+    const card = (title) =>
+      v_flex()
+        .flex_none()
+        .gap(10)
+        .p(16)
+        .rounded(9)
+        .border_1()
+        .border_color(t.border)
+        .child(text(title, t.foreground, 14).font_semibold());
+    if (this.section === 'models') {
+      const defaults = card('Claude defaults').child(
+        line()
+          .flex_wrap()
+          .gap(16)
+          .child(
+            dropdown(
+              'model',
+              'Model',
+              this.models,
+              this.custom ? 'custom' : this.model.value(),
+              (key) => {
+                this.custom = key === 'custom';
+                if (!this.custom) this.model.set_value(key);
+              },
+            ),
+          )
+          .child(
+            dropdown('effort', 'Effort', efforts, this.effort, (key) => {
+              this.effort = key;
+            }),
+          ),
+      );
+      if (this.custom) defaults.child(line().child(input(this.model)));
+      body.child(
+        defaults.child(
+          note('Applies across projects. Per-run overrides and Codex settings take precedence.'),
+        ),
+      );
+      body.child(
+        card('Tickets · ' + this.repo)
+          .child(
+            dropdown('ticket', 'Ticket model', tickets, this.ticket, (key) => {
+              this.ticket = key;
+            }),
+          )
+          .child(
+            note(
+              'Inherit uses the engine default. Changing models can prevent paused Codex tickets from resuming.',
+            ),
+          ),
+      );
+    } else if (this.section === 'review') {
+      body.child(
+        card('Pull request reviews')
+          .child(
+            group(
+              'provider',
+              local ? { '': 'Use repository', ...providers } : providers,
+              this.provider,
+              (key) => {
+                this.provider = key;
+              },
+            ),
+          )
+          .child(
+            note(
+              local
+                ? 'Applies to new PR reviews. Project review restrictions and ticket publication checks stay in place.'
+                : this.doc.enabled
+                  ? 'Uses the signed-in CLIs. Merge approval stays unchanged.'
+                  : 'Review is disabled in this project. Saving a provider leaves it disabled.',
+            ),
+          ),
+      );
+      if (local) {
+        const workflow = card('Review workflow').child(
+          group(
+            'flow',
+            { '': 'Standard', paired: 'PR Review Toolkit + Ponytail' },
+            this.flow,
+            (key) => {
+              this.flow = key;
+              if (key && this.provider !== 'both') this.provider = 'claude';
+            },
+          ),
+        );
+        if (this.flow) {
+          workflow
+            .child(
+              note(
+                'Wait for green CI, run both Claude skills, fix findings on the same branch and verify CI again.',
+              ),
+            )
+            .child(
+              note(
+                'On ready Blockodile PRs, post one summary after findings clear. Project fix limits still apply.',
+              ),
+            )
+            .child(text('Request reviewers after the summary', t.foreground, 13))
+            .child(line().child(input(this.reviewers)));
+        }
+        body.child(workflow);
+      }
+      if (local)
+        body.child(
+          card('Review instructions for ' + this.repo)
+            .child(line().child(input(this.rules)))
+            .child(
+              note(
+                'These instructions guide PR reviews on this Mac. They don’t run commands or schedule CI.',
+              ),
+            ),
+        );
+    } else {
+      body.child(
+        line()
+          .flex_none()
+          .child(
+            note(
+              local
+                ? 'Local checks run in Herdr alongside project checks. Use unique names for required checks.'
+                : 'Required checks must pass before merge. Saving never runs commands.',
+            ),
+          )
+          .child(div().flex_1())
+          .child(
+            button('add-check', 'Add check', () => {
+              if (this.rows.length < 20)
+                this.rows.push(
+                  this.row({ name: '', run: '', needs: [], required: false, timeoutMinutes: 20 }),
+                );
+              else this.error = 'At most 20 checks.';
+            }),
+          ),
+      );
+      if (local && !this.rows.length)
+        body.child(note('No local checks. Herdr will use the repository checks.'));
+      this.rows.forEach((c, i) => {
+        const id = 'check-' + i;
+        body.child(
+          v_flex()
+            .flex_none()
+            .gap(10)
+            .p(14)
+            .rounded(8)
+            .border_1()
+            .border_color(t.border)
+            .child(
+              line()
+                .child(note('Name'))
+                .child(input(c.name))
+                .child(
+                  button(
+                    id + '-required',
+                    c.required ? 'Required' : 'Optional',
+                    () => {
+                      c.required = !c.required;
+                    },
+                    c.required,
+                  ),
+                )
+                .child(
+                  button(id + '-remove', 'Remove', () => {
+                    if (!local && this.rows.length === 1 && this.doc.version !== 'missing') {
+                      this.error = 'Keep at least one QA check.';
+                      return;
+                    }
+                    this.rows.splice(i, 1);
+                    for (const state of [c.name, c.run, c.minutes, c.needs]) {
+                      this.fields.splice(this.fields.indexOf(state), 1);
+                      state.release();
+                    }
+                  }),
+                ),
+            )
+            .child(line().child(input(c.run, true)))
+            .child(
+              line()
+                .child(note('Tools'))
+                .child(input(c.needs))
+                .child(note('Timeout'))
+                .child(line().w(74).child(input(c.minutes)))
+                .child(note('min')),
+            ),
+        );
+      });
+    }
+    return box.child(body);
+  }
+}

@@ -34,7 +34,10 @@ To update an installation, review any changed guards with `blockodile herdr guar
 Reload Herdr and use **Search or run** (Shift-Command-P) → **Blockodile Queue** in a project
 space. The tab uses the GitHub origin of the current checkout or the single checkout it can
 identify among the space's terminals. Add the repository to Blockodile first. Switch between
-Queue, Board and Reviews from the tab. Dragging a ticket in Queue changes priority immediately.
+Queue, Board, Reviews, Readiness, Wiki and Settings from the tab. Readiness shows the last
+report and can run a fresh check. Wiki reads Markdown from `.blockodile/wiki` in the active checkout.
+Choose AutoWiki to review update options. Settings manages models, review providers and QA checks.
+Dragging a ticket in Queue changes priority immediately.
 Board asks before moving a tracker card. Review actions check the PR revisions again on confirmation.
 
 ### Terminal

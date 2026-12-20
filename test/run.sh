@@ -2686,7 +2686,7 @@ out="$("$A" fix-pr acme/web#88 2>&1)"; rc=$?; chmod u+w "$F"
 eq "a round it couldn't write fails" 1 "$rc"
 has "saying so" "couldn't write $F/fix-acme-web-88.json" "$out"
 echo "# sync before merge (#71)"
-for suite in herdr-app herdr-reviews; do
+for suite in herdr-app herdr-reviews herdr-settings; do
   node "$ROOT/test/$suite.mjs" && ok "$suite" || bad "$suite"
 done
 bash "$ROOT/test/herdr-console.sh" && ok "Herdr console tabs" || bad "Herdr console tabs"

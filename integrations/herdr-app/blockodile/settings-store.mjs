@@ -1,0 +1,361 @@
+// Run with the engine's bundled Node. Never evaluate QA commands or source project files.
+import { execFileSync } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, isAbsolute, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const ensure = (ok, message) => {
+  if (!ok) throw Error(message);
+};
+const object = (x) => x && typeof x === 'object' && !Array.isArray(x);
+const digest = (s) => createHash('sha256').update(s).digest('hex');
+function read(path) {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (!stat) return { value: {}, version: 'missing' };
+  ensure(
+    stat.isFile() && stat.size <= 512 * 1024,
+    'Expected a regular settings file under 512 KB at ' + path,
+  );
+  const raw = readFileSync(path, 'utf8');
+  let value;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    throw Error('Invalid JSON in ' + path);
+  }
+  ensure(object(value), 'Expected an object in ' + path);
+  return { value, version: digest(raw), mode: stat.mode & 0o777 };
+}
+function write(path, doc, expected) {
+  ensure(doc.version === expected, 'Settings changed on disk. Reload before saving.');
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = path + '.' + randomUUID();
+  const raw = JSON.stringify(doc.value, null, 2) + '\n';
+  ensure(Buffer.byteLength(raw) <= 512 * 1024, 'Settings file is too large.');
+  writeFileSync(tmp, raw, { flag: 'wx', mode: doc.mode ?? 0o600 });
+  try {
+    ensure(read(path).version === expected, 'Settings changed on disk. Reload before saving.');
+    renameSync(tmp, path);
+  } catch (e) {
+    unlinkSync(tmp);
+    throw e;
+  }
+  return { version: digest(raw) };
+}
+function checkout(folder, repo) {
+  ensure(
+    isAbsolute(folder) && existsSync(join(folder, '.git')),
+    'Choose a local Git checkout of ' + repo + '.',
+  );
+  const root = realpathSync(folder);
+  const remote = execFileSync(
+    '/usr/bin/git',
+    ['-C', root, 'config', '--local', '--get', 'remote.origin.url'],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
+  ).trim();
+  const match =
+    /^(?:git@github\.com:|(?:ssh:\/\/git@|https:\/\/)github\.com\/)([\w.-]+\/[\w.-]+)$/i.exec(
+      remote,
+    );
+  ensure(
+    match && match[1].replace(/\.git$/i, '').toLowerCase() === repo.toLowerCase(),
+    'Origin must match github.com/' + repo + '.',
+  );
+  const dir = join(root, '.blockodile');
+  const st = lstatSync(dir, { throwIfNoEntry: false });
+  ensure(!st || st.isDirectory(), 'Expected a regular .blockodile directory.');
+  return dir;
+}
+function validateQA(checks) {
+  ensure(Array.isArray(checks) && checks.length >= 1 && checks.length <= 20, 'Use 1–20 checks.');
+  const names = new Set();
+  for (const c of checks) {
+    ensure(
+      object(c) &&
+        Object.keys(c).every((k) =>
+          ['name', 'run', 'needs', 'required', 'timeoutMinutes'].includes(k),
+        ),
+      'Unsupported QA check fields.',
+    );
+    ensure(
+      typeof c.name === 'string' &&
+        /^[\w.-]{1,40}$/.test(c.name) &&
+        !['.', '..'].includes(c.name) &&
+        !names.has(c.name.toLowerCase()),
+      'Give each check a unique name using letters, numbers, dots, underscores or dashes.',
+    );
+    names.add(c.name.toLowerCase());
+    ensure(
+      typeof c.run === 'string' && c.run.trim() && !c.run.includes('\0'),
+      'Enter a command for ' + c.name + '.',
+    );
+    ensure(
+      Number.isInteger(c.timeoutMinutes) && c.timeoutMinutes >= 1 && c.timeoutMinutes <= 120,
+      'Set a timeout of 1–120 minutes for ' + c.name + '.',
+    );
+    ensure(
+      typeof c.required === 'boolean' &&
+        Array.isArray(c.needs) &&
+        c.needs.every((x) => typeof x === 'string'),
+      'Invalid tools or requirement.',
+    );
+  }
+}
+function pairs(value = '') {
+  ensure(typeof value === 'string', 'Invalid per-project model settings.');
+  return value.split(/\s+/).filter(Boolean);
+}
+// Only return a page enumerated inside this checkout. Skip links, including directories.
+function wiki(root, requested) {
+  const pages = [];
+  let remaining = 5000;
+  function collect(dir, prefix, depth) {
+    ensure(depth <= 12, 'Wiki folders are nested too deeply.');
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      ensure(--remaining >= 0, 'Wiki contains too many files.');
+      if (entry.name.startsWith('.')) continue;
+      const path = prefix + entry.name;
+      if (entry.isDirectory()) collect(join(dir, entry.name), path + '/', depth + 1);
+      else if (entry.isFile() && path.endsWith('.md')) pages.push(path);
+    }
+  }
+  const stat = lstatSync(root, { throwIfNoEntry: false });
+  if (!stat) return { pages };
+  ensure(stat.isDirectory(), 'Expected a regular wiki directory.');
+  collect(root, '', 0);
+  pages.sort();
+  const page = requested || (pages.includes('index.md') ? 'index.md' : pages[0]);
+  if (!page) return { pages };
+  ensure(pages.includes(page), 'Page unavailable. Open the wiki index to refresh.');
+  const file = join(root, page);
+  ensure(lstatSync(file).size <= 512 * 1024, 'Wiki page exceeds 512 KB.');
+  return { pages, page, body: readFileSync(file, 'utf8') };
+}
+
+export function settings(req, home = homedir()) {
+  const { repo, section, version, change } = req;
+  ensure(/^[\w-]+\/[\w.-]+$/.test(repo) && !repo.includes('/.'), 'Select a GitHub repository.');
+  if (section === 'wiki') return wiki(join(checkout(req.folder, repo), 'wiki'), req.page);
+  if (section === 'readiness') {
+    const saved = read(join(home, '.local/state/blockodile/projects.json')).value;
+    const auto = read(join(home, '.config/blockodile/settings.json')).value.autopilot || {};
+    const name = repo.split('/')[1];
+    const candidates = [
+      req.folder,
+      req.active,
+      ...Object.values(saved.folders || {}).map((x) => x?.folder),
+      ...(Array.isArray(saved.kept) ? saved.kept.map((x) => x?.folder) : []),
+      join(home, 'development', name),
+    ];
+    if (typeof auto.workspace === 'string')
+      candidates.push(join(auto.workspace.replace(/^~\//, home + '/'), name));
+    for (const folder of new Set(candidates)) {
+      if (typeof folder !== 'string' || !isAbsolute(folder)) continue;
+      let dir;
+      try {
+        dir = checkout(folder, repo);
+      } catch {
+        continue;
+      }
+      const root = dirname(dir);
+      try {
+        const wiki = read(join(dir, 'config.json')).value.wiki || {};
+        ensure(
+          object(wiki) &&
+            [wiki.enabled, wiki.updateOnPullRequest].every(
+              (v) => v === undefined || typeof v === 'boolean',
+            ),
+          'Invalid wiki configuration.',
+        );
+        return {
+          folder: root,
+          wiki: {
+            enabled: wiki.enabled !== false,
+            updateOnPullRequest: wiki.updateOnPullRequest !== false,
+          },
+        };
+      } catch (e) {
+        return { folder: root, wiki: { error: e.message } };
+      }
+    }
+    throw Error('Open a local checkout of ' + repo + ' in Herdr or add it to Blockodile projects.');
+  }
+  if (section === 'models' || req.scope === 'local') {
+    const path = join(home, '.config/blockodile/settings.json');
+    const doc = read(path);
+    const auto = (doc.value.autopilot ??= {});
+    ensure(object(auto), 'Invalid engine settings.');
+    if (section !== 'models') {
+      ensure(['review', 'qa'].includes(section), 'Unknown section.');
+      const key = repo.toLowerCase();
+      const workflows = (auto.localWorkflows ??= {});
+      ensure(object(workflows), 'Invalid local workflows.');
+      const local = (workflows[key] ??= {});
+      ensure(object(local), 'Invalid repository settings.');
+      if (section === 'review') {
+        const raw = auto.reviewRulesByRepo ?? '';
+        ensure(typeof raw === 'string', 'Invalid per-project review rules.');
+        const prefix = repo + ': ';
+        const entries = raw.split(/ \| |\r?\n/).filter(Boolean);
+        const rules = entries
+          .filter((x) => x.startsWith(prefix))
+          .map((x) => x.slice(prefix.length))
+          .join('; ');
+        if (!change)
+          return {
+            version: doc.version,
+            provider: local.provider ?? '',
+            rules,
+            flow: local.reviewFlow ?? '',
+            reviewers: (local.reviewers ?? []).join(', '),
+          };
+        if (change.flow !== undefined) {
+          ensure(['', 'paired'].includes(change.flow), 'Choose a review workflow.');
+          if (change.flow === 'paired') {
+            ensure(
+              ['claude', 'both'].includes(change.provider),
+              'Select Claude or Both to run the two Claude plugins.',
+            );
+            const names = [
+              ...new Set(
+                (change.reviewers || '')
+                  .trim()
+                  .split(/[,\s]+/)
+                  .filter(Boolean),
+              ),
+            ];
+            ensure(
+              names.length <= 10 && names.every((x) => /^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$/.test(x)),
+              'Enter up to ten GitHub usernames without @.',
+            );
+            local.reviewFlow = 'paired';
+            if (names.length) local.reviewers = names;
+            else delete local.reviewers;
+          } else {
+            delete local.reviewFlow;
+            delete local.reviewers;
+          }
+        }
+        ensure(
+          local.reviewFlow !== 'paired' || ['claude', 'both'].includes(change.provider),
+          'This workflow requires Claude.',
+        );
+        if (change.rules !== undefined && change.rules !== rules) {
+          ensure(
+            typeof change.rules === 'string' &&
+              !/[\r\n\0]/.test(change.rules) &&
+              !(' ' + change.rules.trim() + ' ').includes(' | '),
+            'Use one line without a standalone pipe character.',
+          );
+          const rest = entries.filter((x) => !x.startsWith(prefix));
+          if (change.rules.trim()) rest.push(prefix + change.rules.trim());
+          if (rest.length) auto.reviewRulesByRepo = rest.join(' | ');
+          else delete auto.reviewRulesByRepo;
+        }
+        ensure(
+          ['', 'claude', 'codex', 'both'].includes(change.provider),
+          'Select a review provider.',
+        );
+        if (change.provider) local.provider = change.provider;
+        else delete local.provider;
+      } else {
+        if (!change) {
+          if (local.qa !== undefined) validateQA(local.qa.checks);
+          return { version: doc.version, checks: local.qa?.checks ?? [] };
+        }
+        if (Array.isArray(change.checks) && !change.checks.length) delete local.qa;
+        else {
+          validateQA(change.checks);
+          local.qa = { checks: change.checks };
+        }
+      }
+      if (!Object.keys(local).length) delete workflows[key];
+      if (!Object.keys(workflows).length) delete auto.localWorkflows;
+      return write(path, doc, version);
+    }
+    const matches = (x) => x.split('=')[0].toLowerCase() === repo.toLowerCase();
+    const list = pairs(auto.ticketModelByRepo);
+    const ticket = list.filter(matches).at(-1)?.split('=')[1] || '';
+    const model = auto.runModel ?? '';
+    const effort = auto.runEffort ?? '';
+    if (!change) return { version: doc.version, model, ticket, effort };
+    if (change.effort !== undefined && change.effort !== effort) {
+      ensure(
+        ['', 'low', 'medium', 'high', 'xhigh', 'max'].includes(change.effort),
+        'Unsupported effort.',
+      );
+      if (change.effort) auto.runEffort = change.effort;
+      else delete auto.runEffort;
+    }
+    if (change.model !== model) {
+      ensure(
+        typeof change.model === 'string' &&
+          (!change.model || /^[a-zA-Z0-9][a-zA-Z0-9._:@/-]{0,99}(?:\[1m\])?$/.test(change.model)),
+        'Enter a valid Claude model ID or alias.',
+      );
+      auto.runModel = change.model;
+    }
+    if (change.ticket !== ticket) {
+      ensure(
+        ['', 'claude', 'codex', 'gpt-6.3-astra'].includes(change.ticket),
+        'Unsupported ticket model.',
+      );
+      auto.ticketModelByRepo = [
+        ...list.filter((x) => !matches(x)),
+        ...(change.ticket ? [repo + '=' + change.ticket] : []),
+      ].join(' ');
+    }
+    return write(path, doc, version);
+  }
+  ensure(['review', 'qa'].includes(section), 'Unknown section.');
+  const dir = checkout(req.folder, repo);
+  const path = join(dir, section === 'qa' ? 'qa.json' : 'config.json');
+  const doc = read(path);
+  if (section === 'review') {
+    const review = (doc.value.review ??= {});
+    ensure(object(review), 'Invalid review configuration.');
+    if (!change)
+      return {
+        version: doc.version,
+        provider: review.provider ?? 'claude',
+        enabled: review.enabled !== false,
+      };
+    ensure(['claude', 'codex', 'both'].includes(change.provider), 'Select a review provider.');
+    review.provider = change.provider;
+  } else {
+    ensure(
+      Object.keys(doc.value).every((k) => k === 'checks'),
+      'Unsupported QA configuration.',
+    );
+    if (!change) {
+      const checks = doc.version === 'missing' ? [] : doc.value.checks;
+      ensure(Array.isArray(checks), 'Expected a list of QA checks.');
+      const rows = checks.map((c) => ({ needs: [], required: false, timeoutMinutes: 20, ...c }));
+      if (rows.length) validateQA(rows);
+      return { version: doc.version, checks: rows };
+    }
+    validateQA(change.checks);
+    doc.value.checks = change.checks;
+  }
+  return write(path, doc, version);
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    console.log(JSON.stringify(settings(JSON.parse(process.argv[2]))));
+  } catch (e) {
+    console.error(e.message);
+    process.exitCode = 1;
+  }
+}
