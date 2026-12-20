@@ -606,3 +606,7 @@ The [[wiki/architecture/herdr-console|native tab]] includes Readiness, a searcha
 ## [2026-12-20 12:26] maintenance | Refresh workspace, terminal helper and CI dependencies
 
 Combine Dependabot #98–104. Keep saved QA fingerprints compatible with sha2 0.11 and synchronize the automation resume test with the fake worker.
+
+## [2026-12-20 13:29] maintenance | Run independent test suites in parallel
+
+The engine tests use isolated state per suite. Run one with `test/run.sh reviews`, list them with `test/run.sh --list`, or set `TEST_JOBS=1` for serial execution. CI checks the engine, workspace and Rust helper independently.

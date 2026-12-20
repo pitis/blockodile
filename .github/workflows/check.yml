@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
+  terminal:
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -20,7 +20,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - run: brew install bash jq gitleaks
+      - run: brew install gitleaks
       - name: Scan incoming commits for secrets
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -28,10 +28,6 @@ jobs:
           range=HEAD
           if git cat-file -e "$BASE^{commit}" 2>/dev/null; then range="$BASE..HEAD"; fi
           gitleaks git --redact --log-opts="$range" .
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-      - run: npm install -g "$(node -p 'require("./package.json").packageManager')"
       - uses: actions/cache@v6
         with:
           path: |
@@ -39,18 +35,64 @@ jobs:
             ~/.cargo/git
             apps/terminal-pr/target
           key: ${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/terminal-pr/Cargo.lock', 'apps/terminal-pr/rust-toolchain.toml') }}
-      - run: pnpm install --frozen-lockfile
-      - run: cargo fmt --check
-        working-directory: apps/terminal-pr
-      - name: Run engine, terminal-pr and workspace checks
-        id: checks
-        env:
-          # Keep the CLI watchdog tests from competing with builds on the macOS runner.
-          TURBO_CONCURRENCY: '1'
-        run: |
+      - run: make check-terminal
+
+  suites:
+    runs-on: ubuntu-latest
+    outputs:
+      names: ${{ steps.list.outputs.names }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: list
+        run: test/run.sh --list | jq -Rrsc '"names=" + (split("\n") | map(select(length > 0)) | tojson)' >> "$GITHUB_OUTPUT"
+
+  engine:
+    needs: suites
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(needs.suites.outputs.names) }}
+    runs-on: ${{ contains(fromJSON('["engine","install","disk","automations"]'), matrix.suite) && 'macos-latest' || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - if: runner.os == 'macOS'
+        run: brew install bash jq
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - run: |
           git config --global user.name 'Blockodile tests'
           git config --global user.email 'tests@example.invalid'
-          make check
+          test/run.sh "$SUITE"
+        env:
+          SUITE: ${{ matrix.suite }}
+
+  workspace:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - run: npm install -g "$(node -p 'require("./package.json").packageManager')"
+      - run: |
+          git config --global user.name 'Blockodile tests'
+          git config --global user.email 'tests@example.invalid'
+          pnpm install --frozen-lockfile
+      - name: Check workspace
+        id: checks
+        env:
+          # Keep the CLI watchdog tests from competing with builds.
+          TURBO_CONCURRENCY: '1'
+        run: make check-workspace
       - name: Diagnose intermittent CLI failures without clearing the failed check
         if: failure() && steps.checks.outcome == 'failure'
         run: |
@@ -58,3 +100,10 @@ jobs:
           pnpm --filter @blockodile/cli test --retry=1 --reporter=verbose
       - name: Check core coverage
         run: pnpm --filter @blockodile/core test:coverage
+
+  check:
+    needs: [terminal, engine, workspace]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.terminal.result }}" = success && test "${{ needs.engine.result }}" = success && test "${{ needs.workspace.result }}" = success
