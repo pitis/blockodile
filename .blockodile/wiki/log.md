@@ -602,3 +602,7 @@ Bitbucket object prefixes and delays repeated lookups when it has to keep a chec
 ## [2026-12-20 03:50] feature | Restore project tools in Herdr
 
 The [[wiki/architecture/herdr-console|native tab]] includes Readiness, a searchable Wiki and Settings.
+
+## [2026-12-20 12:26] maintenance | Refresh workspace, terminal helper and CI dependencies
+
+Combine Dependabot #98–104. Keep saved QA fingerprints compatible with sha2 0.11 and synchronize the automation resume test with the fake worker.

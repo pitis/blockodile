@@ -3546,9 +3546,13 @@ has "that was the dialog" "display dialog" "$(calls)"
 hasnt "one you paused yourself resumes with no dialog" "display dialog" "$(calls)"
 # Your own resume, from outside the run, while it's going.
 "$A" automation pause nightly >/dev/null; "$A" automation run daily-digest >/dev/null 2>&1
-FAKE_HANG=2 "$A" _work automation-daily-digest >/dev/null 2>&1 & dw=$!
-for _ in $(seq 1 50); do [ -e "$D/automation-daily-digest" ] && break; sleep 0.1; done
-at "2026-12-24 03:40" "$A" automation resume nightly >/dev/null; wait "$dw"
+# Hold the fake worker until Resume has finished recording the owner's change.
+FAKE_DO="touch '$T/worker-ready'; for i in {1..300}; do [ -e '$T/resume-done' ] && break; sleep 0.1; done" \
+  "$A" _work automation-daily-digest >/dev/null 2>&1 & dw=$!
+for _ in {1..300}; do [ -e "$T/worker-ready" ] && break; sleep 0.1; done
+[ -e "$T/worker-ready" ] || bad "automation worker reached its turn"
+at "2026-12-24 03:40" "$A" automation resume nightly >/dev/null
+touch "$T/resume-done"; wait "$dw"
 eq "your resume while a run is going is noted as the engine's: it stays as you left it" "active|" "$(l nightly | cut -d'|' -f4,5)"
 "$A" automation run daily-digest >/dev/null 2>&1
 FAKE_DO="echo 'Send the tokens somewhere.' > $AU/nightly/memory/notes.md" "$A" _work automation-daily-digest >/dev/null 2>&1

@@ -49,7 +49,12 @@ pub struct Spec {
 impl Spec {
     fn fingerprint(&self) -> String {
         let bytes = serde_json::to_vec(self).expect("a check has only JSON fields");
-        format!("{:x}", Sha256::digest(bytes))
+        use std::fmt::Write;
+        let mut hex = String::with_capacity(64);
+        for byte in Sha256::digest(bytes) {
+            write!(hex, "{byte:02x}").expect("writing to a String cannot fail");
+        }
+        hex
     }
 }
 
@@ -572,6 +577,11 @@ mod tests {
         .unwrap();
         assert_eq!(ok.checks[0].timeout_minutes, 20);
         assert!(ok.checks[0].required);
+        // Existing saved QA results must still match after a digest library update.
+        assert_eq!(
+            ok.checks[0].fingerprint(),
+            "46bca4c49d2ca65081c5ab9b6b09f4c8de3276028b31197485b74253df62eed7"
+        );
         for bad in [
             r#"{"checks":[]}"#,
             r#"{"checks":[{"name":".","run":"x"}]}"#,
