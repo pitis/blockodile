@@ -36,11 +36,11 @@ const input = {
     this.change(null, cx);
   },
 };
-globalThis.input = input;
+globalThis.makeField = ({ value }) => ({ ...input, text: value, release() {} });
 globalThis.element = element;
 const mocks = {
   'gpui-base':
-    'export const TextView={markdown:(id,s)=>h_flex().child(s)},VirtualListScrollHandle={new:()=>({offset:()=>({y:304}),release(){},scroll_to_item(){}})}, Scrollbar={vertical:globalThis.element}, v_virtual_list=(id,count,height,key,render)=>{render({start:0,end:Math.min(count,6)});return h_flex().id(id);}, h_flex = globalThis.element, v_flex = h_flex, InputState={new:(opts)=>globalThis.input||globalThis.makeField(opts)}, Input={new:h_flex}, Textarea=Input, TextareaState=InputState, Popup=Input;',
+    'export const TextView={markdown:(id,s)=>h_flex().child(s)},VirtualListScrollHandle={new:()=>({offset:()=>({y:304}),release(){},scroll_to_item(){}})}, Scrollbar={vertical:globalThis.element}, v_virtual_list=(id,count,height,key,render)=>{render({start:0,end:Math.min(count,6)});return h_flex().id(id);}, h_flex = globalThis.element, v_flex = h_flex, InputState={new:(opts)=>globalThis.makeField(opts)}, Input={new:h_flex}, Textarea=Input, TextareaState=InputState, Popup=Input;',
   'gpui-kit': 'export class View {} export const div = globalThis.element, svg=div;',
   herdr:
     'export const checking=()=>false, theme=()=>({background:"#151515"}), exec=async(cmd,args)=>cmd.endsWith("/git")?globalThis.git(args):args[0]==="readiness"?globalThis.readiness(args):cmd.endsWith("/python3")?globalThis.lab(args):cmd.endsWith("/node")?globalThis.store(JSON.parse(args[1])):({code:0,stdout:JSON.stringify({pid:52,path:"/home/dev/.local/state/blockodile/herdr-qa/result-test"})}), readTextFile=async path=>globalThis.qaResult, run=(...a)=>globalThis.commands.push(a),settings=()=>({}),spaces=()=>globalThis.spaces,focused=()=>({pane:1}), home=()=>"/home/dev", panes=()=>globalThis.panes, props=()=>null, window=null;',
@@ -122,11 +122,13 @@ const cx = {
 };
 items.push({ id: 'archived',url:'https://github.com/one/a/issues/8', status: 'done', title: 'Previous result' });
 panel.init({}, cx);
+const wikiSearch = panel.wiki.search;
+assert.ok(wikiSearch, 'Herdr requires Wiki search state before render');
+assert.notEqual(wikiSearch, panel.input);
 assert.equal(task,undefined);
 panel.render(cx);
 mouse.get('size:panel')({},cx);
-delete globalThis.input;
-globalThis.makeField = ({ value }) => ({ ...input, text: value, release() {} });
+
 await task;
 assert.deepEqual(panel.scope,{repo:'one/a',folder:'/home/dev/a'});
 globalThis.spaces.reverse();
@@ -182,7 +184,7 @@ await click('filter-history');
 await click('row-0');
 assert.equal(panel.selected, 'archived');
 await click('filter-queued');
-input.set_value('  SECOND ');
+panel.input.set_value('  SECOND ');
 await click('row-0');
 assert.equal(panel.selected, 'second');
 await click('clear');
@@ -687,6 +689,8 @@ assert.ok(buttons.has('page-wiki/setup.md'));
 assert.ok(!buttons.has('page-index.md'));
 await click('wiki-home');
 assert.equal(panel.wiki.doc.page,'index.md');
+assert.equal(panel.wiki.search, wikiSearch);
+assert.equal(wikiSearch.value(), 'setup');
 globalThis.store=readinessStore;
 await click('wiki-auto');
 assert.equal(panel.page,'Readiness');

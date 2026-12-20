@@ -5,6 +5,11 @@ import { store } from './settings.js';
 const label = (path) => path.split('/').pop().slice(0, -3).replace(/[-_]/g, ' ');
 
 export class Wiki {
+  constructor() {
+    this.search = InputState.new({ placeholder: 'Find a page', value: '' });
+    this.search.on('change', (_, cx) => cx.notify());
+  }
+
   async open(panel) {
     const { repo, folder } = panel.scope;
     this.doc = await store({ section: 'wiki', repo, folder, page: this.page });
@@ -33,10 +38,6 @@ export class Wiki {
           ),
         )
         .child(this.auto(button, panel));
-    if (!this.search) {
-      this.search = InputState.new({ placeholder: 'Find a page', value: '' });
-      this.search.on('change', (_, cx) => cx.notify());
-    }
     const query = this.search.value().trim().toLowerCase();
     const matches = pages.filter((path) =>
       (path + ' ' + label(path)).toLowerCase().includes(query),
