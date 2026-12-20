@@ -1,6 +1,13 @@
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import {
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  readlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { config, processes } from '../project.js';
@@ -90,6 +97,17 @@ export function inspect(
       if (!missing.some((f) => f.path === 'instructions.md'))
         throw new Error('Existing instructions.md preserved. Edit it to add more guidance.');
       const imported = legacy.flatMap((file) => {
+        // The other name is imported on its own turn. Never read through a link.
+        const peer = file === 'AGENTS.md' ? 'CLAUDE.md' : file === 'CLAUDE.md' ? 'AGENTS.md' : null;
+        const path = join(root, file);
+        if (peer && lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) {
+          const target = readlinkSync(path);
+          if (
+            (target === peer || target === './' + peer) &&
+            lstatSync(join(root, peer), { throwIfNoEntry: false })?.isFile()
+          )
+            return [];
+        }
         const text = read(root, file);
         return text?.trim() ? ['## From ' + file + '\n\n' + text.trim()] : [];
       });

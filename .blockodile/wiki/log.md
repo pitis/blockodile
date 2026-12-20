@@ -567,6 +567,10 @@ The [[wiki/architecture/herdr-console|Herdr console]] verifies PR authorization 
 
 The [[wiki/architecture/cli|hook]] checks quoted curl file URLs and uploads against protected paths and recognizes explicit glob disabling (#32).
 
+## [2026-12-19 02:30] plan | One agent configuration for every agent
+
+A proposed plan for `blockodile sync`: one copy of a repository's instructions and skills, linked into the place each agent reads (`docs/superpowers/plans/2026-12-19-agent-config-sync.md`). `AGENTS.md` is now a link to `CLAUDE.md` instead of an `@CLAUDE.md` import, which only Claude Code expands. The [[wiki/architecture/cli|CLI]] imports the linked instructions once. The sync command remains proposed.
+
 ## [2026-12-19 03:16] chore | Check Blockodile's own readiness
 
 The [[wiki/architecture/readiness|readiness]] integration test checks Level 4 and the saved report. Added macOS CI, core coverage, Rust formatting and a toolchain pin, contributor templates, ownership, Dependabot and a TypeScript dev container.
