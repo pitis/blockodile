@@ -598,3 +598,7 @@ library search paths without injecting an absent library into the system shell.
 
 [[wiki/architecture/disk-use|Merged worktree cleanup]] checks GitLab subgroup paths and
 Bitbucket object prefixes and delays repeated lookups when it has to keep a checkout.
+
+## [2026-12-20 03:50] feature | Restore project tools in Herdr
+
+The [[wiki/architecture/herdr-console|native tab]] includes Readiness, a searchable Wiki and Settings.

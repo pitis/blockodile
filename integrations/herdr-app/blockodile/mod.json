@@ -5,7 +5,7 @@
       "title": "Blockodile Queue",
       "command": "tab.new",
       "args": { "name": "Blockodile", "mod": "blockodile" },
-      "words": "tickets board reviews"
+      "words": "tickets board reviews readiness wiki settings"
     }
   ]
 }

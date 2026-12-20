@@ -17,6 +17,7 @@ function element() {
           if (method === 'child' && typeof value === 'string') labels.push(value);
           if (method === 'id') id = value;
           if (method === 'on_item_click') mouse.set('item:' + id, value);
+          if (method === 'on_link_click') mouse.set('link', value);
           if (method === 'on_click') buttons.set(id, value);
           return this;
         },
@@ -35,11 +36,11 @@ const input = {
     this.change(null, cx);
   },
 };
-globalThis.input = input;
+globalThis.makeField = ({ value }) => ({ ...input, text: value, release() {} });
 globalThis.element = element;
 const mocks = {
   'gpui-base':
-    'export const TextView={markdown:(id,s)=>h_flex().child(s)},VirtualListScrollHandle={new:()=>({offset:()=>({y:304}),release(){},scroll_to_item(){}})}, Scrollbar={vertical:globalThis.element}, v_virtual_list=(id,count,height,key,render)=>{render({start:0,end:Math.min(count,6)});return h_flex().id(id);}, h_flex = globalThis.element, v_flex = h_flex, InputState={new:(opts)=>globalThis.input||globalThis.makeField(opts)}, Input={new:h_flex}, Textarea=Input, TextareaState=InputState, Popup=Input;',
+    'export const TextView={markdown:(id,s)=>h_flex().child(s)},VirtualListScrollHandle={new:()=>({offset:()=>({y:304}),release(){},scroll_to_item(){}})}, Scrollbar={vertical:globalThis.element}, v_virtual_list=(id,count,height,key,render)=>{render({start:0,end:Math.min(count,6)});return h_flex().id(id);}, h_flex = globalThis.element, v_flex = h_flex, InputState={new:(opts)=>globalThis.makeField(opts)}, Input={new:h_flex}, Textarea=Input, TextareaState=InputState, Popup=Input;',
   'gpui-kit': 'export class View {} export const div = globalThis.element, svg=div;',
   herdr:
     'export const checking=()=>false, theme=()=>({background:"#151515"}), exec=async(cmd,args)=>cmd.endsWith("/git")?globalThis.git(args):args[0]==="readiness"?globalThis.readiness(args):cmd.endsWith("/python3")?globalThis.lab(args):cmd.endsWith("/node")?globalThis.store(JSON.parse(args[1])):({code:0,stdout:JSON.stringify({pid:52,path:"/home/dev/.local/state/blockodile/herdr-qa/result-test"})}), readTextFile=async path=>globalThis.qaResult, run=(...a)=>globalThis.commands.push(a),settings=()=>({}),spaces=()=>globalThis.spaces,focused=()=>({pane:1}), home=()=>"/home/dev", panes=()=>globalThis.panes, props=()=>null, window=null;',
@@ -121,11 +122,13 @@ const cx = {
 };
 items.push({ id: 'archived',url:'https://github.com/one/a/issues/8', status: 'done', title: 'Previous result' });
 panel.init({}, cx);
+const wikiSearch = panel.wiki.search;
+assert.ok(wikiSearch, 'Herdr requires Wiki search state before render');
+assert.notEqual(wikiSearch, panel.input);
 assert.equal(task,undefined);
 panel.render(cx);
 mouse.get('size:panel')({},cx);
-delete globalThis.input;
-globalThis.makeField = ({ value }) => ({ ...input, text: value, release() {} });
+
 await task;
 assert.deepEqual(panel.scope,{repo:'one/a',folder:'/home/dev/a'});
 globalThis.spaces.reverse();
@@ -181,7 +184,7 @@ await click('filter-history');
 await click('row-0');
 assert.equal(panel.selected, 'archived');
 await click('filter-queued');
-input.set_value('  SECOND ');
+panel.input.set_value('  SECOND ');
 await click('row-0');
 assert.equal(panel.selected, 'second');
 await click('clear');
@@ -557,6 +560,157 @@ assert.equal(reads, 1);
 panel.cli = async () =>
   JSON.stringify({ repos: 'one/a', items: [], mine: [], guards: { changed: [] } });
 
+
+const edits = [];
+globalThis.store = (req) => {
+  if (req.change) edits.push(req.change);
+  return {
+    code: 0,
+    stdout: JSON.stringify({
+      model: 'opus',
+      ticket: 'codex',
+      enabled: true,
+      provider: 'claude',
+      checks: [],
+      version: 'v1',
+    }),
+  };
+};
+await click('Settings');
+await click('model');
+await click('model-sonnet');
+await click('effort');
+await click('effort-high');
+await click('ticket');
+await click('ticket-gpt-6.3-astra');
+await click('Queue');
+assert.equal(panel.page, 'Settings');
+await click('save');
+assert.deepEqual(edits.pop(), { model: 'sonnet', effort: 'high', ticket: 'gpt-6.3-astra' });
+await click('settings-review');
+buttons.clear();
+panel.render(cx);
+assert.ok(!buttons.has('flow-paired') && !buttons.has('provider-both'));
+panel.preferences.rules.set_value('Check migrations');
+await click('save');
+assert.deepEqual(edits.pop(), {rules:'Check migrations'});
+await click('scope-project');
+await click('provider-both');
+await click('save');
+assert.deepEqual(edits.pop(), {provider:'both'});
+await click('scope-local');
+await click('settings-qa');
+await click('add-check');
+const row = panel.preferences.rows[0];
+row.name.set_value('lint');
+row.run.set_value('pnpm lint');
+await click('check-0-required');
+await click('save');
+assert.deepEqual(edits.pop(), {
+  checks: [{ name: 'lint', run: 'pnpm lint', required: true, timeoutMinutes: 20, needs: [] }],
+});
+const checks = [];
+const wikiRuns = [];
+const savedCli = panel.cli,
+  savedStore = globalThis.store;
+panel.cli = async (args) => {
+  if (args[0] === 'wiki') {
+    wikiRuns.push(args);
+    return 'queued';
+  }
+  return savedCli(args);
+};
+globalThis.store = () => ({
+  code: 0,
+  stdout: JSON.stringify({
+    folder: '/home/dev/a',
+    wiki: { enabled: true, updateOnPullRequest: true },
+  }),
+});
+globalThis.readiness = (args) => {
+  checks.push(args);
+  return {
+    code: 0,
+    stdout: JSON.stringify({
+      at: '2026-12-17',
+      level: 2,
+      name: 'Documented',
+      total: 3,
+      passed: 1,
+      next: { level: 3, name: 'Standardized', criteria: ['test'], need: 1 },
+      history: [],
+      pillars: [{ pillar: 'Testing', passed: 1, total: 2 }],
+      criteria: [
+        {
+          id: 'test',
+          pillar: 'Testing',
+          name: 'Tests',
+          result: 'failed',
+          reason: 'Missing',
+          fix: 'Add tests',
+          level: 2,
+        },
+      ],
+    }),
+  };
+};
+await click('Readiness');
+assert.deepEqual(checks[0], ['readiness', '/home/dev/a', '--json', '--last']);
+panel.render(cx);
+assert.ok(labels.includes('Add tests'));
+assert.ok(!buttons.has('wiki-prepare'));
+await click('ready-run');
+assert.deepEqual(checks.at(-1), ['readiness', '/home/dev/a', '--json']);
+await click('ready-wiki');
+await click('wiki-prepare');
+await click('wiki-cancel');
+assert.deepEqual(wikiRuns, []);
+await click('wiki-prepare');
+await click('wiki-confirm');
+assert.deepEqual(wikiRuns, [['wiki', 'one/a']]);
+assert.equal(checks.at(-1).at(-1), '--last');
+const readinessStore = globalThis.store;
+globalThis.store = ({section,page='index.md'})=>{
+  assert.equal(section,'wiki');
+  return {code:0,stdout:JSON.stringify({pages:['index.md','wiki/setup.md'],page,
+    body:page==='index.md'?'[[wiki/setup|Guide]]':'# Set up'})};
+};
+panel.busy = true;
+panel.background = true;
+await click('Wiki');
+assert.equal(panel.page,'Readiness');
+panel.busy = false;
+panel.background = false;
+await click('Wiki');
+panel.render(cx);
+assert.ok(labels.includes('[Guide](wiki:1)'));
+const loadedWiki=panel.wiki.doc;
+panel.wiki.doc=undefined;
+panel.render(cx);
+assert.ok(buttons.has('wiki-home'));
+panel.wiki.doc=loadedWiki;
+mouse.get('link')('wiki:1',cx);
+await task;
+assert.equal(panel.wiki.doc.page,'wiki/setup.md');
+panel.wiki.search.set_value('setup');
+buttons.clear();
+panel.render(cx);
+assert.ok(buttons.has('page-wiki/setup.md'));
+assert.ok(!buttons.has('page-index.md'));
+await click('wiki-home');
+assert.equal(panel.wiki.doc.page,'index.md');
+assert.equal(panel.wiki.search, wikiSearch);
+assert.equal(wikiSearch.value(), 'setup');
+globalThis.store=readinessStore;
+await click('wiki-auto');
+assert.equal(panel.page,'Readiness');
+assert.equal(panel.readiness.wikiOpen,true);
+assert.equal(wikiRuns.length,1);
+panel.cli = savedCli;
+delete globalThis.readiness;
+globalThis.store = savedStore;
+await click('Settings');
+delete globalThis.store;
 
 // A home-based space uses only its own terminal folders. Never guess across checkouts.
 globalThis.git = ([,folder,cmd])=>({code:folder==='/home/dev'?1:0,stdout:cmd==='rev-parse'?folder:'https://github.com/two/b.git'});

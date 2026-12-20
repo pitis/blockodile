@@ -12,6 +12,9 @@ sources: [Makefile, apps/cli/src/commands/herdr.ts, apps/cli/src/commands/apply.
 `make terminal` installs the [[wiki/architecture/cli|CLI]], engine and shared Rust executable.
 `make herdr-app` also copies the native mod to `~/.config/herdr-app/mods/blockodile`.
 Open Blockodile Queue from Search or run. The project comes from the space's Git origin.
+Readiness opens the saved report and offers a fresh check. Wiki browses the checkout’s
+configured wiki pages (default `.blockodile/wiki`) and links to AutoWiki in Readiness. Settings edits model choices,
+repository review providers, local instructions and QA checks. Local changes still require guard approval.
 Board, Queue and Reviews share the CLI and state. Native PR actions supply both the head
 and base revisions shown to the user. The helper rechecks them before acting.
 

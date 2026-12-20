@@ -3,7 +3,9 @@ import { View, div, svg } from 'gpui-kit';
 import { checking, exec, focused, home, panes, props, run, spaces, theme, window } from 'herdr';
 import { kanban, loadingBoard, statusOf } from './board.js';
 import { belongs, resolveProject, scoped } from './project.js';
+import { Readiness } from './readiness.js';
 import { details, gh, launch, pollQA, key as prKey, prList, reviews } from './reviews.js';
+import { Preferences } from './settings.js';
 import {
   annotate,
   archived,
@@ -13,6 +15,7 @@ import {
   ticketLimit,
   timeline,
 } from './timeline.js';
+import { Wiki } from './wiki.js';
 
 import { qaRecords, stepDetails, ticketFlows } from './workflow.js';
 
@@ -88,6 +91,9 @@ export default class Blockodile extends View {
       if (this.page !== 'Reviews') this.selected = null;
       cx.notify();
     });
+    this.preferences = new Preferences(this);
+    this.readiness = new Readiness();
+    this.wiki = new Wiki();
     this.board = [];
     this.boardHandles = new Map();
     this.boardRequest = 0;
@@ -364,6 +370,7 @@ export default class Blockodile extends View {
           this.data = await this.snapshot(scope.repo);
           this.scope = scope;
           scope.repo = this.data.repos;
+          this.preferences.folders.set(scope.repo, scope.folder);
           return;
         }
         if (action) {
@@ -404,6 +411,9 @@ export default class Blockodile extends View {
           this.message = action.length === 1 ? '' : clean(output).trim() || 'Updated';
         }
         this.data = await this.snapshot();
+        if (this.page === 'Wiki') await this.wiki.open(this);
+        if (this.page === 'Readiness') await this.readiness.open(this);
+        if (this.page === 'Settings') await this.preferences.open();
         if (this.page === 'Reviews') {
           const { rows, warning } = await prList(this, this.data);
           this.pulls = rows;
@@ -415,6 +425,7 @@ export default class Blockodile extends View {
       } catch (e) {
         this.error = clean(e);
       } finally {
+        this.readiness.fresh = false;
         if (this.page === 'Queue') {
           await annotate(this.data).catch(() => {
             this.data.clock = '';
@@ -450,6 +461,8 @@ export default class Blockodile extends View {
     for (const handle of this.boardHandles.values()) handle.release();
     for (const draft of this.commentDrafts.values()) draft.field.release();
     this.commentDrafts.clear();
+    this.preferences.release();
+    this.wiki.search?.release();
     this.input.release();
   }
 
@@ -557,10 +570,15 @@ export default class Blockodile extends View {
       );
     }
     const nav = line().gap(18).border_b(1).border_color(t.border).flex_wrap();
-    for (const page of ['Queue', 'Board', 'Reviews']) {
+    for (const page of ['Queue', 'Board', 'Reviews', 'Readiness', 'Wiki', 'Settings']) {
       const active = page === this.page;
       nav.child(
         click(page, (cx) => {
+          if (this.page === 'Settings' && this.preferences.dirty()) {
+            this.preferences.error = 'Save or discard your edits before switching.';
+            return;
+          }
+          this.readiness.confirm = false;
           reset();
           this.page = page;
           this.query = '';
@@ -585,8 +603,13 @@ export default class Blockodile extends View {
           .child(spinner())
           .child(text('Updating…', t.muted, 12)),
       );
-    else if (!loading) nav.child(button('refresh', 'Refresh', (cx) => this.load(cx)));
+    else if (!loading && !(this.page === 'Settings' && this.preferences.dirty()))
+      nav.child(button('refresh', 'Refresh', (cx) => this.load(cx)));
     root.child(nav);
+    const ui = { line, button, text, t, spinner, click };
+    if (this.page === 'Readiness') return root.child(this.readiness.render(ui, this));
+    if (this.page === 'Wiki') return root.child(this.wiki.render(ui, this));
+    if (this.page === 'Settings') return root.child(this.preferences.render(ui));
     if (loading && !rows.length) {
       const what = board ? 'tickets' : queue ? 'queue' : 'reviews';
       root.child(

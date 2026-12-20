@@ -24,4 +24,4 @@ terminal:
 HERDR_MOD_DIR ?= $(HOME)/.config/herdr-app/mods/blockodile
 herdr-app: terminal
 	mkdir -p "$(HERDR_MOD_DIR)"
-	cp integrations/herdr-app/blockodile/*.js integrations/herdr-app/blockodile/mod.json "$(HERDR_MOD_DIR)/"
+	cp integrations/herdr-app/blockodile/*.js integrations/herdr-app/blockodile/*.mjs integrations/herdr-app/blockodile/mod.json "$(HERDR_MOD_DIR)/"
