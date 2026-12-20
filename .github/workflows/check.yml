@@ -54,14 +54,17 @@ jobs:
       fail-fast: false
       matrix:
         suite: ${{ fromJSON(needs.suites.outputs.names) }}
-    runs-on: ${{ contains(fromJSON('["engine","install","disk"]'), matrix.suite) && 'macos-latest' || 'ubuntu-latest' }}
+    runs-on: ${{ contains(fromJSON('["engine","install","disk","automations"]'), matrix.suite) && 'macos-latest' || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - if: runner.os == 'macOS'
-        run: brew install bash jq
+        run: |
+          if ! bash -c '(( BASH_VERSINFO[0] >= 5 ))' || ! command -v jq; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install bash jq
+          fi
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc

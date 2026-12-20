@@ -3,7 +3,7 @@
 # Run: test/run.sh (bash 5+)
 set -uo pipefail
 # Each suite runs in a separate process with its own fixtures and state.
-suites=(codex reviews automations engine sync wiki comments disk providers install)
+suites=(automations engine codex reviews sync wiki comments disk providers install)
 if [ "$#" = 0 ] || [ "$1" = --list ]; then
   if [ "$#" = 0 ]; then
     printf '%s\n' "${suites[@]}" | xargs -P "${TEST_JOBS:-6}" -n 1 "$0"
@@ -3756,10 +3756,10 @@ fails_ok "and its waiting run" test -e "$I"
 fails_ok "one that isn't there is refused" "$A" automation remove daily-digest
 fails_ok "and a name that is a path" "$A" automation remove ../automations
 eq "the others stay" "ci-failure-triage nightly" "$(ls "$AU" | paste -sd' ' -)"
-bash "$ROOT/test/merged-worktrees.sh" && ok "merged worktree cleanup" || bad "merged worktree cleanup"
 }
 
 disk_tests() {
+bash "$ROOT/test/merged-worktrees.sh" && ok "merged worktree cleanup" || bad "merged worktree cleanup"
 export LC_ALL=C  # Stable ordering of mixed-case worktree names.
 echo "# disk use by project and ticket, and a cleanup checked again first (#56)"
 cfg 'CODE_HOST=github' "WORKSPACE=$T/dws" "HERDR_SESSION=autopilot-test-$$"
