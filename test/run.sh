@@ -3760,6 +3760,7 @@ bash "$ROOT/test/merged-worktrees.sh" && ok "merged worktree cleanup" || bad "me
 }
 
 disk_tests() {
+export LC_ALL=C  # Stable ordering of mixed-case worktree names.
 echo "# disk use by project and ticket, and a cleanup checked again first (#56)"
 cfg 'CODE_HOST=github' "WORKSPACE=$T/dws" "HERDR_SESSION=autopilot-test-$$"
 D() { AUTOPILOT_STATE="$T/dstate" "$A" "$@"; }

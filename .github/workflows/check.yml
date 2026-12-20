@@ -54,7 +54,7 @@ jobs:
       fail-fast: false
       matrix:
         suite: ${{ fromJSON(needs.suites.outputs.names) }}
-    runs-on: ${{ contains(fromJSON('["engine","install","disk","automations"]'), matrix.suite) && 'macos-latest' || 'ubuntu-latest' }}
+    runs-on: ${{ contains(fromJSON('["engine","install","disk"]'), matrix.suite) && 'macos-latest' || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
