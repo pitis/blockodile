@@ -622,3 +622,7 @@ The installed reviewers posted on #109 after 5m08s. The follow-up clears stale r
 ## [2026-12-21 13:27] change | Check command arguments in the hook (#27)
 
 The [[wiki/architecture/cli|CLI]] checks watch operands and command strings in fish, csh, tcsh, su and script. Regression and compatibility cases are in `apps/cli/src/evaluate.test.ts`.
+
+## [2026-12-21 13:53] change | Command argument review (#110)
+
+The [[wiki/architecture/cli|CLI]] checks macOS script commands after the log file, handles attached command flags and distinguishes fish options from script files and piped data. Updated the older hook limits in [[wiki/architecture/hook-bracket-classes|bracket classes]].

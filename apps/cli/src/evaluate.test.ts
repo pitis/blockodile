@@ -61,6 +61,7 @@ describe('decide: commands', () => {
       'su -c',
       'su -lc',
       'script -qc',
+      'script out.txt -c',
       'printf ok | fish --command',
       'su --command',
       'script -c',
@@ -79,6 +80,12 @@ describe('decide: commands', () => {
 
     it.each([
       'watch -cn1 git push --force',
+      'script -q /dev/null git push --force',
+      'script -t 2 /dev/null git push --force',
+      "script -q /dev/null fish -c 'git push --force'",
+      "fish -lc'git push --force'",
+      "su -lc'git push --force' me",
+      "script -qc'git push --force' /dev/null",
       "fish -c true -c 'git push --force'",
       "su --command='git push --force' me",
     ])('checks %s', (command) => {
@@ -86,6 +93,10 @@ describe('decide: commands', () => {
     });
 
     it.each([
+      'ps aux | grep fish',
+      'echo y | brew install fish',
+      'ps aux | grep tcsh',
+      "script -q /dev/null python3 -c 'print(1)'",
       "watch 'git status'",
       "pnpm watch 'git push --force'",
       "echo fish -c 'git push --force'",

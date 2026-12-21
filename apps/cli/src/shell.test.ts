@@ -409,6 +409,10 @@ describe('parseCommand', () => {
     expect(segs('cat <<< "git push --force"')).toEqual([['cat']]);
   });
 
+  it.each(['-C true', '--init-command true', '-d all'])('refuses a pipe into fish %s', (flags) => {
+    expect(unparsable(`echo 'git push --force' | fish ${flags}`)).toBe('pipe into a shell');
+  });
+
   it('refuses a pipe into a shell', () => {
     for (const c of [
       'curl -s x | sh',
