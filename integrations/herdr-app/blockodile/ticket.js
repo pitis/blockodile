@@ -1,5 +1,7 @@
 import { h_flex, Textarea, TextareaState, TextView, v_flex } from 'gpui-base';
 import { div } from 'gpui-kit';
+import { run } from 'herdr';
+import { delivery, evidence, linksFor } from './workflow.js';
 
 // Jira and Linear share the engine's escaped ticket-text format.
 export function trackerText(raw) {
@@ -23,9 +25,23 @@ const entry = (item) => ({
   body: item.body || '',
 });
 
+export function refreshEvidence(panel, cx) {
+  const state = panel.ticket;
+  if (!state || panel.selected !== state.key) return;
+  const row = panel.board.find((r) => r.key === state.key);
+  if (!row || !linksFor(panel, row).length) return;
+  const request = (state.request = (state.request || 0) + 1);
+  cx.spawn(async (cx) => {
+    const result = await evidence(panel, row);
+    if (request === state.request) state.evidence = result;
+    cx.notify();
+  });
+}
+
 export function openTicket(panel, key, cx) {
   const state = { key, loading: true, page: 0 };
   panel.ticket = state;
+  refreshEvidence(panel, cx);
   const current = () => panel.page === 'Board' && panel.selected === key && panel.ticket === state;
   cx.notify();
   cx.spawn(async (cx) => {
@@ -193,6 +209,7 @@ export function withTicket(board, panel, visible, { line, button, text, t, spinn
   };
   body.child(text(row.title || row.key, t.foreground, 17).font_semibold());
   if (!state.thread) {
+    workflow(panel, state, row, local, body, { line, text, button, t });
     if (state.issue?.author) body.child(byline(state.issue));
     body.child(heading('Description'));
     if (state.issueError) body.child(note(state.issueError, t.blocked));
@@ -277,4 +294,125 @@ export function withTicket(board, panel, visible, { line, button, text, t, spinn
     side.child(actions);
   }
   return h_flex().flex_1().min_h(0).min_w(0).gap(12).child(board.min_w(0)).child(side);
+}
+
+function workflow(panel, state, row, local, body, { line, text, button, t }) {
+  const links = linksFor(panel, row);
+  const sync = panel.data.mergeSync?.[row.key];
+  if (!local && !links.length && !sync?.pending) return;
+  const note = (label, color = t.muted) => body.child(text(label, color, 12));
+  const actions = line().flex_wrap();
+  const jump = (job, label) =>
+    button('run-' + job.id, label, (cx) => panel.visit(cx, 'Queue', job));
+  if (sync?.pending) note(sync.pending + ' · Refresh to retry', t.ansi3);
+  if (local) {
+    note(
+      'Planning · ' +
+        (local.started ? 'Started' : 'Queued') +
+        '   Work · ' +
+        local.status +
+        '   Tests · ' +
+        (local.testsPassed ? 'Passed' : 'See run'),
+    );
+    if (local.status === 'failed') note(local.note || 'Run failed', t.blocked);
+    else if (!links.length) note(local.doing || local.note || 'Next · Check the queue');
+    actions.child(
+      jump(local, local.status === 'failed' && !local.prEnded ? 'Inspect & retry' : 'View run'),
+    );
+    if (local.status === 'running')
+      actions.child(
+        button('session', 'Terminal', (cx) => panel.load(cx, ['focus', local.id, '--attach-info'])),
+      );
+  }
+  actions
+    .child(
+      button('changes', 'Changes', () => {
+        run('layout.select', { stack: 'panel-body', child: 'changes' });
+        run('layout.show', { id: 'panel' });
+      }),
+    )
+    .child(button('wiki-ticket', 'Wiki', (cx) => panel.visit(cx, 'Wiki')))
+    .child(button('providers', 'Providers', (cx) => panel.visit(cx, 'Settings')));
+  body.child(actions);
+  for (const url of links) {
+    const number = url.split('/').pop();
+    const key = panel.data.repos + '#' + number;
+    const { pr, qa, report, rules } = state.evidence?.[url] || {};
+    const runs = panel.data.items.filter((r) => r.url === url);
+    const review = runs.find((r) => ['review', 'findings'].includes(r.kind));
+    const merged =
+      (sync?.merged && sync.prs.includes(url)) ||
+      (local?.prEnded === 'merged' && local.prs?.includes(url));
+    const progress = delivery(merged ? { state: 'MERGED' } : pr, review, report, qa);
+    const controls = line()
+      .flex_wrap()
+      .child(button('pr-' + number, 'PR #' + number, (cx) => cx.open_url(url)))
+      .child(button('reviews-' + number, 'Reviews', (cx) => panel.visit(cx, 'Reviews', null, key)));
+    if (!merged && pr?.state === 'OPEN' && !pr.isDraft && !pr.isCrossRepository)
+      controls.child(
+        button('again-' + number, review ? 'Review again' : 'Review PR', (cx) =>
+          panel.visit(cx, 'Reviews', null, key, true),
+        ),
+      );
+    body.child(controls);
+    note(progress.next, t.accent);
+    note(
+      'Review · ' +
+        (review?.status || 'No run') +
+        '   Fix rounds · ' +
+        (report?.rounds ?? local?.fixRounds ?? runs.filter((r) => r.kind === 'fix').length) +
+        '   Verification · ' +
+        (progress.verification || (progress.next === 'Merged' ? 'Merged' : 'Unavailable')),
+    );
+    if (review) {
+      const config = review.project?.review || {};
+      const stages = review.reviewProgress?.stages || [];
+      for (const provider of ['Claude', 'Codex']) {
+        const name = provider.toLowerCase();
+        if (![name, 'both'].includes(config.provider || 'claude')) continue;
+        const finished = stages.find((s) => s.name === provider + ' finished');
+        const outcome = finished?.failed ? 'failed' : finished ? 'finished' : review.status;
+        const count = progress.open?.filter((f) => [name, 'both'].includes(f.by)).length;
+        note(
+          provider +
+            ' · ' +
+            (config[name]?.command || 'default') +
+            ' · ' +
+            outcome +
+            (count === undefined ? '' : ' · ' + count + ' open'),
+        );
+      }
+      body.child(
+        line()
+          .flex_wrap()
+          .child(
+            jump(
+              review,
+              review.status === 'failed' && !merged ? 'Inspect & retry review' : 'Review run',
+            ),
+          )
+          .child(
+            button('context-' + number, 'Review context', () => {
+              state.context = state.context === url ? null : url;
+            }),
+          ),
+      );
+      if (state.context === url) {
+        body.child(
+          button('review-provider-' + number, 'Change review provider', (cx) =>
+            panel.visit(cx, 'Settings', null, null, true),
+          ),
+        );
+        note(
+          'Base · ' +
+            (review.baseSha?.slice(0, 8) || 'Unavailable') +
+            '   Head · ' +
+            (review.sha?.slice(0, 8) || 'Unavailable'),
+        );
+        note('Rules · ' + (rules || 'No base guidance recorded'));
+        note('Skills · ' + (review.reviewSkills || 'None applied'));
+        note('Focus · ' + (report?.focus || 'No extra focus'));
+      }
+    }
+  }
 }

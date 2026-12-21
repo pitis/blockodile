@@ -100,6 +100,10 @@ move_card() {
     jq -e --arg r "$repo" 'any(.items[]; .content.repository == $r)' <<<"$items" >/dev/null && repo_on_a_board=1
     return 2
   fi
+  if [ "${MERGE_ONLY:-}" = 1 ]; then
+    jq -e --arg id "$item" --arg a "${GITHUB_START_STATUS:-In Progress}" --arg b "${GITHUB_REVIEW_STATUS:-In Review}" '
+      any(.items[]; .id==$id and ((.status // "" | ascii_downcase) | IN(($a|ascii_downcase),($b|ascii_downcase))))' <<<"$items" >/dev/null || return 2
+  fi
   pid="$(gh project view "$number" --owner "$owner" --format json --jq .id)" || return 1
   field="$(gh project field-list "$number" --owner "$owner" --format json \
     | jq -c --arg s "${3,,}" '[.fields[] | select(.name == "Status")][0] | {id, option: ([.options[] | select((.name | ascii_downcase) == $s)][0].id)}')" || return 1
@@ -131,6 +135,11 @@ mark() {
 }
 
 case "${1:-}" in
+  merge-cards)
+    each_board --arg a "${GITHUB_START_STATUS:-In Progress}" --arg b "${GITHUB_REVIEW_STATUS:-In Review}" '
+      .items[] | select(.content.type=="Issue" and ((.status // "" | ascii_downcase) | IN(($a|ascii_downcase),($b|ascii_downcase))))
+      | .content as $i | select($i.url==("https://github.com/"+$i.repository+"/issues/"+($i.number|tostring)))
+      | {key:($i.repository+"#"+($i.number|tostring)),prs:(."linked pull requests" // [])}' ;;
   list)
     if [ -n "${GITHUB_PROJECT:-}" ]; then
       me="$(gh api user --jq .login)" || exit 1
@@ -176,7 +185,7 @@ case "${1:-}" in
     [ -n "$now" ] || { echo "skipped: no card on $GITHUB_PROJECT"; exit 0; }
     from="${GITHUB_START_STATUS:-In Progress}" to_review="${GITHUB_REVIEW_STATUS:-In Review}"
     was="$(grep -ixF -e "$from" -e "$to_review" <<<"$now" | head -1)"
-    if [ -n "$was" ]; then set_status "$2" "$3" && echo "moved from $was"
+    if [ -n "$was" ]; then MERGE_ONLY=1 set_status "$2" "$3" && echo "moved from $was"
     else echo "skipped: $(paste -sd, - <<<"$now")"; fi ;;
   comment) split_key "$2"; gh_comment "$repo" "$num" "$3" ;;  # prints its time
   replies) split_key "$2"; since_ok "${3:-}"; gh_replies "$repo" "$num" "$3" ;;

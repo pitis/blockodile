@@ -6,6 +6,7 @@ import { belongs, resolveProject, scoped } from './project.js';
 import { Readiness } from './readiness.js';
 import { details, gh, launch, pollQA, key as prKey, prList, reviews } from './reviews.js';
 import { Preferences } from './settings.js';
+import { openTicket, refreshEvidence } from './ticket.js';
 import {
   annotate,
   archived,
@@ -89,7 +90,12 @@ export default class Blockodile extends View {
       this.query = this.input.value().trim().toLowerCase();
       this.globalAction = this.pending = null;
       if (this.page !== 'Reviews') this.selected = null;
+      if (this.query) this.target = null;
       cx.notify();
+    });
+    this.input.on('submit', (_, cx) => {
+      if (this.page === 'Board' && !this.busy && !this.pending && this.enterRun)
+        this.visit(cx, 'Queue', this.enterRun);
     });
     this.preferences = new Preferences(this);
     this.readiness = new Readiness();
@@ -136,6 +142,7 @@ export default class Blockodile extends View {
         });
       }
     });
+    cx.timer.every(60000, (cx) => this.reconcile(cx));
     cx.timer.every(10000, (cx) => {
       if (
         this.scope &&
@@ -163,7 +170,17 @@ export default class Blockodile extends View {
     cx.spawn(async (cx) => {
       try {
         const result = await details(this, pr);
-        if (this.request === request) this.review = result;
+        if (this.request === request) {
+          this.review = result;
+          if (
+            this.reviewRequest === prKey(pr) &&
+            pr.state === 'OPEN' &&
+            !pr.isDraft &&
+            !pr.isCrossRepository
+          )
+            this.pending = ['findings'];
+          this.reviewRequest = null;
+        }
       } catch (e) {
         if (this.request === request) this.error = clean(e);
       } finally {
@@ -195,6 +212,7 @@ export default class Blockodile extends View {
             if (action === 'merge') {
               this.flowTTL = 0;
               pr.state = 'MERGED';
+              this.reconcile(cx);
               const entry = this.pulls.find((p) => prKey(p) === prKey(pr));
               if (entry) entry.state = 'MERGED';
             } else {
@@ -321,8 +339,79 @@ export default class Blockodile extends View {
       }
     });
   }
+  reconcile(cx) {
+    if (!this.data.mergeSync || this.syncing || this.data.guards?.changed?.length) return;
+    this.syncing = true;
+    cx.spawn(async (cx) => {
+      try {
+        await this.cli(['reconcile']);
+        this.flowTTL = this.boardFreshMs = 0;
+        if (
+          !this.globalAction &&
+          !this.pending &&
+          !this.busy &&
+          !this.drag &&
+          ['Queue', 'Board'].includes(this.page)
+        )
+          this.load(cx, null, true);
+      } catch {
+        this.message = 'Merge sync unavailable. Refresh to retry.';
+      } finally {
+        this.syncing = false;
+        cx.notify();
+      }
+    });
+  }
+  visit(cx, page, job, pr, requestReview = false) {
+    if (this.busy || this.pending) return;
+    this.returnTo = {
+      key: job?.key,
+      query: this.input.value() || '',
+      filter: this.filter,
+      ticket: this.ticket,
+      selected: this.selected,
+    };
+    this.page = page;
+    this.input.set_value('');
+    this.query = '';
+    this.pending = this.drag = this.ticket = null;
+    this.selected = pr || job?.id;
+    this.reviewRequest = requestReview ? pr : null;
+    this.target = job;
+    if (job) this.filter = archived(job) ? 'history' : 'active';
+    if (page === 'Settings') {
+      this.preferences.section = requestReview ? 'review' : 'models';
+      this.preferences.scope = requestReview ? 'project' : 'local';
+    }
+    this.load(cx);
+  }
+  back(cx) {
+    if (this.busy || !this.returnTo) return;
+    if (this.page === 'Settings' && this.preferences.dirty()) {
+      this.preferences.error = 'Save or discard your edits before switching.';
+      return;
+    }
+    const saved = this.returnTo;
+    this.request++;
+    this.reviewRequest = null;
+    this.fetching = false;
+    this.input.set_value(saved.query);
+    this.query = saved.query.trim().toLowerCase();
+    this.filter = saved.filter;
+    this.page = 'Board';
+    this.ticket = saved.ticket;
+    this.selected = saved.selected;
+    this.target = this.returnTo = this.pending = this.globalAction = null;
+    this.error = this.reviewWarning = this.message = '';
+    if (!this.boardFreshMs) this.load(cx, null, true);
+    else refreshEvidence(this, cx);
+  }
   localTicket(key) {
-    return this.data.items.find((item) => item.kind === 'ticket' && item.key === key);
+    return this.data.items
+      .filter((item) => item.kind === 'ticket' && item.key === key)
+      .sort((a, b) =>
+        String(b.started || b.queued || '').localeCompare(a.started || a.queued || ''),
+      )[0];
   }
   previewRemoval(cx, ticket) {
     if (ticket && !this.busy) this.load(cx, ['remove', ticket.id]);
@@ -342,6 +431,7 @@ export default class Blockodile extends View {
               const data = await this.snapshot();
               if (this.request === request && this.page === 'Board') {
                 this.data = data;
+                refreshEvidence(this, cx);
                 cx.notify();
               }
             } catch (e) {
@@ -377,6 +467,7 @@ export default class Blockodile extends View {
           this.scope = scope;
           scope.repo = this.data.repos;
           this.preferences.folders.set(scope.repo, scope.folder);
+          this.reconcile(cx);
           return;
         }
         if (action) {
@@ -419,6 +510,8 @@ export default class Blockodile extends View {
               return;
             }
             this.selected = this.ticket = null;
+            this.target = null;
+            if (this.returnTo) this.returnTo.ticket = null;
           }
           if (action[0] === 'focus') {
             this.openSession(output);
@@ -434,7 +527,11 @@ export default class Blockodile extends View {
           const { rows, warning } = await prList(this, this.data);
           this.pulls = rows;
           this.reviewWarning = warning;
-          const preferred = rows.find((p) => prKey(p) === this.selected) || rows[0];
+          const preferred =
+            rows.find((p) => prKey(p) === this.selected) ||
+            (this.returnTo && this.selected ? null : rows[0]);
+          if (!preferred && this.returnTo)
+            this.reviewWarning = 'Linked PR unavailable. Open its GitHub link from the ticket.';
           if (preferred) this.openReview(cx, preferred);
         }
         if (this.page === 'Board') this.fetchBoard(cx);
@@ -498,7 +595,7 @@ export default class Blockodile extends View {
     const keyOf = (r) => (queue ? r.id : board ? r.key : r.repo + '#' + r.number);
     const visible = rows.filter(
       (r) =>
-        (!queue || matches(r, this.filter)) &&
+        (!queue || (this.target ? r.id === this.target.id : matches(r, this.filter))) &&
         (!this.query ||
           [
             keyOf(r),
@@ -519,6 +616,9 @@ export default class Blockodile extends View {
             .toLowerCase()
             .includes(this.query)),
     );
+    this.enterRun =
+      board && this.localTicket(this.selected || (visible.length === 1 && visible[0].key));
+    if (this.enterRun?.status !== 'failed') this.enterRun = null;
     const text = (value, color = t.foreground, size = 13) =>
       div().text_size(size).text_color(color).child(clean(value));
     const track = timeline(t, text);
@@ -594,6 +694,10 @@ export default class Blockodile extends View {
             this.preferences.error = 'Save or discard your edits before switching.';
             return;
           }
+          if (page === 'Board' && this.returnTo) return this.back(cx);
+          if (this.page === 'Board' && this.ticket && !this.pending && page !== 'Board')
+            return this.visit(cx, page);
+          this.target = null;
           this.readiness.confirm = false;
           reset();
           this.page = page;
@@ -620,7 +724,27 @@ export default class Blockodile extends View {
           .child(text('Updating…', t.muted, 12)),
       );
     else if (!loading && !(this.page === 'Settings' && this.preferences.dirty()))
-      nav.child(button('refresh', 'Refresh', (cx) => this.load(cx)));
+      nav.child(
+        button('refresh', 'Refresh', (cx) => {
+          this.load(cx);
+          this.reconcile(cx);
+        }),
+      );
+    if (this.returnTo)
+      nav.child(
+        button('back-ticket', this.returnTo.ticket ? 'Back to ticket' : 'Back to Board', (cx) =>
+          this.back(cx),
+        ),
+      );
+    if (this.returnTo?.key && !this.returnTo.ticket && queue)
+      nav.child(
+        button('open-ticket', 'Ticket details', (cx) => {
+          const key = this.returnTo.key;
+          this.back(cx);
+          this.selected = key;
+          openTicket(this, key, cx);
+        }),
+      );
     root.child(nav);
     const ui = { line, button, text, t, spinner, click };
     if (this.page === 'Readiness') return root.child(this.readiness.render(ui, this));
@@ -716,6 +840,7 @@ export default class Blockodile extends View {
         toolbar.child(
           click('filter-' + filter, () => {
             reset();
+            this.target = null;
             this.filter = filter;
           })
             .rounded(6)
@@ -767,7 +892,11 @@ export default class Blockodile extends View {
       (s.guards?.fresh || s.guards?.changed?.length
         ? 'Guard approval required in Blockodile'
         : s.warn) ||
-      this.message;
+      this.message ||
+      Object.entries(s.mergeSync || {})
+        .filter(([, state]) => state.pending)
+        .map(([key, state]) => key + ' · ' + state.pending)
+        .join(', ');
     if (note)
       root.child(
         text(note, this.error ? t.blocked : t.accent)
@@ -873,8 +1002,17 @@ export default class Blockodile extends View {
       return root.child(reviews(this, visible, { t, text, line, button, click, spinner }));
     if (board && rows.length)
       return root.child(kanban(this, rows, visible, { t, text, line, button, reset, spinner }));
+    if (queue && this.target && !rows.some((r) => r.id === this.target.id))
+      return root.child(
+        text(
+          'Run unavailable · ' +
+            (this.target.note || this.target.id) +
+            ' · Return to Board to view the ticket.',
+          t.blocked,
+        ),
+      );
     const list = v_flex()
-      .id(this.page + '-' + this.filter)
+      .id(this.page + '-' + this.filter + (this.target?.id || ''))
       .flex_1()
       .min_h(0)
       .overflow_y_scrollbar();
@@ -895,7 +1033,7 @@ export default class Blockodile extends View {
         ).py(20),
       );
     const recent =
-      queue && this.filter === 'active' && !this.query
+      queue && !this.target && this.filter === 'active' && !this.query
         ? rows.filter((r) => archived(r) && !r.inFlow && r.today).sort(byFinish)
         : [];
     const earlier = this.earlier ? recent : recent.slice(-3);
@@ -1104,11 +1242,12 @@ export default class Blockodile extends View {
         const activity =
           [r.doing, r.wait, r.note].find((value) => value && !/^running[. …]*$/i.test(value)) ||
           (running ? fallback : status);
-        content.child(
-          text(activity, running ? t.foreground : r.status === 'failed' ? t.ansi1 : t.ansi3)
-            .truncate()
-            .tooltip(clean(activity)),
-        );
+        if (!(selected && status === 'failed'))
+          content.child(
+            text(activity, running ? t.foreground : r.status === 'failed' ? t.ansi1 : t.ansi3)
+              .truncate()
+              .tooltip(clean(activity)),
+          );
         if (running && r.limit > 0 && r.elapsed != null)
           content.child(runningBar(t, r.elapsed, r.limit));
         if (!this.error && !this.pending && !this.globalAction) {
@@ -1136,7 +1275,7 @@ export default class Blockodile extends View {
             actions
               .child(button('approve-' + key, 'Approve', () => request('approve', key), true))
               .child(button('skip-' + key, 'Skip', () => request('skip', key)));
-          if (status === 'failed')
+          if (status === 'failed' && !r.pid && !r.prEnded)
             actions.child(button('retry-' + key, 'Retry', () => request('retry', key)));
           if (r.flow?.number || running || ['flagged', 'failed'].includes(status))
             content.child(actions);
@@ -1150,6 +1289,23 @@ export default class Blockodile extends View {
           .filter(Boolean)
           .join('   ·   ');
         detail.child(text(info, t.muted, 12));
+        if (queue && status === 'failed') {
+          detail.child(text(r.note || 'Failure reason unavailable', t.blocked));
+          const stage = r.stage || r.reviewProgress?.stages?.at(-1)?.name;
+          if (stage) detail.child(text('Stage · ' + stage));
+          const folder = home() + '/.local/state/blockodile/logs/';
+          if (r.log?.startsWith(folder) && /^[\w.-]+\.jsonl$/.test(r.log.slice(folder.length)))
+            detail.child(
+              button('log-' + key, 'Reveal log', (cx) =>
+                cx.spawn(async (cx) => {
+                  const result = await exec('/usr/bin/open', ['-R', r.log]);
+                  if (result.code !== 0) this.message = 'Log unavailable';
+                  cx.notify();
+                }),
+              ),
+            );
+          else detail.child(text('Log unavailable', t.muted));
+        }
         const actions = line().flex_wrap();
         if (this.pending) {
           const action = this.pending;

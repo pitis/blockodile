@@ -54,13 +54,12 @@ export function kanban(panel, rows, visible, ui) {
     indices.set(row, index);
   });
   const statuses = [...groups.keys()].sort((a, b) => rank(a) - rank(b));
-  const jobs = new Map(
-    panel.data.items
-      .filter(
-        (r) => r.key && ['running', 'queued', 'paused', 'flagged', 'blocked'].includes(r.status),
-      )
-      .map((r) => [r.key, r.status]),
-  );
+  const jobs = new Map();
+  for (const row of visible) {
+    const run = panel.localTicket(row.key);
+    if (run && ['failed', 'running', 'queued', 'paused', 'flagged', 'blocked'].includes(run.status))
+      jobs.set(row.key, run);
+  }
   for (const status of statuses) {
     const cards = groups.get(status);
     const color =
@@ -107,6 +106,8 @@ export function kanban(panel, rows, visible, ui) {
     };
     const select = (key, cx) => {
       if (panel.busy || panel.pending?.[0] === 'move') return;
+      const run = jobs.get(key);
+      if (run?.status === 'failed') return panel.visit(cx, 'Queue', run);
       const selected = panel.selected === key;
       reset();
       if (!selected) {
@@ -172,6 +173,10 @@ export function kanban(panel, rows, visible, ui) {
       if (!virtual)
         body
           .id('row-' + indices.get(r))
+          .tab_index(indices.get(r) + 1)
+          .on_key_down((e, cx) => {
+            if (e.keystroke === 'enter') select(r.key, cx);
+          })
           .on_mouse_down('left', (e) => begin(r, e))
           .on_click((_, cx) => select(r.key, cx));
       else body.h_full().overflow_hidden();
@@ -181,12 +186,28 @@ export function kanban(panel, rows, visible, ui) {
           .truncate()
           .flex_1(),
       );
-      if (job) heading.child(text(job, t.accent, 11));
+      if (job) heading.child(text(job.status, job.status === 'failed' ? t.blocked : t.accent, 11));
+      else if (panel.data.mergeSync?.[r.key]?.merged) heading.child(text('Merged', t.ansi2, 11));
       else if (r.mine || r.assignee)
         heading.child(text(r.mine ? 'Me' : r.assignee, t.muted, 11).truncate());
       const title = text(r.title || r.key, t.foreground, 13.5).font_medium();
-      if (virtual) title.max_h(66).flex_none().overflow_hidden();
+      if (virtual)
+        title
+          .max_h(job?.status === 'failed' ? 42 : 66)
+          .flex_none()
+          .overflow_hidden();
       body.child(heading).child(title);
+      if (job?.status === 'failed')
+        body.child(
+          text(
+            job.note?.replace(/^.*?source.*?(\d{4,})[ -]bytes?.*$/i, 'Source limit · $1 bytes') ||
+              'Open failed run',
+            t.blocked,
+            12,
+          )
+            .truncate()
+            .tooltip(job.note || job.id),
+        );
       const labels = line().gap(5).flex_wrap();
       const tags = String(r.type || '')
         .split(',')
@@ -208,6 +229,13 @@ export function kanban(panel, rows, visible, ui) {
       }
       if (tags.length || r.prs?.length) body.child(labels);
       card.child(body);
+      if (!virtual && job?.status === 'failed')
+        card.child(
+          button('details-' + r.key, 'Ticket details', (cx) => {
+            panel.selected = r.key;
+            openTicket(panel, r.key, cx);
+          }),
+        );
       if (selected && !panel.error && !virtual) card.child(details(r));
       return card;
     };
