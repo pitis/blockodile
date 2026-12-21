@@ -22,6 +22,7 @@ const COMMANDS: Record<string, string> = {
   retry: 'Run an item again from the start',
   skip: 'Leave an item out',
   cancel: 'Stop an item',
+  remove: 'Preview local ticket removal: <id>. Confirm with <id> <token> [keep|delete-anyway]',
   pause: 'Pause an item, or the agent with no id',
   resume: 'Turn the agent back on',
   tail: "Follow an item's run",

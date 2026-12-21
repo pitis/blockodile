@@ -91,8 +91,11 @@ chmod +x "$tmp/bin/gh"
 PATH="$tmp/bin:$PATH" EDIT_TREE="$tree" FAKE_HOST="$PWD/test/fakes/gh" kept
 grep -qx late "$tree/late"
 rm "$tree/late"
+# Keep the failure in Queue while retiring its independently verified clean worktree.
+jq '.status="failed" | .note="Build failed"' "$item" > "$tmp/new" && mv "$tmp/new" "$item"
 ./autopilot.sh ended
 test ! -e "$tree"
+jq -e '.status=="failed" and .note=="Build failed"' "$item" >/dev/null
 git -C "$clone" show-ref --verify --quiet "refs/heads/$FAKE_GH_BRANCH"
 
 # A detached Codex ticket must match the recorded tree and published commit.

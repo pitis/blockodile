@@ -60,6 +60,11 @@ export function scoped(data, repo) {
   return {
     ...data,
     repos: name,
+    mergeSync:
+      data.mergeSync &&
+      Object.fromEntries(
+        Object.entries(data.mergeSync).filter(([key]) => key === 'board' || matches({ key })),
+      ),
     items: data.items.filter(matches),
     mine: (data.mine || []).filter(matches),
     queueOrder: data.items.filter((r) => r.status === 'queued').map((r) => r.id),

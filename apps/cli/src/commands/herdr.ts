@@ -9,7 +9,7 @@ const pages = ['Board', 'Queue', 'Reviews'];
 const help = [
   'Board    start <link> · ticket-text <key> · move <key> <status> · check <tracker> <repo>',
   'Queue    start <id> · next · pause [id] · resume · unpause <id> · retry <id> · order <id> up|down',
-  'Runs     show · focus · tail · reply · approve · skip · cancel · takeover · continue · deliver   <id>',
+  'Runs     show · focus · tail · reply · approve · skip · cancel · remove · takeover · continue · deliver   <id>',
   'Reviews  findings · report · fix-pr · sync · diff · ready · qa · merge   <owner/repo#number>',
   'Tools    scan · refresh (may start jobs) · doctor · clone · usage · disk · wiki · automation',
   'Setup    projects · settings · config · rules · guards · mentions-on · mentions-off',
@@ -17,7 +17,7 @@ const help = [
   'View     /search · / clears · [ previous · ] next · Enter reload · q close tab',
 ].join('\n');
 const commands = new Set(
-  'next unpause order focus takeover deliver fix-pr sync scan refresh doctor clone board ticket-text move check mentions-on mentions-off json'.split(
+  'next unpause order focus takeover deliver fix-pr sync scan refresh reconcile doctor clone board ticket-text move check mentions-on mentions-off json'.split(
     ' ',
   ),
 );
@@ -62,7 +62,11 @@ const snapshot = (): Snapshot => read('json');
 export function rows(page: string, s: Snapshot, board: Row[] = []) {
   if (page === 'Board')
     return board.map((t) => ({
-      target: { link: t.url, key: t.key },
+      target: {
+        link: t.url,
+        key: t.key,
+        local: s.items.find((i) => i.kind === 'ticket' && i.key === t.key)?.id,
+      },
       label: [t.status || (t.ready ? 'ready' : 'open'), t.key, t.title],
     }));
   const review = (i: Row) => ['review', 'fix', 'findings'].includes(String(i.kind));
@@ -170,9 +174,14 @@ export function lineArgs(line: string, targets: unknown[]) {
     const row = targets[Number(args[0].slice(1)) - 1];
     let target: unknown = row;
     if (row && typeof row === 'object' && 'key' in row && 'link' in row) {
-      if (!['move', 'ticket-text', 'start'].includes(command))
-        throw Error('Use start, move or ticket-text on a Board row');
-      target = command === 'start' ? row.link : row.key;
+      if (!['move', 'ticket-text', 'start', 'remove'].includes(command))
+        throw Error('Use start, remove, move or ticket-text on a Board row');
+      target =
+        command === 'remove'
+          ? 'local' in row && row.local
+          : command === 'start'
+            ? row.link
+            : row.key;
       if (command === 'start' && (typeof target !== 'string' || !target.startsWith('https://')))
         throw Error('Missing ticket link');
     }
@@ -197,9 +206,9 @@ async function view(page: string) {
     reset = '\x1b[0m';
   const hint =
     page === 'Board'
-      ? 'start @1   ticket-text @1   move @1 In Review'
+      ? 'start @1   ticket-text @1   move @1 In Review   remove @1'
       : page === 'Queue'
-        ? 'show @1   start @1   focus @1   retry @1   pause @1'
+        ? 'show @1   start @1   focus @1   retry @1   pause @1   remove @1'
         : 'diff @1   findings @1   report @1   qa @1   merge @1';
   function draw() {
     targets = [];
@@ -298,6 +307,33 @@ async function view(page: string) {
     }
     try {
       const args = lineArgs(line, targets);
+      if (args[0] === 'remove') {
+        if (args.length !== 2) throw Error('Use remove @1 or remove <ticket id>');
+        const plan = read(...args);
+        console.log(clean(plan.warning));
+        if (plan.takeover) console.log('The takeover tab will close. Save your work first.');
+        let risk = false;
+        for (const tree of plan.trees) {
+          console.log(
+            clean(tree.path),
+            tree.why || `${tree.changes} changes, ${tree.unpushed} unpushed commits`,
+            tree.mode === 'clean' ? 'Remove' : 'Keep',
+          );
+          risk ||= tree.mode === 'risk';
+        }
+        const choice = await ask(
+          'Remove run and clean worktrees? [yes/keep' + (risk ? '/delete-anyway' : '') + '/no] ',
+        );
+        if (choice === 'delete-anyway' && risk) {
+          if (
+            (await ask(
+              'Discard the listed local changes and risk losing unpushed commits? Type DELETE ',
+            )) !== 'DELETE'
+          )
+            continue;
+        } else if (choice !== 'yes' && choice !== 'keep') continue;
+        args.push(plan.token, choice === 'yes' ? 'safe' : choice);
+      }
       if (
         [
           'cancel',

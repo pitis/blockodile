@@ -7,7 +7,7 @@ ticket_live() {
 }
 
 ticket_stage() {
-  put "$id" --arg s "$1" --argjson n "$round" --argjson r "$repairs" 'if .status=="running" then .note=$s | .fixRounds=$n | .compilerRepairs=$r else . end' || return 1
+  put "$id" --arg s "$1" --argjson n "$round" --argjson r "$repairs" 'if .status=="running" then .note=$s | .stage=$s | .fixRounds=$n | .compilerRepairs=$r else . end' || return 1
   printf '%s\n' "$1"
   log "$id $1"
 }
@@ -98,7 +98,7 @@ ticket_save_verified() {
   put "$id" --arg id "$id" --arg repo "$repo" --arg base "$base" --arg tree "$tree" --arg digest "$digest" \
     --arg key "$ticket_key" --arg model "$ticket_model" --arg open "$outstanding" --rawfile report "$scratch/report" '
     if .status!="running" or .kind!="ticket" or .id!=$id or .key!=$key or .worktree!=$tree or .baseSha!=$base then error("ticket changed")
-    else .verified={id:$id,key:$key,repo:$repo,tree:$tree,base:$base,digest:$digest,model:$model,
+    else .testsPassed=true | .verified={id:$id,key:$key,repo:$repo,tree:$tree,base:$base,digest:$digest,model:$model,
       rounds:.fixRounds,repairs:.compilerRepairs,open:$open,report:(if $open=="yes" then $report else "" end)} end'
 }
 

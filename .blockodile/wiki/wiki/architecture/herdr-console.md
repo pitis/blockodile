@@ -3,8 +3,8 @@ type: architecture
 project: blockodile
 tags: [herdr, cli, autopilot]
 created: 2026-12-17
-updated: 2026-12-19
-sources: [Makefile, apps/cli/src/commands/herdr.ts, apps/cli/src/commands/apply.ts, autopilot.sh, hooks/herdr-console.sh, apps/terminal-pr/src/terminal_pr.rs, integrations/herdr-app/blockodile/main.js, test/herdr-console.sh]
+updated: 2026-12-21
+sources: [Makefile, apps/cli/src/commands/herdr.ts, apps/cli/src/commands/apply.ts, autopilot.sh, hooks/remove-ticket.sh, hooks/ticket-sync.sh, test/ticket-sync.sh, integrations/herdr-app/blockodile/workflow.js, hooks/herdr-console.sh, apps/terminal-pr/src/terminal_pr.rs, integrations/herdr-app/blockodile/main.js, test/herdr-console.sh]
 ---
 
 # Herdr console
@@ -12,6 +12,9 @@ sources: [Makefile, apps/cli/src/commands/herdr.ts, apps/cli/src/commands/apply.
 `make terminal` installs the [[wiki/architecture/cli|CLI]], engine and shared Rust executable.
 `make herdr-app` also copies the native mod to `~/.config/herdr-app/mods/blockodile`.
 Open Blockodile Queue from Search or run. The project comes from the space's Git origin.
+Remove opens the [[wiki/architecture/disk-use|local removal preview]] from Queue, Board details,
+a ticket right-click, or `remove @1` in the terminal. The confirmation distinguishes closing a
+takeover from deleting files. Tracker tickets and PRs stay on their respective pages.
 Readiness opens the saved report and offers a fresh check. Wiki browses the checkout’s
 configured wiki pages (default `.blockodile/wiki`) and links to AutoWiki in Readiness. Settings edits model choices,
 repository review providers, local instructions and QA checks. Local changes still require guard approval.
@@ -21,6 +24,18 @@ and base revisions shown to the user. The helper rechecks them before acting.
 `blockodile herdr` asks the engine to create Board, Queue and Reviews in a workspace named
 Blockodile in its own session. The saved workspace ID and label must match. Existing tabs
 are reused and only new panes receive commands. Agent runs stay in Autopilot.
+
+Board keeps the ticket, search and column handles when a workflow opens another view.
+A failed card opens the exact Queue ID. Ticket details join review evidence by PR URL and
+check both revisions for QA. The provider commands and base guidance come from the review run.
+The merge action stays in Reviews with [[wiki/architecture/sync-before-merge|human confirmation]].
+
+`blockodile herdr reconcile` runs on startup, refresh and a one-minute timer. Paused ticks
+also check active GitHub Projects cards. The engine verifies the completed issue and its
+closing PRs independently of the recent PR search. It requires every recorded and linked
+PR to be among the same repository's merged closers. The local `merge-sync.json` keeps
+verified links and pending project writes. Queue and Chrome read the same saved item.
+Passive checks do not dispatch jobs or retire worktrees.
 
 Board reads the configured tracker. Queue and Reviews poll the engine's JSON while idle.
 Row shortcuts resolve against the displayed page. Settings open the same guarded files in

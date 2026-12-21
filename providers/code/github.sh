@@ -24,6 +24,23 @@ case "${1:-}" in
         done ;;
   review-diff) safe_repo "$2" "$3"; gh pr diff "$3" --repo "$2" --color never ;;
   submit-review) safe_repo "$2" "$3"; gh api "repos/$2/pulls/$3/reviews" --method POST --input - ;;
+  ticket-closers)
+    safe_repo "$2" "$3"
+    api graphql -f o="${2%%/*}" -f r="${2#*/}" -F n="$3" -f query='query TicketClosers($o:String!,$r:String!,$n:Int!) {
+      repository(owner:$o,name:$r) { issue(number:$n) { number state stateReason
+        closedByPullRequestsReferences(first:100,includeClosedPrs:true) {
+          pageInfo { hasNextPage } nodes { number url state repository { nameWithOwner } }
+        }
+      } }
+    }' | jq -ce --arg repo "$2" --argjson n "$3" '
+      select(.errors==null) | .data.repository.issue | select(.number==$n)
+      | .closedByPullRequestsReferences as $refs
+      | select($refs.pageInfo.hasNextPage==false and ($refs.nodes|type)=="array")
+      | {prs:[$refs.nodes[].url] | unique, merged:(.state=="CLOSED" and .stateReason=="COMPLETED"
+          and ($refs.nodes|length)>0 and all($refs.nodes[]; .state=="MERGED" and .repository.nameWithOwner==$repo
+            and .url==("https://github.com/"+$repo+"/pull/"+(.number|tostring))))}
+      | if any($refs.nodes[]; .state=="CLOSED") and any($refs.nodes[]; .state=="MERGED")
+        then .pending="A linked PR closed without merging. Check the required PRs" else . end' ;;
   pr-state) safe_repo "$2" "$3"; gh pr view "$3" --repo "$2" --json state -q .state ;;
   # What a review by itself (#16) starts from: the PR's head commit, its branch and base, and whether it is a draft or over.
   pr-head) safe_repo "$2" "$3"

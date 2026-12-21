@@ -14,6 +14,7 @@ export const AGENT_COMMANDS: Record<string, string> = {
   retry: 'retry',
   skip: 'skip',
   cancel: 'cancel',
+  remove: 'remove',
   pause: 'pause',
   resume: 'resume',
   tail: 'tail',
