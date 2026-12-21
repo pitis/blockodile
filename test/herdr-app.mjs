@@ -16,6 +16,7 @@ function element() {
           if (method === 'on_size_change') mouse.set('size:'+id,value);
           if (method === 'child' && typeof value === 'string') labels.push(value);
           if (method === 'id') id = value;
+          if (method === 'on_key_down') mouse.set('key:' + id, value);
           if (method === 'on_item_click') mouse.set('item:' + id, value);
           if (method === 'on_link_click') mouse.set('link', value);
           if (method === 'on_click') buttons.set(id, value);
@@ -53,7 +54,7 @@ const hooks = registerHooks({
   },
 });
 const { default: Panel } = await import('../integrations/herdr-app/blockodile/main.js');
-const { ticketFlows } = await import('../integrations/herdr-app/blockodile/workflow.js');
+const { ticketFlows, delivery } = await import('../integrations/herdr-app/blockodile/workflow.js');
 function flowFixture(check, state = 'OPEN', head = 'abc') {
   const url = 'https://github.com/one/a/pull/94';
   const items = [
@@ -741,3 +742,56 @@ await assert.rejects(resolveProject(1),/Multiple checkouts/);
 globalThis.spaces[0].machine='remote';
 await assert.rejects(resolveProject(1),/local Herdr/);
 assert.throws(()=>scoped({repos:'one/a'},'two/b'),/Add two/);
+
+// A failed attempt opens by ID, even from a collapsed timeline with a different filter.
+const budget = 'Source exceeded the 650000-byte limit';
+const attempt = {kind:'ticket',key:'one/a#55',repo:'one/a',id:'attempt-2',started:'2026-12-11',status:'failed',note:budget,stage:'Planning'};
+panel.page='Board';
+panel.scope={repo:'one/a',folder:'/work'};
+panel.error=panel.query='';
+panel.filter='history';
+panel.pending=panel.selected=panel.ticket=null;
+panel.busy=false;
+panel.data={repos:'one/a',paused:true,items:[{...attempt,id:'attempt-1',started:'2026-12-10',note:'Earlier failure'},attempt]};
+panel.setBoard([{key:attempt.key,title:'Ticket flow',status:'In Progress'}]);
+const handle=panel.boardHandles.get('In Progress');
+panel.cli=async args=>{assert.equal(args[0],'queue');return JSON.stringify(panel.data)};
+labels.length=0;
+panel.render(cx);
+assert.ok(labels.some(label=>label.includes('650000')));
+await click('row-0');
+assert.equal(panel.page,'Queue');
+assert.equal(panel.selected,attempt.id);
+assert.equal(panel.filter,'active');
+labels.length=0;
+panel.render(cx);
+assert.ok(labels.includes(budget) && labels.includes('Stage · Planning') && labels.includes('Log unavailable'));
+assert.ok(buttons.has('retry-attempt-2'));
+assert.equal(panel.pending,null);
+await click('back-ticket');
+assert.equal(panel.page,'Board');
+assert.equal(panel.boardHandles.get('In Progress'),handle);
+assert.equal(panel.filter,'history');
+panel.render(cx);
+mouse.get('key:row-0')({keystroke:'enter'},cx);
+await task;
+assert.equal(panel.selected,attempt.id);
+await click('back-ticket');
+panel.render(cx);
+panel.input.submit({},cx);
+await task;
+assert.equal(panel.selected,attempt.id);
+panel.data.items=[];
+labels.length=0;
+panel.render(cx);
+assert.ok(labels.some(label=>label.includes('Run unavailable') && label.includes(budget)));
+const workflowPr = {state:'OPEN',headRefOid:'a',baseRefOid:'b'};
+const reviewed = {kind:'findings',status:'done',sha:'a',baseSha:'b'};
+const qa = {head:'a',base:'b',...passedQA};
+const cleanReport = {head:'a',findings:[]};
+assert.equal(delivery(workflowPr,reviewed,cleanReport,qa).next,'Confirm merge in Reviews');
+assert.equal(delivery(workflowPr,{...reviewed,status:'failed'},cleanReport,qa).next,'Retry failed review');
+assert.equal(delivery(workflowPr,reviewed,{head:'a',findings:[{state:'open'}]},qa).next,'Resolve 1 open finding');
+assert.equal(delivery({...workflowPr,headRefOid:'c'},reviewed,cleanReport,qa).next,'Review again');
+assert.equal(delivery({state:'MERGED'}).next,'Merged');
+assert.equal(delivery({state:'CLOSED'}).next,'Closed without merge');

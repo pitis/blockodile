@@ -53,8 +53,13 @@ export async function stepDetails(data) {
         }
         try {
           const report = JSON.parse(await readTextFile(dir + 'findings/' + id + '.json'));
-          if (report.url === r.url && report.head === r.sha)
+          if (report.url === r.url && report.head === r.sha) {
             r.flow.open = report.findings.filter((f) => f.state === 'open').length;
+            if (r.flow.open && r.kind === 'workflow' && r.status === 'waiting') {
+              r.doing = 'Resolve remaining findings in Reviews';
+              r.flow.index = 2;
+            }
+          }
         } catch {
           /* A ticket may not have a review yet. */
         }
@@ -94,6 +99,7 @@ export function ticketFlows(data, records, pulls) {
         q.url === url &&
         (!pr || (q.head === pr.headRefOid && (!pr.baseRefOid || q.base === pr.baseRefOid))),
     );
+    if (ticket.prEnded === 'merged' || data.mergeSync?.[ticket.key]?.merged) continue;
     const merged = pr?.state === 'MERGED';
     const current = runs.find((r) => !archived(r));
     if (ticket.status !== 'done' || !ticket.key || pr?.state === 'CLOSED') continue;
@@ -153,4 +159,103 @@ export function ticketFlows(data, records, pulls) {
     ticket.inFlow = true;
     for (const run of runs) if (archived(run)) run.inFlow = true;
   }
+}
+
+// Only verification of this revision can advance the next action to human merge.
+export function delivery(pr, review, report, qa) {
+  if (pr?.state === 'MERGED') return { next: 'Merged' };
+  if (pr?.state === 'CLOSED') return { next: 'Closed without merge' };
+  if (!pr?.headRefOid) return { next: 'Refresh PR state' };
+  const current =
+    review?.sha === pr.headRefOid && (!review.baseSha || review.baseSha === pr.baseRefOid);
+  const open =
+    report?.head === pr.headRefOid ? report.findings?.filter((f) => f.state === 'open') : null;
+  const checks = qa?.head === pr.headRefOid && qa.base === pr.baseRefOid ? qa.checks : null;
+  const verification = !checks?.length
+    ? 'Pending'
+    : qa.in_progress
+      ? 'Running'
+      : checks.some((c) => c.required && c.state !== 'passed')
+        ? 'Check required tests'
+        : 'Passed';
+  let next = 'Review PR';
+  if (pr.isDraft) next = 'Inspect draft in Reviews';
+  else if (review && !current) next = 'Review again';
+  else if (review?.status === 'failed') next = 'Retry failed review';
+  else if (review && review.status !== 'done') next = 'Check review in Queue';
+  else if (open?.length)
+    next = 'Resolve ' + open.length + ' open finding' + (open.length === 1 ? '' : 's');
+  else if (review?.status === 'done' && (open || review.kind === 'review'))
+    next =
+      verification === 'Passed'
+        ? 'Confirm merge in Reviews'
+        : verification === 'Pending'
+          ? 'Run QA in Reviews'
+          : 'Check QA in Reviews';
+  return { next, verification, open };
+}
+
+export function linksFor(panel, row) {
+  const sync = panel.data.mergeSync?.[row.key];
+  const prefix = 'https://github.com/' + panel.data.repos + '/pull/';
+  return [
+    ...new Set([
+      ...(row.prs || []),
+      ...(panel.localTicket(row.key)?.prs || []),
+      ...(sync?.prs || []),
+    ]),
+  ].filter(
+    (url) =>
+      typeof url === 'string' &&
+      url.startsWith(prefix) &&
+      /^[1-9]\d*$/.test(url.slice(prefix.length)),
+  );
+}
+
+export async function evidence(panel, row) {
+  const repo = panel.data.repos;
+  const links = linksFor(panel, row);
+  if (!links.length) return {};
+  const records = await qaRecords(repo).catch(() => []);
+  const dir = home() + '/.local/state/blockodile/';
+  const result = {};
+  for (const url of links) {
+    const number = url.split('/').pop();
+    const review = panel.data.items.find(
+      (r) => r.url === url && ['review', 'findings'].includes(r.kind),
+    );
+    const read = async (file) => {
+      try {
+        return await readTextFile(dir + file);
+      } catch {
+        return '';
+      }
+    };
+    const pr = await panel
+      .gh([
+        'pr',
+        'view',
+        number,
+        '-R',
+        repo,
+        '--json',
+        'number,state,isDraft,isCrossRepository,headRefOid,baseRefOid',
+      ])
+      .catch(() => null);
+    if (String(pr?.number) !== number) continue;
+    const qa = records.find(
+      (q) => q.url === url && q.head === pr.headRefOid && q.base === pr.baseRefOid,
+    );
+    let report;
+    try {
+      const file = JSON.parse(await panel.cli(['report', repo + '#' + number]));
+      if (file.url === url) report = file;
+    } catch {
+      /* No local findings yet. */
+    }
+    const rules =
+      review && /^[\w.-]+$/.test(review.id) ? await read('text/' + review.id + '.rules.txt') : '';
+    result[url] = { pr, qa, report, rules };
+  }
+  return result;
 }

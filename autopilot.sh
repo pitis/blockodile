@@ -378,7 +378,7 @@ OURS_JQ='def pairs: [$map | splits(" +") | select(test("=")) | {repo: sub("=.*";
 provider() {
   local kind="$1" name scope=""; shift
   if [ "$kind" != tickets ]; then name="$CODE_HOST"
-  elif [[ "${1:-}" =~ ^(list|board|key)$ ]]; then read -r name scope _ <<<"${SOURCE:-$TICKETS}"
+  elif [[ "${1:-}" =~ ^(list|board|key|merge-cards)$ ]]; then read -r name scope _ <<<"${SOURCE:-$TICKETS}"
   else
     read -r name scope _ <<<"$(tracker_of "${2:-}")"
     [ -n "$name" ] || [ -z "${2:-}" ] || {
@@ -685,6 +685,7 @@ drop_closed() {
 # Waiting reviews and fix rounds whose PR was merged or closed in the meantime are dropped, and waiting tickets
 # whose ticket was closed; never one whose session you took over (its pid is your shell). A ticket found open isn't
 # asked again for an hour: through Claude Code's connection each question is a run of its own, and a start asks again.
+merge_cache=""
 prune_closed() {
   local id state hour key
   hour="$(date -u -v-1H +%FT%TZ 2>/dev/null || date -u -d '1 hour ago' +%FT%TZ)"
@@ -711,7 +712,10 @@ prune_closed() {
       log "$id dropped: PR ${state,,}" ;;
     esac
   done
-  mark_ended
+  if [ "${1:-}" = refresh ] && [ -n "${GITHUB_PROJECT:-}" ]; then
+    merge_cache="$(mktemp -d)"
+  fi
+  PROJECT_ITEMS_CACHE="${merge_cache:-}" mark_ended
 }
 
 # @mentions of me by others on PRs and issues in REPOS (the old fork's enqueue_mentions, #119): one mention item per
@@ -880,12 +884,32 @@ take_replies() {
 # The ended command runs even while Autopilot is off. An external merge
 # also settles a held run. Don't consume a retry or a worker's live session.
 mark_ended() {
+  local sync='{}' linked keys
+  if [ -n "${GITHUB_PROJECT:-}" ] && [ -z "${BLOCKODILE_RUN:-}" ] && ! from_a_run && [ -z "$(guard_changes)" ]; then
+    . "$HERE/hooks/ticket-sync.sh" && sync_cards
+    sync="$(cat "$STATE/merge-sync.json" 2>/dev/null || echo '{}')"
+  fi
   local id before links url th state result failed=()
+  keys="$(jq -c '[to_entries[] | select(.value.merged) | .key | select(test("^[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+#[1-9][0-9]*$"))]' <<<"$sync")"
   local eligible='.pid == null and (.status | IN("done","behind","blocked","failed","paused","cancelled","skipped","flagged"))
-    and .prEnded == null and ((.prs | length) > 0 or
-      ((.kind | IN("review","fix","findings","mention")) and .url != null))'
+    and ((.kind=="ticket" and (.key as $k | '"$keys"' | index($k)) and (.prEnded==null or (.status=="done" and .note!="PR merged"))) or
+      (.prEnded == null and ((.prs | length) > 0 or
+      ((.kind | IN("review","fix","findings","mention")) and .url != null))))'
   for id in $(ids_where "$eligible"); do
     before="$(jq -ce "select($eligible)" "$(item "$id")")" || continue
+    if [ "$(jq -r .kind <<<"$before")" = ticket ]; then
+      linked="$(jq -c --arg k "$(jq -r .key <<<"$before")" '.[$k]' <<<"$sync")"
+      if jq -e '.merged' <<<"$linked" >/dev/null; then
+        put "$id" --argjson before "$before" --argjson linked "$linked" --arg t "$(now)" '
+          if . != $before or (((.prs // []) - $linked.prs)|length)>0 then .
+          else .prEnded="merged" | .prs=$linked.prs |
+            if .status=="failed" then . else .status="done" | .note="PR merged" | .finished=(.finished // $t)
+            | del(.noteAt,.questions,.resumeMsg,.manual) end end' || failed+=("$id")
+        continue
+      fi
+      jq -e '.pending or .required or (.prs|length)>0' <<<"$linked" >/dev/null && continue
+      jq -e '(.prs|length)>0 and .prEnded==null' <<<"$before" >/dev/null || continue
+    fi
     # A ticket can span repositories. Never infer the other PRs from the first.
     # A review held before it started only has its input URL.
     links="$(jq -er 'if (.prs | length) > 0 then .prs else [.url] end
@@ -907,14 +931,15 @@ mark_ended() {
     # Compare under the item lock. A retry or a different PR wins over a slow lookup.
     put "$id" --argjson before "$before" --arg result "$result" --arg t "$(now)" '
       if . != $before then .
-      elif .status == "done" then .prEnded=$result
+      elif .status == "done" or .status=="failed" then .prEnded=$result
+        | if $result=="merged" and .status=="done" then .note="PR merged" else . end
       elif $result == "merged" then
         .status=(if .kind=="ticket" then "done" else "skipped" end)
         | .prEnded="merged" | .note="PR merged" | .finished=(.finished // $t)
         | del(.noteAt,.questions,.resumeMsg,.manual)
       else . end' || failed+=("$id")
   done
-  clean_merged_worktrees
+  [ "${1:-}" = passive ] || clean_merged_worktrees
   # The window's rows say a PR is "ready for you" on this: one that couldn't be looked up is said, not only logged.
   [ "${#failed[@]}" -eq 0 ] || { echo "couldn't look up the PR of ${failed[*]} (autopilot.log says why)" >&2; return 1; }
 }
@@ -1008,13 +1033,13 @@ sync_merged() {
   today="$(date -u +%F)"
   merged="$(provider code merged "$since" | jq -r --arg repos "$REPOS" "$TITLE_KEY_JQ"'
       select($repos == "" or (.repo as $r | $repos | split(" ") | index($r)))
-      | ticket_keys as $key | "\($key) \(.url)"' | sort -u)" \
+      | ticket_keys as $key | select(($key|contains("#")|not) or ($key|split("#")[0])==.repo) | "\($key) \(.url)"' | sort -u)" \
     || { log "merged: my merged PRs couldn't be read"; return 0; }
   open="$(jq -r "$TITLE_KEY_JQ"'.[] | ticket_keys' "$STATE/mine.json")" || { log "merged: mine.json unreadable"; return 0; }
   touch "$STATE/merged-done"
   # A board's cards are read once a check, not once a ticket (PROJECT_ITEMS_CACHE, the GitHub provider's): the first
   # check goes through a week of merged PRs.
-  cards="$(mktemp -d)" || return 0
+  cards="${merge_cache:-$(mktemp -d)}" || return 0
   while read -r key url <&3; do
     [ -n "$url" ] || continue
     # Older receipts contain just the URL. New ones allow several issues per PR.
@@ -1023,6 +1048,8 @@ sync_merged() {
     # Its tracker's merged status, where the key is of that tracker's shape: GitHub's owner/repo#n, Jira's and Linear's ABC-1.
     read -r name _ <<<"$(tracker_of "$key")"
     if [ "$name" = github ]; then [[ "$key" == *#* ]]; else [[ "$key" != *#* ]]; fi || continue
+    if [ "$name" = github ] && [ -s "$STATE/merge-sync.json" ] && jq -e --arg k "$key" '
+        .board.pending or (.[$k] | .pending or .required or (.prs|length)>0)' "$STATE/merge-sync.json" >/dev/null; then continue; fi
     status="$(merged_status "$name")"; [ -n "$status" ] || continue
     if ! out="$(PROJECT_ITEMS_CACHE="$cards" provider tickets merged "$key" "$status" </dev/null)"; then
       log "merged: $key couldn't be moved (autopilot.log says why): tried again at the next check"
@@ -1037,7 +1064,7 @@ sync_merged() {
     log "merged: $key $out"
     case "$out" in moved*) notify "$key → $status" "All its PRs are merged." ;; esac
   done 3<<<"$merged"
-  rm -rf "$cards"
+  [ -n "$merge_cache" ] || rm -rf "$cards"
   echo "$today" > "$STATE/merged-since"
 }
 
@@ -1699,7 +1726,7 @@ tick() {
   lock "$STATE/tick.lock" || return 0
   trap 'rm -rf "$STATE/tick.lock"' EXIT
   now > "$STATE/last-tick"
-  reap; prune_closed; close_answered; take_replies; enqueue_reviews; reviews_check; refresh_mine && { enqueue_fixes; enqueue_heads; enqueue_auto_reviews; sync_merged; }; enqueue_mentions; enqueue_tickets; enqueue_automations
+  reap; prune_closed refresh; close_answered; take_replies; enqueue_reviews; reviews_check; refresh_mine && { enqueue_fixes; enqueue_heads; enqueue_auto_reviews; sync_merged; }; [ -z "${merge_cache:-}" ] || rm -rf "$merge_cache"; enqueue_mentions; enqueue_tickets; enqueue_automations
   dispatch review; dispatch ticket; dispatch automation
 }
 
@@ -2289,6 +2316,13 @@ work() {
       }
     fi
     put "$id" --argjson project "$project" '.project=$project' || return 1
+    if [[ "$kind" =~ ^(findings|review)$ ]]; then
+      local applied=""
+      if [ "$(get "$id" .project.review.provider)" != codex ] && [ -z "$(get "$id" .project.review.claude.command)" ]; then
+        applied="$(review_skills "$repo" "$id")"
+      fi
+      put "$id" --arg applied "$applied" '.reviewSkills=$applied'
+    fi
     if [ "$kind" = wiki ] && jq -e '.wiki.enabled==false' <<<"$project" >/dev/null; then
       put "$id" --arg t "$(now)" '.status="cancelled" | .note="Wiki disabled by the project" | .finished=$t | del(.pid)'
       continue_after; return
@@ -2363,7 +2397,7 @@ work() {
       [ "$reviewer" != codex ] || sid=""
     fi
   fi
-  put "$id" --arg sid "$sid" --arg log "$logf" --arg t "$(now)" --argjson limit "$limit" '.session=$sid | .log=$log | .started=$t | .status="running" | .limit=$limit | del(.reviewProgress,.note,.finished,.cost,.questions,.noteAt,.thread)'
+  put "$id" --arg sid "$sid" --arg log "$logf" --arg t "$(now)" --argjson limit "$limit" '.session=$sid | .log=$log | .started=$t | .status="running" | .limit=$limit | del(.reviewProgress,.stage,.testsPassed,.note,.finished,.cost,.questions,.noteAt,.thread)'
   local destinations
   if ! run_worktrees "$id" "$kind" destinations args; then
     wait_on "$id" "Cannot prepare project worktree directory"; return
@@ -3801,9 +3835,9 @@ codex_findings() {
 }
 
 review_stage() {
-  put "$id" --arg name "$1" --arg at "${2:-$(now)}" '
+  put "$id" --arg failed "${3:-}" --arg name "$1" --arg at "${2:-$(now)}" '
     if $name=="Prepare" then .reviewProgress={stages:[]} else . end |
-    .reviewProgress.stages += [{name:$name,at:$at,
+    .reviewProgress.stages += [{name:$name,at:$at,failed:($failed!=""),
       seconds: (try (($at|fromdateiso8601) - (.started|fromdateiso8601)) catch null)}]'
 }
 
@@ -3882,7 +3916,7 @@ run_project_review() {
   if [ "$selected" != codex ]; then
     review_stage Claude
     claude_findings || failed=1
-    review_stage "Claude finished"
+    review_stage "Claude finished" "$(now)" "$failed"
     if [ -n "$pid" ]; then
       [ -f "$dir/codex-ended" ] || review_stage "Waiting for Codex"
       if ! wait "$pid"; then
@@ -4372,11 +4406,15 @@ json() {
     policy_tell "$policy"; wait="$(policy_why "$policy")"
   fi
   local warn; warn="$(cat "$STATE/once/policy-warn" 2>/dev/null)"
+  local sync pending
+  sync="$(cat "$STATE/merge-sync.json" 2>/dev/null || echo '{}')"
+  pending="$(jq -r '[to_entries[] | select(.value.pending) | .key+" · "+.value.pending] | join(", ")' <<<"$sync")"
+  [ -z "$pending" ] || warn="${warn:+$warn. }$pending · Retrying on sync"
   local pair; for pair in $WIKI_DIR_BY_REPO; do
     [ -z "$REPOS" ] || in_list "${pair%%=*}" "$REPOS" || warn="${warn:+$warn. }wikiDirByRepo names ${pair%%=*}, which isn't in REPOS"
   done
   local items='[]' live='{}' id logf kind steps next
-  ls "$ITEMS"/*.json >/dev/null 2>&1 && items="$(jq -s 'sort_by(.started // .queued) | reverse' "$ITEMS"/*.json)"
+  ls "$ITEMS"/*.json >/dev/null 2>&1 && items="$(jq -s "$JQ_REDACT"'map(if (.note|type)=="string" then .note |= redact else . end) | sort_by(.started // .queued) | reverse' "$ITEMS"/*.json)"
   for id in $(ids_where '.status=="running"'); do
     logf="$(get "$id" .log)"; kind="$(get "$id" .kind)"
     if [ "$kind" = ticket ] && [ "$(get "$id" .provider)" = codex ]; then
@@ -4403,11 +4441,11 @@ json() {
   grep -qF "  $SETTINGS#autopilot" "$GUARD_MANIFEST" 2>/dev/null && ! grep -qF "  $SETTINGS#autopilot" <<<"$sums" && dropped=1
   # The tracker, repos and by-project settings as sourced, for the window's Show GitHub issues and a project's
   # Settings page: bash reads config.env, the window doesn't.
-  jq -n --argjson items "$items" --argjson live "$live" --arg paused "$([ -f "$STATE/PAUSED" ] && echo 1)" --arg mon "$([ -f "$STATE/MENTIONS_ON" ] && echo 1)" \
+  jq -n --argjson sync "$sync" --argjson items "$items" --argjson live "$live" --arg paused "$([ -f "$STATE/PAUSED" ] && echo 1)" --arg mon "$([ -f "$STATE/MENTIONS_ON" ] && echo 1)" \
     --arg next "$next" --arg last "$(cat "$STATE/last-tick" 2>/dev/null)" --argjson mine "${mine:-[]}" \
     --arg at "$at" --arg failed "$failed" --arg fresh "$fresh" --arg changes "$changes" --arg sum "$(sum_of "$sums")" --arg dropped "$dropped" \
     --arg tracker "$TICKETS" --arg trackerBy "$TRACKER_BY_REPO" --arg repos "$REPOS" --arg minutesBy "$RUN_MINUTES_BY_REPO" --arg wikiBy "$WIKI_DIR_BY_REPO" --arg rulesBy "$REVIEW_RULES_BY_REPO" --arg skillsBy "$REVIEW_SKILLS_BY_REPO" --arg wait "$wait" --arg warn "$warn" \
-    '{paused:($paused=="1"), mentions:($mon=="1"), nextTick:$next, lastTick:$last, mine:$mine, mineAt:$at, mineFailed:$failed, tracker:$tracker, trackerByRepo:$trackerBy, repos:$repos,
+    '{mergeSync:$sync,paused:($paused=="1"), mentions:($mon=="1"), nextTick:$next, lastTick:$last, mine:$mine, mineAt:$at, mineFailed:$failed, tracker:$tracker, trackerByRepo:$trackerBy, repos:$repos,
       runMinutesByRepo:$minutesBy, wikiDirByRepo:$wikiBy, reviewRulesByRepo:$rulesBy, reviewSkillsByRepo:$skillsBy, warn:(if $warn == "" then null else $warn end),
       guards:{fresh:($fresh=="1"), changed:($changes | split("\n") | map(select(. != ""))), sum:$sum, dropped:($dropped=="1")},
       items:[$items[] | . + ($live[.id] // {doing:null}) | if .status == "queued" and $wait != "" then .wait = $wait else . end]}'
@@ -4631,6 +4669,11 @@ main() {
   fi
   # A ticket link becomes its item's id here: Herdr only ever gets the id.
   if [ "${1:-}" = run ] && [[ "${2:-}" == https://* ]]; then id="$(link_item "$2")" || exit 1; set -- run "$id"; fi
+  # A paused check needs no interactive terminal and cannot dispatch work.
+  if [ "${1:-}" = tick ] && [ "${2:-}" != --force ] && [ -f "$STATE/PAUSED" ] && [ -n "${GITHUB_PROJECT:-}" ]; then
+    [ -z "${BLOCKODILE_RUN:-}" ] && ! from_a_run && [ -z "$(guard_changes)" ] && mark_ended passive
+    exit 0
+  fi
   case "${1:-}" in tick|next|run|resume|unpause|continue|_continue) via_herdr "$@" ;; esac
   case "${1:-}" in
     _work) work "$2"; if [ "${3:-}" = --linger ]; then sleep "$WINDOW_LINGER"; fi ;;
@@ -4712,7 +4755,7 @@ main() {
         && mv "$tmp" "$(item "$id")" || { rm -f "$tmp"; echo "couldn't write $id" >&2; exit 1; }
       log "$id queued: the wiki of $2"
       detach "$BASH" "$SELF" _continue; echo "queued the wiki of $2" ;;
-    refresh) reap; prune_closed; close_answered; take_replies; enqueue_reviews; reviews_check; refresh_mine; mine_ok=$?; [ "$mine_ok" = 0 ] && { enqueue_fixes; enqueue_heads; enqueue_auto_reviews; sync_merged; }; enqueue_mentions; enqueue_tickets; tickets_ok=$?
+    refresh) reap; prune_closed refresh; close_answered; take_replies; enqueue_reviews; reviews_check; refresh_mine; mine_ok=$?; [ "$mine_ok" = 0 ] && { enqueue_fixes; enqueue_heads; enqueue_auto_reviews; sync_merged; }; [ -z "${merge_cache:-}" ] || rm -rf "$merge_cache"; enqueue_mentions; enqueue_tickets; tickets_ok=$?
       [ -f "$STATE/PAUSED" ] || detach "$BASH" "$SELF" _continue
       [ "$mine_ok" = 0 ] || { echo "couldn't read my PRs from $CODE_HOST: see autopilot.log" >&2; exit 1; }
       [ "$tickets_ok" = 0 ] || { echo "couldn't read tickets from a tracker: see autopilot.log" >&2; exit 1; }
@@ -4721,6 +4764,8 @@ main() {
     usage) shift; usage "$@" ;;
     disk) shift; if [ "${1:-}" = clean ]; then shift; disk_clean "$@"; else disk "$@"; fi ;;
     automation) shift; automation "$@" ;;
+    reconcile) [ -z "${BLOCKODILE_RUN:-}" ] && ! from_a_run && [ -z "$(guard_changes)" ] || exit 1
+      mark_ended passive ;;
     ended) mark_ended ;;
     board) [ -n "$(ticket_sources)" ] || { echo "no ticket tracker: set TICKETS in config.env" >&2; exit 1; }
       # A ticket two sources list (the Mac's own Jira board and a project's own Jira project) once, as the first says it.

@@ -115,6 +115,16 @@ the PR title (`KEY: …` or `[KEY] …`) and the closed issues that GitHub links
 in the same repository. Each PR and ticket pair is checked independently. The first check looks
 back seven days and later checks include the day before the last check.
 
+GitHub Projects also gets a check without a date or author limit. On startup, refresh and
+each minute in Herdr, or with `blockodile herdr reconcile`, Blockodile checks the closing PRs
+of active project cards in configured repositories. A completed issue moves to Done after all
+linked PRs have merged in that repository. A failed update retries on the next check.
+This check also runs on paused ticks and never starts queued work.
+
+On Board, open a failed card to inspect its exact run in Queue. Use **Ticket details** for
+the discussion and workflow. **Back to ticket** returns from Reviews, Wiki or Settings.
+Review again and merge both require confirmation in Reviews.
+
 Runs never merge or deploy. Each project keeps new worktrees under `<project>/.blockodile/worktrees/`.
 Blockodile matches the repository to a saved project folder by its Git origin. If there is no unique
 match, it uses `$WORKSPACE/<repo>/.blockodile/worktrees/`. The managed clone still supplies Git history.

@@ -626,3 +626,7 @@ The installed reviewers posted on #109 after 5m08s. The follow-up clears stale r
 ## [2026-12-21 14:56] change | Ticket removal review (#111)
 
 [[wiki/architecture/disk-use|Removal]] keeps worktrees when a busy worker edits during confirmation. It waits for concurrent writers before stopping work, continues the queue afterward, keeps unverified repositories and preserves merged PR counts.
+
+## [2026-12-21 20:48] change | Follow tickets through review and merge (#55)
+
+[[wiki/architecture/herdr-console|Herdr]] links failed Board cards to their exact runs and shows review and verification evidence. Paused sync recovers stale GitHub Projects cards after external merges.
