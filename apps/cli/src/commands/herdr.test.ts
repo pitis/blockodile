@@ -24,3 +24,12 @@ it('uses the displayed target verbatim, rejects missing rows and keeps multiword
   expect(() => lineArgs('start @2', targets)).toThrow();
   expect(() => lineArgs('start @1', ['bad\nvalue'])).toThrow();
 });
+
+it('targets only the local ticket when removing a Board row', () => {
+  const local = { ...snapshot, items: [{ id: 'one-app-4', kind: 'ticket', key: 'one/app#4' }] };
+  const targets = rows('Board', local, [{ key: 'one/app#4' }, { key: 'one/app#5' }]).map(
+    (r) => r.target,
+  );
+  expect(lineArgs('remove @1', targets)).toEqual(['remove', 'one-app-4']);
+  expect(() => lineArgs('remove @2', targets)).toThrow();
+});

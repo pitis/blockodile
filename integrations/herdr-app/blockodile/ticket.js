@@ -140,6 +140,9 @@ export function withTicket(board, panel, visible, { line, button, text, t, spinn
   const top = line().child(text(row.key, t.accent, 13).font_semibold().truncate().flex_1());
   if (state.loading || state.draft?.posting) top.child(spinner());
   else top.child(button('ticket-reload', 'Reload', (cx) => openTicket(panel, row.key, cx)));
+  const local = panel.localTicket(row.key);
+  if (local && !state.draft?.posting)
+    top.child(button('ticket-remove', 'Remove', (cx) => panel.previewRemoval(cx, local)));
   top.child(button('ticket-close', 'Close', reset));
   side.child(top);
   const comments = state.comments;

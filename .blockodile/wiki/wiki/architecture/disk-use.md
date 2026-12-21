@@ -3,8 +3,8 @@ type: architecture
 project: blockodile
 tags: [autopilot, cli, disk, worktrees, cleanup]
 created: 2026-12-15
-updated: 2026-12-19
-sources: [autopilot.sh, test/run.sh, test/merged-worktrees.sh, apps/desktop/src/main.rs, providers/code/github.sh, providers/code/gitlab.sh, providers/code/gitea.sh, providers/code/bitbucket.sh, apps/cli/src/commands/agent.ts, https://github.com/pitis/blockodile/pull/67]
+updated: 2026-12-21
+sources: [autopilot.sh, hooks/remove-ticket.sh, test/run.sh, test/merged-worktrees.sh, apps/desktop/src/main.rs, providers/code/github.sh, providers/code/gitlab.sh, providers/code/gitea.sh, providers/code/bitbucket.sh, apps/cli/src/commands/agent.ts, https://github.com/pitis/blockodile/pull/67]
 ---
 
 # Disk use and a safe cleanup
@@ -12,7 +12,19 @@ sources: [autopilot.sh, test/run.sh, test/merged-worktrees.sh, apps/desktop/src/
 Ticket #56. What Blockodile keeps on disk, by project and ticket, before anything is deleted:
 `autopilot.sh disk [--json]`, `blockodile disk` (the CLI passes it through, as `usage`). Removing:
 `disk clean <path>…`, with the paths `disk` shows. No window page yet: the engine's JSON is what one
-would read. Shares its checks with the Remove of #5 and the retiring of #57, which don't exist yet.
+would read. Ticket removal and merged-worktree cleanup share these checks.
+
+## Remove a ticket (#5)
+
+`hooks/remove-ticket.sh` previews each matching worktree under the project and legacy roots.
+The confirmation token covers the item, tabs, Git state and file contents. The engine takes the
+tracker and disk locks, validates the plan, verifies any live worker PID, closes the tab and moves
+the record under `removed/`. A tracker scan skips that ID. A deliberate start by link can create
+a new record. Reviews and mentions use their own IDs.
+
+Git removes clean worktrees after a final check. Only explicit discard allows force for changes
+or unpushed commits. Shared trees, unfinished Git operations and uncertain checks stay protected.
+See [[wiki/architecture/herdr-console|Herdr]] for the controls.
 
 ## After a merge
 

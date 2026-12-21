@@ -618,3 +618,7 @@ The commit and push hooks reuse successful workspace tests for matching Turbo in
 Configured reviews in `autopilot.sh` share a diff and run independent Codex and Claude passes concurrently. Each provider verifies its own candidates before a combined answer can proceed. Herdr Reviews shows the stage and per-provider elapsed time for matching revisions. See `test/run.sh reviews` and `test/herdr-reviews.mjs`.
 
 The installed reviewers posted on #109 after 5m08s. The follow-up clears stale review progress on restart and stops before submitting a fetched diff matching the secret scanner. A resumed Claude session reports cumulative cost, so the final result counts it once.
+
+## [2026-12-21 14:39] change | Remove a local ticket (#5)
+
+[[wiki/architecture/herdr-console|Herdr]] previews [[wiki/architecture/disk-use|worktree cleanup]] before removing a ticket from Queue and Chrome. Removed runs stay hidden on refresh. The owner chose separate entries for new reviews and mentions.
