@@ -4,7 +4,7 @@ project: blockodile
 tags: [herdr, cli, autopilot]
 created: 2026-12-17
 updated: 2026-12-21
-sources: [Makefile, apps/cli/src/commands/herdr.ts, apps/cli/src/commands/apply.ts, autopilot.sh, hooks/remove-ticket.sh, hooks/ticket-sync.sh, test/ticket-sync.sh, integrations/herdr-app/blockodile/workflow.js, hooks/herdr-console.sh, apps/terminal-pr/src/terminal_pr.rs, integrations/herdr-app/blockodile/main.js, test/herdr-console.sh]
+sources: [hooks/codex-operation.sh, hooks/operation-tool.py, test/operation-providers.sh, integrations/herdr-app/blockodile/settings-store.mjs, Makefile, apps/cli/src/commands/herdr.ts, apps/cli/src/commands/apply.ts, autopilot.sh, hooks/remove-ticket.sh, hooks/ticket-sync.sh, test/ticket-sync.sh, integrations/herdr-app/blockodile/workflow.js, hooks/herdr-console.sh, apps/terminal-pr/src/terminal_pr.rs, integrations/herdr-app/blockodile/main.js, test/herdr-console.sh]
 ---
 
 # Herdr console
@@ -17,7 +17,15 @@ a ticket right-click, or `remove @1` in the terminal. The confirmation distingui
 takeover from deleting files. Tracker tickets and PRs stay on their respective pages.
 Readiness opens the saved report and offers a fresh check. Wiki browses the checkout’s
 configured wiki pages (default `.blockodile/wiki`) and links to AutoWiki in Readiness. Settings edits model choices,
-repository review providers, local instructions and QA checks. Local changes still require guard approval.
+operation providers, local instructions and QA checks. Local changes still require guard approval.
+
+Settings and `blockodile providers owner/repo` share the engine’s provider resolution. Repository
+choices override the Mac’s defaults and retain `review.provider` and legacy ticket model mappings.
+Reviews read the target branch. Other operations use the workspace clone’s fetched default branch.
+A missing executable stops dispatch. The preview checks installation only. See README for the
+eight operations and the read-only plan, process-edit and chat requests. Codex PR fixes, Wiki and
+automations use a policy-checked command tool. The host writes the automation report. Local Codex
+ticket checkpoints and the narrower Astra publication opt-in remain separate from PR review.
 Board, Queue and Reviews share the CLI and state. Native PR actions supply both the head
 and base revisions shown to the user. The helper rechecks them before acting.
 

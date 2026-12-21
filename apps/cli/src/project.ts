@@ -1,6 +1,18 @@
 import { z } from 'zod';
 
+const provider = z.enum(['claude', 'codex']).optional();
+export const providers = z.strictObject({
+  planning: provider,
+  implementation: provider,
+  fixing: provider,
+  wiki: provider,
+  processes: provider,
+  automations: provider,
+  chat: provider,
+});
+
 export const config = z.strictObject({
+  providers: providers.optional(),
   review: z
     .strictObject({
       enabled: z.boolean().optional(),

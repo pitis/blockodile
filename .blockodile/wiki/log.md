@@ -634,3 +634,7 @@ The installed reviewers posted on #109 after 5m08s. The follow-up clears stale r
 ## [2026-12-21 21:25] change | Ticket workflow review (#112)
 
 [[wiki/architecture/herdr-console|Herdr]] refreshes evidence on return and scopes pending writes by project. Inactive cards release stale lookups. A linked PR closed without merging keeps a visible warning when another PR merges.
+
+## [2026-12-21 22:18] change | Choose providers by operation (#59)
+
+[[wiki/architecture/herdr-console|Herdr]] and the CLI show provider choices, models and availability. Fake CLIs exercise a Codex ticket handoff, paired PR review and a Claude fix.
