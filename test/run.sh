@@ -2210,7 +2210,10 @@ settled() { own "$1"; jq '.status = "done"' "$FI21" > "$T/fi.json" && mv "$T/fi.
     branch: "autopilot/acme-web-5-export", followup: "findings", status: $s, queued: "2026-11-14T08:00:00Z", manual: true}' > "$FX21"; }
 fd21() { jq -r "$1" "$FD21"; }
 clean=$'<<<FINDINGS\n{"changes": "Adds a CSV export.", "findings": []}\nFINDINGS>>>\nAUTOPILOT: DONE https://github.com/acme/web/pull/21 — clean'
-own; run findings-acme-web-21 "$clean"
+own
+jq '.reviewProgress={stages:[{name:"Interrupted"}]}' "$FI21" > "$T/old" && mv "$T/old" "$FI21"
+run findings-acme-web-21 "$clean"
+eq "a plain Claude retry drops stale project timing" null "$(jq .reviewProgress "$FI21")"
 has "a first review that finds nothing says so on the PR" "gh api repos/acme/web/issues/21/comments -f body=**Autopilot's review** at \`sha12\`: clean, nothing found." "$(gh_calls)"
 hasnt "with no second pass" "Second pass" "$(calls)"
 eq "and no fix round" "none" "$([ -f "$FX21" ] || echo none)"
@@ -2280,6 +2283,8 @@ native_cfg='{"review":{"provider":"both","claude":{"command":"/pr-review-toolkit
 own; FAKE_PAIR="$T/pair" FAKE_GH_CONFIG="$native_cfg" FAKE_CODEX_FINAL="$kept" run findings-acme-web-21 "$cand" "$kept"
 eq "independent reviewers overlap and share one full diff" "done|1" "$(jq -r .status "$FI21")|$(gh_calls | grep -c 'pr diff 21 ')"
 eq "review records both providers and the final pre-publication check" "true" "$(jq '(.reviewProgress.stages | map(.name) | contains(["Claude","Codex","Recheck"]))' "$FI21")"
+eq "resumed Claude reports cumulative cost only once" 0.42 "$(jq -r .cost "$FI21")"
+eq "a single verification stage for the second pass" 1 "$(jq '[.reviewProgress.stages[]|select(.name=="Claude verification")]|length' "$FI21")"
 eq "both native tools agree and are counted once" "both,both" "$(fd21 '[.findings[].by]|join(",")')"
 has "the real Codex review subcommand" " review -o " "$(calls)"
 has "the native report reaches verification" "verified native report" "$(calls)"
@@ -2287,6 +2292,9 @@ has "Claude is asked to use the toolkit" "Required first pass: invoke the Skill 
 own; FAKE_GH_CONFIG="$native_cfg" FAKE_NATIVE_FAIL=1 run findings-acme-web-21 "$clean"
 eq "no fallback on a failed native Codex review" failed "$(jq -r .status "$FI21")"
 toolkit_cfg='{"review":{"provider":"claude","claude":{"command":"/pr-review-toolkit:review-pr"}}}'
+own; FAKE_REVIEW_DIFF="+ghp_$(printf 'a%.0s' {1..36})" FAKE_GH_CONFIG="$toolkit_cfg" run findings-acme-web-21 "$clean"
+eq "a possible credential stops review before sending the diff" failed "$(jq -r .status "$FI21")"
+has "a blocked diff explains why" "possible secret" "$(jq -r .note "$FI21")"
 own; FAKE_GH_CONFIG="$toolkit_cfg" run findings-acme-web-21 "$clean"
 eq "Claude toolkit can run alone" done "$(jq -r .status "$FI21")"
 hasnt "Claude alone never starts Codex" "codex exec" "$(calls)"

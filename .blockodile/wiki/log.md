@@ -616,3 +616,5 @@ The commit and push hooks reuse successful workspace tests for matching Turbo in
 ## [2026-12-21 01:42] change | Review latency (#108)
 
 Configured reviews in `autopilot.sh` share a diff and run independent Codex and Claude passes concurrently. Each provider verifies its own candidates before a combined answer can proceed. Herdr Reviews shows the stage and per-provider elapsed time for matching revisions. See `test/run.sh reviews` and `test/herdr-reviews.mjs`.
+
+The installed reviewers posted on #109 after 5m08s. The follow-up clears stale review progress on restart and stops before submitting a fetched diff matching the secret scanner. A resumed Claude session reports cumulative cost, so the final result counts it once.

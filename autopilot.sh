@@ -1596,7 +1596,7 @@ start_now() {
   printf -v cmd '%q ' "$BASH" "$SELF" _work "$1" --linger
   pid="$(run_tab "$1" "$cmd" 2>>"$STATE/herdr.log")" \
     || { log "Herdr didn't start $1 (see herdr.log)"; notify "not started" "Herdr didn't start $1"; return 1; }
-  put "$1" --argjson pid "$pid" '.pid=$pid | .status="running" | if (.note // "" | startswith("Waiting: ")) then del(.note) else . end'
+  put "$1" --argjson pid "$pid" '.pid=$pid | .status="running" | del(.reviewProgress) | if (.note // "" | startswith("Waiting: ")) then del(.note) else . end'
   log "started $1 pid $pid"
 }
 
@@ -2361,7 +2361,7 @@ work() {
       [ "$reviewer" != codex ] || sid=""
     fi
   fi
-  put "$id" --arg sid "$sid" --arg log "$logf" --arg t "$(now)" --argjson limit "$limit" '.session=$sid | .log=$log | .started=$t | .status="running" | .limit=$limit | del(.note,.finished,.cost,.questions,.noteAt,.thread)'
+  put "$id" --arg sid "$sid" --arg log "$logf" --arg t "$(now)" --argjson limit "$limit" '.session=$sid | .log=$log | .started=$t | .status="running" | .limit=$limit | del(.reviewProgress,.note,.finished,.cost,.questions,.noteAt,.thread)'
   local destinations
   if ! run_worktrees "$id" "$kind" destinations args; then
     wait_on "$id" "Cannot prepare project worktree directory"; return
@@ -3821,6 +3821,7 @@ claude_findings() {
       return 1
     fi
     jq -e '(.findings + .closed) | length > 0' "$dir/claude" >/dev/null || break
+    [ "$pass" = 1 ] || break
     review_input=/dev/null
     review_stage "Claude verification"
     opts=(--resume "$sid")
@@ -3843,6 +3844,12 @@ run_project_review() {
       [ "$selected" = claude ] || return 1
       : > "$dir/diff" # Claude can still read the remote diff directly.
     fi
+  fi
+  # Never include a possible credential in either provider's input. Redacting it
+  # would silently change the patch under review.
+  if [ -s "$dir/diff" ] && ! jq -eRs "$JQ_REDACT"'redact == .' "$dir/diff" >/dev/null; then
+    failure="Review stopped before sending the diff: possible secret or unreadable patch"
+    return 1
   fi
   # Only the parent updates the item. Provider outputs live in disjoint files.
   if [ "$selected" != claude ]; then
@@ -3894,7 +3901,7 @@ run_project_review() {
       | provider code submit-review "$repo" "$n" >/dev/null || return 1
   fi
   jq -nc --arg who "$selected" --arg u "$(get "$id" .url)" --argjson data "$verified_review" \
-    --argjson cost "$(jq -rs '[.[] | .total_cost_usd // 0] | add // 0' "$logf" 2>/dev/null || echo 0)" \
+    --argjson cost "$(jq -rs '[.[] | select(.type=="result")] | last.total_cost_usd // 0' "$logf" 2>/dev/null || echo 0)" \
     '{type:"result",total_cost_usd:$cost,result:("<<<FINDINGS\n"+($data|tojson)+"\nFINDINGS>>>\nAUTOPILOT: DONE "+$u+" — "+$who+" review complete")}' >> "$logf"
 }
 
