@@ -2529,7 +2529,7 @@ usage() {
   # A line cut short (a full disk) is skipped, not the whole file.
   jq -rn --arg now "$(now)" --arg period "$period" --arg as "$as" \
     --slurpfile runs <(jq -cR 'fromjson? | select(type == "object")' "$f") \
-    --slurpfile items <(cat "$ITEMS"/*.json 2>/dev/null) "$USAGE_JQ"
+    --slurpfile items <(cat "$ITEMS"/*.json "$STATE/removed"/*.json 2>/dev/null) "$USAGE_JQ"
 }
 
 # disk [--json] (#56): what Blockodile keeps on disk, by project and ticket, before anything is deleted. Each project's

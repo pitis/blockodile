@@ -20,7 +20,12 @@ would read. Ticket removal and merged-worktree cleanup share these checks.
 The confirmation token covers the item, tabs, Git state and file contents. The engine takes the
 tracker and disk locks, validates the plan, verifies any live worker PID, closes the tab and moves
 the record under `removed/`. A tracker scan skips that ID. A deliberate start by link can create
-a new record. Reviews and mentions use their own IDs.
+a new record. Reviews and mentions use their own IDs. Usage still reads the archived record for
+merged PR totals. Stopping a live worker releases both locks before continuing the queue.
+
+A change to the worker or takeover invalidates the preview. If a running worker edited files,
+the default confirmation keeps all worktrees. Keeping all also works after edits to a paused
+ticket. Discard always requires the complete preview to match.
 
 Git removes clean worktrees after a final check. Only explicit discard allows force for changes
 or unpushed commits. Shared trees, unfinished Git operations and uncertain checks stay protected.

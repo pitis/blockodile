@@ -19,9 +19,11 @@ removal_tree() {
   local id="$1" path="$2" clone repo branch why mode=keep changes=null unpushed=null fingerprint=""
   clone="$(disk_git -C "$path" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
   clone="${clone%/.git}"
-  repo="$(disk_repo "$clone")" || return 1
-  branch="$(disk_branch "$path")" || return 1
-  why="$(disk_why worktree "$path" "$id" removing)" || return 1
+  if repo="$(disk_repo "$clone")" && [ -n "$repo" ] && branch="$(disk_branch "$path")"; then
+    why="$(disk_why worktree "$path" "$id" removing)" || why="Cannot verify worktree ownership"
+  else
+    repo="${clone##*/}"; branch=""; why="Cannot verify repository or branch"
+  fi
   if [ -z "$why" ]; then
     if changes="$(disk_git -C "$path" status --porcelain --untracked-files=all | awk 'END{print NR}')" &&
        unpushed="$(disk_git -C "$path" rev-list --count HEAD --not --remotes)" &&
@@ -59,7 +61,7 @@ removal_plan() {
 }
 
 remove_ticket() (
-  local id="${1:-}" plan token f pid cmd row path mode choice="${3:-safe}" kept=0 n
+  local id="${1:-}" plan token identity digest stopped="" f pid cmd row path mode choice="${3:-safe}" kept=0 n
   valid_id "$id"
   [ -z "${BLOCKODILE_RUN:-}" ] && ! from_a_run || { echo "a run can't remove a ticket" >&2; return 1; }
   [ -z "$(guard_changes)" ] || { echo "Review changed guards first" >&2; return 1; }
@@ -69,14 +71,32 @@ remove_ticket() (
   trap 'rm -rf "$STATE/tick.lock"' EXIT
   lock "$STATE/disk.lock" || { echo "Worktree in use. Try again." >&2; return 1; }
   trap 'rm -rf "$STATE/disk.lock" "$STATE/tick.lock"' EXIT
-  plan="$(removal_plan "$id")" && token="$(sha256 <<<"$plan" | cut -d' ' -f1)" && [ -n "$token" ] || return 1
+  plan="$(removal_plan "$id")" || { echo "Cannot read this ticket. Refresh and retry." >&2; return 1; }
+  identity="$(jq -c 'del(.trees)' <<<"$plan" | sha256 | cut -d' ' -f1)" &&
+    digest="$(sha256 <<<"$plan" | cut -d' ' -f1)" && [ -n "$identity" ] && [ -n "$digest" ] || return 1
+  token="$identity.$digest"
   if [ "$#" = 1 ]; then
     jq --arg token "$token" '.+{$token,warning:"Stop this run and close its tab. Open PRs stay open. Tracker tickets and branches stay."}' <<<"$plan"
     return
   fi
-  [ "$2" = "$token" ] && [[ "$choice" =~ ^(safe|keep|delete-anyway)$ ]] && [ "$#" -le 3 ] ||
+  # A busy worker can edit between clicks. Never discard changes on stale consent.
+  if [[ "$2" = "$identity".* && "$2" != "$token" && "$choice" = safe ]] &&
+     [ "$(jq -r .status <<<"$plan")" = running ]; then choice=keep; fi
+  { [ "$2" = "$token" ] || [[ "$2" = "$identity".* && "$choice" = keep ]]; } &&
+    [[ "$choice" =~ ^(safe|keep|delete-anyway)$ ]] && [ "$#" -le 3 ] ||
     { echo "Run or worktrees changed. Preview again." >&2; return 1; }
   mkdir -p "$STATE/removed" && [ ! -L "$STATE/removed" ] || return 1
+  # Wait for a writer before stopping the worker. As in put_file, clear a stale lock once.
+  n=0
+  until mkdir "$f.lock" 2>/dev/null; do
+    n=$((n+1))
+    [ "$n" != 101 ] || rmdir "$f.lock" 2>/dev/null
+    [ "$n" -lt 200 ] || { echo "Ticket is busy. Nothing stopped. Try again." >&2; return 1; }
+    sleep 0.1
+  done
+  trap 'rmdir "$f.lock" 2>/dev/null; rm -rf "$STATE/disk.lock" "$STATE/tick.lock"' EXIT
+  [ "$(jq -c '{id,key,status,queued,started,pid,prs}' "$f")" = "$(jq -c '{id,key,status,queued,started,pid,prs}' <<<"$plan")" ] ||
+    { echo "Ticket changed. Preview again." >&2; return 1; }
   pid="$(jq -r '.pid // empty' <<<"$plan")"
   if [ -n "$pid" ]; then
     [[ "$pid" =~ ^[1-9][0-9]+$ ]] && [ "$pid" -gt 1 ] || return 1
@@ -84,16 +104,16 @@ remove_ticket() (
       cmd="$(ps -ww -o command= -p "$pid")" || return 1
       [[ " $cmd " = *" $SELF _work $id "* || " $cmd " = *" $SELF _resume $id "* ]] ||
         { echo "Cannot verify the running process. Close its tab and retry." >&2; return 1; }
-      stop_run "$id"
+      stop_run "$id"; stopped=1
       for ((n=0; n<50; n++)); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
       kill -0 "$pid" 2>/dev/null && { echo "Still running. Nothing removed." >&2; return 1; }
     fi
   fi
-  close_tabs "$id"
+  [ -n "$stopped" ] || close_tabs "$id"
   # Preserve the record outside items so late worker writes fail and tracker scans skip it.
-  mkdir "$f.lock" || return 1
-  if ! mv "$f" "$STATE/removed/$id.json"; then rmdir "$f.lock"; return 1; fi
+  mv "$f" "$STATE/removed/$id.json" || return 1
   rmdir "$f.lock"
+  trap 'rm -rf "$STATE/disk.lock" "$STATE/tick.lock"' EXIT
   while IFS= read -r row; do
     path="$(jq -r .path <<<"$row")"; mode="$(jq -r .mode <<<"$row")"
     local flags=()
@@ -104,6 +124,9 @@ remove_ticket() (
       kept=$((kept+1))
     fi
   done < <(jq -c '.trees[]' <<<"$plan")
+  rm -rf "$STATE/disk.lock" "$STATE/tick.lock"
+  trap - EXIT
+  [ -z "$stopped" ] || continue_after
   log "removed local ticket $id, kept $kept worktrees"
   echo "Removed $id from Queue. Kept $kept worktrees. Open PRs stay open."
 )

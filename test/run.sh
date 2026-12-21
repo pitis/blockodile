@@ -3987,14 +3987,31 @@ jq -n --argjson p "$sleeper" '{id:"stale",kind:"ticket",status:"running",pid:$p}
 token="$(D remove stale | jq -r .token)"
 fails_ok "a reused pid cannot stop someone else" D remove stale "$token"
 kill -0 "$sleeper" && kill "$sleeper" || bad "unrelated process survived"
+touch "$FAKE_HERDR/up"
+: > "$FAKE_LOG"
 for mode in _work _resume; do
   id="live-$mode"
+  wt "$id-app" "autopilot/$id"
   (exec -a "$A $mode $id" sleep 120) & worker=$!
   jq -n --arg id "$id" --argjson p "$worker" --arg s "$mode" '{id:$id,kind:"ticket",status:(if $s=="_work" then "running" else "paused" end),pid:$p}' > "$T/dstate/items/$id.json"
   token="$(D remove "$id" | jq -r .token)"
-  D remove "$id" "$token" >/dev/null || bad "remove live $mode"
+  echo "last edit" > "$W/$id-app/wip"
+  choice=keep; [ "$mode" != _work ] || choice=safe
+  D remove "$id" "$token" "$choice" >/dev/null || bad "remove live $mode"
+  test -f "$W/$id-app/wip" || bad "keeps last edits for $mode"
   if kill -0 "$worker" 2>/dev/null; then bad "$mode still running"; kill "$worker"; fi
 done
+has "a stopped run frees its slot" "autopilot.sh _continue" "$(calls)"
+ditem contention paused
+token="$(D remove contention | jq -r .token)"
+mkdir "$T/dstate/items/contention.json.lock"
+(sleep 1; rmdir "$T/dstate/items/contention.json.lock") &
+D remove contention "$token" >/dev/null || bad "waits for the item writer"
+echo '{"id":"history","kind":"ticket","key":"history","status":"done","prEnded":"merged","prs":["https://x/m/1"]}' > "$T/dstate/items/history.json"
+echo '{"id":"history","project":"MRG","kind":"ticket","started":"2026-12-14T08:00:00Z","finished":"2026-12-14T08:10:00Z","status":"done","cost":1,"prs":["https://x/m/1"]}' >> "$T/dstate/usage.jsonl"
+token="$(D remove history | jq -r .token)"
+D remove history "$token" >/dev/null || bad "remove history"
+eq "merged PRs still count after removal" 1 "$(D usage all --json | jq .all.merged)"
 wt drop-app autopilot/drop; ditem drop paused
 echo "w1:t42 drop" > "$FAKE_HERDR/tabs"; touch "$FAKE_HERDR/up"
 git clone -q "$T/acme/app.git" "$T/dws/api"
@@ -4023,6 +4040,12 @@ touch "$(git -C "$W/merging-app" rev-parse --absolute-git-dir)/MERGE_HEAD"
 token="$(D remove merging | jq -r .token)"
 D remove merging "$token" delete-anyway >/dev/null
 test -d "$W/merging-app" || bad "unfinished operations stay"
+git -C "$T/dws/api" remote remove origin
+ditem unknown done
+git -C "$T/dws/api" worktree add -q --detach "$W/unknown-api" HEAD
+preview="$(D remove unknown)"
+eq "a missing origin forces keep" keep "$(jq -r '.trees[0].mode' <<<"$preview")"
+D remove unknown "$(jq -r .token <<<"$preview")" keep >/dev/null && test -d "$W/unknown-api" || bad "remove without origin"
 wt force-app autopilot/force; ditem force done; echo private > "$W/force-app/local"
 token="$(D remove force | jq -r .token)"
 D remove force "$token" delete-anyway >/dev/null && test ! -d "$W/force-app" || bad "explicit deletion"

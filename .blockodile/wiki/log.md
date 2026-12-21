@@ -622,3 +622,7 @@ The installed reviewers posted on #109 after 5m08s. The follow-up clears stale r
 ## [2026-12-21 14:39] change | Remove a local ticket (#5)
 
 [[wiki/architecture/herdr-console|Herdr]] previews [[wiki/architecture/disk-use|worktree cleanup]] before removing a ticket from Queue and Chrome. Removed runs stay hidden on refresh. The owner chose separate entries for new reviews and mentions.
+
+## [2026-12-21 14:56] change | Ticket removal review (#111)
+
+[[wiki/architecture/disk-use|Removal]] keeps worktrees when a busy worker edits during confirmation. It waits for concurrent writers before stopping work, continues the queue afterward, keeps unverified repositories and preserves merged PR counts.
