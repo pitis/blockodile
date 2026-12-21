@@ -49,6 +49,54 @@ describe('decide: commands', () => {
     });
   });
 
+  describe('command arguments', () => {
+    it.each([
+      'watch',
+      'watch -n 2 --',
+      'fish -c',
+      'fish --command',
+      'csh -c',
+      '/bin/tcsh -fc',
+      'su me -c',
+      'su -c',
+      'su -lc',
+      'script -qc',
+      'printf ok | fish --command',
+      'su --command',
+      'script -c',
+      'xargs watch',
+      'sudo -u me watch',
+      'timeout 5 nohup fish -c',
+    ])('checks files and command rules inside %s', (runner) => {
+      expect(decide(blocking, cmd(`${runner} 'cat ~/.ssh/id_rsa'`), attended)).toMatchObject({
+        decision: 'block',
+        rule: 'files:~/.ssh/**',
+      });
+      expect(decide(blocking, cmd(`${runner} 'git push --force'`), attended).decision).toBe(
+        'block',
+      );
+    });
+
+    it.each([
+      'watch -cn1 git push --force',
+      "fish -c true -c 'git push --force'",
+      "su --command='git push --force' me",
+    ])('checks %s', (command) => {
+      expect(decide(blocking, cmd(command), attended).decision).toBe('block');
+    });
+
+    it.each([
+      "watch 'git status'",
+      "pnpm watch 'git push --force'",
+      "echo fish -c 'git push --force'",
+      "echo su -c 'git push --force'",
+      "watch -x echo 'git push --force'",
+      "fish -c 'echo ok'",
+    ])('allows %s', (command) => {
+      expect(decide(blocking, cmd(command), attended).decision).toBe('allow');
+    });
+  });
+
   it('checks every segment', () => {
     const o = decide(blocking, cmd('git status && git push --force'), attended);
     expect([o.decision, o.rule, o.target]).toEqual(['block', 'git push --force', 'git status']);

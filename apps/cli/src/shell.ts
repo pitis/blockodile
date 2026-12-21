@@ -42,7 +42,7 @@ const MAX_DEPTH = 5;
 const MAX_RUNS = 16;
 // eslint-disable-next-line no-control-regex -- finding them is the point
 const CONTROL = /[\x00-\x08\x0b-\x1f]/;
-const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'ash', 'mksh']);
+const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'ash', 'mksh', 'fish', 'csh', 'tcsh']);
 // Builtins that run a script file the way a shell does, in command position only.
 const SOURCES = new Set(['source', '.']);
 const SHELL_VALUE_OPTIONS = new Set(['--rcfile', '--init-file']);
@@ -521,6 +521,26 @@ function decodeAnsiC(body: string): string {
   return text;
 }
 
+// watch normally joins its operands for sh. With -x it executes the argv directly.
+function watchInput(seg: string[], at: number) {
+  let exec = false;
+  for (; at < seg.length; at++) {
+    const w = seg[at]!;
+    if (w === '--') return { at: at + 1, exec };
+    if (!w.startsWith('-')) break;
+    if (w.startsWith('--')) {
+      exec ||= w === '--exec';
+      if (w === '--interval' || w === '--equexit') at++;
+    } else {
+      const flags = w.slice(1).split(/[nq]/, 1)[0]!;
+      exec ||= flags.includes('x');
+      // -n and -q consume the next word unless the number is attached.
+      if (/^[^nq]*[nq]$/.test(w)) at++;
+    }
+  }
+  return { at, exec };
+}
+
 /**
  * Records a segment, then the commands it runs through a shell string, eval, env -S, xargs or
  * find. `seg` holds the words as written, `marks` the run-time sentinel of each word that has one.
@@ -538,17 +558,57 @@ function expand(seg: string[], marks: Marks, depth: number, out: Out, piped: boo
   const lastRunTime = marks.findLastIndex((m) => m !== undefined);
   const head = commandHead(seg, marks);
   let runs = 0;
+  let wrapped = false;
+  const starts = new Set<number>();
+  const readString = (at: number, command = seg[at]) => {
+    if (marks[at] !== undefined) throw new Unparsable('-c string built at run time');
+    if (command !== undefined) parse(command, depth + 1, out, { piped });
+  };
   let reparsed = false;
   // Every word, not only the first: wrappers come first (`sudo`, `timeout 5`, `docker exec x`),
   // and a runner name may be only an argument (`--name find`).
   for (let k = 0; k < seg.length; k++) {
     const name = basename(seg[k]!);
+    const program = k <= head || wrapped || starts.has(k);
+    if (program && WRAPPERS.has(name)) wrapped = true;
+    if (program && name === 'watch') {
+      if (++runs > MAX_RUNS) throw new Unparsable('too many command runners');
+      const { at, exec } = watchInput(seg, k + 1);
+      if (exec) {
+        starts.add(at);
+        both(at, seg.length);
+        continue;
+      }
+      if (lastRunTime >= at) throw new Unparsable('watch command built at run time');
+      parse(seg.slice(at).join(' '), depth + 1, out, { piped });
+      if (k === head) return;
+      continue;
+    }
+    // su accepts options after the login name. Fish accepts several command strings.
+    if (!program && (name === 'fish' || name === 'csh' || name === 'tcsh')) continue;
+    if (program && (name === 'su' || name === 'script' || name === 'fish')) {
+      if (++runs > MAX_RUNS) throw new Unparsable('too many command runners');
+      for (let j = k + 1; j < seg.length; j++) {
+        const w = seg[j]!;
+        if (w === '--' && name !== 'su') break;
+        if (
+          /^-[a-zA-Z]*c$/.test(w) ||
+          w === '--command' ||
+          w === '--session-command' ||
+          (name === 'fish' && (w === '-C' || w === '--init-command'))
+        )
+          readString(++j);
+        else if (/^--(command|session-command|init-command)=/.test(w))
+          readString(j, w.slice(w.indexOf('=') + 1));
+        else if (/^-c./.test(w) || (name === 'fish' && /^-C./.test(w))) readString(j, w.slice(2));
+      }
+      continue;
+    }
     // A run-time program word may be a shell too (`$SHELL -c '…'`).
     if (SHELLS.has(name) || isRunTimeWord(masked[k])) {
       const { command, at } = shellInput(seg, k + 1);
       if (command === undefined) continue;
-      if (marks[at] !== undefined) throw new Unparsable('-c string built at run time');
-      parse(command, depth + 1, out, { piped });
+      readString(at, command);
     } else if (name === 'eval') {
       // A builtin, so it runs only in command position: as an argument (`grep -rn eval $DIR`) it is
       // a word. Its rest is re-parsed once either way, over-matching, and the scan goes on, since
@@ -571,7 +631,11 @@ function expand(seg: string[], marks: Marks, depth: number, out: Out, piped: boo
       const spans =
         name === 'xargs' ? [[xargsCommandStart(seg, k + 1), seg.length]] : findCommands(seg, k + 1);
       // Only recorded: this loop scans their words too.
-      for (const [a, b] of spans) if (b! > a!) both(a!, b!);
+      for (const [a, b] of spans)
+        if (b! > a!) {
+          starts.add(a!);
+          both(a!, b!);
+        }
     }
   }
 }
