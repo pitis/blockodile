@@ -638,3 +638,7 @@ The installed reviewers posted on #109 after 5m08s. The follow-up clears stale r
 ## [2026-12-21 22:18] change | Choose providers by operation (#59)
 
 [[wiki/architecture/herdr-console|Herdr]] and the CLI show provider choices, models and availability. Fake CLIs exercise a Codex ticket handoff, paired PR review and a Claude fix.
+
+## [2026-12-21 22:30] fix | Isolate provider test executables (#113)
+
+The [[wiki/architecture/herdr-console|provider fixture]] marks only its two fake CLIs executable. The Bash, jq and Python links keep the runner’s permissions.

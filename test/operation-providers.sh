@@ -87,7 +87,7 @@ if grep -q '^The text on stdin' "$HOME/request"; then echo 'VERDICT: OK' > "$2";
 [ ! -f "$HOME/broken" ] || exit 1
 printf 'Sample report\nAUTOPILOT: DONE test response\n' > "$2"
 SH
-chmod +x "$t/bin/"*
+chmod +x "$t/bin/blockodile" "$t/bin/codex"
 export BLOCKODILE_BIN="$t/bin/blockodile"
 ./autopilot.sh trust-guards
 ./autopilot.sh providers acme/web | jq -e '.review.available==false and .review.missing==["claude"]' >/dev/null
