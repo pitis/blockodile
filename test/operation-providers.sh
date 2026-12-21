@@ -27,6 +27,17 @@ echo '{"autopilot":{"providers":{"planning":"codex","review":"both","fixing":"co
 ./autopilot.sh trust-guards
 snapshot '{"providers":{"implementation":"codex","fixing":"claude","processes":"codex","wiki":"codex","automations":"codex"}}'
 ./autopilot.sh providers acme/web | jq -e '.planning.provider=="codex" and .implementation.provider=="codex" and .review.provider=="both" and .fixing.provider=="claude" and .fixing.model=="sonnet" and .wiki.available and .chat.model!="sonnet"' >/dev/null
+echo 'CODE_HOST=gitlab' >> "$t/config"
+./autopilot.sh trust-guards
+./autopilot.sh providers acme/web | jq -e '.review.provider=="claude" and .review.reason!=null' >/dev/null
+echo 'CODE_HOST=github' >> "$t/config"
+./autopilot.sh trust-guards
+git -C "$repo" remote set-url origin https://github.com/other/web.git
+if ./autopilot.sh providers acme/web 2>"$t/error"; then exit 1; fi
+grep -qi 'origin mismatch' "$t/error"
+git -C "$repo" remote set-url origin https://github.com/acme/web.git
+git -C "$repo" update-ref -d refs/remotes/origin/main
+./autopilot.sh providers acme/web | jq -e '.fixing.provider=="codex"' >/dev/null
 snapshot '{"providers":{"chat":"both"}}'
 if ./autopilot.sh providers acme/web; then exit 1; fi
 snapshot '{"providers":{"planning":"codex","processes":"codex","fixing":"claude","automations":"codex","wiki":"codex","chat":"codex"}}'
@@ -103,11 +114,11 @@ done
 grep -q 'hook codex UserPromptSubmit' "$t/hooks.log"
 grep -q 'hook codex PreToolUse' "$t/hooks.log"
 mkdir -p "$t/automations/report"
-echo '{"name":"Report","model":"test-codex","project":"acme/web","schedule":"0 9 * * *","state":"active"}' > "$t/automations/report/automation.json"
+echo '{"name":"Report","model":"sonnet","project":"acme/web","schedule":"0 9 * * *","state":"active"}' > "$t/automations/report/automation.json"
 echo 'Report progress' > "$t/automations/report/instructions.md"
 echo '{"id":"automation-report","kind":"automation","repo":"acme/web","status":"queued","automation":"report","by":"you"}' > "$t/state/items/automation-report.json"
 ./autopilot.sh _work automation-report
-grep -q -- '--model test-codex' "$t/worker.log"
+if grep -q -- '--model sonnet' "$t/worker.log"; then exit 1; fi
 grep -q 'Sample report' "$(jq -er '.report' "$t/state/items/automation-report.json")"
 echo '{"id":"wiki","kind":"wiki","repo":"acme/web","status":"queued"}' > "$t/state/items/wiki.json"
 ./autopilot.sh _work wiki
@@ -131,6 +142,9 @@ grep -q 'const search = true' "$(jq -r .worktree "$t/state/items/search.json")/s
 mv "$t/bin/codex" "$t/bin/ticket-codex"
 mv "$t/claude" "$t/fakes/claude"
 mv "$t/codex" "$t/fakes/codex"
+jq '.autopilot.extraDeniedTools=["WebSearch"]' "$BLOCKODILE_SETTINGS" > "$t/extra"
+mv "$t/extra" "$BLOCKODILE_SETTINGS"
+./autopilot.sh trust-guards
 mkdir -p "$t/state/findings"
 echo '{"findings":[],"auto":true}' > "$t/state/findings/acme-web-21.json"
 echo '{"id":"findings-acme-web-21","kind":"findings","repo":"acme/web","number":21,"status":"queued","manual":true,"sha":"sha12","branch":"autopilot/acme-web-5-export","url":"https://github.com/acme/web/pull/21"}' > "$t/state/items/findings-acme-web-21.json"
@@ -147,4 +161,7 @@ FAKE_MARKER='AUTOPILOT: DONE fixed' ./autopilot.sh _work fix >/dev/null
 jq -e '.provider=="claude" and .model=="sonnet" and .status=="done"' "$t/state/items/fix.json" >/dev/null
 grep -q 'claude cwd' "$FAKE_LOG"
 grep -q 'Remember the checkout rules' "$FAKE_LOG"
+echo '{"kind":"mention","id":"mention","repo":"acme/web","number":7,"status":"queued","mentions":"@me which one?","url":"https://github.com/acme/web/pull/7"}' > "$t/state/items/mention.json"
+FAKE_MARKER='AUTOPILOT: DONE no reply needed' ./autopilot.sh _work mention
+jq -e '.provider=="claude" and .status=="done"' "$t/state/items/mention.json"
 echo "operation providers passed"

@@ -642,3 +642,7 @@ The installed reviewers posted on #109 after 5m08s. The follow-up clears stale r
 ## [2026-12-21 22:30] fix | Isolate provider test executables (#113)
 
 The [[wiki/architecture/herdr-console|provider fixture]] marks only its two fake CLIs executable. The Bash, jq and Python links keep the runner’s permissions.
+
+## [2026-12-21 23:06] fix | Provider review compatibility (#113)
+
+[[wiki/architecture/herdr-console|Herdr]] explains the GitHub requirement for Codex reviews. Public mentions keep authenticated Claude tools. Missing refs inherit defaults, mismatched origins stop runs and Codex automations ignore Claude model overrides.

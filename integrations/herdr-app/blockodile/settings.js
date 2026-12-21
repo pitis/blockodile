@@ -398,7 +398,8 @@ export class Preferences {
                         ' · ' +
                         active.model +
                         ' · ' +
-                        (active.available ? 'Installed' : 'Missing ' + active.missing.join(', '))
+                        (active.available ? 'Installed' : 'Missing ' + active.missing.join(', ')) +
+                        (active.reason ? ' · ' + active.reason : '')
                     : 'Preview unavailable',
                   active?.available ? t.muted : t.blocked,
                 ),

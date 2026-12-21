@@ -1851,7 +1851,7 @@ provider_plan() {
   command -v claude >/dev/null && claude=1
   codex_binary >/dev/null && codex=1
   ticket="$(project_ticket_model "$repo")"
-  jq -cn --argjson project "$project" --argjson defaults "$OPERATION_PROVIDERS" \
+  jq -cn --argjson project "$project" --argjson defaults "$OPERATION_PROVIDERS" --arg host "$CODE_HOST" \
       --arg ticket "$ticket" --arg claude "$claude" --arg codex "$codex" \
       --arg model "$RUN_MODEL" --arg models "$RUN_MODEL_BY_KIND" '
     ($models | split(" ") | map(select(contains("=")) | split("=") | {(.[0]):.[1]}) | add // {}) as $by |
@@ -1860,7 +1860,8 @@ provider_plan() {
         (if $op=="review" then $project.review.provider
          elif $op=="implementation" and $ticket!="" then
            ($project.providers.implementation // (if $ticket=="claude" then "claude" else "codex" end))
-         else $project.providers[$op] end // $defaults[$op] // "claude") as $provider |
+         else $project.providers[$op] end // $defaults[$op] // "claude") as $requested |
+        (if $op=="review" and $host!="github" then "claude" else $requested end) as $provider |
         (if $provider=="both" then ["claude","codex"] else [$provider] end) as $names |
         .value as $kind |
         .value={provider:$provider,
@@ -1868,7 +1869,8 @@ provider_plan() {
             elif $ticket=="gpt-6.3-astra" and ($op|IN("implementation","review")) then $ticket
             else "Codex default" end] | join(" + ")),
           missing:[$names[] | select((.=="claude" and $claude=="") or (.=="codex" and $codex==""))]}
-        | .value.available=(.value.missing==[]))'
+        | .value.available=(.value.missing==[])
+        | if $provider!=$requested then .value.reason="Codex PR review requires GitHub" else . end)'
 }
 
 codex_binary() {
@@ -1881,7 +1883,7 @@ operation_of() {
   case "$1" in
     ticket) echo implementation ;; review|findings) echo review ;; fix) echo fixing ;;
     plan) echo planning ;; process-edit) echo processes ;; automation) echo automations ;;
-    mention|chat) echo chat ;; wiki) echo wiki ;; *) return 1 ;;
+    chat) echo chat ;; wiki) echo wiki ;; *) return 1 ;;
   esac
 }
 
@@ -1894,12 +1896,22 @@ provider_failure() {
 # Select once from the same trusted snapshot used for the prompt. Never use
 # an unavailable provider's competitor or pass a Claude model alias to Codex.
 select_provider() {
-  local operation selected plan missing
+  # Public mention replies need the authenticated host tools. They are
+  # distinct from an owner's read-only chat request.
+  if [ "$kind" = mention ]; then
+    worker=claude
+    put "$id" --arg m "$(run_model "$id")" '.provider="claude" | .model=$m'
+    command -v claude >/dev/null || { provider_failure "Mention replies require Claude"; return 1; }
+    return 0
+  fi
+  local operation selected plan missing reason
   operation="$(operation_of "$kind")" &&
     plan="$(provider_plan "$target" "$project")" &&
     selected="$(jq -ce --arg k "$operation" '.[$k]' <<<"$plan")" ||
     { provider_failure "Invalid provider settings"; return 1; }
   worker="$(jq -r .provider <<<"$selected")"
+  reason="$(jq -r '.reason // empty' <<<"$selected")"
+  [ -z "$reason" ] || log "$id: $reason. Using the host's Claude reviewer."
   missing="$(jq -r '.missing|join(", ")' <<<"$selected")"
   local label
   label="$(jq -r .model <<<"$selected")"
@@ -1909,7 +1921,7 @@ select_provider() {
     provider_failure "Missing $missing for $operation. Install it or change Providers in Settings."
     return 1
   fi
-  if [ "$kind" != ticket ] && [ "$worker" != claude ] && [ "${#EXTRA_DENIED_TOOLS[@]}" -gt 0 ]; then
+  if [[ ! "$kind" =~ ^(ticket|review|findings)$ ]] && [ "$worker" != claude ] && [ "${#EXTRA_DENIED_TOOLS[@]}" -gt 0 ]; then
     provider_failure "Codex cannot enforce extra Claude denied tools"
     return 1
   fi
@@ -1918,10 +1930,11 @@ select_provider() {
 operation_config() {
   local clone="$WORKSPACE/${1##*/}"
   if [ -e "$clone/.git" ] || [ -L "$clone" ]; then
-    project_checkout "$clone" && [ "$(disk_repo "$clone" | tr '[:upper:]' '[:lower:]')" = "${1,,}" ] || return 1
+    project_checkout "$clone" && [ "$(disk_repo "$clone" | tr '[:upper:]' '[:lower:]')" = "${1,,}" ] ||
+      { echo "Workspace origin mismatch for $1" >&2; return 2; }
     local ref name
     ref="$(git -C "$clone" rev-parse --verify 'origin/HEAD^{commit}' 2>/dev/null ||
-      git -C "$clone" rev-parse --verify 'origin/main^{commit}' 2>/dev/null)" || return 1
+      git -C "$clone" rev-parse --verify 'origin/main^{commit}' 2>/dev/null)" || { echo '{}'; return; }
     name="$(git -C "$clone" ls-tree --name-only "$ref" -- .blockodile/config.json)" || return 1
     if [ -n "$name" ]; then git -C "$clone" show "$ref:.blockodile/config.json" | project_config
     else echo '{}'; fi
@@ -2344,7 +2357,11 @@ work() {
   previous="$(get "$id" .provider)"
   if [[ ! "$kind" =~ ^(findings|review)$ ]]; then
     if [[ "$target" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9_-][A-Za-z0-9._-]*$ ]]; then
-      project="$(operation_config "$target")" || { provider_failure "Invalid .blockodile/config.json"; return; }
+      project="$(operation_config "$target")" || {
+        if [ "$?" = 2 ]; then provider_failure "Workspace origin mismatch for $target"
+        else provider_failure "Invalid .blockodile/config.json"; fi
+        return
+      }
     fi
     select_provider || return
     if [ "$kind" != ticket ] && [ -n "$resume_msg" ] && { [ "$worker" = codex ] || [ "$previous" = codex ]; }; then

@@ -22,7 +22,8 @@ operation providers, local instructions and QA checks. Local changes still requi
 Settings and `blockodile providers owner/repo` share the engine’s provider resolution. Repository
 choices override the Mac’s defaults and retain `review.provider` and legacy ticket model mappings.
 Reviews read the target branch. Other operations use the workspace clone’s fetched default branch.
-A missing executable stops dispatch. The preview checks installation only. See README for the
+Public mentions still require Claude. GitHub supports paired reviews. Other hosts keep Claude
+and the preview explains that limitation. A missing executable stops dispatch. The preview checks installation only. See README for the
 eight operations and the read-only plan, process-edit and chat requests. Codex PR fixes, Wiki and
 automations use a policy-checked command tool. The host writes the automation report. Local Codex
 ticket checkpoints and the narrower Astra publication opt-in remain separate from PR review.

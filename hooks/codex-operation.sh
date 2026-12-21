@@ -2,20 +2,11 @@
 # writes off. Expose one sandboxed command tool behind both run checks.
 codex_operation() {
   local dir bin arguments decision root="" memory="" rc=0 timeout="" mode=write
-  local model_args=() requested=""
-  if [ "$kind" = automation ]; then
-    requested="$(auto_get "$(auto_of "$id")" .model)"
-    if [ -n "$requested" ]; then
-      [[ "$requested" =~ ^$MODEL_NAME$ ]] || { provider_failure "Invalid automation model"; return; }
-      model_args=(--model "$requested")
-      put "$id" --arg m "$requested" '.model=$m'
-    fi
-  fi
   local clone="$WORKSPACE/${target##*/}"
   project_checkout "$clone" && [ "$(disk_repo "$clone" | tr '[:upper:]' '[:lower:]')" = "${target,,}" ] ||
     { provider_failure "Missing or mismatched project checkout"; return; }
   case "$kind" in
-    plan|process-edit|chat|mention) mode=read ;;
+    plan|process-edit|chat) mode=read ;;
     *) root="$(worktree_root "$target")" && prepare_worktree_root "$root" ||
          { provider_failure "Cannot prepare worktree directory"; return; } ;;
   esac
@@ -40,7 +31,7 @@ codex_operation() {
     BLOCKODILE_RUN="$id" "$BLOCKODILE_BIN" hook codex UserPromptSubmit)" && [ -z "$decision" ]; then
     env -i HOME="$HOME" PATH="$PATH" LANG="${LANG:-en_US.UTF-8}" BLOCKODILE_RUN="$id" \
       python3 -I "$HERE/hooks/ticket-process.py" "$((limit * SECONDS_PER_MINUTE))" "$bin" exec \
-      "${model_args[@]}" --ignore-user-config --strict-config --ephemeral --skip-git-repo-check -C "$dir/empty" \
+      --ignore-user-config --strict-config --ephemeral --skip-git-repo-check -C "$dir/empty" \
       --sandbox read-only --disable shell_tool --disable unified_exec --disable multi_agent --disable shell_snapshot \
       -c 'approval_policy="never"' -c 'web_search="disabled"' -c 'mcp_servers.blockodile.command="python3"' \
       -c "mcp_servers.blockodile.args=$arguments" -c 'mcp_servers.blockodile.required=true' \

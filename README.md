@@ -224,6 +224,9 @@ This Mac stores `autopilot.providers` in `~/.config/blockodile/settings.json`. T
 `providers` in `.blockodile/config.json` and keeps the existing `review.provider` for reviews.
 Existing per-project ticket model choices take priority over machine defaults. Explicit repository
 choices take priority over both. Unset choices default to Claude. Missing providers stop the run.
+Codex PR reviews require GitHub. Other hosts retain their Claude reviewer. Public mention
+replies also use Claude because they need authenticated posting tools. The Chat choice applies
+to private questions. Automation model overrides are Claude settings. Codex uses its default.
 
 Pipe a question into `blockodile chat owner/repo`, a planning request into `blockodile plan owner/repo`,
 or a proposed process change into `blockodile process-edit owner/repo`. Each returns a Queue ID.
