@@ -534,7 +534,53 @@ const FISH_VALUE_OPTIONS = new Set([
   '--debug',
   '-o',
   '--debug-output',
+  '-p',
+  '--profile',
+  '--profile-startup',
+  '-f',
+  '--features',
+  '-D',
+  '--debug-stack-frames',
 ]);
+
+// Limit the runner scan to the actual command when a wrapper's operands
+// are known. With unfamiliar options keep the conservative scan of every tail.
+const wrapperValues: Record<string, RegExp> = {
+  sudo: /^(-[ugChprtUDR]|--(user|group|close-from|host|prompt|role|type|other-user|chdir|chroot))$/,
+  time: /^(-[fo]|--format|--output)$/,
+  timeout: /^(-[ks]|--kill-after|--signal)$/,
+  env: /^(-[uC]|--unset|--chdir)$/,
+  nice: /^(-n|--adjustment)$/,
+  exec: /^-a$/,
+  nohup: /^$/,
+  command: /^$/,
+};
+function wrappedCommand(seg: string[], marks: Marks, at: number, name: string): number {
+  if (!Object.hasOwn(wrapperValues, name)) return seg.length;
+  let i = at + 1;
+  while (i < seg.length) {
+    const opt = seg[i]!;
+    if (opt === '--') {
+      i++;
+      break;
+    }
+    if (!opt.startsWith('-')) break;
+    if (wrapperValues[name]!.test(opt)) i++;
+    else if (!/^--[^=]+=/.test(opt)) {
+      if (
+        !(name === 'sudo' && /^-[AbEHiklnPSvV]+$/.test(opt)) &&
+        !(name === 'time' && /^-[apv]+$/.test(opt))
+      )
+        return seg.length;
+    }
+    i++;
+  }
+  if (name === 'timeout') i++;
+  while (i < seg.length && ENV_ASSIGNMENT.test(seg[i]!)) i++;
+  // A computed word could expand to a wrapper or additional options.
+  for (let j = at + 1; j <= i; j++) if (marks[j] !== undefined) return seg.length;
+  return i;
+}
 
 // watch normally joins its operands for sh. With -x it executes the argv directly.
 function watchInput(seg: string[], at: number) {
@@ -573,7 +619,7 @@ function expand(seg: string[], marks: Marks, depth: number, out: Out, piped: boo
   const lastRunTime = marks.findLastIndex((m) => m !== undefined);
   const head = commandHead(seg, marks);
   let runs = 0;
-  let wrapped = false;
+  let through = head;
   const starts = new Set<number>();
   const readString = (at: number, command = seg[at]) => {
     if (marks[at] !== undefined) throw new Unparsable('-c string built at run time');
@@ -584,8 +630,9 @@ function expand(seg: string[], marks: Marks, depth: number, out: Out, piped: boo
   // and a runner name may be only an argument (`--name find`).
   for (let k = 0; k < seg.length; k++) {
     const name = basename(seg[k]!);
-    const program = k <= head || wrapped || starts.has(k);
-    if (program && WRAPPERS.has(name)) wrapped = true;
+    const program = k <= through || starts.has(k);
+    if (program && WRAPPERS.has(name) && through < seg.length)
+      through = Math.max(through, wrappedCommand(seg, marks, k, name));
     if (program && name === 'watch') {
       if (++runs > MAX_RUNS) throw new Unparsable('too many command runners');
       const { at, exec } = watchInput(seg, k + 1);
@@ -623,7 +670,7 @@ function expand(seg: string[], marks: Marks, depth: number, out: Out, piped: boo
             readString(++j);
           else if (/^--(command|session-command|init-command)=/.test(w))
             readString(j, w.slice(w.indexOf('=') + 1));
-          else if (name === 'script' && w === '-t') j++;
+          else if (name === 'script' && /^-[adeFkqr]*t$/.test(w)) j++;
           else if (name === 'fish' && FISH_VALUE_OPTIONS.has(w)) j++;
           continue;
         }
@@ -758,12 +805,13 @@ function shellInput(
 function scriptFds(seg: string[], marks: Marks): Map<number, boolean> {
   const fds = new Map<number, boolean>();
   const head = commandHead(seg, marks);
-  let wrapped = false;
+  let through = head;
   seg.forEach((w, k) => {
     const name = basename(w);
-    if (k <= head && (WRAPPERS.has(name) || ['find', 'xargs', 'script', 'watch'].includes(name)))
-      wrapped = true;
-    if (k > head && !wrapped && ['fish', 'csh', 'tcsh'].includes(name)) return;
+    if (k <= through && ['find', 'xargs', 'script', 'watch'].includes(name)) through = seg.length;
+    if (k <= through && WRAPPERS.has(name) && through < seg.length)
+      through = Math.max(through, wrappedCommand(seg, marks, k, name));
+    if (k > through && ['fish', 'csh', 'tcsh'].includes(name)) return;
     if (!SHELLS.has(name) && !(SOURCES.has(w) && k <= head)) return;
     const { command, script, stdin } = shellInput(seg, k + 1);
     if (command !== undefined) return;

@@ -84,7 +84,9 @@ to `apply` exits 1.
    **masked** (a run-time word `$X`, `$(…)`, a glob or a brace becomes core's sentinel), with
    wrapper tails (`sudo`, `timeout 5`, zsh's `noglob`, `nocorrect`, `-`, `coproc`, `builtin`,
    `repeat N`). It reads command strings passed to fish, csh, tcsh, su and script with the same
-   parser as `sh -c`. For macOS `script`, the command starts after the log file. This covers common syntax, not every shell dialect. It joins watch operands
+   parser as `sh -c`. Fish profile and feature flags consume their values. For macOS `script`,
+   the command starts after the log file, including with a grouped timing option such as `-qt 0`.
+   Known wrapper options distinguish `sudo -u me watch` from an argument in `sudo grep watch`. This covers common syntax, not every shell dialect. It joins watch operands
    as shell text unless `-x` or `--exec` selects direct execution. A written match blocks; a match through a run-time word asks. Unreadable input is
    `unparsable` (an ask). Each word is checked against `protectedFiles` from cwd and from every
    literal `cd`/`pushd` target and program's own folder option (`-C`, `--chdir`, `--directory`),

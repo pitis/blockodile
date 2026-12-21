@@ -409,7 +409,26 @@ describe('parseCommand', () => {
     expect(segs('cat <<< "git push --force"')).toEqual([['cat']]);
   });
 
-  it.each(['-C true', '--init-command true', '-d all'])('refuses a pipe into fish %s', (flags) => {
+  it.each([
+    'sudo grep -rn watch "$DIR"',
+    'time npm run watch -- $ARGS',
+    'sudo find . -name watch -newer "$F"',
+    'sudo -u me grep watch "$DIR"',
+    'timeout 5 nohup grep watch "$DIR"',
+    'xargs sudo grep watch "$DIR"',
+  ])('treats watch as data in %s', (command) => {
+    expect(unparsable(command)).toBeUndefined();
+  });
+
+  it.each([
+    '-C true',
+    '--init-command true',
+    '-d all',
+    '-p report',
+    '--profile-startup report',
+    '--features all',
+    '-D 2',
+  ])('refuses a pipe into fish %s', (flags) => {
     expect(unparsable(`echo 'git push --force' | fish ${flags}`)).toBe('pipe into a shell');
   });
 
