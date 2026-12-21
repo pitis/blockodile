@@ -612,3 +612,7 @@ Combine Dependabot #98–104. Keep saved QA fingerprints compatible with sha2 0.
 The engine tests use isolated state per suite. Run one with `test/run.sh reviews`, list them with `test/run.sh --list`, or set `TEST_JOBS=1` for serial execution. CI checks the engine, workspace and Rust helper independently.
 
 The commit and push hooks reuse successful workspace tests for matching Turbo inputs, runtime and CI mode. Use `pnpm test` to force a fresh run.
+
+## [2026-12-21 01:42] change | Review latency (#108)
+
+Configured reviews in `autopilot.sh` share a diff and run independent Codex and Claude passes concurrently. Each provider verifies its own candidates before a combined answer can proceed. Herdr Reviews shows the stage and per-provider elapsed time for matching revisions. See `test/run.sh reviews` and `test/herdr-reviews.mjs`.

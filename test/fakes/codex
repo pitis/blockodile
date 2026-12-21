@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -eu
 echo "codex $*" >> "$FAKE_LOG"
+if [ -n "${FAKE_PAIR:-}" ]; then
+  touch "$FAKE_PAIR.codex"
+  for _ in {1..50}; do [ -e "$FAKE_PAIR.claude" ] && break; sleep .05; done
+  [ -e "$FAKE_PAIR.claude" ] || exit 9
+fi
 native=""
 [[ " $* " != *" review "* ]] || native=1
 while [ "$1" != -o ]; do shift; done

@@ -397,6 +397,31 @@ function discussion(panel, { t, text, line, button }) {
   return list;
 }
 
+export function reviewStatus(items, pr) {
+  const item = items?.find(
+    (row) =>
+      ['review', 'findings'].includes(row.kind) &&
+      key(row) === key(pr) &&
+      (!row.sha || row.sha === pr.headRefOid) &&
+      (!row.baseSha || row.baseSha === pr.baseRefOid),
+  );
+  if (!item) return '';
+  if (item.status === 'queued') return item.wait || item.note || 'Review queued';
+  const stages = item.reviewProgress?.stages;
+  if (!stages?.length) return item.note || '';
+  const last = stages[stages.length - 1];
+  const running = item.status === 'running';
+  const parts = [running ? last.name : item.status];
+  for (const name of ['Claude', 'Codex']) {
+    const start = stages.find((stage) => stage.name === name);
+    const end = stages.find((stage) => stage.name === name + ' finished');
+    if (start && end && Number.isFinite(end.seconds) && Number.isFinite(start.seconds))
+      parts.push(name + ' ' + (end.seconds - start.seconds) + 's');
+  }
+  parts.push(running ? item.doing : item.note, item.finished || last.at);
+  return parts.filter(Boolean).join(' · ');
+}
+
 export function reviews(panel, visible, ui) {
   const { t, text, line, button, click, spinner } = ui;
   const root = h_flex().items_stretch().flex_1().min_h(0).gap(14);
@@ -446,6 +471,8 @@ export function reviews(panel, visible, ui) {
   }
   const { pr, files, comments, report, warning } = panel.review;
   main.child(text(pr.title, t.foreground, 17).font_semibold());
+  const status = reviewStatus(panel.data?.items, pr);
+  if (status) main.child(text(status, t.muted));
   main.child(
     line()
       .flex_wrap()

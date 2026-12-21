@@ -2277,7 +2277,9 @@ FAKE_GH_CONFIG='{"review":{"provider":"both"}}' FAKE_CODEX="$clean" run findings
 eq "one formal verdict for a request with two reviewers" 1 "$(gh_calls | grep -c 'pulls/21/reviews')"
 has "a verified P1 requests changes" '"event":"REQUEST_CHANGES"' "$(calls)"
 native_cfg='{"review":{"provider":"both","claude":{"command":"/pr-review-toolkit:review-pr"},"codex":{"command":"/review"},"maxFixRounds":0}}'
-own; FAKE_GH_CONFIG="$native_cfg" FAKE_CODEX_FINAL="$kept" run findings-acme-web-21 "$cand" "$kept"
+own; FAKE_PAIR="$T/pair" FAKE_GH_CONFIG="$native_cfg" FAKE_CODEX_FINAL="$kept" run findings-acme-web-21 "$cand" "$kept"
+eq "independent reviewers overlap and share one full diff" "done|1" "$(jq -r .status "$FI21")|$(gh_calls | grep -c 'pr diff 21 ')"
+eq "review records both providers and the final pre-publication check" "true" "$(jq '(.reviewProgress.stages | map(.name) | contains(["Claude","Codex","Recheck"]))' "$FI21")"
 eq "both native tools agree and are counted once" "both,both" "$(fd21 '[.findings[].by]|join(",")')"
 has "the real Codex review subcommand" " review -o " "$(calls)"
 has "the native report reaches verification" "verified native report" "$(calls)"

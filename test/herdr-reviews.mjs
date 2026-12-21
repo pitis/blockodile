@@ -27,7 +27,7 @@ const hooks = registerHooks({
       : next(name, context);
   },
 });
-const { diffLines, launch, details, prList, qaCompletion } =
+const { diffLines, launch, details, prList, qaCompletion, reviewStatus } =
   await import('../integrations/herdr-app/blockodile/reviews.js');
 hooks.deregister();
 delete globalThis.nativeExec;
@@ -106,3 +106,10 @@ assert.deepEqual(qaCompletion('{"checks":[]}\n{"complete":true,"error":null}\n')
 current = { ...pr, baseRefOid: 'c'.repeat(40) };
 await assert.rejects(launch(panel, pr, 'qa'), /changed/);
 assert.equal(events.length, 2);
+
+const tracked = {repo:'pitis/blockodile', number:108, kind:'findings', sha:'abc', baseSha:'base', status:'running', reviewProgress:{stages:[{name:'Claude', at:'2026-12-21T00:01:00Z'}]}};
+const snapshot = {repo:tracked.repo, number:108,headRefOid:'abc',baseRefOid:'base'};
+assert.match(reviewStatus([tracked], snapshot), /Claude/);
+assert.equal(reviewStatus([tracked], {...snapshot, headRefOid:'moved'}), '');
+assert.equal(reviewStatus([tracked], {...snapshot, baseRefOid:'moved'}), '');
+assert.match(reviewStatus([{...tracked,status:'queued',note:'Waiting for CI'}], snapshot), /Waiting for CI/);
