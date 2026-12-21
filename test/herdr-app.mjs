@@ -225,6 +225,18 @@ await click('row-0');
 await click('act-Pause');
 await click('confirm');
 assert.deepEqual(calls.at(-1), ['pause', 'first']);
+items[1].kind = 'ticket';
+items[1].key = 'ticket';
+const originalCli = panel.cli;
+panel.cli = async (args) => args[0] === 'remove' && args.length === 2
+  ? JSON.stringify({id:'first',status:'queued',token:'preview',takeover:true,trees:[{repo:'one/a',path:'/tree',changes:2,unpushed:1,mode:'risk'}]})
+  : originalCli(args);
+await click('refresh');
+await click('act-Remove');
+await click('delete-anyway');
+assert.notEqual(calls.at(-1)[0], 'remove');
+await click('confirm-delete');
+assert.deepEqual(calls.at(-1), ['remove','first','preview','delete-anyway']);
 panel.cli = async ([cmd]) =>
   cmd === 'board'
     ? JSON.stringify([{ key: 'ticket',repo:'one/a', url: 'https://example.org/ticket' }])
@@ -234,6 +246,13 @@ panel.cli = async ([cmd]) =>
         mine: [{ repo: 'one/a', number: 92 }],
       });
 await click('Board');
+await click('row-0');
+panel.render(cx);
+assert.ok(buttons.has('ticket-remove'));
+items[1].kind = undefined;
+items[1].key = undefined;
+await click('ticket-close');
+await click('refresh');
 await click('row-0');
 await click('act-Start ticket');
 assert.deepEqual(panel.pending, ['start', 'https://example.org/ticket']);

@@ -3970,6 +3970,103 @@ eq "group removal clears concrete failures" null "$(jq --arg p "$l2" '.[$p]' "$T
 orphan="$T/dstate/logs/T-12-20261202-101010.jsonl"
 echo orphan > "$orphan"
 has "a genuinely missing item allows log removal" "removed $orphan" "$(D disk clean "$orphan" 2>&1)"
+D_has_item() { D json | jq -r --arg id "$1" 'any(.items[]; .id==$id)'; }
+
+echo "# Remove a local ticket (#5)"
+for state in queued paused running done failed; do
+  id="drop-$state"
+  ditem "$id" "$state"
+  preview="$(D remove "$id")"
+  eq "$state can be previewed" "$state" "$(jq -r .status <<<"$preview")"
+  D remove "$id" "$(jq -r .token <<<"$preview")" >/dev/null || bad "remove $state"
+  eq "$state stays off Queue and Chrome after restart" false "$(D_has_item "$id")"
+done
+# Real child processes, only in the scratch workspace. A stale PID must not stop another command.
+sleep 120 & sleeper=$!
+jq -n --argjson p "$sleeper" '{id:"stale",kind:"ticket",status:"running",pid:$p}' > "$T/dstate/items/stale.json"
+token="$(D remove stale | jq -r .token)"
+fails_ok "a reused pid cannot stop someone else" D remove stale "$token"
+kill -0 "$sleeper" && kill "$sleeper" || bad "unrelated process survived"
+touch "$FAKE_HERDR/up"
+: > "$FAKE_LOG"
+for mode in _work _resume; do
+  id="live-$mode"
+  wt "$id-app" "autopilot/$id"
+  (exec -a "$A $mode $id" sleep 120) & worker=$!
+  jq -n --arg id "$id" --argjson p "$worker" --arg s "$mode" '{id:$id,kind:"ticket",status:(if $s=="_work" then "running" else "paused" end),pid:$p}' > "$T/dstate/items/$id.json"
+  token="$(D remove "$id" | jq -r .token)"
+  echo "last edit" > "$W/$id-app/wip"
+  choice=keep; [ "$mode" != _work ] || choice=safe
+  D remove "$id" "$token" "$choice" >/dev/null || bad "remove live $mode"
+  test -f "$W/$id-app/wip" || bad "keeps last edits for $mode"
+  if kill -0 "$worker" 2>/dev/null; then bad "$mode still running"; kill "$worker"; fi
+done
+has "a stopped run frees its slot" "autopilot.sh _continue" "$(calls)"
+ditem contention paused
+token="$(D remove contention | jq -r .token)"
+mkdir "$T/dstate/items/contention.json.lock"
+(sleep 1; rmdir "$T/dstate/items/contention.json.lock") &
+D remove contention "$token" >/dev/null || bad "waits for the item writer"
+echo '{"id":"history","kind":"ticket","key":"history","status":"done","prEnded":"merged","prs":["https://x/m/1"]}' > "$T/dstate/items/history.json"
+echo '{"id":"history","project":"MRG","kind":"ticket","started":"2026-12-14T08:00:00Z","finished":"2026-12-14T08:10:00Z","status":"done","cost":1,"prs":["https://x/m/1"]}' >> "$T/dstate/usage.jsonl"
+token="$(D remove history | jq -r .token)"
+D remove history "$token" >/dev/null || bad "remove history"
+eq "merged PRs still count after removal" 1 "$(D usage all --json | jq .all.merged)"
+wt drop-app autopilot/drop; ditem drop paused
+echo "w1:t42 drop" > "$FAKE_HERDR/tabs"; touch "$FAKE_HERDR/up"
+git clone -q "$T/acme/app.git" "$T/dws/api"
+git -C "$T/dws/api" remote set-url origin "$T/acme/api.git"
+git -C "$T/dws/api" worktree add -q "$W/drop-api" -b autopilot/other origin/main
+git -C "$W/drop-api" -c user.name=t -c user.email=t@t commit -q --allow-empty -m local
+echo wip > "$W/drop-api/notes.txt"
+preview="$(D remove drop)"
+eq "preview shows the takeover, both repositories and work at risk" 'true 2 1 1'   "$(jq -r '[.takeover,(.trees|length),(.trees|map(.changes)|add),(.trees|map(.unpushed)|add)]|join(" ")' <<<"$preview")"
+token="$(jq -r .token <<<"$preview")"
+echo new > "$W/drop-api/notes.txt"
+fails_ok "a stale confirmation cannot discard fresh edits" D remove drop "$token" delete-anyway
+test -d "$W/drop-app" && test -f "$T/dstate/items/drop.json" || bad "no side effects on stale confirmation"
+token="$(D remove drop | jq -r .token)"
+D remove drop "$token" >/dev/null || bad "remove ticket"
+has "closes its own tab" "tab close w1:t42" "$(calls)"
+test ! -d "$W/drop-app" && test -f "$W/drop-api/notes.txt" || bad "clean tree removed, local work kept"
+git -C "$T/dws/app" show-ref --verify --quiet refs/heads/autopilot/drop || bad "branch kept"
+git -C "$T/dws/app" worktree add -q --detach "$W/detached-app.ABCD" origin/main
+ditem detached done
+token="$(D remove detached | jq -r .token)"
+D remove detached "$token" >/dev/null
+test ! -d "$W/detached-app.ABCD" || bad "a clean detached worktree is removed"
+wt merging-app autopilot/merging; ditem merging done
+touch "$(git -C "$W/merging-app" rev-parse --absolute-git-dir)/MERGE_HEAD"
+token="$(D remove merging | jq -r .token)"
+D remove merging "$token" delete-anyway >/dev/null
+test -d "$W/merging-app" || bad "unfinished operations stay"
+git -C "$T/dws/api" remote remove origin
+ditem unknown done
+git -C "$T/dws/api" worktree add -q --detach "$W/unknown-api" HEAD
+preview="$(D remove unknown)"
+eq "a missing origin forces keep" keep "$(jq -r '.trees[0].mode' <<<"$preview")"
+D remove unknown "$(jq -r .token <<<"$preview")" keep >/dev/null && test -d "$W/unknown-api" || bad "remove without origin"
+wt force-app autopilot/force; ditem force done; echo private > "$W/force-app/local"
+token="$(D remove force | jq -r .token)"
+D remove force "$token" delete-anyway >/dev/null && test ! -d "$W/force-app" || bad "explicit deletion"
+token="$(D remove T-6 | jq -r .token)"
+D remove T-6 "$token" delete-anyway >/dev/null
+test -d "$W/T-6-app" || bad "shared trees stay even with delete-anyway"
+fails_ok "a run can't remove a ticket" env BLOCKODILE_RUN=test AUTOPILOT_STATE="$T/dstate" "$A" remove T-4
+cfg 'TICKETS=jira' 'JIRA_URL=https://acme.atlassian.net' 'JIRA_EMAIL=a@b.c' 'JIRA_TOKEN=t' "WORKSPACE=$T/dws"
+D trust-guards >/dev/null
+D scan >/dev/null
+token="$(D remove ABC-1 | jq -r .token)"
+D remove ABC-1 "$token" >/dev/null || bad "removed tracker ticket"
+D scan >/dev/null
+eq "tracker refresh cannot recreate a removed run" false "$(D_has_item ABC-1)"
+eq "other tickets still arrive" true "$(D_has_item ABC-2)"
+for kind in mention review; do
+  jq -n --arg k "$kind" '{id:($k+"-new"),kind:$k,key:"ABC-1",status:"queued"}' > "$T/dstate/items/$kind-new.json"
+  eq "$kind arrives separately" true "$(D_has_item "$kind-new")"
+done
+eq "new activity leaves the old ticket removed" false "$(D_has_item ABC-1)"
+
 }
 
 codex_tests() {

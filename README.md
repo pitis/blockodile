@@ -372,12 +372,25 @@ with `herdr session stop autopilot` while no run is in flight (it ends them), th
 | `wiki <owner/repo>` | a run writes the project's wiki into its repository, in `.blockodile/wiki/` or the project's own folder in `WIKI_DIR_BY_REPO` / `wikiDirByRepo` (`owner/repo=docs/vault`), and opens its PR: an index linking every page, a log, pages by kind (overview, architecture, modules, APIs, conventions, setup, decisions) with frontmatter, and the record of the generation (`generatedCommit`, `generatedBranch`, `generatedAt`) in the index. A later run updates only what changed since the recorded commit. It starts as you asked, even with Autopilot off, in the tickets' lane (`MAX_TICKETS`); a project in `REPOS` only (any project when `REPOS` is empty). Never from a run, and not while its last wiki PR is still open. A run that says DONE without its PR, and a full `generatedCommit` of the default branch on that PR's branch, fails. From then on each ticket run's PR updates the pages its change touched and adds a log entry (`prompts/ticket.md`); a ticket run that ends done, whose PR's branch (as pushed) changed files but nothing in the wiki's folder, is sent back once (its PR and cost kept), and a second miss, or a follow-up turn that doesn't end done, ends it done with why in its note. |
 | `mentions-on`, `mentions-off` | whether @mentions of you become items: **off until you switch it on** (the panel's Reviews switch too), and off means left alone: on starts from that moment, and off skips the mention items waiting to start. Someone else's comment, or a new issue's or PR's text, that tags you on a PR or issue in `REPOS` (only there) becomes `mention-<repo>-<n>`, in the reviews' lane: its run answers on the thread what it can (it can't commit, push, approve, merge, close or edit), posts nothing for a cc or a thanks, or ends BLOCKED, so it waits in Needs you. A thread anyone off the team wrote in, or a 4th round on one thread, waits for your OK. A waiting one closes by itself once you reply on the thread after it (not a run's post as you), or once its PR is merged or closed |
 | `retry <id>`, `skip <id>`, `cancel <id>` | start over / drop it / kill a running one |
+| `remove <id>` | preview local ticket removal, then use `remove <id> <token>` for the displayed plan, append `keep` to keep all worktrees or `delete-anyway` to discard the listed at-risk work |
 | `tail <id>` | follow a run's log |
 | `automation list \| starters \| check \| add \| edit \| run \| pause \| resume \| remove \| log` | prompts of yours on a schedule (Automations, above); `list`, `starters` and `log <id>` take `--json` |
 | `focus <id>` | bring a run's tab to the front of the Herdr session |
 | `takeover <id>` | carry a run's session on yourself: `claude --resume` in `WORKSPACE`, in a tab named after the item (a running or queued one is paused first and stays paused; while you're in it nothing starts the item; an open take-over is brought forward) |
 | `prompt <id>` | print the prompt a run gets |
 | `trust-guards [<sum>]` | accept changed autopilot files or `config.env` after you reviewed them (see Safety); with `json`'s `guards.sum`, only if nothing changed since |
+
+### Removing a ticket from this Mac
+
+Select **Remove** in Queue or Board ticket details, right-click the ticket, or use `remove @1`
+in the Herdr terminal. Previewing leaves the run alone. Confirmation stops it and closes its tab,
+including a takeover. Save any unsaved work first. Clean worktrees go through Git by default.
+Worktrees with edits or unpushed commits stay unless you confirm **Delete anyway**.
+Shared or unverifiable worktrees stay even then. The tracker ticket, open PRs and branches stay.
+
+The run leaves Queue and Chrome on refresh. Its record stays in the local state directory under
+`removed/` so scans skip it. New reviews and mentions appear separately. You can explicitly
+start a fresh run from the ticket link.
 
 ## Providers
 

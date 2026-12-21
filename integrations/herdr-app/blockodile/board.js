@@ -167,6 +167,8 @@ export function kanban(panel, rows, visible, ui) {
         .rounded(8)
         .cursor_pointer()
         .hover((st) => st.bg(t.hover));
+      const local = panel.localTicket(r.key);
+      if (local) body.on_mouse_down('right', (_, cx) => panel.previewRemoval(cx, local));
       if (!virtual)
         body
           .id('row-' + indices.get(r))

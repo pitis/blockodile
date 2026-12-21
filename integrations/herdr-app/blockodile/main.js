@@ -321,6 +321,12 @@ export default class Blockodile extends View {
       }
     });
   }
+  localTicket(key) {
+    return this.data.items.find((item) => item.kind === 'ticket' && item.key === key);
+  }
+  previewRemoval(cx, ticket) {
+    if (ticket && !this.busy) this.load(cx, ['remove', ticket.id]);
+  }
   load(cx, action, background = false) {
     if (this.busy || checking()) return;
     this.drag = null;
@@ -404,6 +410,16 @@ export default class Blockodile extends View {
               throw Error('Queue changed. Select the ticket again.');
           }
           const output = await this.cli(action);
+          if (action[0] === 'remove') {
+            if (action.length === 2) {
+              const plan = JSON.parse(output);
+              if (!plan.token || plan.id !== action[1]) throw Error('Invalid removal preview');
+              this.pending = ['remove', plan.id, plan.token];
+              this.removal = plan;
+              return;
+            }
+            this.selected = this.ticket = null;
+          }
           if (action[0] === 'focus') {
             this.openSession(output);
             return;
@@ -758,6 +774,101 @@ export default class Blockodile extends View {
           .truncate()
           .tooltip(clean(note)),
       );
+    if (this.pending?.[0] === 'remove') {
+      const plan = this.removal;
+      const preview = v_flex()
+        .id('remove-preview')
+        .flex_1()
+        .min_h(0)
+        .overflow_y_scrollbar()
+        .p(16)
+        .gap(10);
+      preview.child(
+        text('Remove ' + plan.id + ' from Queue and Chrome?', t.foreground, 16).font_semibold(),
+      );
+      if (plan.takeover)
+        preview.child(
+          text('Your takeover tab will close. Save your work before removing this run.', t.blocked),
+        );
+      else if (plan.status === 'running')
+        preview.child(text('The running job will stop and its tab will close.', t.blocked));
+      preview.child(
+        text(
+          'The tracker ticket stays on Board. Open pull requests stay open. Branches are kept.',
+          t.muted,
+        ),
+      );
+      const risk = plan.trees.some((tree) => tree.mode === 'risk');
+      for (const tree of plan.trees) {
+        const remove = tree.mode === 'clean' || (plan.discard && tree.mode === 'risk');
+        preview.child(
+          v_flex()
+            .flex_none()
+            .bg(t.raised)
+            .rounded(6)
+            .p(10)
+            .gap(4)
+            .child(
+              text(
+                tree.repo + '   ·   ' + (remove ? 'Remove worktree' : 'Keep worktree'),
+              ).font_medium(),
+            )
+            .child(text(tree.path, t.muted, 12))
+            .child(
+              text(
+                tree.why ||
+                  `${tree.changes} local change${tree.changes === 1 ? '' : 's'}   ·   ${tree.unpushed} unpushed commit${tree.unpushed === 1 ? '' : 's'}`,
+                tree.mode === 'clean' ? t.muted : t.blocked,
+              ),
+            ),
+        );
+      }
+      const actions = line().flex_wrap();
+      const confirm = (choice) => (cx) => this.load(cx, [...this.pending, choice]);
+      actions.child(
+        button('cancel-remove', 'Cancel', () => {
+          this.pending = null;
+        }),
+      );
+      if (plan.discard) {
+        preview.child(
+          text(
+            'This discards local changes in the marked worktrees. Unpushed commits on detached heads may be lost.',
+            t.blocked,
+          ),
+        );
+        actions.child(
+          button('confirm-delete', 'Discard changes and remove', confirm('delete-anyway')),
+        );
+      } else {
+        const cleanTrees = plan.trees.some((tree) => tree.mode === 'clean');
+        if (risk)
+          actions.child(
+            button('delete-anyway', 'Delete anyway…', () => {
+              plan.discard = true;
+            }),
+          );
+        if (plan.trees.length)
+          actions.child(
+            button(
+              'keep-worktrees',
+              plan.trees.length === 1 ? 'Keep worktree' : 'Keep all worktrees',
+              confirm('keep'),
+              !cleanTrees,
+            ),
+          );
+        if (!plan.trees.length || cleanTrees)
+          actions.child(
+            button(
+              'confirm-remove',
+              cleanTrees ? 'Remove run and clean worktrees' : 'Remove run',
+              confirm('safe'),
+              true,
+            ),
+          );
+      }
+      return root.child(preview.child(actions));
+    }
     if (this.page === 'Reviews')
       return root.child(reviews(this, visible, { t, text, line, button, click, spinner }));
     if (board && rows.length)
@@ -886,6 +997,8 @@ export default class Blockodile extends View {
           row.child(this.drag.from < pos ? marker.bottom(0) : marker.top(0));
         }
       }
+      const local = r.kind === 'ticket' ? r : r.flow?.key && this.localTicket(r.flow.key);
+      if (local) row.on_mouse_down('right', (_, cx) => this.previewRemoval(cx, local));
       const title = click('row-' + index, () => {
         reset();
         if (!selected) this.selected = key;
@@ -1072,6 +1185,8 @@ export default class Blockodile extends View {
             actions.child(button('act-' + name, name, () => request(...args)));
           if (queue) {
             if (pos) add('Pause', 'pause', key);
+            if (local)
+              actions.child(button('act-Remove', 'Remove', (cx) => this.previewRemoval(cx, local)));
           }
         }
         row.child(detail.child(actions));

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Autopilot: picks up tickets and review requests with Claude Code and Codex.
 # Usage: autopilot.sh tick|scan|refresh|json|board [all]|check <tracker> <repo>|ticket-text <key>|move <key> <status>|status|doctor|clone|tail <id>|run <id>|run <ticket link>|next|fix-pr <repo>#<n>|sync <repo>#<n>|wiki <owner/repo>
-#        |cancel <id>|forget-repo <owner/repo>|pause [<id>]|resume|unpause <id>|continue <id>|reply <id>|retry <id>|skip <id>|approve <id>|prompt <id>
+#        |cancel <id>|remove <id> [<preview-token> [keep|delete-anyway]]|forget-repo <owner/repo>|pause [<id>]|resume|unpause <id>|continue <id>|reply <id>|retry <id>|skip <id>|approve <id>|prompt <id>
 #        |order <id> up|down [<places>]|automation list|add|edit|run|pause|resume|remove|log|starters|check
 #        |focus <id>|takeover <id>|herdr|trust-guards|install|uninstall|ended|mentions-on|mentions-off
 #        |usage [week|month|all] [--json|--csv]|disk [--json]|disk clean <path>…
@@ -427,7 +427,8 @@ enqueue_tickets() {
       key="$(jq -r '.key // empty' <<<"$t")"; rank=$((rank + 1))
       [[ "$key" =~ ^[A-Za-z0-9._/#-]{1,120}$ ]] || { log "ignored malformed ticket key"; continue; }
       id="$(id_for "$key")"
-      [ -f "$(item "$id")" ] && continue
+      # Only an explicit start by link may create another run for a removed ticket.
+      [ ! -f "$(item "$id")" ] && [ ! -f "$STATE/removed/$id.json" ] || continue
       jq -c --arg id "$id" --arg t "$(now)" --argjson r "$rank" '{id: $id, kind: "ticket", key, title, url, type: (.type // ""),
         rank: $r, status: "queued", queued: $t} + (if .repo then {repo} else {} end)' <<<"$t" > "$(item "$id")"
       log "queued $id"
@@ -1575,6 +1576,7 @@ start() {
 }
 # Hard cap per kind, also for manual starts: over the cap the item stays queued until a slot frees.
 start_now() {
+  [ -f "$(item "$1")" ] || { echo "Unknown queue item" >&2; return 1; }
   # Held means held: only Approve (or Retry, which asks the same) lets it go.
   [ "$(get "$1" .status)" = flagged ] && { echo "$1 is held: approve it first (approve $1)"; return 1; }
   local pid cmd kind max running
@@ -2527,7 +2529,7 @@ usage() {
   # A line cut short (a full disk) is skipped, not the whole file.
   jq -rn --arg now "$(now)" --arg period "$period" --arg as "$as" \
     --slurpfile runs <(jq -cR 'fromjson? | select(type == "object")' "$f") \
-    --slurpfile items <(cat "$ITEMS"/*.json 2>/dev/null) "$USAGE_JQ"
+    --slurpfile items <(cat "$ITEMS"/*.json "$STATE/removed"/*.json 2>/dev/null) "$USAGE_JQ"
 }
 
 # disk [--json] (#56): what Blockodile keeps on disk, by project and ticket, before anything is deleted. Each project's
@@ -2617,14 +2619,22 @@ disk_why() {
   users="$(disk_users "${p##*/}" "$br" "${clone##*/}")" || { echo "couldn't read Autopilot's items"; return; }
   repo="$(disk_repo "$clone")"
   worktree_parent_matches "$p" "$repo" || { echo "not under this project's worktree root"; return; }
+  if [ "${4:-}" = removing ]; then
+    worktree_idle "$p" || { echo "unfinished or unreadable Git operation"; return; }
+    # On the last check the owning record has already left the live inventory.
+    if [ -f "$STATE/removed/$id.json" ] && [[ "${p##*/}" = "$id-${clone##*/}" || "${p##*/}" = "$id-${clone##*/}".* ]]; then mine=1; fi
+  fi
   while IFS=$'\t' read -r u by <&3; do
     [ -n "$u" ] || continue
+    # Ticket removal checks local changes separately and stops its own run before cleanup.
+    if [ "${4:-}" = removing ] && [ "$u" = "$id" ] && [ "$by" = folder ]; then mine=1; continue; fi
     project="$(project_of "$u")"
     # A tracker key alone cannot rule out a user of this clone.
     if [[ "$repo" == */* && "$project" == */* ]]; then
       [ "${project,,}" = "${repo,,}" ] || continue
       [ "$by" = folder ] && mine=1
     fi
+    if [ "${4:-}" = removing ]; then echo "$u also references this worktree"; return; fi
     w="$(disk_item_why "$u")"
     [ -z "$w" ] || { if [ "$u" = "$id" ]; then echo "$w"; else echo "$u uses it: $w"; fi; return; }
   done 3<<<"$users"
@@ -2636,13 +2646,14 @@ disk_why() {
   [ -z "$n" ] || { echo "index has skip-worktree or assume-unchanged files"; return; }
   n="$(disk_git -C "$p" status --porcelain --untracked-files=all 2>/dev/null)" || { echo "git couldn't read its changes"; return; }
   n="$(grep -c . <<<"$n")"
-  [ "$n" = 0 ] || { echo "$n uncommitted change$([ "$n" = 1 ] || echo s)"; return; }
+  [ "${4:-}" = removing ] || [ "$n" = 0 ] || { echo "$n uncommitted change$([ "$n" = 1 ] || echo s)"; return; }
   # Git removes ignored files too. Consume the full NUL-delimited listing so pipefail catches scan errors.
   n="$(disk_git -C "$p" ls-files --others --ignored --exclude-standard --directory -z 2>&1 |
     while IFS= read -r -d '' f || [ -n "$f" ]; do
       case "$f" in node_modules/*|dist/*|build/*|target/*) ;; *) echo keep ;; esac
     done)" || { echo "git couldn't read its ignored files"; return; }
   [ -z "$n" ] || { echo "ignored files outside disposable output directories"; return; }
+  [ "${4:-}" != removing ] || return 0
   n="$(disk_git -C "$p" rev-list --count HEAD --not --remotes 2>/dev/null)" || { echo "git couldn't read its commits"; return; }
   [ "$n" = 0 ] || echo "$n commit$([ "$n" = 1 ] || echo s) not on a remote"
 }
@@ -2727,17 +2738,23 @@ merged_tree_pr() {
   return 1
 }
 
+worktree_idle() {
+  local gitdir op
+  # A paused rebase or merge can have an entirely clean index.
+  gitdir="$(disk_git -C "$1" rev-parse --absolute-git-dir)" || return 1
+  for op in rebase-apply rebase-merge sequencer MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_START; do
+    [ ! -e "$gitdir/$op" ] || return 1
+  done
+  return 0
+}
+
 # Never hold up a start during a host lookup. Recheck under the same lock as
 # disk clean, in a subshell so the EXIT trap doesn't replace the tick's.
 remove_merged_worktree() (
-  local path="$1" clone="$2" id="$3" before="$4" branch="$5" head="$6" url="$7" retry="$8" key="$9" current why gitdir op
+  local path="$1" clone="$2" id="$3" before="$4" branch="$5" head="$6" url="$7" retry="$8" key="$9" current why
   lock "$STATE/disk.lock" || return 0
   trap 'rm -rf "$STATE/disk.lock"' EXIT
-  # A paused rebase or merge can have an entirely clean index.
-  gitdir="$(disk_git -C "$path" rev-parse --absolute-git-dir)" || return 0
-  for op in rebase-apply rebase-merge sequencer MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_START; do
-    [ ! -e "$gitdir/$op" ] || return 0
-  done
+  worktree_idle "$path" || return 0
   [ "$(jq -c . "$(item "$id")")" = "$before" ] &&
     [ "$(disk_git -C "$path" rev-parse --path-format=absolute --git-common-dir)" = "$clone/.git" ] &&
     [ "$(disk_git -C "$path" rev-parse HEAD)" = "$head" ] &&
@@ -4742,6 +4759,7 @@ main() {
         { echo "No matching reviewed patch. Delivery stopped." >&2; exit 1; }
       put "$2" --arg digest "$digest" '.deliverySource={tree:.worktree,base:.baseSha,log:.log,digest:$digest,rounds:(.fixRounds // 0)} | .manual=true' && start_mine "$2" ;;
     run) valid_id "$2"; [ -f "$(item "$2")" ] || { echo "unknown $2"; exit 1; }; put "$2" '.manual=true'; start_mine "$2" ;;
+    remove) shift; . "$HERE/hooks/remove-ticket.sh" && remove_ticket "$@" ;;
     cancel) cancel "$2" ;;
     forget-repo) forget_repo "${2:-}" ;;
     pause) if [ -n "${2:-}" ]; then pause_item "$2"; else touch "$STATE/PAUSED" && log "autopilot off" && echo "stopped: running items finish, nothing new starts"; fi ;;
