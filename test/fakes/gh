@@ -23,7 +23,7 @@ out() { if [ -n "$filter" ]; then jq -r "$filter"; else cat; fi; }
 case "$1 $2" in
   "search prs") cat "$F/gh-prs.json" ;;
   "search issues") cat "${FAKE_GH_ISSUES_SEARCH:-$F/gh-issues.json}" ;;
-  "pr diff") echo "diff --git a/src/a.ts b/src/a.ts" ;;
+  "pr diff") echo "${FAKE_REVIEW_DIFF:-diff --git a/src/a.ts b/src/a.ts}" ;;
   "api repos/"*/pulls/*/reviews) cat >> "$FAKE_LOG"; echo '{}' ;;
   "pr view")
     case "$*" in

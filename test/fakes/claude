@@ -2,6 +2,10 @@
 # Test stand-in for Claude Code. The screening call (--model haiku) answers $FAKE_SCREEN (default OK);
 # a run prints a short stream-json log that ends with $FAKE_MARKER ($FAKE_MARKER_RESUME, when set, for a turn that resumes).
 echo "claude $*" >> "$FAKE_LOG"
+if [ -n "${FAKE_PAIR:-}" ] && [[ "$*" == *"Required first pass:"* ]]; then
+  touch "$FAKE_PAIR.claude"
+  grep -q '^diff --git ' || exit 9
+fi
 echo "claude cwd $PWD" >> "$FAKE_LOG"
 echo "claude run ${BLOCKODILE_RUN:-}" >> "$FAKE_LOG"
 # A call whose arguments match the regex FAKE_SLOW takes two seconds, to tell reads made at once from reads one after another.
