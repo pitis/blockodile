@@ -38,7 +38,9 @@ case "${1:-}" in
       | select($refs.pageInfo.hasNextPage==false and ($refs.nodes|type)=="array")
       | {prs:[$refs.nodes[].url] | unique, merged:(.state=="CLOSED" and .stateReason=="COMPLETED"
           and ($refs.nodes|length)>0 and all($refs.nodes[]; .state=="MERGED" and .repository.nameWithOwner==$repo
-            and .url==("https://github.com/"+$repo+"/pull/"+(.number|tostring))))}' ;;
+            and .url==("https://github.com/"+$repo+"/pull/"+(.number|tostring))))}
+      | if any($refs.nodes[]; .state=="CLOSED") and any($refs.nodes[]; .state=="MERGED")
+        then .pending="A linked PR closed without merging. Check the required PRs" else . end' ;;
   pr-state) safe_repo "$2" "$3"; gh pr view "$3" --repo "$2" --json state -q .state ;;
   # What a review by itself (#16) starts from: the PR's head commit, its branch and base, and whether it is a draft or over.
   pr-head) safe_repo "$2" "$3"

@@ -931,7 +931,7 @@ mark_ended() {
     # Compare under the item lock. A retry or a different PR wins over a slow lookup.
     put "$id" --argjson before "$before" --arg result "$result" --arg t "$(now)" '
       if . != $before then .
-      elif .status == "done" or .status=="failed" then .prEnded=$result
+      elif .status == "done" or (.kind=="ticket" and .status=="failed") then .prEnded=$result
         | if $result=="merged" and .status=="done" then .note="PR merged" else . end
       elif $result == "merged" then
         .status=(if .kind=="ticket" then "done" else "skipped" end)
@@ -2711,7 +2711,7 @@ clean_merged_worktrees() {
       while IFS=$'\t' read -r id by; do
         [ "$by" = folder ] && [[ "$id" =~ ^[A-Za-z0-9._-]+$ ]] || continue
         before="$(jq -ce --arg id "$id" 'select(.id==$id and .prEnded=="merged" and .pid==null
-          and (.status | IN("done","skipped")))' "$(item "$id")")" || continue
+          and ((.status | IN("done","skipped")) or (.kind=="ticket" and .status=="failed")))' "$(item "$id")")" || continue
         if [ -z "$branch" ]; then
           jq -e --arg p "$path" --arg h "$head" '.worktree==$p and .checkedHead==$h' <<<"$before" >/dev/null || continue
         fi
@@ -4406,10 +4406,8 @@ json() {
     policy_tell "$policy"; wait="$(policy_why "$policy")"
   fi
   local warn; warn="$(cat "$STATE/once/policy-warn" 2>/dev/null)"
-  local sync pending
+  local sync
   sync="$(cat "$STATE/merge-sync.json" 2>/dev/null || echo '{}')"
-  pending="$(jq -r '[to_entries[] | select(.value.pending) | .key+" · "+.value.pending] | join(", ")' <<<"$sync")"
-  [ -z "$pending" ] || warn="${warn:+$warn. }$pending · Retrying on sync"
   local pair; for pair in $WIKI_DIR_BY_REPO; do
     [ -z "$REPOS" ] || in_list "${pair%%=*}" "$REPOS" || warn="${warn:+$warn. }wikiDirByRepo names ${pair%%=*}, which isn't in REPOS"
   done

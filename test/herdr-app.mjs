@@ -795,3 +795,21 @@ assert.equal(delivery(workflowPr,reviewed,{head:'a',findings:[{state:'open'}]},q
 assert.equal(delivery({...workflowPr,headRefOid:'c'},reviewed,cleanReport,qa).next,'Review again');
 assert.equal(delivery({state:'MERGED'}).next,'Merged');
 assert.equal(delivery({state:'CLOSED'}).next,'Closed without merge');
+
+panel.globalAction='resume';
+panel.data.mergeSync={};
+panel.cli=async ([cmd])=>{if(cmd==='reconcile')return '';return JSON.stringify(panel.data)};
+panel.reconcile(cx);
+await task;
+assert.equal(panel.globalAction,'resume','background sync keeps the open confirmation');
+panel.globalAction=null;
+const syncState=scoped({repos:'one/a two/b',items:[],mergeSync:{'one/a#55':{pending:'Retry A'},'two/b#7':{pending:'Retry B'}}},'one/a');
+assert.deepEqual(Object.keys(syncState.mergeSync),['one/a#55']);
+const linked='https://github.com/one/a/pull/92';
+panel.board[0].prs=[linked];
+panel.gh=async()=>pr;
+panel.returnTo={query:'',filter:'active',selected:attempt.key,ticket:{key:attempt.key,evidence:{[linked]:{pr:{isDraft:true}}}}};
+panel.boardFreshMs=5000;
+panel.back(cx);
+await task;
+assert.equal(panel.ticket.evidence[linked].pr.isDraft,false,'refresh PR evidence when returning');

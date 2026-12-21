@@ -6,7 +6,7 @@ import { belongs, resolveProject, scoped } from './project.js';
 import { Readiness } from './readiness.js';
 import { details, gh, launch, pollQA, key as prKey, prList, reviews } from './reviews.js';
 import { Preferences } from './settings.js';
-import { openTicket } from './ticket.js';
+import { openTicket, refreshEvidence } from './ticket.js';
 import {
   annotate,
   archived,
@@ -346,7 +346,13 @@ export default class Blockodile extends View {
       try {
         await this.cli(['reconcile']);
         this.flowTTL = this.boardFreshMs = 0;
-        if (!this.pending && !this.busy && !this.drag && ['Queue', 'Board'].includes(this.page))
+        if (
+          !this.globalAction &&
+          !this.pending &&
+          !this.busy &&
+          !this.drag &&
+          ['Queue', 'Board'].includes(this.page)
+        )
           this.load(cx, null, true);
       } catch {
         this.message = 'Merge sync unavailable. Refresh to retry.';
@@ -398,6 +404,7 @@ export default class Blockodile extends View {
     this.target = this.returnTo = this.pending = this.globalAction = null;
     this.error = this.reviewWarning = this.message = '';
     if (!this.boardFreshMs) this.load(cx, null, true);
+    else refreshEvidence(this, cx);
   }
   localTicket(key) {
     return this.data.items
@@ -424,6 +431,7 @@ export default class Blockodile extends View {
               const data = await this.snapshot();
               if (this.request === request && this.page === 'Board') {
                 this.data = data;
+                refreshEvidence(this, cx);
                 cx.notify();
               }
             } catch (e) {
@@ -884,7 +892,11 @@ export default class Blockodile extends View {
       (s.guards?.fresh || s.guards?.changed?.length
         ? 'Guard approval required in Blockodile'
         : s.warn) ||
-      this.message;
+      this.message ||
+      Object.entries(s.mergeSync || {})
+        .filter(([, state]) => state.pending)
+        .map(([key, state]) => key + ' · ' + state.pending)
+        .join(', ');
     if (note)
       root.child(
         text(note, this.error ? t.blocked : t.accent)

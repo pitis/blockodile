@@ -137,7 +137,7 @@ mark() {
 case "${1:-}" in
   merge-cards)
     each_board --arg a "${GITHUB_START_STATUS:-In Progress}" --arg b "${GITHUB_REVIEW_STATUS:-In Review}" '
-      .items[] | select(.content.type=="Issue" and (.status|IN($a,$b)))
+      .items[] | select(.content.type=="Issue" and ((.status // "" | ascii_downcase) | IN(($a|ascii_downcase),($b|ascii_downcase))))
       | .content as $i | select($i.url==("https://github.com/"+$i.repository+"/issues/"+($i.number|tostring)))
       | {key:($i.repository+"#"+($i.number|tostring)),prs:(."linked pull requests" // [])}' ;;
   list)

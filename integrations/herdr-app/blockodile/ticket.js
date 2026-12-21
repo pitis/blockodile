@@ -25,15 +25,23 @@ const entry = (item) => ({
   body: item.body || '',
 });
 
+export function refreshEvidence(panel, cx) {
+  const state = panel.ticket;
+  if (!state || panel.selected !== state.key) return;
+  const row = panel.board.find((r) => r.key === state.key);
+  if (!row || !linksFor(panel, row).length) return;
+  const request = (state.request = (state.request || 0) + 1);
+  cx.spawn(async (cx) => {
+    const result = await evidence(panel, row);
+    if (request === state.request) state.evidence = result;
+    cx.notify();
+  });
+}
+
 export function openTicket(panel, key, cx) {
   const state = { key, loading: true, page: 0 };
   panel.ticket = state;
-  const row = panel.board.find((r) => r.key === key);
-  if (row && linksFor(panel, row).length)
-    cx.spawn(async (cx) => {
-      state.evidence = await evidence(panel, row);
-      cx.notify();
-    });
+  refreshEvidence(panel, cx);
   const current = () => panel.page === 'Board' && panel.selected === key && panel.ticket === state;
   cx.notify();
   cx.spawn(async (cx) => {

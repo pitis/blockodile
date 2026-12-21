@@ -13,7 +13,7 @@ sync_cards() (
     return 1
   fi
   put_file "$file" --argjson active "$(jq -sc 'map(.key)' <<<"$cards")" '
-    del(.board) | with_entries(if (.key as $k | $active | index($k)) then . else del(.value.pending) end)'
+    del(.board) | with_entries(if (.key as $k | $active | index($k)) then . elif .value.merged then del(.value.pending) else empty end)'
   while IFS= read -r card; do
     [ -n "$card" ] || continue
     key="$(jq -r .key <<<"$card")"; repo="${key%#*}"

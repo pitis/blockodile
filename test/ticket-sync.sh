@@ -33,7 +33,7 @@ grep -q 'item-edit --id card83 ' "$FAKE_LOG"
 ! grep -Eq 'item-edit --id card(85|87|89|91) |pane run|pane create' "$FAKE_LOG" || exit 1
 jq -e '.note=="PR merged" and .prEnded=="merged"' "$items/pitis-blockodile-81.json" >/dev/null
 jq -e '.status=="failed" and .note=="Build failed"' "$items/pitis-blockodile-93.json" >/dev/null
-./autopilot.sh json | jq -e '.mergeSync["pitis/blockodile#83"].pending and (.warn|contains("#83"))' >/dev/null
+./autopilot.sh json | jq -e '.mergeSync["pitis/blockodile#83"].pending and .warn==null' >/dev/null
 : > "$FAKE_LOG"
 fixture 87 '[[90,"MERGED"],[92,"MERGED"]]'
 ./autopilot.sh reconcile
@@ -58,4 +58,16 @@ FAKE_GH_STATE=MERGED FAKE_GH_FAIL='TicketClosers' ./autopilot.sh reconcile
 ./autopilot.sh json | jq -e '.mergeSync["pitis/blockodile#85"].pending and any(.items[]; .key=="pitis/blockodile#85" and .prEnded==null)' >/dev/null
 ./autopilot.sh reconcile
 ./autopilot.sh json | jq -e '.warn==null' >/dev/null
+# The tracker can move a card to Done between two polls while its PR disappears from open search.
+echo '{"kind":"ticket","key":"pitis/blockodile#91","id":"pitis-blockodile-91","status":"done","note":"Draft ready","prs":["https://github.com/pitis/blockodile/pull/102"]}' > "$items/pitis-blockodile-91.json"
+fixture 91 '[[102,"OPEN"]]'
+./autopilot.sh reconcile
+jq '(.items[]|select(.id=="card91").status)="Done" | (.items[]|select(.id=="card85").status)="In review"' "$tmp/cards" > "$tmp/moved"
+mv "$tmp/moved" "$tmp/cards"
+fixture 85 '[[88,"CLOSED"],[103,"MERGED"]]'
+echo '{"kind":"findings","id":"review","status":"failed","url":"https://github.com/pitis/blockodile/pull/102"}' > "$items/review.json"
+FAKE_GH_STATE=MERGED ./autopilot.sh reconcile
+jq -e '.note=="PR merged"' "$items/pitis-blockodile-91.json" >/dev/null
+jq -e '.status=="skipped" and .prEnded=="merged"' "$items/review.json" >/dev/null
+./autopilot.sh json | jq -e '.mergeSync["pitis/blockodile#85"] | (.merged|not) and (.pending|contains("closed without merging"))' >/dev/null
 echo "ticket reconciliation passed"
