@@ -105,6 +105,7 @@ const items = ['third', 'first', 'second'].map((id, rank) => ({
 const calls = [];
 let paused = true;
 panel.cli = async (args) => {
+  if (args[0] === 'build-space') return JSON.stringify({available: 2**30, estimated:2**31});
   if (args[0] === 'queue') return JSON.stringify({ paused, repos:'two/b one/a',items:[...items,{repo:'two/b',status:'queued',id:'hidden',queued:'same',rank:1.5}],mine:[{repo:'two/b'}] });
   calls.push(args);
   return 'ok';
@@ -199,7 +200,12 @@ drag('third', 'first');
 await task;
 assert.deepEqual(calls.shift(), ['order', 'third', 'up', '3']);
 await click('quick-third');
-await click('cancel');
+labels.length=0;
+panel.render(cx);
+assert.ok(labels.some(label=>label.includes('1.0 GiB available') && label.includes('2.0 GiB estimated')));
+assert.ok(buttons.has('build-cleanup'));
+await click('build-postpone');
+assert.equal(panel.pending,null);
 assert.equal(calls.length, 0);
 await click('quick-third');
 items[0].status = 'paused';
@@ -256,6 +262,9 @@ await click('ticket-close');
 await click('refresh');
 await click('row-0');
 await click('act-Start ticket');
+labels.length=0;
+panel.render(cx);
+assert.ok(labels.some(label=>label.includes('Estimate unavailable')));
 assert.deepEqual(panel.pending, ['start', 'https://example.org/ticket']);
 const pr = {
   number: 92,
@@ -281,6 +290,8 @@ await click('act-Merge PR');
 assert.deepEqual(panel.pending, ['merge', 'one/a#92']);
 await click('cancel');
 await click('act-Run QA');
+assert.equal(panel.buildPreview.action[0],'qa');
+assert.equal(panel.buildPreview.checking,undefined);
 await click('confirm');
 buttons.clear();
 panel.render(cx);

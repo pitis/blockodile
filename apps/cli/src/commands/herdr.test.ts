@@ -1,5 +1,8 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { lineArgs, rows } from './herdr.js';
+import { buildSpace, lineArgs, rows } from './herdr.js';
 const snapshot = {
   paused: true,
   guards: { fresh: false, changed: [] },
@@ -32,4 +35,18 @@ it('targets only the local ticket when removing a Board row', () => {
   );
   expect(lineArgs('remove @1', targets)).toEqual(['remove', 'one-app-4']);
   expect(() => lineArgs('remove @2', targets)).toThrow();
+});
+
+it('estimates build demand from local outputs and distinguishes missing measurements', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'build-space-'));
+  try {
+    expect(buildSpace(dir).estimated).toBeNull();
+    mkdirSync(join(dir, 'apps/terminal-pr/target'), { recursive: true });
+    writeFileSync(join(dir, 'apps/terminal-pr/target/data'), Buffer.alloc(65536, 1));
+    expect(buildSpace(dir).estimated).toBeGreaterThan(0);
+    expect(buildSpace(dir, true).available).toBeGreaterThan(0);
+    expect(buildSpace(join(dir, 'missing')).available).toBeNull();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -16,7 +16,9 @@ check-engine:
 	test/run.sh
 
 check-terminal:
+	cd apps/terminal-pr && python3 ../../scripts/cargo-cache.py restore debug
 	cd apps/terminal-pr && cargo fmt --check && cargo test --locked && cargo clippy --locked --all-targets -- -D warnings
+	cd apps/terminal-pr && python3 ../../scripts/cargo-cache.py save debug
 
 check-workspace:
 	pnpm quality:check
@@ -24,7 +26,9 @@ check-workspace:
 .PHONY: terminal herdr-app
 terminal:
 	pnpm turbo run build --filter=@blockodile/cli
+	cd apps/terminal-pr && python3 ../../scripts/cargo-cache.py restore release
 	cd apps/terminal-pr && CARGO_TARGET_DIR=target cargo build --locked --release
+	cd apps/terminal-pr && python3 ../../scripts/cargo-cache.py save release
 	cp apps/terminal-pr/target/release/terminal-pr apps/cli/dist/terminal-pr
 	node apps/cli/dist/blockodile.mjs apply
 

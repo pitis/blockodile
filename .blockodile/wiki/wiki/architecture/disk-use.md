@@ -4,7 +4,7 @@ project: blockodile
 tags: [autopilot, cli, disk, worktrees, cleanup]
 created: 2026-12-15
 updated: 2026-12-22
-sources: [autopilot.sh, integrations/herdr-app/blockodile/settings.js, integrations/herdr-app/blockodile/settings-store.mjs, hooks/remove-ticket.sh, test/run.sh, test/merged-worktrees.sh, apps/desktop/src/main.rs, providers/code/github.sh, providers/code/gitlab.sh, providers/code/gitea.sh, providers/code/bitbucket.sh, apps/cli/src/commands/agent.ts, https://github.com/pitis/blockodile/pull/67]
+sources: [scripts/cargo-cache.py, test/cargo-cache.sh, apps/cli/src/commands/herdr.ts, integrations/herdr-app/blockodile/main.js, autopilot.sh, integrations/herdr-app/blockodile/settings.js, integrations/herdr-app/blockodile/settings-store.mjs, hooks/remove-ticket.sh, test/run.sh, test/merged-worktrees.sh, apps/desktop/src/main.rs, providers/code/github.sh, providers/code/gitlab.sh, providers/code/gitea.sh, providers/code/bitbucket.sh, apps/cli/src/commands/agent.ts, https://github.com/pitis/blockodile/pull/67]
 ---
 
 # Disk use and a safe cleanup
@@ -13,6 +13,25 @@ Ticket #56. What Blockodile keeps on disk, by project and ticket, before anythin
 `autopilot.sh disk [--json]`, `blockodile disk` (the CLI passes it through, as `usage`). Removing:
 `disk clean <path>…`, with the paths `disk` shows. No window page yet: the engine's JSON is what one
 would read. Ticket removal and merged-worktree cleanup share these checks.
+
+## Build space (#58)
+
+Manual starts, resumes, retries and QA in Herdr sample available bytes on the project volume
+(QA uses the temporary volume). The estimate sums existing common build outputs and dependencies
+in the open checkout. Sparse files, shared blocks and different build profiles affect the result.
+Missing measurements stay unknown. Below estimated demand plus 1 GiB, or below 1 GiB with
+unknown demand, the owner can postpone, inspect Cleanup or continue. Automatic runs are unchanged.
+
+On macOS, Make seeds empty terminal-pr debug and release profiles with APFS clones. Each snapshot
+is local to a Git repository, toolchain, profile, manifest, lockfile, Cargo configuration and build
+environment. The staged copy loses terminal-pr artifacts before publication. Concurrent builds
+write to their own targets. Custom target directories and unsupported filesystems skip reuse.
+
+On 2026-12-22, `bash test/cargo-cache.sh` measured free volume space in KiB before and after each
+offline debug build at one commit. Without reuse the second checkout used 101,488 KiB. With reuse,
+free space went from 46,984,520 to 46,885,828 to 46,869,420 KiB. B used 16,408 KiB. These
+volume deltas include unrelated activity. Changing B and building both concurrently produced
+distinct executable output. The benchmark requires macOS, APFS and locally available crates.
 
 ## Remove a ticket (#5)
 
