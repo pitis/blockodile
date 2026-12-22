@@ -25,8 +25,8 @@ Machine edits follow `BLOCKODILE_SETTINGS` when set. GitHub reviews read the tar
 Other hosts retain review rules from the verified clone’s fetched default branch, as do other operations.
 Doctor checks for Claude when public mentions are enabled. GitHub supports paired reviews. Other hosts keep Claude
 and the preview explains that limitation. A missing executable stops dispatch. The preview checks installation only. See README for the
-eight operations and the read-only plan, process-edit and chat requests. Codex PR fixes, Wiki and
-automations use a policy-checked command tool. The host writes the automation report. Local Codex
+eight operations and the read-only plan, process-edit and chat requests. Fixing and Wiki stay in Claude,
+since the Codex sandbox has no GitHub login to push with (#118). Codex automations use a policy-checked command tool. The host writes the automation report. Local Codex
 ticket checkpoints and the narrower Astra publication opt-in remain separate from PR review.
 Board, Queue and Reviews share the CLI and state. Native PR actions supply both the head
 and base revisions shown to the user. The helper rechecks them before acting.
@@ -43,7 +43,10 @@ The merge action stays in Reviews with [[wiki/architecture/sync-before-merge|hum
 `blockodile herdr reconcile` runs on startup, refresh and a one-minute timer. Paused ticks
 also check active GitHub Projects cards. The engine verifies the completed issue and its
 closing PRs independently of the recent PR search. It requires every recorded and linked
-PR to be among the same repository's merged closers. The local `merge-sync.json` keeps
+PR to be merged in a project of `REPOS`. A linked PR closed unmerged is ignored once another one completed
+the issue, unless the run recorded it. A saved merge is checked again before it settles a held run, since
+the issue may have been reopened, and a ticket that starts over drops its old PR. Recorded PRs that don't link
+the issue settle a finished run by their own state, without moving the card. While its card is In Progress or In Review, an open issue doesn't settle a held run (#118). The local `merge-sync.json` keeps
 verified links and pending project writes. Queue and Chrome read the same saved item.
 Passive checks do not dispatch jobs or retire worktrees.
 

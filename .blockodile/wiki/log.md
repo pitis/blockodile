@@ -691,6 +691,10 @@ Retry review requeues the failed item in place. Only a new review resets fix rou
 
 Session recovery uses the ticket key when a GitHub item has no repository field. A changed publication worktree requires inspection. A replacement tab with the same label cannot claim an existing attachment. An interrupted interactive session remains resumable after its process disappears.
 
+## [2026-12-22 13:30] fix | Regressions found reviewing #105–#116 (#118)
+
+[[wiki/architecture/herdr-console|Herdr]] stays usable while a settings change waits for approval. Tickets settle through PRs in any configured project or a replacement PR, and a reopened ticket is no longer closed by its old merge. [[wiki/architecture/auto-review|Reviews]] work incrementally with the Claude toolkit alone, retry a refused verdict, refuse drafts up front and keep saved work after their own summary comment. Fixing and Wiki stay in Claude. The redaction test runs again when `autopilot.sh` changes, and the CLI tests, which score the whole repository, are no longer cached.
+
 ## [2026-12-22 14:10] fix | Offer Retry for every interrupted run and keep the reader's place (#117)
 
 An interrupted run that needs inspection, or whose session no longer opens, can be retried from [[wiki/architecture/herdr-console|Queue]] after a confirmation. A verified patch committed just before a crash resumes its publication. Background checks no longer reset Reviews, and the Board tab no longer returns to Reviews.

@@ -29,6 +29,17 @@
       "env": ["CI", "BLOCKODILE_TEST_RUNTIME", "CODEX_SANDBOX_NETWORK_DISABLED"],
       "dependsOn": ["^build"],
       "outputs": []
+    },
+    "@blockodile/core#test": {
+      "env": ["CI", "BLOCKODILE_TEST_RUNTIME", "CODEX_SANDBOX_NETWORK_DISABLED"],
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/autopilot.sh"],
+      "outputs": []
+    },
+    "@blockodile/cli#test": {
+      "env": ["CI", "BLOCKODILE_TEST_RUNTIME", "CODEX_SANDBOX_NETWORK_DISABLED"],
+      "dependsOn": ["^build"],
+      "cache": false
     }
   }
 }

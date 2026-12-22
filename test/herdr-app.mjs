@@ -91,6 +91,12 @@ assert.deepEqual(
 );
 const {resolveProject,scoped}=await import('../integrations/herdr-app/blockodile/project.js');
 hooks.deregister();
+// Settings waiting for approval aren't applied, so the engine reports no projects. The tab must still open to approve them.
+const unapproved = { repos: '', items: [], guards: { changed: ['settings.json#autopilot'] } };
+assert.equal(scoped(unapproved, 'one/a').repos, 'one/a');
+assert.equal(scoped(unapproved, 'one/a').guards.changed.length, 1);
+assert.throws(() => scoped({ repos: '', items: [], guards: { changed: [] } }, 'one/a'), /Add one\/a/);
+assert.throws(() => scoped({ ...unapproved, repos: 'two/b' }, 'one/a'), /Add one\/a/);
 delete globalThis.element;
 globalThis.spaces = [{active:true,machine:null,folder:'/other',tabs:[{id:2}]},{active:false,machine:null,folder:'/home/dev/a',tabs:[{id:1}]}];
 globalThis.panes = [{pane:1,tab:1,mod:'blockodile'}];
