@@ -2653,6 +2653,7 @@ eq "a quoted line isn't a mention, nor @me-bot" "0" \
 
 echo "# merged PRs move their tickets on"
 bash "$ROOT/test/ticket-sync.sh" && ok "ticket reconciliation" || bad "ticket reconciliation"
+bash "$ROOT/test/session-recovery.sh" && ok "session recovery" || bad "session recovery"
 bash "$ROOT/test/merged-links.sh" && ok "linked GitHub tickets move independently" || bad "linked GitHub tickets move independently"
 merged_cfg() { cfg 'TICKETS=jira' 'JIRA_URL=https://acme.atlassian.net' 'JIRA_EMAIL=a@b.c' 'JIRA_TOKEN=t' 'CODE_HOST=github' 'REPOS="acme/web acme/api"' \
   "WORKSPACE=$T/ws" "HERDR_SESSION=autopilot-test-$$" "$@"; "$A" trust-guards >/dev/null; }

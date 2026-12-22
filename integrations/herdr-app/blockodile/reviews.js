@@ -411,6 +411,8 @@ export function reviewStatus(items, pr) {
   const item = matchingReview(items, pr);
   if (!item) return '';
   if (item.status === 'queued') return item.wait || item.note || 'Review queued';
+  if (item.status === 'failed' && item.note === 'worker died')
+    return 'Interrupted · ' + (item.recovery?.reason || 'Refresh to check recovery');
   const stages = item.reviewProgress?.stages;
   if (!stages?.length) return item.note || '';
   const last = stages[stages.length - 1];
@@ -598,8 +600,16 @@ export function reviews(panel, visible, ui) {
         );
       if (!pr.isCrossRepository && pr.isDraft === false) {
         const previous = matchingReview(panel.data?.items, pr);
-        const retry = previous?.kind === 'findings' && previous.status === 'failed';
-        add(retry ? 'Retry review' : 'Review PR', 'findings');
+        if (previous?.status === 'failed' && previous.note === 'worker died')
+          actions.child(
+            button('inspect-interruption', 'Open in Queue', (cx) =>
+              panel.visit(cx, 'Queue', previous),
+            ),
+          );
+        else {
+          const retry = previous?.kind === 'findings' && previous.status === 'failed';
+          add(retry ? 'Retry review' : 'Review PR', 'findings');
+        }
       }
       for (const [name, action] of [
         ['Mark ready', 'ready'],

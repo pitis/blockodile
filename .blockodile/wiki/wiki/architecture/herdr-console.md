@@ -4,7 +4,7 @@ project: blockodile
 tags: [herdr, cli, autopilot]
 created: 2026-12-17
 updated: 2026-12-22
-sources: [hooks/codex-operation.sh, hooks/operation-tool.py, test/operation-providers.sh, integrations/herdr-app/blockodile/settings-store.mjs, Makefile, apps/cli/src/commands/herdr.ts, apps/cli/src/commands/apply.ts, autopilot.sh, hooks/remove-ticket.sh, hooks/ticket-sync.sh, test/ticket-sync.sh, integrations/herdr-app/blockodile/workflow.js, hooks/herdr-console.sh, apps/terminal-pr/src/terminal_pr.rs, integrations/herdr-app/blockodile/main.js, test/herdr-console.sh]
+sources: [hooks/session-recovery.sh, test/session-recovery.sh, integrations/herdr-app/blockodile/reviews.js, hooks/codex-operation.sh, hooks/operation-tool.py, test/operation-providers.sh, integrations/herdr-app/blockodile/settings-store.mjs, Makefile, apps/cli/src/commands/herdr.ts, apps/cli/src/commands/apply.ts, autopilot.sh, hooks/remove-ticket.sh, hooks/ticket-sync.sh, test/ticket-sync.sh, integrations/herdr-app/blockodile/workflow.js, hooks/herdr-console.sh, apps/terminal-pr/src/terminal_pr.rs, integrations/herdr-app/blockodile/main.js, test/herdr-console.sh]
 ---
 
 # Herdr console
@@ -49,6 +49,24 @@ the issue may have been reopened, and a ticket that starts over drops its old PR
 the issue settle a finished run by their own state, without moving the card. While its card is In Progress or In Review, an open issue doesn't settle a held run (#118). The local `merge-sync.json` keeps
 verified links and pending project writes. Queue and Chrome read the same saved item.
 Passive checks do not dispatch jobs or retire worktrees.
+
+## Restart recovery (#64)
+
+Queue keeps live workers attached by item ID. Open session selects their existing Herdr
+tab and reuses the local client. New workers record their process start time to distinguish
+a reused PID. Pending approvals still need a human click. Reopening the panel checks
+interrupted workers against the saved worktree, session or PR. Reviews links back to the
+affected Queue row, which shows the saved stage, recovery guidance and log when available.
+
+Retry step starts only the selected review or checkpointed publication after rechecking
+the saved record, current revision and tab. A busy lane leaves the interruption in place.
+Resume session opens a saved Claude implementation or fix interactively for inspection.
+An unknown submission, changed PR, or unverified worktree needs manual inspection.
+Check the log, local edits and GitHub before deciding how to continue. Retry then queues
+the run again, behind a confirmation. It is also there beside Resume session, in case the session no longer opens. A checked patch that was committed before the queue
+recorded it is recognised by its parent and digest, and resumes. No unattended
+replay of a fix, push or approval happens on startup. The background check refreshes Reviews' data
+without moving the reader. The Board tab always opens the Board.
 
 Board reads the configured tracker. Queue and Reviews poll the engine's JSON while idle.
 Row shortcuts resolve against the displayed page. Settings open the same guarded files in
