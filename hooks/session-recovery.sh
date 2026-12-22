@@ -5,7 +5,8 @@ recovery_plan() {
   id="$(jq -r .id <<<"$record")"
   repo="$(project_of "$id")"
   kind="$(jq -r .kind <<<"$record")"
-  tree="$(jq -r '.worktree // .publication.tree // .verified.tree // ""' <<<"$record")"
+  # Claude's runs don't record a worktree: one here is left from an earlier Codex run.
+  tree="$(jq -r 'if .provider=="codex" then .worktree // .publication.tree // .verified.tree // "" else "" end' <<<"$record")"
   number="$(jq -r '.number // ""' <<<"$record")"
   reason="Inspect the log and repository before continuing manually."
   if [ -n "$tree" ]; then
@@ -44,17 +45,22 @@ recovery_plan() {
 
 # A committed publication must be clean. Before commit the reviewed diff itself
 # is expected to be dirty, so compare it with the original verification digest.
+# A worker can die after its commit and before .publication is saved: like
+# ticket_restore_verified, accept that one clean commit when its diff is the verified one.
 publication_matches() {
-  local record="$1" tree="$2" head="$3" dirty="$4" digest extra
+  local record="$1" tree="$2" head="$3" dirty="$4" digest extra base hidden
   jq -e --arg tree "$tree" '.kind=="ticket" and .provider=="codex" and .worktree==$tree and
     ((.publication // .verified).tree==$tree)' <<<"$record" >/dev/null || return 1
   if jq -e '.publication!=null' <<<"$record" >/dev/null; then
     [ -z "$dirty" ] && [ "$(jq -r .publication.head <<<"$record")" = "$head" ]
     return
   fi
-  [ "$(jq -r .verified.base <<<"$record")" = "$head" ] &&
+  base="$(jq -r .verified.base <<<"$record")"
+  { [ "$base" = "$head" ] ||
+    { [ -z "$dirty" ] && [ "$(disk_git -C "$tree" show -s --format=%P "$head")" = "$base" ]; }; } &&
+    hidden="$(disk_git -C "$tree" ls-files -v | awk '/^[a-zS] / {print "hidden"}')" && [ -z "$hidden" ] &&
     extra="$(disk_git -C "$tree" ls-files --others --exclude-standard)" && [ -z "$extra" ] &&
-    digest="$(disk_git -C "$tree" diff --no-ext-diff --no-textconv "$head" -- | sha256 | cut -d' ' -f1)" &&
+    digest="$(disk_git -C "$tree" diff --no-ext-diff --no-textconv "$base" -- | sha256 | cut -d' ' -f1)" &&
     [ "$digest" = "$(jq -r .verified.digest <<<"$record")" ]
 }
 

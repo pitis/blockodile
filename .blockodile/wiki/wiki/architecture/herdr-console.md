@@ -59,8 +59,11 @@ Retry step starts only the selected review or checkpointed publication after rec
 the saved record, current revision and tab. A busy lane leaves the interruption in place.
 Resume session opens a saved Claude implementation or fix interactively for inspection.
 An unknown submission, changed PR, or unverified worktree needs manual inspection.
-Check the log, local edits and GitHub before deciding how to continue. No unattended
-replay of a fix, push or approval happens on startup.
+Check the log, local edits and GitHub before deciding how to continue. Retry then queues
+the run again, behind a confirmation. It is also there beside Resume session, in case the session no longer opens. A checked patch that was committed before the queue
+recorded it is recognised by its parent and digest, and resumes. No unattended
+replay of a fix, push or approval happens on startup. The background check refreshes Reviews' data
+without moving the reader. The Board tab always opens the Board.
 
 Board reads the configured tracker. Queue and Reviews poll the engine's JSON while idle.
 Row shortcuts resolve against the displayed page. Settings open the same guarded files in

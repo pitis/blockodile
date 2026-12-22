@@ -389,8 +389,14 @@ export default class Blockodile extends View {
           ['Queue', 'Board', 'Reviews'].includes(this.page) &&
           !this.delivering &&
           !this.fetching
-        )
-          this.load(cx, null, true);
+        ) {
+          if (this.page === 'Reviews') {
+            // Loading the page again would send the reader back to the first file.
+            const request = this.request;
+            const data = await this.snapshot();
+            if (this.request === request) this.data = data;
+          } else this.load(cx, null, true);
+        }
       } catch {
         this.message = 'Session or merge sync unavailable. Refresh to retry.';
       } finally {
@@ -738,7 +744,10 @@ export default class Blockodile extends View {
             this.preferences.error = 'Save or discard your edits before switching.';
             return;
           }
-          if (page === 'Board' && this.returnTo) return this.back(cx);
+          if (page === 'Board' && this.returnTo) {
+            if ((this.returnTo.page || 'Board') === 'Board') return this.back(cx);
+            this.returnTo = null;
+          }
           if (this.page === 'Board' && this.ticket && !this.pending && page !== 'Board')
             return this.visit(cx, page);
           this.target = null;
@@ -1385,7 +1394,8 @@ export default class Blockodile extends View {
                 else this.prepareBuild(cx, action);
               }),
             );
-          } else if (status === 'failed' && !interrupted && !r.pid && !r.prEnded)
+          }
+          if (status === 'failed' && r.recovery?.action !== 'retry' && !r.pid && !r.prEnded)
             actions.child(
               button('retry-' + key, 'Retry', (cx) => {
                 this.selected = key;
@@ -1453,7 +1463,9 @@ export default class Blockodile extends View {
                 '?' +
                 (['start', 'unpause', 'recover'].includes(cmd)
                   ? ' This can run even with Autopilot off.'
-                  : ''),
+                  : cmd === 'retry' && interrupted
+                    ? ' This queues it again. Check the saved edits and the PR first.'
+                    : ''),
             ),
           );
           actions

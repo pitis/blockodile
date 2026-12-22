@@ -96,6 +96,37 @@ if "$A" recover build "$token"; then exit 1; fi
 "$A" reconcile
 jq -e '.recovery.action=="inspect"' "$items/build.json"
 [ "$(cat "$tree/edited")" = changed ]
+# The verified patch was committed, but the worker died before the queue recorded it.
+echo keep > "$tree/edited"
+git -C "$tree" -c user.email=test@example.com -c user.name=test commit -qam verified
+"$A" reconcile
+jq -e '.recovery.action=="retry"' "$items/build.json"
+echo changed > "$tree/edited"
+"$A" reconcile
+jq -e '.recovery.action=="inspect"' "$items/build.json"
+# Git can be told to hide an edit. Publishing refuses that, so recovery must not offer it.
+git -C "$tree" update-index --assume-unchanged edited
+"$A" reconcile
+jq -e '.recovery.action=="inspect"' "$items/build.json"
+git -C "$tree" update-index --no-assume-unchanged edited
+git -C "$tree" -c user.email=test@example.com -c user.name=test commit -qam unverified
+"$A" reconcile
+jq -e '.recovery.action=="inspect"' "$items/build.json"
+# One commit on the right parent, but not the checked patch.
+git -C "$tree" reset -q --soft "$head"
+git -C "$tree" -c user.email=test@example.com -c user.name=test commit -qm other
+"$A" reconcile
+jq -e '.recovery.action=="inspect"' "$items/build.json"
+# The same patch in two commits isn't the one that was checked.
+echo keep > "$tree/edited"
+git -C "$tree" -c user.email=test@example.com -c user.name=test commit -qam again
+"$A" reconcile
+jq -e '.recovery.action=="inspect"' "$items/build.json"
 "$A" pause live
+# The project moved from Codex to Claude: the old Codex worktree must not hide the saved session.
+jq '.provider="claude" | .session="1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"' "$items/build.json" > "$tmp/build"
+mv "$tmp/build" "$items/build.json"
+"$A" reconcile
+jq -e '.recovery.action=="resume"' "$items/build.json"
 ! grep -q "tab close w1:t7" "$FAKE_LOG" || { echo "Closed replacement tab"; exit 1; }
 echo 'Session recovery passed'

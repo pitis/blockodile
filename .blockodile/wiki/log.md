@@ -690,3 +690,7 @@ Retry review requeues the failed item in place. Only a new review resets fix rou
 ## [2026-12-22 05:30] fix | Recheck edits and preserve the original worker tab (#117)
 
 Session recovery uses the ticket key when a GitHub item has no repository field. A changed publication worktree requires inspection. A replacement tab with the same label cannot claim an existing attachment. An interrupted interactive session remains resumable after its process disappears.
+
+## [2026-12-22 14:10] fix | Offer Retry for every interrupted run and keep the reader's place (#117)
+
+An interrupted run that needs inspection, or whose session no longer opens, can be retried from [[wiki/architecture/herdr-console|Queue]] after a confirmation. A verified patch committed just before a crash resumes its publication. Background checks no longer reset Reviews, and the Board tab no longer returns to Reviews.
