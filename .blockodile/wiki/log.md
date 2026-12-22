@@ -654,3 +654,7 @@ The [[wiki/architecture/herdr-console|provider fixture]] marks only its two fake
 ## [2026-12-21 23:06] fix | Provider review compatibility (#113)
 
 [[wiki/architecture/herdr-console|Herdr]] explains the GitHub requirement for Codex reviews. Public mentions keep authenticated Claude tools. Missing refs inherit defaults, mismatched origins stop runs and Codex automations ignore Claude model overrides.
+
+## [2026-12-22 03:43] fix | Provider review settings and diagnostics (#113)
+
+[[wiki/architecture/herdr-console|Provider settings]] follow the engine settings path. Non-GitHub reviews retain verified project rules with Claude. Doctor checks for Claude when public mentions are on.

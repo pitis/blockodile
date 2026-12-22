@@ -102,6 +102,15 @@ chmod +x "$t/bin/blockodile" "$t/bin/codex"
 export BLOCKODILE_BIN="$t/bin/blockodile"
 ./autopilot.sh trust-guards
 ./autopilot.sh providers acme/web | jq -e '.review.available==false and .review.missing==["claude"]' >/dev/null
+(
+  snapshot '{"review":{"provider":"codex"},"providers":{"implementation":"codex","fixing":"codex","wiki":"codex","automations":"codex","processes":"codex"}}'
+  ./autopilot.sh providers acme/web | jq -e 'all(.[]; .provider=="codex")'
+  touch "$t/state/MENTIONS_ON"
+  ./autopilot.sh doctor > "$t/doctor" || :
+  grep 'MISS claude (public mentions)' "$t/doctor"
+  rm "$t/state/MENTIONS_ON"
+)
+snapshot '{"providers":{"planning":"codex","processes":"codex","fixing":"claude","automations":"codex","wiki":"codex","chat":"codex"}}'
 for kind in plan chat process-edit; do
   key="$(echo 'Explain the change' | ./autopilot.sh "$kind" acme/web)"
   [[ "$key" == "$kind-"* ]]
@@ -164,4 +173,14 @@ grep -q 'Remember the checkout rules' "$FAKE_LOG"
 echo '{"kind":"mention","id":"mention","repo":"acme/web","number":7,"status":"queued","mentions":"@me which one?","url":"https://github.com/acme/web/pull/7"}' > "$t/state/items/mention.json"
 FAKE_MARKER='AUTOPILOT: DONE no reply needed' ./autopilot.sh _work mention
 jq -e '.provider=="claude" and .status=="done"' "$t/state/items/mention.json"
+printf 'CODE_HOST=gitlab\nGITLAB_TOKEN=t\nGITLAB_URL=https://gitlab.example.com\n' >> "$t/config"
+./autopilot.sh trust-guards
+repo="$t/ws/app"
+git init -q -b main "$repo"
+git -C "$repo" remote add origin https://gitlab.example.com/group/sub/app.git
+mkdir "$repo/.blockodile"
+snapshot '{"review":{"provider":"codex","minimumPriority":"P1","skills":["deep-check"]}}'
+echo '{"kind":"review","id":"gl","repo":"group/sub/app","number":7,"status":"queued","url":"https://gitlab.example.com/group/sub/app/-/merge_requests/7"}' > "$t/state/items/gl.json"
+./autopilot.sh _work gl >/dev/null
+jq -e '.provider=="claude" and .project.review.provider=="claude" and .project.review.minimumPriority=="P1" and .project.review.skills==["deep-check"]' "$t/state/items/gl.json"
 echo "operation providers passed"

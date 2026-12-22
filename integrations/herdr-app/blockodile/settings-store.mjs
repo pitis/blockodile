@@ -148,6 +148,9 @@ function wiki(root, requested) {
 }
 
 export function settings(req, home = homedir()) {
+  const settingsPath =
+    (home === homedir() && process.env.BLOCKODILE_SETTINGS) ||
+    join(home, '.config/blockodile/settings.json');
   const { repo, section, version, change } = req;
   ensure(/^[\w-]+\/[\w.-]+$/.test(repo) && !repo.includes('/.'), 'Select a GitHub repository.');
   if (section === 'wiki') {
@@ -172,7 +175,7 @@ export function settings(req, home = homedir()) {
   }
   if (section === 'readiness') {
     const saved = read(join(home, '.local/state/blockodile/projects.json')).value;
-    const auto = read(join(home, '.config/blockodile/settings.json')).value.autopilot || {};
+    const auto = read(settingsPath).value.autopilot || {};
     const name = repo.split('/')[1];
     const candidates = [
       req.folder,
@@ -216,9 +219,7 @@ export function settings(req, home = homedir()) {
   }
   if (section === 'providers') {
     const local = req.scope === 'local';
-    const path = local
-      ? join(home, '.config/blockodile/settings.json')
-      : join(checkout(req.folder, repo), 'config.json');
+    const path = local ? settingsPath : join(checkout(req.folder, repo), 'config.json');
     const doc = read(path);
     const target = local ? (doc.value.autopilot ??= {}) : doc.value;
     ensure(object(target) && object(target.providers ?? {}), 'Invalid provider configuration.');
@@ -254,7 +255,7 @@ export function settings(req, home = homedir()) {
     return write(path, doc, version);
   }
   if (section === 'models' || req.scope === 'local') {
-    const path = join(home, '.config/blockodile/settings.json');
+    const path = settingsPath;
     const doc = read(path);
     const auto = (doc.value.autopilot ??= {});
     ensure(object(auto), 'Invalid engine settings.');

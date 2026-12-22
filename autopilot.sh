@@ -2461,11 +2461,14 @@ work() {
       # characters: the cut may end inside one.
       printf '%s\n' "$rules" | LC_ALL=C tr -d '\r' | LC_ALL=C sed '/^RULES>>>$/d' > "$STATE/text/$id.rules.txt"
       rules="$(cat "$STATE/text/$id.rules.txt")"
+    elif [[ "$kind" =~ ^(review|findings)$ ]]; then
+      project="$(operation_config "$repo")" ||
+        { review_unread "$id" "its verified checkout configuration"; return; }
     fi
     if [[ "$kind" =~ ^(review|findings)$ ]]; then
       select_provider || return
       reviewer="$worker"
-      if [ "$worker" != claude ]; then
+      if [ "$worker" != claude ] || [ "$CODE_HOST" != github ]; then
         project="$(jq -c --arg p "$worker" '.review.provider=$p' <<<"$project")"
       fi
     fi
@@ -4737,6 +4740,9 @@ resume_live() {
 doctor() {
   local ok=1 t
   for t in jq herdr git curl; do command -v "$t" >/dev/null && echo "ok   $t" || { echo "MISS $t"; ok=0; }; done
+  if [ -f "$STATE/MENTIONS_ON" ] && ! command -v claude >/dev/null; then
+    echo "MISS claude (public mentions)"; ok=0
+  fi
   local project plan repo
   for repo in ${REPOS:-default}; do
     project="$(operation_config "$repo")" || { echo "FAIL invalid project settings for $repo"; ok=0; continue; }

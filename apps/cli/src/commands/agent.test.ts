@@ -257,3 +257,15 @@ it('edits machine provider choices without changing other settings or allowing r
   }
   expect(JSON.parse(readFileSync(file, 'utf8')).autopilot.providers).toEqual({ review: 'both' });
 });
+
+it('edits the same alternate settings file as the engine', async () => {
+  const alternate = join(root, 'alternate.json');
+  vi.stubEnv('BLOCKODILE_SETTINGS', alternate);
+  try {
+    expect(await main(['providers', 'one/a', '--machine', 'chat', 'codex'])).toBe(0);
+    expect(JSON.parse(readFileSync(alternate, 'utf8')).autopilot.providers.chat).toBe('codex');
+    expect(existsSync(join(root, 'home', '.config', 'blockodile', 'settings.json'))).toBe(false);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
