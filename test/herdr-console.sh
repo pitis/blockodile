@@ -64,9 +64,9 @@ installed terminal-context checks acme/web#9 | jq -e '.review.head==""'
 installed terminal-context checks acme/web#7 | jq -e '.review=={head:"",open:0,file:"",runs:[]} and .wiki=="docs/vault"'
 echo '{"url":"https://github.com/acme/web/pull/7","head":"abc","findings":[{"state":"open"},{"state":"fixed"}]}' > "$AUTOPILOT_STATE/findings/acme-web-7.json"
 mkdir -p "$AUTOPILOT_STATE/items"
-echo '{"id":"findings-acme-web-7","kind":"findings","repo":"acme/web","number":7,"sha":"def","status":"failed","note":"Codex is signed out"}' > "$AUTOPILOT_STATE/items/findings-acme-web-7.json"
+echo '{"id":"findings-acme-web-7","kind":"findings","repo":"acme/web","number":7,"sha":"def","baseSha":"b1","status":"failed","note":"Codex is signed out"}' > "$AUTOPILOT_STATE/items/findings-acme-web-7.json"
 echo '{"id":"fix-acme-web-7","kind":"fix","repo":"acme/web","number":7,"sha":"def","status":"done"}' > "$AUTOPILOT_STATE/items/fix-acme-web-7.json"
 echo '{"id":"findings-acme-web-8","kind":"findings","repo":"acme/web","number":8,"sha":"def","status":"done"}' > "$AUTOPILOT_STATE/items/findings-acme-web-8.json"
-installed terminal-context merge acme/web#7 | jq -e '.review.head=="abc" and .review.open==1 and (.review.file|endswith("/findings/acme-web-7.json")) and .review.runs==[{sha:"def",status:"failed",note:"Codex is signed out"}]'
+installed terminal-context merge acme/web#7 | jq -e '.review.head=="abc" and .review.open==1 and (.review.file|endswith("/findings/acme-web-7.json")) and .review.runs==[{sha:"def",base:"b1",status:"failed",note:"Codex is signed out"}]'
 echo changed >> "$t/lib/terminal-pr"
 if installed terminal-context qa acme/web#7; then exit 1; fi

@@ -44,7 +44,8 @@ Settings → Repository (Reviews, QA checks). Paths are files, folders or patter
 - **Trusted configuration.** It is read from the default branch, just fetched. A pull request that edits its own copy
   changes nothing. A configuration that can't be read, or has a setting it doesn't know, blocks
   Merge.
-- **Nothing is stored.** Each answer is worked out for the exact head, so a push makes earlier results stale.
+- **Nothing is stored.** Each answer is worked out for the exact head, so a push makes earlier results stale. A
+  review also counts only for the base it was run against.
 - **Open findings are counted, never a gate.** You may have declined one. `review.enabled: false` stops only automatic
   reviews: a required review then waits for **Review PR**.
 - **Screenshots** count from the author, or from an owner, member or collaborator. An image is recognised, not judged,

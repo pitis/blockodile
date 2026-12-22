@@ -5082,7 +5082,7 @@ review_evidence() {
   report="$(jq -c --arg url "https://github.com/$1/pull/$2" --arg file "$file" \
     'select(.url==$url) | {head:(.head // ""), open:([.findings[]? | select(.state=="open")] | length), file:$file}' "$file" 2>/dev/null)"
   runs="$({ cat "$STATE"/items/*-"$2".json 2>/dev/null || :; } | jq -cs --arg r "$1" --argjson n "$2" \
-    '[.[] | select((.kind | IN("review","findings")) and .repo==$r and .number==$n) | {sha:(.sha // ""), status, note:(.note // "")}]')" || return 1
+    '[.[] | select((.kind | IN("review","findings")) and .repo==$r and .number==$n) | {sha:(.sha // ""), base:(.baseSha // ""), status, note:(.note // "")}]')" || return 1
   jq -nc --argjson report "${report:-null}" --argjson runs "$runs" '($report // {head:"",open:0,file:""}) + {runs:$runs}'
 }
 

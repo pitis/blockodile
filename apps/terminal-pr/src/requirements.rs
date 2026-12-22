@@ -71,6 +71,8 @@ pub struct Review {
 #[serde(default)]
 struct Run {
     sha: String,
+    /// Its base branch's tip then, or nothing for a run from before it was kept.
+    base: String,
     status: String,
     note: String,
 }
@@ -167,17 +169,20 @@ fn tests(cfg: Option<&qa::Config>, kept: Option<&qa::Results>, head: &str) -> Ve
         .collect()
 }
 
-fn reviewed(review: &Review, head: &str) -> Requirement {
+fn reviewed(review: &Review, head: &str, base: &str) -> Requirement {
     const NAME: &str = "Review";
     let runs = || review.runs.iter().filter(|r| r.sha == head);
-    if review.head == head {
+    let (same, moved): (Vec<&Run>, Vec<&Run>) = runs()
+        .filter(|r| r.status == "done")
+        .partition(|r| r.base.is_empty() || r.base == base);
+    if review.head == head && moved.is_empty() {
         let why = match review.open {
             0 => "This commit was reviewed. No open findings".into(),
             1 => "This commit was reviewed. 1 open finding".into(),
             n => format!("This commit was reviewed. {n} open findings"),
         };
         Requirement::new(NAME, State::Passed, why, "").with(&review.file)
-    } else if runs().any(|r| r.status == "done") {
+    } else if !same.is_empty() {
         Requirement::new(NAME, State::Passed, "This commit was reviewed", "")
     } else if review.runs.iter().any(|r| r.status == "queued")
         || runs().any(|r| r.status == "running")
@@ -186,6 +191,9 @@ fn reviewed(review: &Review, head: &str) -> Requirement {
     } else if let Some(r) = runs().find(|r| r.status == "failed") {
         let why = format!("The review failed: {}", r.note);
         Requirement::new(NAME, State::Failed, why, "Retry the review")
+    } else if !moved.is_empty() {
+        let why = "Its base branch changed since its last review";
+        Requirement::new(NAME, State::Waiting, why, "Review the PR again")
     } else if review.head.is_empty() {
         Requirement::new(NAME, State::Waiting, "Not reviewed yet", "Review the PR")
     } else {
@@ -327,7 +335,7 @@ pub fn check(
     }
     let required = parse(&git(&["show", &format!("{base}:{CONFIG}")])?)?;
     if required.review {
-        all.push(reviewed(review, pr.head));
+        all.push(reviewed(review, pr.head, pr.base));
     }
     if required.screenshots.is_empty() && required.wiki.is_empty() {
         return Ok(all);
@@ -426,7 +434,7 @@ mod tests {
 
     #[test]
     fn a_review_counts_for_its_own_commit_only() {
-        let state = |json| reviewed(&review(json), "new").state;
+        let state = |json| reviewed(&review(json), "new", "b").state;
         let run = |status: &str, sha: &str| serde_json::json!({"runs":[{"status":status,"sha":sha,"note":"Codex is signed out"}]});
         assert_eq!(state(serde_json::json!({"head":"new"})), State::Passed);
         assert_eq!(state(serde_json::json!({"head":"old"})), State::Waiting);
@@ -437,14 +445,24 @@ mod tests {
         assert_eq!(state(run("failed", "new")), State::Failed);
         assert_eq!(state(run("skipped", "new")), State::Waiting);
         // A review reads its commit when it starts.
-        let queued = reviewed(&review(run("queued", "")), "new");
+        let queued = reviewed(&review(run("queued", "")), "new", "b");
         assert!(queued.why.contains("queued") && queued.fix.is_empty());
-        let failed = reviewed(&review(run("failed", "new")), "new");
+        let failed = reviewed(&review(run("failed", "new")), "new", "b");
         assert!(failed.why.contains("Codex is signed out") && !failed.fix.is_empty());
+        // Moved to another base, the same commit brings in more than was reviewed.
+        for (base, expected) in [
+            ("b", State::Passed),
+            ("", State::Passed),
+            ("c", State::Waiting),
+        ] {
+            let run = serde_json::json!({"head":"new","runs":[{"status":"done","sha":"new","base":base}]});
+            assert_eq!(state(run), expected, "{base}");
+        }
         // Findings are the owner's to weigh. They are counted, never a gate.
         let open = reviewed(
             &review(serde_json::json!({"head":"new","open":2,"file":"/f"})),
             "new",
+            "b",
         );
         assert!(open.why.contains("2 open") && open.evidence == "/f");
     }

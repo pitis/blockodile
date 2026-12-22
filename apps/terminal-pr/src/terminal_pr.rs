@@ -139,33 +139,23 @@ fn require_terminal() -> Result<(), String> {
 fn confirm(
     action: &str,
     name: &str,
-    head: &str,
+    rev: Revision,
     initial: &Context,
-    native: Option<Revision>,
+    typed: bool,
     url: &str,
 ) -> Result<Context, String> {
-    if native.is_none() {
-        typed_confirmation(action, name, head)?;
+    if typed {
+        typed_confirmation(action, name, rev.head)?;
     }
     // Both interfaces require the engine's independent macOS approval for this exact head.
-    let now = context(action, name, Some(head))?;
+    let now = context(action, name, Some(rev.head))?;
     if (&now.dir, &now.state, &now.qa) != (&initial.dir, &initial.state, &initial.qa) {
         return Err("Project changed during confirmation".into());
     }
-    if let Some(rev) = native {
-        let json = git::run_first(
-            "gh",
-            &[
-                "pr",
-                "view",
-                url,
-                "--json",
-                "headRefOid,baseRefOid,state,isCrossRepository",
-            ],
-            &initial.dir,
-        )?;
-        rev.verify(&serde_json::from_str(&json).map_err(|e| e.to_string())?)?;
-    }
+    // The approval can take minutes: the commit and its base are read again after it.
+    let fields = "headRefOid,baseRefOid,state,isCrossRepository";
+    let json = git::run_first("gh", &["pr", "view", url, "--json", fields], &initial.dir)?;
+    rev.verify(&serde_json::from_str(&json).map_err(|e| e.to_string())?)?;
     Ok(now)
 }
 
@@ -247,7 +237,8 @@ fn execute(action: &str, name: &str, native: Option<Revision>) -> Result<(), Str
     if head.len() != 40 || !head.bytes().all(|c| c.is_ascii_hexdigit()) {
         return Err("Missing head commit".into());
     }
-    if native.is_none() {
+    let (rev, typed) = (Revision::new(head, &base)?, native.is_none());
+    if typed {
         println!("{name}  {head}\n{}", pr::says(&current));
     }
     let required = |now: &Context| {
@@ -267,7 +258,7 @@ fn execute(action: &str, name: &str, native: Option<Revision>) -> Result<(), Str
             Ok(())
         }
         "ready" if current.is_draft => {
-            confirm(action, name, head, &initial, native, &url)?;
+            confirm(action, name, rev, &initial, typed, &url)?;
             let latest = git::run_first(
                 "gh",
                 &[
@@ -300,7 +291,7 @@ fn execute(action: &str, name: &str, native: Option<Revision>) -> Result<(), Str
             if native.is_none() {
                 println!("QA runs this commit's code locally.");
             }
-            confirm(action, name, head, &initial, native, &url)?;
+            confirm(action, name, rev, &initial, typed, &url)?;
             let path = std::env::var("PATH").map_err(|e| e.to_string())?;
             let result = qa::run_local(dir, &url, head, state, &path, initial.qa.as_ref())?;
             if native.is_some() {
@@ -316,7 +307,7 @@ fn execute(action: &str, name: &str, native: Option<Revision>) -> Result<(), Str
             qa::merge_local(Some(dir), &url, state, head, initial.qa.as_ref())
         }
         "merge" => {
-            let now = confirm(action, name, head, &initial, native, &url)?;
+            let now = confirm(action, name, rev, &initial, typed, &url)?;
             let (merged, message) = pr::merge_fresh(
                 &url,
                 Some(head),
