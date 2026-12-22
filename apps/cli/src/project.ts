@@ -11,6 +11,16 @@ export const providers = z.strictObject({
   chat: provider,
 });
 
+// Files, folders or patterns as git reads them: inside the repository, without its pathspec magic.
+const paths = z
+  .array(
+    z
+      .string()
+      .regex(/^(?!(.*\/)?\.\.(\/|$))[^:\s/,][^,\p{Cc}]*$/u)
+      .max(200),
+  )
+  .max(50);
+
 export const config = z.strictObject({
   providers: providers.optional(),
   review: z
@@ -34,6 +44,13 @@ export const config = z.strictObject({
     .strictObject({
       screenshots: z.enum(['ui-changes', 'never']).optional(),
       requireHumanMerge: z.literal(true).optional(),
+      required: z
+        .strictObject({
+          review: z.boolean().optional(),
+          screenshots: paths.optional(),
+          wiki: paths.optional(),
+        })
+        .optional(),
     })
     .optional(),
 });

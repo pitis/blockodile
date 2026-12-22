@@ -260,7 +260,7 @@ fn advertised_branch(refs: &str) -> Result<&str, String> {
 }
 
 /// Pin the freshly fetched default tip. Background strip reads must leave the PR's FETCH_HEAD alone.
-fn fetch_base(folder: &Path) -> Result<String, String> {
+pub fn fetch_base(folder: &Path) -> Result<String, String> {
     let refs = git(folder, &["ls-remote", "--symref", "origin", "HEAD"])?;
     let short = advertised_branch(&refs)?;
     let base = format!("refs/remotes/origin/{short}");
@@ -280,7 +280,7 @@ fn fetch_base(folder: &Path) -> Result<String, String> {
 
 // A local check can take the place of an optional check. A required project
 // check is always run unchanged and verified by its original fingerprint.
-fn with_local(project: ConfigRead, local: Option<&serde_json::Value>) -> ConfigRead {
+pub fn with_local(project: ConfigRead, local: Option<&serde_json::Value>) -> ConfigRead {
     let Some(local) = local else { return project };
     let mut cfg = project?.unwrap_or_default();
     for check in parse(&local.to_string())?.checks {
@@ -317,7 +317,7 @@ pub fn config(folder: &Path) -> ConfigRead {
     config_at(folder, &fetch_base(folder)?)
 }
 
-fn config_at(folder: &Path, base: &str) -> ConfigRead {
+pub fn config_at(folder: &Path, base: &str) -> ConfigRead {
     // Only a successful, empty listing means no QA. A missing ref or clone is an error.
     if git(folder, &["ls-tree", "--full-tree", base, "--", CONFIG])?.is_empty() {
         return Ok(None);

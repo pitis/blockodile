@@ -32,6 +32,11 @@ const efforts = {
   max: 'Max',
 };
 const providers = { claude: 'Claude', codex: 'Codex', both: 'Both' };
+const list = (value) =>
+  value
+    .split(',')
+    .map((x) => x.trim())
+    .filter(Boolean);
 export async function store(request) {
   if (!spaces().some((s) => s.active && s.machine === null))
     throw Error('Open a local Herdr space to access Blockodile.');
@@ -82,16 +87,21 @@ export class Preferences {
       return { model: this.model.value().trim(), effort: this.effort, ticket: this.ticket };
     if (this.section === 'cleanup') return { automatic: this.automatic };
     if (this.section === 'review')
-      return this.scope === 'local' ? { rules: this.rules.value() } : { provider: this.provider };
+      return this.scope === 'local'
+        ? { rules: this.rules.value() }
+        : {
+            provider: this.provider,
+            required: {
+              review: this.required,
+              screenshots: list(this.shots.value()),
+              wiki: list(this.pages.value()),
+            },
+          };
     return {
       checks: this.rows.map((c) => ({
         name: c.name.value().trim(),
         run: c.run.value(),
-        needs: c.needs
-          .value()
-          .split(',')
-          .map((x) => x.trim())
-          .filter(Boolean),
+        needs: list(c.needs.value()),
         timeoutMinutes: Number(c.minutes.value()),
         required: c.required,
       })),
@@ -148,6 +158,11 @@ export class Preferences {
       this.provider = doc.provider;
       if (scope === 'local') {
         this.rules = this.field(doc.rules || '', 'What should reviewers look for?');
+      } else {
+        const { review = false, screenshots = [], wiki = [] } = doc.required || {};
+        this.required = review;
+        this.shots = this.field(screenshots.join(', '), 'Files or folders, separated by commas');
+        this.pages = this.field(wiki.join(', '), 'Files or folders, separated by commas');
       }
     } else this.rows = doc.checks.map((c) => this.row(c));
     this.doc = doc;
@@ -564,21 +579,42 @@ export class Preferences {
       }
     } else if (this.section === 'review') {
       if (!local)
-        body.child(
-          card('Pull request reviews')
-            .child(
-              group('provider', { '': 'Inherit', ...providers }, this.provider, (key) => {
-                this.provider = key;
-              }),
-            )
-            .child(
-              note(
-                this.doc.enabled
-                  ? 'Uses the signed-in CLIs. Merge approval stays unchanged.'
-                  : 'Review is disabled in this project. Saving a provider leaves it disabled.',
+        body
+          .child(
+            card('Pull request reviews')
+              .child(
+                group('provider', { '': 'Inherit', ...providers }, this.provider, (key) => {
+                  this.provider = key;
+                }),
+              )
+              .child(
+                note(
+                  this.doc.enabled
+                    ? 'Uses the signed-in CLIs. Merge approval stays unchanged.'
+                    : 'Review is disabled in this project. Saving a provider leaves it disabled.',
+                ),
               ),
-            ),
-        );
+          )
+          .child(
+            card('Required before merge')
+              .child(
+                line()
+                  .child(note('Finished review of the latest commit'))
+                  .child(
+                    button(
+                      'require-review',
+                      this.required ? 'Required' : 'Optional',
+                      () => {
+                        this.required = !this.required;
+                      },
+                      this.required,
+                    ),
+                  ),
+              )
+              .child(line().child(note('Screenshots for changes in')).child(input(this.shots)))
+              .child(line().child(note('Wiki update for changes in')).child(input(this.pages)))
+              .child(note('Choose required tests in QA checks. You still approve every merge.')),
+          );
       if (local)
         body.child(
           card('Review instructions for ' + this.repo)

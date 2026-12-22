@@ -698,3 +698,7 @@ Session recovery uses the ticket key when a GitHub item has no repository field.
 ## [2026-12-22 14:10] fix | Offer Retry for every interrupted run and keep the reader's place (#117)
 
 An interrupted run that needs inspection, or whose session no longer opens, can be retried from [[wiki/architecture/herdr-console|Queue]] after a confirmation. A verified patch committed just before a crash resumes its publication. Background checks no longer reset Reviews, and the Board tab no longer returns to Reviews.
+
+## [2026-12-22 17:30] feature | Show and enforce what a project requires before a merge (#61)
+
+A project can require a finished review, screenshots and Wiki updates beside its required tests. Reviews and ticket details show each one with its reason and what to do, and Merge waits for them on the exact commit. [[wiki/architecture/merge-requirements|What a merge requires]] has the rules and the boundary with GitHub's branch protection.

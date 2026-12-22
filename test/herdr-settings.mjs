@@ -130,6 +130,24 @@ try {
     review: { enabled: false, provider: 'both' },
     pullRequest: { requireHumanMerge: true },
   });
+  // What Merge waits for (#61), beside the settings already there.
+  const required = { review: true, screenshots: ['apps/web', 'src/*.vue'], wiki: [] };
+  assert.deepEqual(request('review').required, { review: false, screenshots: [], wiki: [] });
+  for (const bad of [{ review: 'yes' }, { wiki: [':!src'] }, { wiki: [' '] }, { wiki: ['/src'] }, { wiki: ['a/../b'] }, { wiki: ['a,b'] }, { tests: true }])
+    assert.throws(() =>
+      save('review', request('review').version, { provider: 'both', required: { ...required, ...bad } }),
+    );
+  save('review', request('review').version, { provider: 'both', required });
+  assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')).pullRequest, {
+    requireHumanMerge: true,
+    required: { review: true, screenshots: ['apps/web', 'src/*.vue'] },
+  });
+  assert.deepEqual(request('review').required, required);
+  save('review', request('review').version, {
+    provider: 'both',
+    required: { review: false, screenshots: [], wiki: [] },
+  });
+  assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')).pullRequest, { requireHumanMerge: true });
   const ops = { planning:'codex', implementation:'codex', fixing:'claude', review:'both', wiki:'codex', processes:'claude', automations:'codex', chat:'codex' };
   const draft = request('providers');
   assert.equal(draft.providers.review,'both');

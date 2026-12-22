@@ -1,6 +1,7 @@
 mod git;
 mod pr;
 mod qa;
+mod requirements;
 mod terminal_pr;
 
 fn main() {

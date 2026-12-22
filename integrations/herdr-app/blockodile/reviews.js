@@ -68,6 +68,42 @@ async function current(panel, pr) {
   return { ...data, repo: pr.repo };
 }
 
+const HELPER = home() + '/Library/Application Support/Blockodile/lib/terminal-pr';
+export const unmet = (required) =>
+  (required || []).filter((r) => ['failed', 'waiting'].includes(r.state));
+
+// What the project requires before a merge, from the helper that Merge itself asks. Read only.
+export async function requirements(pr) {
+  if (
+    !valid(pr) ||
+    pr.state !== 'OPEN' ||
+    pr.isCrossRepository !== false ||
+    ![pr.headRefOid, pr.baseRefOid].every((sha) => /^[a-f0-9]{40}$/.test(sha))
+  )
+    return { required: [] };
+  try {
+    const args = ['--terminal-pr', '--herdr-app', 'checks', key(pr), pr.headRefOid, pr.baseRefOid];
+    const r = await exec(HELPER, args, { timeout: 60000 });
+    if (r.code !== 0) throw Error(r.stderr || 'Update the installed helper');
+    return { required: JSON.parse(r.stdout) };
+  } catch (e) {
+    return { required: [], warning: 'Requirements unavailable: ' + e.message };
+  }
+}
+
+export function requirementRows(required, { t, text, line }) {
+  const color = { passed: t.ansi2, failed: t.ansi1, waiting: t.ansi3, inapplicable: t.muted };
+  return required.map((r) => {
+    const row = line()
+      .flex_none()
+      .flex_wrap()
+      .child(text(r.name).font_medium())
+      .child(text(r.state === 'inapplicable' ? 'not needed' : r.state, color[r.state], 12))
+      .child(text([r.why, r.fix].filter(Boolean).join(' · '), t.muted, 12));
+    return r.evidence ? row.tooltip(r.evidence) : row;
+  });
+}
+
 export async function details(panel, pr) {
   if (!valid(pr)) throw Error('Invalid pull request');
   const errors = [];
@@ -85,7 +121,7 @@ export async function details(panel, pr) {
       return [];
     }
   };
-  const [files, inline, reviews, discussion, report] = await Promise.all([
+  const [files, inline, reviews, discussion, report, rules] = await Promise.all([
     fetch('pulls', 'files'),
     fetch('pulls', 'comments'),
     fetch('pulls', 'reviews'),
@@ -94,6 +130,7 @@ export async function details(panel, pr) {
       .cli(['report', key(pr)])
       .then(JSON.parse)
       .catch(() => null),
+    requirements(pr),
   ]);
   const live = await current(panel, pr);
   const comments = [...inline, ...reviews, ...discussion]
@@ -103,7 +140,7 @@ export async function details(panel, pr) {
     );
   if (files.length !== live.changedFiles) errors.push('Incomplete file list');
   const qa = await savedQA(live);
-  return { pr: live, files, comments, report, qa, warning: errors.join(' · ') };
+  return { pr: live, files, comments, report, qa, rules, warning: errors.join(' · ') };
 }
 
 function eligible(pr, action) {
@@ -172,9 +209,9 @@ export async function launch(panel, pr, action) {
     throw Error('Open Blockodile in a local Herdr space.');
   if (!/^[a-f0-9]{40}$/.test(pr.baseRefOid)) throw Error('Refresh to load the base commit.');
   const result = await exec(
-    home() +
-      '/Library/Application Support/Blockodile/lib/' +
-      (action === 'ready' ? 'agent/autopilot.sh' : 'terminal-pr'),
+    action === 'ready'
+      ? home() + '/Library/Application Support/Blockodile/lib/agent/autopilot.sh'
+      : HELPER,
     action === 'ready'
       ? ['terminal-pr', 'ready', key(pr), pr.headRefOid, pr.baseRefOid]
       : ['--terminal-pr', '--herdr-app', action, key(pr), pr.headRefOid, pr.baseRefOid],
@@ -546,6 +583,22 @@ export function reviews(panel, visible, ui) {
     if (failed) summary.child(text('Required checks must pass before merge.', t.blocked, 12));
     main.child(summary);
   }
+  const rules = panel.review.rules || {};
+  const waiting = rules.warning || unmet(rules.required).length > 0;
+  if (rules.warning) main.child(text(rules.warning, t.blocked, 12));
+  if (rules.required?.length) {
+    const box = v_flex().id('required').flex_none().max_h(132).overflow_y_scrollbar();
+    box.gap(5).p(10).rounded(6).bg(t.canvas);
+    box.child(
+      text(
+        waiting ? 'Merge waits for this project’s requirements' : 'Required before merge',
+        waiting ? t.blocked : t.muted,
+        12,
+      ),
+    );
+    for (const row of requirementRows(rules.required, ui)) box.child(row);
+    main.child(box);
+  }
   if (panel.delivering)
     main.child(
       line()
@@ -619,7 +672,7 @@ export function reviews(panel, visible, ui) {
         if (
           eligible(pr, action) &&
           !qa?.pid &&
-          !(action === 'merge' && (warning || qa?.in_progress || failed))
+          !(action === 'merge' && (warning || qa?.in_progress || failed || waiting))
         )
           add(name, action);
       }

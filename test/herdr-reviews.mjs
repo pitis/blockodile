@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 const events = [];
+globalThis.requirements = JSON.stringify([{ name: 'Wiki', state: 'failed' }]);
 globalThis.nativeExec = async (name, args, options) => {
   events.push([name, args, options]);
   return {
@@ -11,7 +12,9 @@ globalThis.nativeExec = async (name, args, options) => {
             path: '/home/dev/.local/state/blockodile/herdr-qa/result-check',
             pid: 52,
           })
-        : 'Merged',
+        : args[2] === 'checks'
+          ? globalThis.requirements
+          : 'Merged',
   };
 };
 const hooks = registerHooks({
@@ -73,6 +76,16 @@ const result = await details(panel, pr);
 assert.equal(result.comments.length, 6);
 assert.equal(result.files.length, 1);
 assert.equal(result.report.findings.length, 1);
+// What the project requires comes from the helper Merge uses, for the revision shown.
+assert.deepEqual(result.rules.required, [{ name: 'Wiki', state: 'failed' }]);
+assert.deepEqual(events.pop()[1].slice(1), ['--herdr-app', 'checks', 'pitis/blockodile#92', pr.headRefOid, pr.baseRefOid]);
+globalThis.requirements = 'not JSON';
+assert.match((await details(panel, pr)).rules.warning, /Requirements unavailable/);
+events.length = 0;
+current = { ...pr, state: 'MERGED' };
+assert.deepEqual((await details(panel, current)).rules, { required: [] });
+assert.equal(events.length, 0);
+current = pr;
 current = { ...pr, headRefOid: 'c'.repeat(40) };
 await assert.rejects(launch(panel, pr, 'merge'), /changed/);
 for (const invalid of [

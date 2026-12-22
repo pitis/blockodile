@@ -21,7 +21,7 @@ Unavailable and stale are never passed. A check that can't verify a screen exits
 
 ## Merge
 
-Reviews and the final merge check fetch the default branch before reading requirements. Merge stays a person's click, asked once. It waits until every `required` check has passed on the head shown. With several pull requests on a ticket, it waits until you pick one. GitHub's own state, its checks and branch protection still apply. After a merge, Autopilot moves the ticket to its tracker's merged status.
+Reviews and the final merge check fetch the default branch before reading requirements. Merge stays a person's click, asked once. It waits until every `required` check, and everything in `pullRequest.required` of `.blockodile/config.json`, has passed on the head shown. With several pull requests on a ticket, it waits until you pick one. GitHub's own state, its checks and branch protection still apply. After a merge, Autopilot moves the ticket to its tracker's merged status.
 
 ## Writing checks
 

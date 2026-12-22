@@ -4,7 +4,16 @@ import { checking, exec, focused, home, panes, props, run, spaces, theme, window
 import { kanban, loadingBoard, statusOf } from './board.js';
 import { belongs, resolveProject, scoped } from './project.js';
 import { Readiness } from './readiness.js';
-import { details, gh, launch, pollQA, key as prKey, prList, reviews } from './reviews.js';
+import {
+  details,
+  gh,
+  launch,
+  pollQA,
+  key as prKey,
+  prList,
+  requirements,
+  reviews,
+} from './reviews.js';
 import { Preferences } from './settings.js';
 import { openTicket, refreshEvidence } from './ticket.js';
 import {
@@ -133,6 +142,7 @@ export default class Blockodile extends View {
             const result = await pollQA(job);
             if (!result) return;
             this.qaRuns.set(id, result);
+            this.recheck(cx);
           } catch (e) {
             this.qaRuns.set(id, { error: clean(e) });
           } finally {
@@ -189,6 +199,15 @@ export default class Blockodile extends View {
           cx.notify();
         }
       }
+    });
+  }
+  // A review or QA run that ended changes what the shown PR still needs.
+  recheck(cx) {
+    const { review } = this;
+    if (!review?.pr) return;
+    cx.spawn(async (cx) => {
+      review.rules = await requirements(review.pr);
+      cx.notify();
     });
   }
   prepareBuild(cx, action) {
@@ -395,6 +414,7 @@ export default class Blockodile extends View {
             const request = this.request;
             const data = await this.snapshot();
             if (this.request === request) this.data = data;
+            this.recheck(cx);
           } else this.load(cx, null, true);
         }
       } catch {
