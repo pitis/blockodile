@@ -13,6 +13,7 @@ export const providers = z.strictObject({
 
 export const config = z.strictObject({
   providers: providers.optional(),
+  providerFallback: z.boolean().optional(),
   review: z
     .strictObject({
       enabled: z.boolean().optional(),

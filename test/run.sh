@@ -4168,6 +4168,7 @@ eq "new activity leaves the old ticket removed" false "$(D_has_item ABC-1)"
 }
 
 codex_tests() {
+bash "$ROOT/test/provider-failure.sh" && ok "provider outages, limits and switches" || bad "provider outages, limits and switches"
 bash "$ROOT/test/operation-providers.sh" && ok "Operation providers" || bad "Operation providers"
 bash "$ROOT/test/codex-ticket.sh" && ok "Codex ticket and review model" || bad "Codex ticket and review model"
 }

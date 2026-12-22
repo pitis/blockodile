@@ -5,7 +5,7 @@ import { kanban, loadingBoard, statusOf } from './board.js';
 import { belongs, resolveProject, scoped } from './project.js';
 import { Readiness } from './readiness.js';
 import { details, gh, launch, pollQA, key as prKey, prList, reviews } from './reviews.js';
-import { Preferences } from './settings.js';
+import { Preferences, providers } from './settings.js';
 import { openTicket, refreshEvidence } from './ticket.js';
 import {
   annotate,
@@ -1395,6 +1395,18 @@ export default class Blockodile extends View {
               }),
             );
           }
+          if (status === 'failed' && !r.pid && !r.prEnded) {
+            const ask = (name, label, ...action) =>
+              actions.child(
+                button(name + '-' + key, label, (cx) => {
+                  this.selected = key;
+                  this.prepareBuild(cx, action);
+                }),
+              );
+            if (r.failure?.resume) ask('continue', 'Continue', 'continue', key);
+            for (const name of r.failure?.switch || [])
+              ask('switch', 'Retry with ' + providers[name], 'retry', key, '--with', name);
+          }
           if (status === 'failed' && r.recovery?.action !== 'retry' && !r.pid && !r.prEnded)
             actions.child(
               button('retry-' + key, 'Retry', (cx) => {
@@ -1447,6 +1459,7 @@ export default class Blockodile extends View {
             start: 'Start',
             unpause: 'Resume',
             retry: 'Retry',
+            continue: 'Continue',
             recover:
               r.recovery?.action === 'resume'
                 ? 'Open saved session for'
@@ -1460,12 +1473,17 @@ export default class Blockodile extends View {
               verb +
                 ' ' +
                 target +
+                (action[2] === '--with' ? ' with ' + providers[action[3]] : '') +
                 '?' +
-                (['start', 'unpause', 'recover'].includes(cmd)
+                (['start', 'unpause', 'recover', 'continue'].includes(cmd)
                   ? ' This can run even with Autopilot off.'
-                  : cmd === 'retry' && interrupted
-                    ? ' This queues it again. Check the saved edits and the PR first.'
-                    : ''),
+                  : action[2] === '--with'
+                    ? ' This queues it again, for this step only.'
+                    : cmd === 'retry' && r.failure?.resume
+                      ? ' This starts over. Check its saved work and the PR first.'
+                      : cmd === 'retry' && interrupted
+                        ? ' This queues it again. Check the saved edits and the PR first.'
+                        : ''),
             ),
           );
           actions

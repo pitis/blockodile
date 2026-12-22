@@ -60,6 +60,7 @@ it('accepts one reviewer, both or the machine default', () => {
   expect(JSON.parse(inspect(dir, 'init')[1].text!).review.provider).toBeUndefined();
   expect(config.safeParse({ providers: { fixing: 'codex', chat: 'claude' } }).success).toBe(true);
   expect(config.safeParse({ providers: { chat: 'both' } }).success).toBe(false);
+  expect(config.safeParse({ providerFallback: true }).success).toBe(true);
 });
 it('accepts independent native review tools and rejects arbitrary commands', () => {
   const review = {

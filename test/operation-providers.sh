@@ -148,7 +148,36 @@ echo '{"kind":"ticket","id":"search","key":"acme/web#5","repo":"acme/web","statu
 ./autopilot.sh _work search
 jq -e '.provider=="codex" and .status=="handoff"' "$t/state/items/search.json" || { jq '{status,note}' "$t/state/items/search.json"; exit 1; }
 grep -q 'const search = true' "$(jq -r .worktree "$t/state/items/search.json")/search.ts"
+# Codex out of quota with local edits: they stay in the worktree, and a switch to Claude is offered (#65).
 mv "$t/bin/codex" "$t/bin/ticket-codex"
+cat > "$t/bin/codex" <<'SH'
+#!/usr/bin/env bash
+if [[ "$*" == *"mcp_servers.blockodile.args="* ]]; then
+  echo 'const half = true;' > search.ts
+  printf 'model: gpt-default-example\nreasoning effort: medium\nuser\nERROR: You hit your usage limit. Try again later.\n' >&2
+  exit 1
+fi
+exec "$HOME/bin/ticket-codex" "$@"
+SH
+chmod +x "$t/bin/codex"
+mv "$t/claude" "$t/bin/claude"
+echo '{"kind":"ticket","id":"spent","key":"acme/web#6","repo":"acme/web","status":"queued","title":"Search"}' > "$t/state/items/spent.json"
+./autopilot.sh _work spent
+jq -e '.status=="failed" and .failure.kind=="quota" and .failure.provider=="codex" and .failure.switch==["claude"] and (.note|test("^Codex usage limit reached.*Inspect "))' "$t/state/items/spent.json" >/dev/null || { jq '{status,note,failure}' "$t/state/items/spent.json"; exit 1; }
+grep -q 'const half = true' "$(jq -r .worktree "$t/state/items/spent.json")/search.ts"
+kept="$(jq -r .worktree "$t/state/items/spent.json")"
+./autopilot.sh retry spent --with claude
+FAKE_MARKER='AUTOPILOT: DONE finished' ./autopilot.sh _work spent >/dev/null
+jq -e '.status=="done" and .provider=="claude"' "$t/state/items/spent.json" >/dev/null || { jq '{status,note,failure}' "$t/state/items/spent.json"; exit 1; }
+grep -q 'const half = true' "$kept/search.ts"
+# And a ticket the project gives to Claude, switched to Codex, is Codex's when it reads main again.
+snapshot '{"providers":{"implementation":"claude"},"wiki":{"enabled":false}}'
+echo '{"kind":"ticket","id":"other","key":"acme/web#7","repo":"acme/web","status":"queued","title":"Search","useProvider":"codex","tried":["claude"]}' > "$t/state/items/other.json"
+./autopilot.sh _work other
+jq -e '.failure.kind=="quota" and .failure.provider=="codex" and .failure.switch==[]' "$t/state/items/other.json" >/dev/null || { jq '{status,note,failure}' "$t/state/items/other.json"; exit 1; }
+snapshot '{"providers":{"implementation":"codex","fixing":"claude"},"wiki":{"enabled":false}}'
+mv "$t/bin/claude" "$t/claude"
+rm "$t/bin/codex"
 mv "$t/claude" "$t/fakes/claude"
 mv "$t/codex" "$t/fakes/codex"
 jq '.autopilot.extraDeniedTools=["WebSearch"]' "$BLOCKODILE_SETTINGS" > "$t/extra"
