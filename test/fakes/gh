@@ -26,6 +26,7 @@ case "$1 $2" in
   "pr diff") echo "${FAKE_REVIEW_DIFF:-diff --git a/src/a.ts b/src/a.ts}" ;;
   "api repos/"*/pulls/*/reviews) cat >> "$FAKE_LOG"; echo '{}' ;;
   "pr view")
+    if [ -n "${FAKE_RECHECK_SLEEP:-}" ] && grep -q '^gh pr diff ' "$FAKE_LOG"; then sleep "$FAKE_RECHECK_SLEEP"; fi
     case "$*" in
       # pr-head's read: FAKE_GH_HEAD its head commit, FAKE_GH_DRAFT=true a draft, FAKE_GH_AUTHOR who opened it (me),
       # FAKE_GH_FORK=true from a fork, FAKE_GH_BRANCH its branch, FAKE_GH_BASE its base (main).

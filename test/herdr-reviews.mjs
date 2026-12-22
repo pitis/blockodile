@@ -113,3 +113,9 @@ assert.match(reviewStatus([tracked], snapshot), /Claude/);
 assert.equal(reviewStatus([tracked], {...snapshot, headRefOid:'moved'}), '');
 assert.equal(reviewStatus([tracked], {...snapshot, baseRefOid:'moved'}), '');
 assert.match(reviewStatus([{...tracked,status:'queued',note:'Waiting for CI'}], snapshot), /Waiting for CI/);
+const timed = {...tracked,status:'failed',note:'Provider unavailable',reviewProgress:{queueSeconds:8,ciSeconds:3,retry:true,stages:[
+  {name:'Prepare',seconds:0},{name:'Codex',seconds:1},{name:'Codex started',seconds:3},
+  {name:'Codex finished',seconds:40},{name:'Publish',seconds:41},{name:'Published',seconds:44,at:'2026-12-21T00:01:44Z'}
+]}};
+assert.match(reviewStatus([timed],snapshot), /Retry.*CI 3s.*Queue 8s.*Codex startup 2s.*Codex 39s.*Publish 3s.*Provider unavailable.*00:01:44/);
+assert.match(reviewStatus([{...tracked,status:'queued',wait:'Waiting for CI'}],snapshot), /Waiting for CI/);

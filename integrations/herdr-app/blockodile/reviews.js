@@ -397,28 +397,46 @@ function discussion(panel, { t, text, line, button }) {
   return list;
 }
 
-export function reviewStatus(items, pr) {
-  const item = items?.find(
+function matchingReview(items, pr) {
+  return items?.find(
     (row) =>
       ['review', 'findings'].includes(row.kind) &&
       key(row) === key(pr) &&
       (!row.sha || row.sha === pr.headRefOid) &&
       (!row.baseSha || row.baseSha === pr.baseRefOid),
   );
+}
+
+export function reviewStatus(items, pr) {
+  const item = matchingReview(items, pr);
   if (!item) return '';
   if (item.status === 'queued') return item.wait || item.note || 'Review queued';
   const stages = item.reviewProgress?.stages;
   if (!stages?.length) return item.note || '';
   const last = stages[stages.length - 1];
   const running = item.status === 'running';
-  const parts = [running ? last.name : item.status];
-  for (const name of ['Claude', 'Codex']) {
-    const start = stages.find((stage) => stage.name === name);
-    const end = stages.find((stage) => stage.name === name + ' finished');
-    if (start && end && Number.isFinite(end.seconds) && Number.isFinite(start.seconds))
-      parts.push(name + ' ' + (end.seconds - start.seconds) + 's');
+  const pending = last.name === 'Publication pending';
+  const parts = [running || pending ? last.name : item.status];
+  const progress = item.reviewProgress;
+  if (progress.retry) parts.push('Retry');
+  function duration(label, seconds) {
+    if (Number.isFinite(seconds) && seconds >= 0) parts.push(label + ' ' + seconds + 's');
   }
-  parts.push(running ? item.doing : item.note, item.finished || last.at);
+  function interval(label, from, to) {
+    const time = (name) => stages.find((stage) => stage.name === name)?.seconds;
+    duration(label, time(to) - time(from));
+  }
+  duration('Before retry', progress.retrySeconds);
+  duration('CI', progress.ciSeconds);
+  duration('Queue', progress.queueSeconds);
+  for (const name of ['Claude', 'Codex']) {
+    if (stages.some((stage) => stage.name === name + ' reused')) parts.push(name + ' reused');
+    interval(name + ' startup', name, name + ' started');
+    interval(name, name, name + ' finished');
+  }
+  interval('Publish', 'Publish', 'Published');
+  duration('Total', progress.totalSeconds);
+  parts.push(running ? item.doing : pending ? null : item.note, last.at || item.finished);
   return parts.filter(Boolean).join(' · ');
 }
 
@@ -578,7 +596,11 @@ export function reviews(panel, visible, ui) {
             action === 'merge',
           ),
         );
-      if (!pr.isCrossRepository && pr.isDraft === false) add('Review PR', 'findings');
+      if (!pr.isCrossRepository && pr.isDraft === false) {
+        const previous = matchingReview(panel.data?.items, pr);
+        const retry = previous?.kind === 'findings' && previous.status === 'failed';
+        add(retry ? 'Retry review' : 'Review PR', 'findings');
+      }
       for (const [name, action] of [
         ['Mark ready', 'ready'],
         ['Run QA', 'qa'],
