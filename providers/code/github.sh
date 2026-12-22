@@ -23,6 +23,13 @@ case "${1:-}" in
           jq -c --arg sha "$sha" '. + {sha: $sha}' <<<"$pr"
         done ;;
   review-diff) safe_repo "$2" "$3"; gh pr diff "$3" --repo "$2" --color never ;;
+  # Whether my verdict marked $5 on the commit $4 is already there: "true" or "false", or a failure when that can't be read.
+  review-submitted) safe_repo "$2" "$3"; [[ "${4:-}" =~ ^[A-Za-z0-9]{4,64}$ ]] || die "review-submitted needs a head commit"
+    [[ "${5:-}" =~ ^[a-fA-F0-9-]{36}$ ]] || die "invalid review marker"
+    me="$(api user -q .login)" && [ -n "$me" ] || exit 1
+    api "repos/$2/pulls/$3/reviews?per_page=100" --paginate | jq -es --arg me "$me" --arg h "$4" --arg marker "<!-- blockodile-review:$5 -->" '
+      if length==0 or any(.[];type!="array") then error("missing reviews") else
+      any(.[][]; .user.login==$me and .commit_id==$h and ((.body // "")|endswith($marker))) end | tostring' -r ;;
   submit-review) safe_repo "$2" "$3"; gh api "repos/$2/pulls/$3/reviews" --method POST --input - ;;
   ticket-closers)
     safe_repo "$2" "$3"
@@ -32,14 +39,18 @@ case "${1:-}" in
           pageInfo { hasNextPage } nodes { number url state repository { nameWithOwner } }
         }
       } }
-    }' | jq -ce --arg repo "$2" --argjson n "$3" '
+    }' | jq -ce --arg repos "$2 $REPOS" --argjson n "$3" '
       select(.errors==null) | .data.repository.issue | select(.number==$n)
       | .closedByPullRequestsReferences as $refs
       | select($refs.pageInfo.hasNextPage==false and ($refs.nodes|type)=="array")
-      | {prs:[$refs.nodes[].url] | unique, merged:(.state=="CLOSED" and .stateReason=="COMPLETED"
-          and ($refs.nodes|length)>0 and all($refs.nodes[]; .state=="MERGED" and .repository.nameWithOwner==$repo
-            and .url==("https://github.com/"+$repo+"/pull/"+(.number|tostring))))}
-      | if any($refs.nodes[]; .state=="CLOSED") and any($refs.nodes[]; .state=="MERGED")
+      # A PR closed unmerged was replaced when another one completed the issue.
+      | [$refs.nodes[] | select(.state!="CLOSED")] as $live
+      | (.state=="CLOSED" and .stateReason=="COMPLETED" and ($live|length)>0
+          and all($live[]; .repository.nameWithOwner as $repo | .state=="MERGED" and ($repos|split(" ")|index($repo)!=null)
+            and .url==("https://github.com/"+$repo+"/pull/"+(.number|tostring)))) as $merged
+      | {prs:[(if $merged then $live else $refs.nodes end)[].url] | unique, $merged,
+         closed:[$refs.nodes[] | select(.state=="CLOSED") | .url], open:(.state=="OPEN")}
+      | if ($merged|not) and (.closed|length)>0 and any($live[]; .state=="MERGED")
         then .pending="A linked PR closed without merging. Check the required PRs" else . end' ;;
   pr-state) safe_repo "$2" "$3"; gh pr view "$3" --repo "$2" --json state -q .state ;;
   # What a review by itself (#16) starts from: the PR's head commit, its branch and base, and whether it is a draft or over.
@@ -82,6 +93,8 @@ case "${1:-}" in
     fi
     api "repos/$2/issues/$3/comments" -f body="$4" --jq .id ;;
   pr-text)  # A PR's, or an issue's (a mention's thread): its title, its text and its comments.
+    # $4 "review": without the engine's own summary comment. It changes with each attempt, and a review's saved
+    # work is keyed by this text.
     safe_repo "$2" "$3"
     me="$(gh api user -q .login 2>/dev/null)"
     # GraphQL for each comment's edit history: yours only while every edit was yours too.
@@ -91,9 +104,11 @@ case "${1:-}" in
         ... on Issue { title body comments(first: 100, after: $endCursor) { ...C } } } } }
       fragment C on IssueCommentConnection {
         pageInfo { hasNextPage endCursor } nodes { body author { login } userContentEdits(first: 20) { totalCount nodes { editor { login } } } } }' \
-      | jq -rs --arg me "$me" "$PR_TEXT_JQ"'map(.data.repository | .issueOrPullRequest // .pullRequest) | .[0] as $p
-        | "# " + ($p.title | line) + "\n\n" + ($p.body // "" | esc) + ([.[].comments.nodes[] | comment(.author.login; .body;
-            .author.login == $me and .userContentEdits.totalCount <= 20 and all(.userContentEdits.nodes[]; .editor.login == $me))] | join(""))' ;;
+      | jq -rs --arg me "$me" --arg for "${4:-}" "$PR_TEXT_JQ"'map(.data.repository | .issueOrPullRequest // .pullRequest) | .[0] as $p
+        | "# " + ($p.title | line) + "\n\n" + ($p.body // "" | esc) + ([.[].comments.nodes[]
+            | (.author.login == $me and .userContentEdits.totalCount <= 20 and all(.userContentEdits.nodes[]; .editor.login == $me)) as $mine
+            | select(($for == "review" and .author.login == $me and ((.body // "") | contains("<!-- blockodile-summary:"))) | not)
+            | comment(.author.login; .body; $mine)] | join(""))' ;;
   mine)
     # asks: what a fix round answers (#117, as the old fork did): change requests, and comments that open a thread or
     # hold a question, a "must fix", "important" or "blocking"; a reply in a thread ("thanks") alone isn't one.

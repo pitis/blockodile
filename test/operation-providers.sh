@@ -26,7 +26,7 @@ snapshot '{}'
 echo '{"autopilot":{"providers":{"planning":"codex","review":"both","fixing":"codex","chat":"codex"},"runModel":"sonnet"}}' > "$BLOCKODILE_SETTINGS"
 ./autopilot.sh trust-guards
 snapshot '{"providers":{"implementation":"codex","fixing":"claude","processes":"codex","wiki":"codex","automations":"codex"}}'
-./autopilot.sh providers acme/web | jq -e '.planning.provider=="codex" and .implementation.provider=="codex" and .review.provider=="both" and .fixing.provider=="claude" and .fixing.model=="sonnet" and .wiki.available and .chat.model!="sonnet"' >/dev/null
+./autopilot.sh providers acme/web | jq -e '.planning.provider=="codex" and .implementation.provider=="codex" and .review.provider=="both" and .fixing.provider=="claude" and .fixing.model=="sonnet" and .wiki.provider=="claude" and (.wiki.reason|test("GitHub login")) and .fixing.reason==null and .chat.model!="sonnet"' >/dev/null
 echo 'CODE_HOST=gitlab' >> "$t/config"
 ./autopilot.sh trust-guards
 ./autopilot.sh providers acme/web | jq -e '.review.provider=="claude" and .review.reason!=null' >/dev/null
@@ -37,7 +37,7 @@ if ./autopilot.sh providers acme/web 2>"$t/error"; then exit 1; fi
 grep -qi 'origin mismatch' "$t/error"
 git -C "$repo" remote set-url origin https://github.com/acme/web.git
 git -C "$repo" update-ref -d refs/remotes/origin/main
-./autopilot.sh providers acme/web | jq -e '.fixing.provider=="codex"' >/dev/null
+./autopilot.sh providers acme/web | jq -e '.chat.provider=="codex" and .fixing.provider=="claude" and .fixing.reason!=null' >/dev/null
 snapshot '{"providers":{"chat":"both"}}'
 if ./autopilot.sh providers acme/web; then exit 1; fi
 snapshot '{"providers":{"planning":"codex","processes":"codex","fixing":"claude","automations":"codex","wiki":"codex","chat":"codex"}}'
@@ -104,7 +104,7 @@ export BLOCKODILE_BIN="$t/bin/blockodile"
 ./autopilot.sh providers acme/web | jq -e '.review.available==false and .review.missing==["claude"]' >/dev/null
 (
   snapshot '{"review":{"provider":"codex"},"providers":{"implementation":"codex","fixing":"codex","wiki":"codex","automations":"codex","processes":"codex"}}'
-  ./autopilot.sh providers acme/web | jq -e 'all(.[]; .provider=="codex")'
+  ./autopilot.sh providers acme/web | jq -e 'del(.fixing,.wiki) | all(.[]; .provider=="codex")'
   touch "$t/state/MENTIONS_ON"
   ./autopilot.sh doctor > "$t/doctor" || :
   grep 'MISS claude (public mentions)' "$t/doctor"
@@ -131,7 +131,7 @@ if grep -q -- '--model sonnet' "$t/worker.log"; then exit 1; fi
 grep -q 'Sample report' "$(jq -er '.report' "$t/state/items/automation-report.json")"
 echo '{"id":"wiki","kind":"wiki","repo":"acme/web","status":"queued"}' > "$t/state/items/wiki.json"
 ./autopilot.sh _work wiki
-jq -e '.provider=="codex" and .log!=null' "$t/state/items/wiki.json"
+jq -e '.provider=="claude" and .status=="failed" and (.note|startswith("Missing claude") and contains("no GitHub login"))' "$t/state/items/wiki.json"
 touch "$t/broken"
 ./autopilot.sh _work "$key" >/dev/null
 jq -e '.status=="failed"' "$t/state/items/$key.json" >/dev/null
