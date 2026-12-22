@@ -1987,6 +1987,10 @@ FAKE_GH_BRANCH=feature/export opened
 eq "nor a PR of yours on a branch Autopilot didn't make" "none|none|none" "$(none3)"
 auto_cfg 'BRANCH_PREFIX='; opened
 eq "with no branch prefix set no branch is Autopilot's: no review, no findings file, no fix round" "none|none|none" "$(none3)"
+jq -n '{id: "acme-web-5", kind: "ticket", key: "acme/web#5", title: "Export", url: "https://github.com/acme/web/issues/5", status: "done",
+  note: "PR merged", prEnded: "merged", prs: ["https://github.com/acme/web/pull/8"], manual: true}' > "$F/acme-web-5.json"
+FAKE_MARKER="AUTOPILOT: BLOCKED Which colour?" "$A" _work acme-web-5 >/dev/null 2>&1
+eq "a ticket started again after its merge doesn't keep the old PR" "blocked|null|null" "$(jq -r '"\(.status)|\(.prEnded)|\(.prs)"' "$F/acme-web-5.json")"
 auto_cfg
 FAKE_GH_DRAFT=true opened
 eq "a draft isn't reviewed, but is known as one to review once it is ready" "none|true" "$([ -f "$FI" ] || echo none)|$(fd .auto)"
@@ -2297,6 +2301,13 @@ has "a completed reviewer survives a failed peer" "Claude finished" "$(jq -r '.r
 FAKE_GH_CONFIG="$native_cfg" FAKE_CODEX_FINAL="$clean" run findings-acme-web-21 'AUTOPILOT: FAILED must reuse Claude'
 eq "a fresh worker recovers only the verified peer" "done|1" "$(jq -r .status "$FI21")|$(jq '[.reviewProgress.stages[]|select(.name=="Claude reused")]|length' "$FI21")"
 eq "a retry includes queue timing" true "$(jq '.reviewProgress.retry and (.reviewProgress.queueSeconds >= 0)' "$FI21")"
+# The engine's own summary of the failure lands on the PR between the two attempts.
+own; FAKE_GH_CONFIG="$native_cfg" FAKE_NATIVE_FAIL=1 run findings-acme-web-21 "$clean"
+"$A" retry findings-acme-web-21 >/dev/null
+jq '.data.repository.pullRequest.comments.nodes += [{body:"**The review did not finish**\n\n<!-- blockodile-summary:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa -->",author:{login:"me"},userContentEdits:{totalCount:0,nodes:[]}}]' \
+  "$ROOT/test/fixtures/gh-pr-text.json" > "$T/pr-text.json"
+FAKE_GH_PR_TEXT="$T/pr-text.json" FAKE_GH_CONFIG="$native_cfg" FAKE_CODEX_FINAL="$clean" run findings-acme-web-21 'AUTOPILOT: FAILED must reuse Claude'
+eq "Blockodile's own summary comment does not discard saved work" "done|1" "$(jq -r .status "$FI21")|$(jq '[.reviewProgress.stages[]|select(.name=="Claude reused")]|length' "$FI21")"
 for change in head base rules; do
   own; FAKE_BASE_SHA=base1 FAKE_GH_CONFIG="$native_cfg" FAKE_NATIVE_FAIL=1 run findings-acme-web-21 "$clean"
   "$A" retry findings-acme-web-21 >/dev/null
@@ -2312,7 +2323,23 @@ FAKE_GH_FAIL="pulls/21/reviews" FAKE_GH_CONFIG="$codex_cfg" FAKE_CODEX="$clean" 
 eq "a lost submission response fails closed" failed "$(jq -r .status "$FI21")"
 "$A" retry findings-acme-web-21 >/dev/null
 FAKE_GH_CONFIG="$codex_cfg" FAKE_CODEX="$clean" run findings-acme-web-21 "$clean"
-hasnt "a restart never repeats an uncertain verdict" "pulls/21/reviews" "$(gh_calls)"
+eq "a refused verdict that never reached GitHub is posted on retry" "done|1" "$(jq -r .status "$FI21")|$(gh_calls | grep -c 'pulls/21/reviews --method POST')"
+own; jq '.kind="review" | del(.auto)' "$FI21" > "$T/request.json" && mv "$T/request.json" "$FI21"
+FAKE_GH_FAIL="pulls/21/reviews" FAKE_GH_CONFIG="$codex_cfg" FAKE_CODEX="$clean" run findings-acme-web-21 "$clean"
+"$A" retry findings-acme-web-21 >/dev/null
+FAKE_GH_FAIL="pulls/21/reviews?" FAKE_GH_CONFIG="$codex_cfg" FAKE_CODEX="$clean" run findings-acme-web-21 "$clean"
+eq "an unreadable review list posts nothing" "failed|0" "$(jq -r .status "$FI21")|$(gh_calls | grep -c 'pulls/21/reviews --method POST')"
+"$A" retry findings-acme-web-21 >/dev/null
+verdicts() { jq -nc --arg m "$1" '[{commit_id:"sha12",user:{login:"me"},body:("Blockodile review (codex)"+$m)}]'; }
+token="$(jq -r .reviewSubmission.token "$FI21")"
+FAKE_BASE_SHA=moved FAKE_GH_REVIEWS_REST="$(verdicts $'\n\n<!-- blockodile-review:'"$token -->")" \
+  FAKE_GH_CONFIG="$codex_cfg" FAKE_CODEX="$clean" run findings-acme-web-21 "$clean"
+eq "a restart never repeats a verdict GitHub already has, on a moved base too" "done|0" "$(jq -r .status "$FI21")|$(gh_calls | grep -c 'pulls/21/reviews --method POST')"
+own; jq '.kind="review" | del(.auto)' "$FI21" > "$T/request.json" && mv "$T/request.json" "$FI21"
+FAKE_GH_FAIL="pulls/21/reviews" FAKE_GH_CONFIG="$codex_cfg" FAKE_CODEX="$clean" run findings-acme-web-21 "$clean"
+"$A" retry findings-acme-web-21 >/dev/null
+FAKE_GH_REVIEWS_REST="$(verdicts "")" FAKE_GH_CONFIG="$codex_cfg" FAKE_CODEX="$clean" run findings-acme-web-21 "$clean"
+eq "an earlier verdict on the same commit isn't taken for the refused one" "done|1" "$(jq -r .status "$FI21")|$(gh_calls | grep -c 'pulls/21/reviews --method POST')"
 own; auto_cfg 'RUN_MINUTES=1'
 FAKE_CODEX_DELAY=3 AUTOPILOT_SECONDS_PER_MINUTE=1 FAKE_GH_CONFIG="$codex_cfg" FAKE_CODEX="$clean" run findings-acme-web-21 "$clean"
 eq "a stalled provider cannot publish a clean verdict" "failed|0" "$(jq -r .status "$FI21")|$(fd21 '[.head|strings]|length')"
@@ -2322,6 +2349,8 @@ eq "waking after the deadline during the last host read discards the verdict" fa
 auto_cfg
 own; FAKE_GH_CONFIG="$codex_cfg" FAKE_CODEX="$clean" FAKE_GH_DRAFT=true run findings-acme-web-21 "$clean"
 eq "a draft may not get a verified verdict" 0 "$(fd21 '[.head|strings]|length')"
+has "which is said before any reviewer runs" "is a draft" "$(jq -r .note "$FI21")"
+eq "so none is paid for" "Prepare Interrupted" "$(jq -r '[.reviewProgress.stages[].name]|join(" ")' "$FI21")"
 own; FAKE_GH_CONFIG="$codex_cfg" FAKE_CODEX="$clean" FAKE_GH_HTTP='21/comments -f body=502' run findings-acme-web-21 "$clean"
 eq "an unconfirmed post stays pending" "Publication pending" "$(jq -r '.reviewProgress.stages[-1].name' "$FI21")"
 jq -n --arg token "$(fd21 .pendingSummary)" '[{id:922,user:{login:"me"},body:("Review\n<!-- blockodile-summary:"+$token+" -->")}]' > "$T/accepted.json"
@@ -2346,6 +2375,10 @@ has "a blocked diff explains why" "possible secret" "$(jq -r .note "$FI21")"
 own; FAKE_GH_CONFIG="$toolkit_cfg" run findings-acme-web-21 "$clean"
 eq "Claude toolkit can run alone" done "$(jq -r .status "$FI21")"
 hasnt "Claude alone never starts Codex" "codex exec" "$(calls)"
+own '{"auto":true,"findings":[],"head":"sha10","at":"2026-11-14T08:00:00Z"}'
+jq '.since="sha10"' "$FI21" > "$T/since.json" && mv "$T/since.json" "$FI21"
+FAKE_GH_CONFIG="$toolkit_cfg" run findings-acme-web-21 "$clean"
+eq "and reviews only what is new after its first review" done "$(jq -r .status "$FI21")"
 for missing in missing failed; do
   own; FAKE_GH_CONFIG="$toolkit_cfg" FAKE_TOOLKIT="$missing" run findings-acme-web-21 "$clean"
   eq "no clean result if the toolkit is $missing" failed "$(jq -r .status "$FI21")"

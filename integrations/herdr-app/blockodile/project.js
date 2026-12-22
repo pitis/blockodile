@@ -52,9 +52,13 @@ export function belongs(row, repo) {
 }
 
 export function scoped(data, repo) {
-  const name = String(data.repos || '')
-    .split(/\s+/)
-    .find((r) => same(r, repo));
+  // Settings waiting for approval aren't applied, so the engine reports no projects until then.
+  const unapproved = !data.repos && data.guards?.changed?.length;
+  const name = unapproved
+    ? repo
+    : String(data.repos || '')
+        .split(/\s+/)
+        .find((r) => same(r, repo));
   if (!name) throw Error('Add ' + repo + ' to Blockodile projects, then retry.');
   const matches = (row) => belongs(row, name);
   return {

@@ -682,3 +682,7 @@ The [[wiki/architecture/herdr-console|provider fixture]] marks only its two fake
 ## [2026-12-22 04:51] fix | Preserve retry scope and reconcile uncertain summary edits (#116)
 
 Retry review requeues the failed item in place. Only a new review resets fix rounds. A pending summary is reconciled even when the desired content matches the last confirmed checksum.
+
+## [2026-12-22 13:30] fix | Regressions found reviewing #105–#116 (#118)
+
+[[wiki/architecture/herdr-console|Herdr]] stays usable while a settings change waits for approval. Tickets settle through PRs in any configured project or a replacement PR, and a reopened ticket is no longer closed by its old merge. [[wiki/architecture/auto-review|Reviews]] work incrementally with the Claude toolkit alone, retry a refused verdict, refuse drafts up front and keep saved work after their own summary comment. Fixing and Wiki stay in Claude. The redaction test runs again when `autopilot.sh` changes, and the CLI tests, which score the whole repository, are no longer cached.

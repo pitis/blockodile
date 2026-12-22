@@ -35,7 +35,10 @@ sync_cards() (
     urls="$(jq -c .prs <<<"$result")"
     if ! jq -e --argjson card "$card" --argjson local "$recorded" '
         .merged and ((($card.prs+$local)-.prs)|length)==0' <<<"$result" >/dev/null; then
-      put_file "$file" --arg k "$key" --argjson r "$result" '.[$k]=$r + {merged:false}'
+      put_file "$file" --arg k "$key" --argjson r "$result" --argjson card "$card" --argjson local "$recorded" '
+        .[$k]=$r + {merged:false, prs:($r.prs+$card.prs|unique)}
+        | if $r.merged and any(($card.prs+$local)[]; IN($r.closed[]))
+          then .[$k].pending="A linked PR closed without merging. Check the required PRs" else . end'
       continue
     fi
     prior="$(jq -c --arg k "$key" '.[$k] | select(.merged and (.pending|not)) | .prs' "$file")"

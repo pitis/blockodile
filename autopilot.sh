@@ -895,7 +895,7 @@ mark_ended() {
     . "$HERE/hooks/ticket-sync.sh" && sync_cards
     sync="$(cat "$STATE/merge-sync.json" 2>/dev/null || echo '{}')"
   fi
-  local id before links url th state result failed=()
+  local id before links url th state result key failed=()
   keys="$(jq -c '[to_entries[] | select(.value.merged) | .key | select(test("^[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+#[1-9][0-9]*$"))]' <<<"$sync")"
   local eligible='.pid == null and (.status | IN("done","behind","blocked","failed","paused","cancelled","skipped","flagged"))
     and ((.kind=="ticket" and (.key as $k | '"$keys"' | index($k)) and (.prEnded==null or (.status=="done" and .note!="PR merged"))) or
@@ -903,9 +903,18 @@ mark_ended() {
       ((.kind | IN("review","fix","findings","mention")) and .url != null))))'
   for id in $(ids_where "$eligible"); do
     before="$(jq -ce "select($eligible)" "$(item "$id")")" || continue
+    linked=null
     if [ "$(jq -r .kind <<<"$before")" = ticket ]; then
-      linked="$(jq -c --arg k "$(jq -r .key <<<"$before")" '.[$k]' <<<"$sync")"
+      key="$(jq -r .key <<<"$before")"
+      linked="$(jq -c --arg k "$key" '.[$k]' <<<"$sync")"
       if jq -e '.merged' <<<"$linked" >/dev/null; then
+        jq -e --argjson l "$linked" '((.prs // []) - $l.prs)|length==0' <<<"$before" >/dev/null || continue
+        # The saved entry outlives the card's column. A ticket reopened since then has new work to do.
+        linked="$(provider code ticket-closers "${key%#*}" "${key##*#}" </dev/null)" || continue
+        if ! jq -e '.merged' <<<"$linked" >/dev/null; then
+          put_file "$STATE/merge-sync.json" --arg k "$key" 'del(.[$k])'
+          continue
+        fi
         put "$id" --argjson before "$before" --argjson linked "$linked" --arg t "$(now)" '
           if . != $before or (((.prs // []) - $linked.prs)|length)>0 then .
           else .prEnded="merged" | .prs=$linked.prs |
@@ -913,12 +922,13 @@ mark_ended() {
             | del(.noteAt,.questions,.resumeMsg,.manual) end end' || failed+=("$id")
         continue
       fi
-      jq -e '.pending or .required or (.prs|length)>0' <<<"$linked" >/dev/null && continue
+      # An open issue still has work: its linked PRs aren't all of it, and a held run may be waiting for your answer.
+      jq -e --argjson item "$before" '.pending or (.open and ((.prs|length)>0 or $item.status!="done"))' <<<"$linked" >/dev/null && continue
       jq -e '(.prs|length)>0 and .prEnded==null' <<<"$before" >/dev/null || continue
     fi
-    # A ticket can span repositories. Never infer the other PRs from the first.
+    # A ticket can span repositories. Never infer the other PRs from the first: every recorded and linked one counts.
     # A review held before it started only has its input URL.
-    links="$(jq -er 'if (.prs | length) > 0 then .prs else [.url] end
+    links="$(jq -er --argjson linked "$linked" 'if (.prs | length) > 0 then .prs + ($linked.prs // []) else [.url] end
       | select(type=="array" and all(.[]; type=="string" and length>0 and (test("[\r\n]")|not)))
       | unique[]' <<<"$before")" || continue
     result=merged
@@ -1125,7 +1135,7 @@ source_text() {
     mention) get "$1" .mentions && echo && provider code pr-text "$(get "$1" .repo)" "$(get "$1" .number)" ;;
     wiki) wiki_since "$(get "$1" .repo)" ;;
     automation) cat "$AUTOS/$(auto_of "$1")/instructions.md" 2>/dev/null ;;
-    *) provider code pr-text "$(get "$1" .repo)" "$(get "$1" .number)" ;;
+    *) provider code pr-text "$(get "$1" .repo)" "$(get "$1" .number)" review ;;
   esac
 }
 
@@ -1862,7 +1872,11 @@ provider_plan() {
          elif $op=="implementation" and $ticket!="" then
            ($project.providers.implementation // (if $ticket=="claude" then "claude" else "codex" end))
          else $project.providers[$op] end // $defaults[$op] // "claude") as $requested |
-        (if $op=="review" and $host!="github" then "claude" else $requested end) as $provider |
+        (if $op=="review" and $host!="github" then "Codex PR review requires GitHub"
+         elif ($op|IN("fixing","wiki")) and $requested!="claude" then
+           "Codex has no GitHub login in its sandbox, which \(if $op=="wiki" then "Wiki" else "Fixing" end) needs to push"
+         else null end) as $reason |
+        (if $reason then "claude" else $requested end) as $provider |
         (if $provider=="both" then ["claude","codex"] else [$provider] end) as $names |
         .value as $kind |
         .value={provider:$provider,
@@ -1871,7 +1885,7 @@ provider_plan() {
             else "Codex default" end] | join(" + ")),
           missing:[$names[] | select((.=="claude" and $claude=="") or (.=="codex" and $codex==""))]}
         | .value.available=(.value.missing==[])
-        | if $provider!=$requested then .value.reason="Codex PR review requires GitHub" else . end)'
+        | if $provider!=$requested then .value.reason=$reason else . end)'
 }
 
 codex_binary() {
@@ -1912,7 +1926,7 @@ select_provider() {
     { provider_failure "Invalid provider settings"; return 1; }
   worker="$(jq -r .provider <<<"$selected")"
   reason="$(jq -r '.reason // empty' <<<"$selected")"
-  [ -z "$reason" ] || log "$id: $reason. Using the host's Claude reviewer."
+  [ -z "$reason" ] || log "$id: $reason. Using Claude."
   missing="$(jq -r '.missing|join(", ")' <<<"$selected")"
   local label
   label="$(jq -r .model <<<"$selected")"
@@ -2352,6 +2366,8 @@ work() {
   local reviewer=claude verified_review="" toolkit="" native_codex=""
   kind="$(get "$id" .kind)"
   resume_msg="$(get "$id" .resumeMsg)"
+  # Work that starts over after its PR ended: the old PR would end this run too.
+  [ "$kind" != ticket ] || [ -n "$resume_msg" ] || put "$id" 'if .prEnded!=null then del(.prs,.prEnded) else . end'
   local ticket_model="" ticket_helper=gpt-6-luna helper_pair helper_repo target previous original_key=""
   local worker=claude project='{}' repo base raw rules=""
   target="$(project_of "$id")"
@@ -2615,7 +2631,7 @@ work() {
       jq -nc --arg why "${failure:-Review failed}" '{type:"result",result:("AUTOPILOT: FAILED "+$why)}' >> "$logf"
     fi
     finalize "$id" "$logf" "$rc"
-    [ "$(get "$id" .status)" != done ] || put "$id" 'del(.reviewResume)'
+    [ "$(get "$id" .status)" != done ] || put "$id" 'del(.reviewResume,.reviewSubmission)'
     return
   fi
   turn "$limit" "$logf" "${claude[@]}" "$prompt" "${first[@]}" "${args[@]}" || rc=$?
@@ -4171,6 +4187,11 @@ run_project_review() {
   local pid="" failed="" began
   began="$(date +%s)"
   review_stage Prepare
+  if jq -e '.draft==true' <<<"${pr:-null}" >/dev/null; then
+    failure="The PR is a draft. Mark it ready for review, then run the review again."
+    return 1
+  fi
+  : > "$dir/diff"  # An incremental Claude review reads its own range, so its key has no diff.
   if [ "$selected" != claude ] || [ -z "$(get "$id" .since)" ]; then
     if ! provider code review-diff "$repo" "$n" > "$dir/diff" || [ ! -s "$dir/diff" ]; then
       [ "$selected" = claude ] || return 1
@@ -4216,16 +4237,23 @@ run_project_review() {
   if [ "$kind" = review ]; then
     review_stage Publish
     # A lost response can mean GitHub already posted the verdict. Never replay it blindly.
-    failure="Check GitHub for a previous submission before retrying this revision"
-    put "$id" --arg h "$head" --arg b "$(get "$id" .baseSha)" '
-      if .status=="running" and .reviewSubmission!=[$h,$b] then .reviewSubmission=[$h,$b] else empty end' || return 1
-    failure="Could not confirm submission. Check GitHub for the review."
-    jq -c --arg min "$(review_priority "$id")" --arg head "$head" --arg who "$selected" '
+    # Its marker tells it from an earlier verdict on the same commit.
+    local submitted=false marker
+    marker="$(get "$id" .reviewSubmission.token)"
+    if [ -n "$marker" ]; then
+      failure="Could not check GitHub for the previous submission. Retry the review."
+      submitted="$(provider code review-submitted "$repo" "$n" "$head" "$marker")" || return 1
+    else marker="$(new_uuid)" || return 1; fi
+    failure="The review was stopped before it was posted. Run it again."
+    put "$id" --arg token "$marker" '
+      if .status=="running" then .reviewSubmission={token:$token} else empty end' || return 1
+    failure="Could not confirm submission. Retry checks GitHub before posting again."
+    [ "$submitted" = true ] || jq -c --arg min "$(review_priority "$id")" --arg head "$head" --arg who "$selected" --arg marker "$marker" '
       .findings |= map(select(.priority <= $min)) |
       {commit_id:$head, event:(if any(.findings[]; .priority <= "P1") then "REQUEST_CHANGES"
          elif (.findings + .skipped | length)>0 then "COMMENT" else "APPROVE" end),
        body: ((["Blockodile review ("+$who+")", .changes] + [.findings[] | "\(.priority) \(.path):\(.line) — \(.text)"] +
-          [.skipped[] | "Skipped skill: "+.]) | join("\n\n") | gsub("@";"＠") | .[:60000])}' <<<"$verified_review" \
+          [.skipped[] | "Skipped skill: "+.]) | join("\n\n") | gsub("@";"＠") | .[:60000] + "\n\n<!-- blockodile-review:"+$marker+" -->")}' <<<"$verified_review" \
       | provider code submit-review "$repo" "$n" >/dev/null || return 1
     review_stage Published
   fi
@@ -5189,7 +5217,8 @@ main() {
         put "$2" --argjson was "$was" '$was'
         echo "Herdr didn't start it, so nothing was sent (herdr.log says why)"; exit 1
       fi ;;
-    retry) valid_id "$2"; { [ "$(get "$2" .status)" != flagged ] || confirm_approval "$2"; } || exit 1; put "$2" --arg t "$(now)" 'if .reviewResume then .reviewRequested //= .queued | .queued=$t else . end | .status="queued" | del(.note, .session, .resumeMsg, .prEnded, .ticketClosed, .manual, .questions)' && echo "$2 queued" ;;
+    retry) valid_id "$2"; { [ "$(get "$2" .status)" != flagged ] || confirm_approval "$2"; } || exit 1; put "$2" --arg t "$(now)" 'if .reviewResume then .reviewRequested //= .queued | .queued=$t else . end | if .kind=="ticket" and .prEnded!=null then del(.prs) else . end  # its old PR is over, and would end the new run too
+      | .status="queued" | del(.note, .session, .resumeMsg, .prEnded, .ticketClosed, .manual, .questions)' && echo "$2 queued" ;;
     skip) valid_id "$2"; put "$2" '.status="skipped"' && echo "$2 skipped" ;;
     order) order_item "${2:-}" "${3:-}" "${4:-1}" ;;
     # On from now: what came while off is left alone (the next read only notes the time).

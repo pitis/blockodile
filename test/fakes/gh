@@ -39,7 +39,7 @@ case "$1 $2" in
     if [ -n "${FAKE_CLOSERS:-}" ]; then for a; do case "$a" in n=*) cat "$FAKE_CLOSERS/${a#n=}"; exit ;; esac; done
     else for a; do case "$a" in n=*) jq -nc --argjson n "${a#n=}" '{data:{repository:{issue:{number:$n,state:"OPEN",closedByPullRequestsReferences:{pageInfo:{hasNextPage:false},nodes:[]}}}}}';; esac; done; fi ;;
     *DefaultReviewBase*) echo "${FAKE_DEFAULT_BASE:-}"; exit "${FAKE_DEFAULT_RC:-0}" ;; *MergedTickets*) jq '{data:{search:{nodes:.}}}' "${FAKE_GH_MERGED:-$F/gh-merged.json}" ;; *author:@me*) cat "${FAKE_GH_MINE:-$F/gh-mine.json}" ;; *ReviewText*) cat "${FAKE_GH_REVIEWS:-$F/gh-review-text.json}" ;;
-    *"issue(number:"*) cat "${FAKE_GH_ISSUE:-$F/gh-issue-text.json}" ;; *) cat "$F/gh-pr-text.json" ;; esac ;;
+    *"issue(number:"*) cat "${FAKE_GH_ISSUE:-$F/gh-issue-text.json}" ;; *) cat "${FAKE_GH_PR_TEXT:-$F/gh-pr-text.json}" ;; esac ;;
   "issue view") jq --arg s "${FAKE_ISSUE_STATE:-OPEN}" '. + {state: $s}' "$F/gh-issue.json" | out ;;
   "issue list") out < "${FAKE_ISSUES:-$F/gh-issue-list.json}" ;;
   "issue comment"|"issue edit"|"project item-edit") ;;
