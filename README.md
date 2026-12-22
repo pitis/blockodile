@@ -128,10 +128,16 @@ Review again and merge both require confirmation in Reviews.
 Runs never merge or deploy. Each project keeps new worktrees under `<project>/.blockodile/worktrees/`.
 Blockodile matches the repository to a saved project folder by its Git origin. If there is no unique
 match, it uses `$WORKSPACE/<repo>/.blockodile/worktrees/`. The managed clone still supplies Git history.
-Blockodile checks for merged PRs during scans and on an explicit `ended` check, even when paused. Once all of a run's PRs have merged, it removes clean, idle worktrees
-that it can match to those PRs, including older ones under `$WORKSPACE/.worktrees/`. It keeps
-branches and logs. A worktree with local edits, unpushed commits or private ignored files stays
-in place and gets checked again later. Use `blockodile disk` to see what the cleanup checks found.
+In Herdr, open **Settings → Cleanup** for a project. Every project starts in **Preview only**,
+including projects that previously cleaned up automatically. To resume automatic cleanup on
+this Mac, choose **Automatically remove safe worktrees**, save and approve the settings.
+Scans and `ended` checks still track merges while paused. After all of a run's PRs merge,
+each repository follows its own setting.
+
+Refresh the preview to see why a worktree was kept or confirm removal of one safe worktree.
+Blockodile rechecks the merge and local work before removal. Offline checks, unpushed commits,
+local edits and active takeovers keep the folder. Branches, tracker records and logs stay intact.
+For a disconnected takeover or stopped worker, choose **Open in Queue** to inspect the run.
 
 For Codex tickets, **Workflow → Development** selects the implementation worker and the model for
 ticket screening and review classification. GPT-6 Luna at low effort handles those short tasks by

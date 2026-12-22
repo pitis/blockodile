@@ -220,13 +220,18 @@ export function settings(req, home = homedir()) {
     const auto = (doc.value.autopilot ??= {});
     ensure(object(auto), 'Invalid engine settings.');
     if (section !== 'models') {
-      ensure(['review', 'qa'].includes(section), 'Unknown section.');
+      ensure(['review', 'qa', 'cleanup'].includes(section), 'Unknown section.');
       const key = repo.toLowerCase();
       const workflows = (auto.localWorkflows ??= {});
       ensure(object(workflows), 'Invalid local workflows.');
       const local = (workflows[key] ??= {});
       ensure(object(local), 'Invalid repository settings.');
-      if (section === 'review') {
+      if (section === 'cleanup') {
+        if (!change) return { version: doc.version, automatic: local.cleanupMerged === true };
+        ensure(typeof change.automatic === 'boolean', 'Choose preview or automatic cleanup.');
+        if (change.automatic) local.cleanupMerged = true;
+        else delete local.cleanupMerged;
+      } else if (section === 'review') {
         const raw = auto.reviewRulesByRepo ?? '';
         ensure(typeof raw === 'string', 'Invalid per-project review rules.');
         const prefix = repo + ': ';

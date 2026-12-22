@@ -3,8 +3,8 @@ type: architecture
 project: blockodile
 tags: [autopilot, cli, disk, worktrees, cleanup]
 created: 2026-12-15
-updated: 2026-12-21
-sources: [autopilot.sh, hooks/remove-ticket.sh, test/run.sh, test/merged-worktrees.sh, apps/desktop/src/main.rs, providers/code/github.sh, providers/code/gitlab.sh, providers/code/gitea.sh, providers/code/bitbucket.sh, apps/cli/src/commands/agent.ts, https://github.com/pitis/blockodile/pull/67]
+updated: 2026-12-22
+sources: [autopilot.sh, integrations/herdr-app/blockodile/settings.js, integrations/herdr-app/blockodile/settings-store.mjs, hooks/remove-ticket.sh, test/run.sh, test/merged-worktrees.sh, apps/desktop/src/main.rs, providers/code/github.sh, providers/code/gitlab.sh, providers/code/gitea.sh, providers/code/bitbucket.sh, apps/cli/src/commands/agent.ts, https://github.com/pitis/blockodile/pull/67]
 ---
 
 # Disk use and a safe cleanup
@@ -33,9 +33,17 @@ See [[wiki/architecture/herdr-console|Herdr]] for the controls.
 
 ## After a merge
 
+Herdr Settings → Cleanup (#57) defaults to preview even for existing installations.
+Only a local `autopilot.localWorkflows[repo].cleanupMerged` set to true enables automatic
+removal for that repository. Save and approve the change on each Mac. A shared file cannot opt in.
+`blockodile herdr cleanup owner/repo` previews reasons and abandoned sessions. The confirmation
+token binds one folder, clone, repository, branch, revision and owning record. Confirmation
+repeats the host lookup and checks local state under the disk lock. A lost takeover or dead
+worker stays available in Queue for manual recovery and is excluded from automatic cleanup.
+
 `mark_ended` runs on a scan, refresh or tick and through the active window's minute check
 (`ended`), even with Autopilot off. `clean_merged_worktrees` revisits folders of done or skipped
-items with `prEnded=merged`, including those kept on a previous check. All the item's PRs must
+items and failed tickets with `prEnded=merged`, including those kept on a previous check. All the item's PRs must
 have merged. A closed PR, a personal checkout or a branch prefix alone cannot trigger cleanup.
 
 The engine skips calls from a run and waits for trusted guards. It checks `disk_why` before

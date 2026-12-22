@@ -51,6 +51,12 @@ try {
   current.autopilot.localWorkflows={[repo]:{...custom,qa:{checks:[minimal]}}};
   writeFileSync(file, JSON.stringify(current));
   assert.deepEqual(local('qa').checks,[{...minimal,needs:[],timeoutMinutes:20,required:false}]);
+  assert.equal(local('cleanup').automatic, false);
+  assert.throws(() => update('cleanup', { automatic: 'yes' }));
+  update('cleanup', { automatic: true });
+  assert.equal(local('cleanup', {repo:'Example/Shop'}).automatic, true);
+  assert.equal(local('cleanup', {repo:'example/other'}).automatic, false);
+  update('cleanup', { automatic: false });
   update('review', { rules: 'Check migrations' });
   assert.equal(local('review', { repo: 'example/other' }).rules, '');
   const other = { repo: 'example/other' };
