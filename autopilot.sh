@@ -2708,11 +2708,24 @@ cleanup_project() {
   jq -n --argjson trees "$(jq -sc . <<<"$trees")" --argjson sessions "$(jq -sc . <<<"$sessions")" '{trees:$trees,sessions:$sessions}'
 }
 
+cleanup_session_matches() {
+  local project url thread
+  project="$(project_of "$1")"
+  [ "${project,,}" != "${2,,}" ] || return 0
+  # Tracker tickets may only identify their projects through the published PRs.
+  while IFS= read -r url; do
+    thread="$(pr_thread "$url")" || continue
+    project="$(jq -r .repo <<<"$thread")"
+    [ "${project,,}" != "${2,,}" ] || return 0
+  done < <(jq -r '.prs[]?' "$(item "$1")")
+  return 1
+}
+
 cleanup_sessions() {
   local id why
   for id in $(ids_where '.note=="worker died" or .abandoned or .pid!=null or .status=="running"'); do
-    [ "$(project_of "$id" | tr '[:upper:]' '[:lower:]')" = "${1,,}" ] || continue
     alive "$id" && continue
+    cleanup_session_matches "$id" "$1" || continue
     why="Worker stopped"
     if [ "$(get "$id" .status)" != running ] && [ "$(get "$id" .note)" != "worker died" ]; then why="Takeover disconnected"; fi
     jq -c --arg why "$why" '{id,title,status,why:$why}' "$(item "$id")" || return 1

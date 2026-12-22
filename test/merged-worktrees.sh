@@ -80,6 +80,12 @@ kept
 jq 'del(.pid)' "$item" > "$tmp/new" && mv "$tmp/new" "$item"
 echo '{"kind":"ticket","id":"old","repo":"acme/web","status":"failed","note":"worker died"}' > "$tmp/state/items/old.json"
 preview | jq -e '.sessions[0].id=="old"'
+echo '{"kind":"ticket","id":"lost","key":"T-3","status":"failed","pid":99999999,"prs":["https://github.com/acme/api/pull/12","https://github.com/acme/web/pull/11"]}' > "$tmp/state/items/lost.json"
+./autopilot.sh json >/dev/null
+jq -e '.abandoned and .pid==null' "$tmp/state/items/lost.json"
+preview | jq -e 'any(.sessions[]; .id=="lost" and .why=="Takeover disconnected")'
+./autopilot.sh cleanup acme/api | jq -e '.sessions[0].id=="lost"'
+./autopilot.sh cleanup acme/other | jq -e '.sessions==[]'
 echo '{"kind":"fix","id":"fix","repo":"acme/web","branch":"autopilot/replacement","status":"running"}' > "$tmp/state/items/fix.json"
 kept
 rm "$tmp/state/items/fix.json"

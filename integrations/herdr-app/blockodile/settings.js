@@ -76,9 +76,9 @@ export class Preferences {
     };
   }
   draft() {
-    if (this.section === 'cleanup') return { automatic: this.automatic };
     if (this.section === 'models')
       return { model: this.model.value().trim(), effort: this.effort, ticket: this.ticket };
+    if (this.section === 'cleanup') return { automatic: this.automatic };
     if (this.section === 'review')
       return this.scope === 'local' ? { rules: this.rules.value() } : { provider: this.provider };
     return {

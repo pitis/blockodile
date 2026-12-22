@@ -642,3 +642,7 @@ The [[wiki/architecture/cli|CLI]] checks macOS script commands after the log fil
 ## [2026-12-21 21:25] change | Ticket workflow review (#112)
 
 [[wiki/architecture/herdr-console|Herdr]] refreshes evidence on return and scopes pending writes by project. Inactive cards release stale lookups. A linked PR closed without merging keeps a visible warning when another PR merges.
+
+## [2026-12-22 03:37] change | Preview cleanup and recover abandoned sessions (#57)
+
+[[wiki/architecture/disk-use|Cleanup]] defaults to preview per project. Herdr explains kept worktrees and links stopped workers and disconnected takeovers back to Queue.
