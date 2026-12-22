@@ -31,7 +31,7 @@ const efforts = {
   xhigh: 'Extra high',
   max: 'Max',
 };
-const providers = { claude: 'Claude', codex: 'Codex', both: 'Both' };
+export const providers = { claude: 'Claude', codex: 'Codex', both: 'Both' };
 export async function store(request) {
   if (!spaces().some((s) => s.active && s.machine === null))
     throw Error('Open a local Herdr space to access Blockodile.');

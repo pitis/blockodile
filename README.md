@@ -257,6 +257,20 @@ opt-in. Codex operations use ephemeral sessions. Inspect a stopped run before re
 commands receive no login tokens from the parent shell. A task needing credentials unavailable in
 the sandbox may require owner action.
 
+### When a provider stops
+
+A failed run in Queue says whether its provider reached a usage limit (with the reset time when it gives
+one), is signed out, is down, isn't installed or ran out of time, or whether the task itself failed.
+
+- **Retry** runs it again with the configured provider. A review keeps the reviewer that finished.
+- **Retry with Codex** (or Claude) runs only this step with the other one: `blockodile retry <id> --with codex`.
+  It isn't offered for a reviewer the repository requires, for fixes and Wiki, which need Claude, or
+  after Claude changed something.
+- **Continue** goes on in Claude's own session when it had changed something.
+
+Nothing switches by itself unless you set `"providerFallback": true` both under `autopilot` in
+`~/.config/blockodile/settings.json` and in the project's `.blockodile/config.json`. Each provider is then tried once.
+
 ## Project processes
 
 Open a project’s **Processes** tab or run `blockodile processes show .` to see the shared files.
@@ -434,7 +448,7 @@ with `herdr session stop autopilot` while no run is in flight (it ends them), th
 | `fix-pr <owner/repo>#<n>` | a fix round on one of your open PRs now: a run reads its reviews, fixes them on its branch, pushes, answers each finding and asks for review again (Autopilot also queues one by itself for each new change request; one only people off the team asked for waits for your OK). One of Autopilot's own PRs (its branch starts with `BRANCH_PREFIX`; not a draft) whose GitHub Actions jobs fail (external gates like SonarCloud don't count), or that has merge conflicts, gets a round too, once per head commit, with a notification (`prompts/ci.md`, `prompts/conflict.md`; handled heads in the state dir's `ci-handled` and `conflict-handled`; the first check only records the heads already there). After 3 CI rounds on a PR, the next red head waits for `approve` |
 | `wiki <owner/repo>` | a run writes the project's wiki into its repository, in `.blockodile/wiki/` or the project's own folder in `WIKI_DIR_BY_REPO` / `wikiDirByRepo` (`owner/repo=docs/vault`), and opens its PR: an index linking every page, a log, pages by kind (overview, architecture, modules, APIs, conventions, setup, decisions) with frontmatter, and the record of the generation (`generatedCommit`, `generatedBranch`, `generatedAt`) in the index. A later run updates only what changed since the recorded commit. It starts as you asked, even with Autopilot off, in the tickets' lane (`MAX_TICKETS`); a project in `REPOS` only (any project when `REPOS` is empty). Never from a run, and not while its last wiki PR is still open. A run that says DONE without its PR, and a full `generatedCommit` of the default branch on that PR's branch, fails. From then on each ticket run's PR updates the pages its change touched and adds a log entry (`prompts/ticket.md`); a ticket run that ends done, whose PR's branch (as pushed) changed files but nothing in the wiki's folder, is sent back once (its PR and cost kept), and a second miss, or a follow-up turn that doesn't end done, ends it done with why in its note. |
 | `mentions-on`, `mentions-off` | whether @mentions of you become items: **off until you switch it on** (the panel's Reviews switch too), and off means left alone: on starts from that moment, and off skips the mention items waiting to start. Someone else's comment, or a new issue's or PR's text, that tags you on a PR or issue in `REPOS` (only there) becomes `mention-<repo>-<n>`, in the reviews' lane: its run answers on the thread what it can (it can't commit, push, approve, merge, close or edit), posts nothing for a cc or a thanks, or ends BLOCKED, so it waits in Needs you. A thread anyone off the team wrote in, or a 4th round on one thread, waits for your OK. A waiting one closes by itself once you reply on the thread after it (not a run's post as you), or once its PR is merged or closed |
-| `retry <id>`, `skip <id>`, `cancel <id>` | start over / drop it / kill a running one |
+| `retry <id> [--with claude\|codex]`, `skip <id>`, `cancel <id>` | start over / drop it / kill a running one |
 | `remove <id>` | preview local ticket removal, then use `remove <id> <token>` for the displayed plan, append `keep` to keep all worktrees or `delete-anyway` to discard the listed at-risk work |
 | `tail <id>` | follow a run's log |
 | `automation list \| starters \| check \| add \| edit \| run \| pause \| resume \| remove \| log` | prompts of yours on a schedule (Automations, above); `list`, `starters` and `log <id>` take `--json` |
@@ -590,7 +604,7 @@ a design system rule), more tools to `EXTRA_ALLOWED_TOOLS`, more lanes to the en
   `~/.config/blockodile/settings.json` (or `BLOCKODILE_SETTINGS`), under `"autopilot"`, on top of `config.env`
   (tokens, and the URLs and logins they are sent with, stay there): `tickets`, `codeHost`, `workspace`,
   `repos`, `trackerByRepo`, `reviewAuthors`, `reviewers`, `branchPrefix`, `maxTickets`, `maxReviews`, `tickEvery`, `runModel`, `runModelByKind`,
-  `runEffort`, `runEffortByKind`, `runMinutes`, `runMinutesByRepo`, `wikiDirByRepo`, `prScreenshots`, `reviewRules`, `reviewRulesByRepo`, `reviewSkillsByRepo`, `reviewRounds`, `reviewPriority`, `permissionMode`, `contextWindowTokens`, `screenWithClaude`, the lists `extraAllowedTools` and
+  `runEffort`, `runEffortByKind`, `runMinutes`, `runMinutesByRepo`, `wikiDirByRepo`, `prScreenshots`, `providerFallback`, `reviewRules`, `reviewRulesByRepo`, `reviewSkillsByRepo`, `reviewRounds`, `reviewPriority`, `permissionMode`, `contextWindowTokens`, `screenWithClaude`, the lists `extraAllowedTools` and
   `extraDeniedTools`, and the trackers' `jiraJql`, `jiraBoard`, `jiraStartStatus`, `jiraReviewStatus`, `jiraMergedStatus`,
   `linearFilter` (its JSON as a string), `linearTeam`, `linearStartStatus`, `linearReviewStatus`, `linearMergedStatus`,
   `githubIssuesQuery`, `githubProject`, `githubProjectStatus`, `githubStartStatus`, `githubReviewStatus`, `githubMergedStatus`,

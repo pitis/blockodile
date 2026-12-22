@@ -698,3 +698,7 @@ Session recovery uses the ticket key when a GitHub item has no repository field.
 ## [2026-12-22 14:10] fix | Offer Retry for every interrupted run and keep the reader's place (#117)
 
 An interrupted run that needs inspection, or whose session no longer opens, can be retried from [[wiki/architecture/herdr-console|Queue]] after a confirmation. A verified patch committed just before a crash resumes its publication. Background checks no longer reset Reviews, and the Board tab no longer returns to Reviews.
+
+## [2026-12-22 16:05] feature | Say why a provider stopped and switch one step (#65)
+
+[[wiki/architecture/herdr-console|Queue]] tells a usage limit, a lost sign-in, an outage, a missing CLI and a timeout from a failed task, with the reset time when known. A failed step can be retried with the other provider, or continued in Claude's session once it changed something. A reviewer the repository requires is never replaced. Switching without a click needs `providerFallback` in both this Mac's settings and the project.
