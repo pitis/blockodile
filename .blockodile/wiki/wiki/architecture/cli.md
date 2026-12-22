@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [cli, hooks, agents, apply, traps]
 created: 2026-10-30
-updated: 2026-12-18
+updated: 2026-12-21
 sources:
   [
     apps/cli/src/main.ts,
@@ -83,7 +83,11 @@ to `apply` exits 1.
 5. Shell commands go through `parseCommand` (`shell.ts`): every simple command as written and
    **masked** (a run-time word `$X`, `$(…)`, a glob or a brace becomes core's sentinel), with
    wrapper tails (`sudo`, `timeout 5`, zsh's `noglob`, `nocorrect`, `-`, `coproc`, `builtin`,
-   `repeat N`). A written match blocks; a match through a run-time word asks. Unreadable input is
+   `repeat N`). It reads command strings passed to fish, csh, tcsh, su and script with the same
+   parser as `sh -c`. Fish profile and feature flags consume their values. For macOS `script`,
+   the command starts after the log file, including with a grouped timing option such as `-qt 0`.
+   Known wrapper options distinguish `sudo -u me watch` from an argument in `sudo grep watch`. This covers common syntax, not every shell dialect. It joins watch operands
+   as shell text unless `-x` or `--exec` selects direct execution. A written match blocks; a match through a run-time word asks. Unreadable input is
    `unparsable` (an ask). Each word is checked against `protectedFiles` from cwd and from every
    literal `cd`/`pushd` target and program's own folder option (`-C`, `--chdir`, `--directory`),
    and a symbolic `ln`'s own names also from where its link may go

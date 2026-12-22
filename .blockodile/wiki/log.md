@@ -619,6 +619,14 @@ Configured reviews in `autopilot.sh` share a diff and run independent Codex and 
 
 The installed reviewers posted on #109 after 5m08s. The follow-up clears stale review progress on restart and stops before submitting a fetched diff matching the secret scanner. A resumed Claude session reports cumulative cost, so the final result counts it once.
 
+## [2026-12-21 13:27] change | Check command arguments in the hook (#27)
+
+The [[wiki/architecture/cli|CLI]] checks watch operands and command strings in fish, csh, tcsh, su and script. Regression and compatibility cases are in `apps/cli/src/evaluate.test.ts`.
+
+## [2026-12-21 13:53] change | Command argument review (#110)
+
+The [[wiki/architecture/cli|CLI]] checks macOS script commands after the log file, handles attached command flags and distinguishes fish options from script files and piped data. Updated the older hook limits in [[wiki/architecture/hook-bracket-classes|bracket classes]].
+
 ## [2026-12-21 14:39] change | Remove a local ticket (#5)
 
 [[wiki/architecture/herdr-console|Herdr]] previews [[wiki/architecture/disk-use|worktree cleanup]] before removing a ticket from Queue and Chrome. Removed runs stay hidden on refresh. The owner chose separate entries for new reviews and mentions.
