@@ -416,7 +416,8 @@ reap() {
   # cleanup (its tab closed, a reboot), nobody holds it: or the window would say to talk to it in a terminal
   # that isn't there.
   for id in $(ids_where '.status!="running" and .pid != null'); do
-    alive "$id" || put "$id" 'if .status != "running" then del(.pid) else . end'
+    pid="$(get "$id" .pid)"
+    alive "$id" || put "$id" --arg pid "$pid" 'if .status != "running" and (.pid|tostring)==$pid then .abandoned=true | del(.pid) else . end'
   done
 }
 
@@ -1633,7 +1634,7 @@ start_now() {
   printf -v cmd '%q ' "$BASH" "$SELF" _work "$1" --linger
   pid="$(run_tab "$1" "$cmd" 2>>"$STATE/herdr.log")" \
     || { log "Herdr didn't start $1 (see herdr.log)"; notify "not started" "Herdr didn't start $1"; return 1; }
-  put "$1" --argjson pid "$pid" '.pid=$pid | .status="running" | del(.reviewProgress) | if (.note // "" | startswith("Waiting: ")) then del(.note) else . end'
+  put "$1" --argjson pid "$pid" '.pid=$pid | .status="running" | del(.reviewProgress,.abandoned) | if (.note // "" | startswith("Waiting: ")) then del(.note) else . end'
   log "started $1 pid $pid"
 }
 
@@ -2862,12 +2863,53 @@ disk_why() {
   n="$(disk_git -C "$p" rev-list --count HEAD --not --remotes 2>/dev/null)" || { echo "git couldn't read its commits"; return; }
   [ "$n" = 0 ] || echo "$n commit$([ "$n" = 1 ] || echo s) not on a remote"
 }
-# Only an ended item's own folder can go automatically. A branch prefix alone is
-# sufficient for manual cleanup, but doesn't identify the PR that was merged.
+# The same scan drives the scheduled pass, the owner's preview and one confirmed removal.
+# Never accept a path from the UI. A token binds the folder, checkout, revision, PR and item.
+cleanup_project() {
+  local project="${1:-}" token="${2:-}" trees sessions
+  [[ "$project" =~ ^[a-zA-Z0-9._-]+/[a-zA-Z0-9._/-]+$ && ( -z "$token" || "$token" =~ ^[a-f0-9]{64}$ ) ]] || return 1
+  [ -z "${BLOCKODILE_RUN:-}" ] && ! from_a_run && [ -z "$(guard_changes)" ] ||
+    { echo "Only the owner can manage cleanup with approved settings" >&2; return 1; }
+  trees="$(clean_merged_worktrees "$project" "$token")" || return 1
+  if [ -n "$token" ]; then
+    [ "$trees" = removed ] || { echo "Worktree kept. Refresh the preview and check its status." >&2; return 1; }
+    echo removed; return
+  fi
+  sessions="$(cleanup_sessions "$project")" || return 1
+  jq -n --argjson trees "$(jq -sc . <<<"$trees")" --argjson sessions "$(jq -sc . <<<"$sessions")" '{trees:$trees,sessions:$sessions}'
+}
+
+cleanup_session_matches() {
+  local project url thread
+  project="$(project_of "$1")"
+  [ "${project,,}" != "${2,,}" ] || return 0
+  # Tracker tickets may only identify their projects through the published PRs.
+  while IFS= read -r url; do
+    thread="$(pr_thread "$url")" || continue
+    project="$(jq -r .repo <<<"$thread")"
+    [ "${project,,}" != "${2,,}" ] || return 0
+  done < <(jq -r '.prs[]?' "$(item "$1")")
+  return 1
+}
+
+cleanup_sessions() {
+  local id
+  for id in $(ids_where '.note=="worker died" or .abandoned or .pid!=null or .status=="running"'); do
+    alive "$id" && continue
+    cleanup_session_matches "$id" "$1" || continue
+    jq -c '{id,title,status,why:(if .status!="running" and (.abandoned or .pid!=null)
+      then "Takeover disconnected" else "Worker stopped" end)}' "$(item "$id")" || return 1
+  done
+  return 0
+}
+
 clean_merged_worktrees() {
-  local root path clone repo branch users id by before head url why
+  local project="${1:-}" token="${2:-}" root path clone repo branch users id before head url why gitdir
   [ -z "${BLOCKODILE_RUN:-}" ] || return 0
-  [ -n "$(ids_where '.prEnded=="merged"')" ] || return 0
+  if [ -z "$project" ]; then
+    jq -e 'any(.[]; .cleanupMerged==true)' <<<"$LOCAL_WORKFLOWS" >/dev/null || return 0
+    [ -n "$(ids_where '.prEnded=="merged"')" ] || return 0
+  fi
   local checked="" retry key until_time last_key
   while IFS= read -r root; do
     for path in "$root"/*/; do
@@ -2876,38 +2918,57 @@ clean_merged_worktrees() {
       clone="$(disk_git -C "$path" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || continue
       clone="${clone%/.git}"
       repo="$(disk_repo "$clone")" && [[ "$repo" == */* ]] || continue
-      branch="$(disk_branch "$path")" || continue
-      head="$(disk_git -C "$path" rev-parse --verify HEAD 2>/dev/null)" || continue
-      users="$(disk_users "${path##*/}" "$branch" "${clone##*/}")" || continue
-      while IFS=$'\t' read -r id by; do
-        [ "$by" = folder ] && [[ "$id" =~ ^[A-Za-z0-9._-]+$ ]] || continue
-        before="$(jq -ce --arg id "$id" 'select(.id==$id and .prEnded=="merged" and .pid==null
-          and ((.status | IN("done","skipped")) or (.kind=="ticket" and .status=="failed")))' "$(item "$id")")" || continue
-        if [ -z "$branch" ]; then
-          jq -e --arg p "$path" --arg h "$head" '.worktree==$p and .checkedHead==$h' <<<"$before" >/dev/null || continue
-        fi
+      if [ -n "$project" ]; then
+        [ "${project,,}" = "${repo,,}" ] || continue
+      else
+        local_workflow "$repo" | jq -e '.cleanupMerged==true' >/dev/null || continue
         if [ -z "$checked" ]; then
           ! from_a_run && [ -z "$(guard_changes)" ] || return 0
           checked=1
         fi
-        # Avoid polling the host every minute for dirty or busy worktrees.
-        why="$(disk_why worktree "$path" "$id")" && [ -z "$why" ] || continue
-        # A missing commit can arrive on the next fetch. Retry hourly, or
-        # immediately when this checkout, branch, revision or item changes.
-        retry="$STATE/merged-retry/$(printf '%s' "$path" | sha256 | cut -d' ' -f1)" || continue
-        key="$(printf '%s\0' "$repo" "$branch" "$head" "$before" | sha256 | cut -d' ' -f1)" || continue
-        if [ -f "$retry" ] && read -r until_time last_key < "$retry" && [ "$last_key" = "$key" ] &&
+      fi
+      id=""; why=""; key=""
+      if ! branch="$(disk_branch "$path")"; then why="Could not read the Git branch"
+      elif ! users="$(disk_users "${path##*/}" "$branch" "${clone##*/}")"; then why="Could not verify ownership"
+      elif ! id="$(awk -F '\t' '$2=="folder"{print $1}' <<<"$users")" ||
+           [[ ! "$id" =~ ^[A-Za-z0-9._-]+$ ]] ||
+           ! before="$(jq -ce --arg id "$id" 'select(.id==$id)' "$(item "$id")")"; then
+        why="No unique owning run"; id=""
+      elif ! head="$(disk_git -C "$path" rev-parse --verify HEAD 2>/dev/null)"; then
+        why="Could not verify the checkout commit (HEAD)"
+      elif ! why="$(disk_why worktree "$path" "$id")"; then why="Could not verify local work"
+      elif [ -n "$why" ]; then :
+      elif ! jq -e '.prEnded=="merged" and .pid==null and ((.status | IN("done","skipped")) or (.kind=="ticket" and .status=="failed"))' <<<"$before" >/dev/null; then
+        why="No confirmed merge for this idle run"
+      elif [ -z "$branch" ] && ! jq -e --arg p "$path" --arg h "$head" '.worktree==$p and .checkedHead==$h' <<<"$before" >/dev/null; then
+        why="Detached checkout does not match the published revision"
+      elif [ -n "$project" ] && gitdir="$(disk_git -C "$path" rev-parse --absolute-git-dir)" && [ -f "$gitdir/locked" ]; then why="Git worktree is locked"
+      elif ! worktree_idle "$path"; then why="Unfinished Git operation"
+      elif [ -z "$project" ] && jq -e '.abandoned or .note=="worker died"' <<<"$before" >/dev/null; then continue
+      else
+        retry="$STATE/merged-retry/$(sum_of "$path")"
+        key="$(printf '%s\0' "$path" "$clone" "$repo" "$branch" "$head" "$before" | sha256 | cut -d' ' -f1)" || continue
+        [ -z "$token" ] || [ "$token" = "$key" ] || continue
+        if [ -z "$project" ] && [ -f "$retry" ] && read -r until_time last_key < "$retry" && [ "$last_key" = "$key" ] &&
            [[ "$until_time" =~ ^[0-9]{1,12}$ ]] && [ "$until_time" -gt "$(epoch)" ]; then continue; fi
         if ! url="$(merged_tree_pr "$path" "$repo" "$branch" "$head" "$before")"; then
-          log "$id: kept $path at $head after merge: could not verify PR identity and ancestry"
-          defer_merged_tree "$retry" "$key"
-          continue
+          why="Could not verify the merged PR and commit ancestry"
+          if [ -z "$project" ]; then
+            log "$id: kept $path at $head after merge: could not verify PR identity and ancestry"
+            defer_merged_tree "$retry" "$key"
+          fi
+        elif [ -z "$project" ] || [ -n "$token" ]; then
+          remove_merged_worktree "$path" "$clone" "$id" "$before" "$branch" "$head" "$url" "$retry" "$key" "$repo" "$token"
+          [ -z "$token" ] || return 0
         fi
-        remove_merged_worktree "$path" "$clone" "$id" "$before" "$branch" "$head" "$url" "$retry" "$key"
-        break
-      done <<<"$users"
+      fi
+      if [ -n "$project" ] && [ -z "$token" ]; then
+        jq -nc --arg path "$path" --arg id "$id" --arg why "$why" --arg key "$key" \
+          '{path:$path,id:$id,why:(if $why!="" then $why else null end),token:(if $why=="" then $key else null end)}'
+      fi
     done
   done < <(worktree_roots)
+  return 0
 }
 
 defer_merged_tree() {
@@ -2959,7 +3020,7 @@ remove_merged_worktree() (
   local path="$1" clone="$2" id="$3" before="$4" branch="$5" head="$6" url="$7" retry="$8" key="$9" current why
   lock "$STATE/disk.lock" || return 0
   trap 'rm -rf "$STATE/disk.lock"' EXIT
-  worktree_idle "$path" || return 0
+  [ -z "$(guard_changes)" ] && [ "$(disk_repo "$clone")" = "${10}" ] && worktree_idle "$path" || return 0
   [ "$(jq -c . "$(item "$id")")" = "$before" ] &&
     [ "$(disk_git -C "$path" rev-parse --path-format=absolute --git-common-dir)" = "$clone/.git" ] &&
     [ "$(disk_git -C "$path" rev-parse HEAD)" = "$head" ] &&
@@ -2968,6 +3029,7 @@ remove_merged_worktree() (
   if disk_git -C "$clone" worktree remove "$path" 2>>"$STATE/autopilot.log"; then
     rm -f "$retry"
     log "$id: removed $path after $url merged"
+    [ -z "${11}" ] || echo removed
   else
     log "$id: git kept $path after $url merged"
     defer_merged_tree "$retry" "$key"
@@ -4720,7 +4782,7 @@ take_over_now() {
   close_tabs "$1"
   pid="$(run_tab "$1" "$(printf '%q ' "$BASH" "$SELF" _resume "$1")" 2>>"$STATE/herdr.log")" \
     || { echo "couldn't open a Herdr tab for $1 (see $STATE/herdr.log)" >&2; return 1; }
-  put "$1" --argjson p "$pid" '.pid=$p'
+  put "$1" --argjson p "$pid" '.pid=$p | del(.abandoned)'
   log "took over $1"; echo "took over $1: claude --resume $sid"
 }
 resume_live() {
@@ -4950,6 +5012,7 @@ main() {
       echo refreshed ;;
     json) json ;;
     usage) shift; usage "$@" ;;
+    cleanup) shift; cleanup_project "$@" ;;
     disk) shift; if [ "${1:-}" = clean ]; then shift; disk_clean "$@"; else disk "$@"; fi ;;
     automation) shift; automation "$@" ;;
     reconcile) [ -z "${BLOCKODILE_RUN:-}" ] && ! from_a_run && [ -z "$(guard_changes)" ] || exit 1

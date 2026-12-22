@@ -7,6 +7,7 @@ const sections = {
   providers: 'Providers',
   review: 'Reviews',
   qa: 'QA checks',
+  cleanup: 'Cleanup',
 };
 const tickets = {
   '': 'Inherit',
@@ -79,6 +80,7 @@ export class Preferences {
     if (this.section === 'providers') return { providers: this.choices };
     if (this.section === 'models')
       return { model: this.model.value().trim(), effort: this.effort, ticket: this.ticket };
+    if (this.section === 'cleanup') return { automatic: this.automatic };
     if (this.section === 'review')
       return this.scope === 'local' ? { rules: this.rules.value() } : { provider: this.provider };
     return {
@@ -104,6 +106,7 @@ export class Preferences {
     folder = this.folders.get(repo),
     scope = this.scope,
   ) {
+    if (section === 'cleanup') scope = 'local';
     this.scope = scope;
     this.menu = null;
     this.release();
@@ -132,6 +135,15 @@ export class Preferences {
         ...(doc.model ? { [doc.model]: models[doc.model] || doc.model } : {}),
         custom: 'Custom model…',
       };
+    } else if (section === 'cleanup') {
+      this.automatic = doc.automatic === true;
+      this.cleanup = null;
+      this.confirmTree = null;
+      try {
+        await this.previewCleanup();
+      } catch (error) {
+        this.error = error.message;
+      }
     } else if (section === 'review') {
       this.provider = doc.provider;
       if (scope === 'local') {
@@ -141,6 +153,14 @@ export class Preferences {
     this.doc = doc;
     this.saved = JSON.stringify(this.draft());
     if (section !== 'models' && scope === 'project') this.folders.set(this.repo, this.folder);
+  }
+  async previewCleanup() {
+    this.confirmTree = null;
+    this.cleanup = null;
+    const preview = JSON.parse(await this.panel.cli(['cleanup', this.repo]));
+    if (!Array.isArray(preview.trees) || !Array.isArray(preview.sessions))
+      throw Error('Cleanup preview unavailable.');
+    this.cleanup = preview;
   }
   request() {
     return { scope: this.scope, repo: this.repo, folder: this.folder, section: this.section };
@@ -285,7 +305,7 @@ export class Preferences {
         .child(button('save', 'Save changes', (cx) => this.run(cx, () => this.save()), true));
     box.child(tabs);
     const local = this.section === 'models' || this.scope === 'local';
-    if (this.section !== 'models') {
+    if (this.section !== 'models' && this.section !== 'cleanup') {
       const scope = line().flex_wrap().child(note('Save to'));
       for (const [key, label] of Object.entries({ local: 'This Mac', project: 'Repository' }))
         scope.child(
@@ -449,6 +469,99 @@ export class Preferences {
             ),
           ),
       );
+    } else if (this.section === 'cleanup') {
+      body.child(
+        card('After merge · ' + this.repo)
+          .child(
+            note('This Mac only. Keep branches, tickets and any work that cannot be verified.'),
+          )
+          .child(
+            group(
+              'cleanup-mode',
+              { preview: 'Preview only', auto: 'Automatically remove safe worktrees' },
+              this.automatic ? 'auto' : 'preview',
+              (key) => {
+                this.automatic = key === 'auto';
+                this.confirmTree = null;
+              },
+            ),
+          ),
+      );
+      body.child(
+        line()
+          .child(text('Worktree preview', t.foreground, 14).font_semibold())
+          .child(
+            button('cleanup-refresh', 'Refresh preview', (cx) =>
+              this.run(cx, () => this.previewCleanup()),
+            ),
+          ),
+      );
+      if (this.cleanup) {
+        const { sessions, trees } = this.cleanup;
+        if (!trees.length) body.child(note('No managed worktrees found.'));
+        trees.forEach(({ id, path, why, token }, i) => {
+          const row = card(id || 'Unidentified worktree')
+            .child(note(path))
+            .child(
+              note(
+                why ? 'Kept · ' + why : 'Merged · No local changes or unpushed commits',
+                why ? t.blocked : t.muted,
+              ),
+            );
+          if (!dirty && !why && token) {
+            if (this.confirmTree === token)
+              row.child(
+                line()
+                  .flex_wrap()
+                  .child(note('Remove this local checkout?', t.blocked))
+                  .child(
+                    button('cleanup-cancel', 'Cancel', () => {
+                      this.confirmTree = null;
+                    }),
+                  )
+                  .child(
+                    button('cleanup-confirm-' + i, 'Confirm removal', (cx) =>
+                      this.run(cx, async () => {
+                        this.confirmTree = null;
+                        this.cleanup = null;
+                        await this.panel.cli(['cleanup', this.repo, token]);
+                        this.message = 'Removed the local worktree for ' + id;
+                        await this.previewCleanup();
+                      }),
+                    ),
+                  ),
+              );
+            else
+              row.child(
+                line().child(
+                  button('cleanup-remove-' + i, 'Remove worktree', () => {
+                    this.confirmTree = token;
+                  }),
+                ),
+              );
+          }
+          body.child(row);
+        });
+        body.child(text('Abandoned sessions', t.foreground, 14).font_semibold());
+        if (!sessions.length) body.child(note('No abandoned sessions.'));
+        for (const job of sessions) {
+          const row = card(job.title || job.id).child(note(job.why + ' · ' + job.id));
+          if (!dirty)
+            row.child(
+              line().child(
+                button('cleanup-recover-' + job.id, 'Open in Queue', (cx) => {
+                  this.panel.input.set_value('');
+                  this.panel.query = '';
+                  this.panel.page = 'Queue';
+                  this.panel.target = job;
+                  this.panel.selected = job.id;
+                  this.panel.load(cx);
+                }),
+              ),
+            );
+          body.child(row);
+        }
+      }
     } else if (this.section === 'review') {
       if (!local)
         body.child(

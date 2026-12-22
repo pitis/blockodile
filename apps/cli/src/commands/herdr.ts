@@ -11,13 +11,13 @@ const help = [
   'Queue    start <id> · next · pause [id] · resume · unpause <id> · retry <id> · order <id> up|down',
   'Runs     show · focus · tail · reply · approve · skip · cancel · remove · takeover · continue · deliver   <id>',
   'Reviews  findings · report · fix-pr · sync · diff · ready · qa · merge   <owner/repo#number>',
-  'Tools    scan · refresh (may start jobs) · doctor · clone · usage · disk · wiki · automation',
+  'Tools    scan · refresh (may start jobs) · doctor · clone · usage · disk · cleanup · wiki · automation',
   'Setup    projects · settings · config · rules · guards · mentions-on · mentions-off',
   'Rows     @1 selects the first visible entry, e.g. start @1 or show @1',
   'View     /search · / clears · [ previous · ] next · Enter reload · q close tab',
 ].join('\n');
 const commands = new Set(
-  'next unpause order focus takeover deliver fix-pr sync scan refresh reconcile doctor clone board ticket-text move check mentions-on mentions-off json'.split(
+  'next unpause order focus takeover cleanup deliver fix-pr sync scan refresh reconcile doctor clone board ticket-text move check mentions-on mentions-off json'.split(
     ' ',
   ),
 );
