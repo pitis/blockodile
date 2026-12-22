@@ -128,6 +128,15 @@ Review again and merge both require confirmation in Reviews.
 Runs never merge or deploy. Each project keeps new worktrees under `<project>/.blockodile/worktrees/`.
 Blockodile matches the repository to a saved project folder by its Git origin. If there is no unique
 match, it uses `$WORKSPACE/<repo>/.blockodile/worktrees/`. The managed clone still supplies Git history.
+Before a manual ticket start, resume, retry or QA run, Herdr shows available space and estimates
+demand from existing build outputs and dependencies in the open project. When the estimate would
+leave less than 1 GiB free, choose **Postpone**, **Review cleanup** or proceed. With no estimate,
+the warning uses 1 GiB of free space. This advice does not change automatic runs.
+
+On macOS, `make check` and `make terminal` can reuse compatible Cargo dependencies across worktrees
+using APFS clones. Each checkout builds its own helper and tests. The disposable snapshots live in
+`~/Library/Caches/Blockodile/cargo`. A custom Cargo target directory opts out.
+
 In Herdr, open **Settings → Cleanup** for a project. Every project starts in **Preview only**,
 including projects that previously cleaned up automatically. To resume automatic cleanup on
 this Mac, choose **Automatically remove safe worktrees**, save and approve the settings.

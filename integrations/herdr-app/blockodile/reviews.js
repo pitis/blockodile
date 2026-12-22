@@ -571,8 +571,9 @@ export function reviews(panel, visible, ui) {
           button(
             'act-' + name,
             name,
-            () => {
-              panel.pending = [action, key(pr)];
+            (cx) => {
+              if (action === 'qa') panel.prepareBuild(cx, [action, key(pr)]);
+              else panel.pending = [action, key(pr)];
             },
             action === 'merge',
           ),

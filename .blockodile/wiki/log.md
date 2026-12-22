@@ -666,3 +666,11 @@ The [[wiki/architecture/herdr-console|provider fixture]] marks only its two fake
 ## [2026-12-22 03:54] fix | Cleanup preview review (#114)
 
 [[wiki/architecture/disk-use|Cleanup]] shows a reason for unreadable checkout revisions. A disconnected takeover takes precedence over an earlier worker failure.
+
+## [2026-12-22 04:12] change | Estimate build space and reuse Cargo dependencies (#58)
+
+[[wiki/architecture/disk-use|Build space]] covers manual starts and QA, the APFS cache boundary and a two-worktree disk measurement.
+
+## [2026-12-22 04:19] fix | Bound Cargo snapshots and exclude unrelated files (#115)
+
+[[wiki/architecture/disk-use|Build space]] records dependency selection, replacement and the fallback when Python is missing.

@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, mkdirSync, statfsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { AGENT_COMMANDS, agentPaths, asRoot, runEngine } from './agent.js';
 import { engineDir } from './apply.js';
@@ -132,10 +133,48 @@ function edit(name: string) {
     process.umask(mask);
   }
 }
+// Read existing outputs only. A fresh checkout has no measurement, not a zero-cost build.
+export function buildSpace(folder: string, qa = false) {
+  let available: number | null = null;
+  try {
+    const stats = statfsSync(qa ? tmpdir() : folder);
+    available = stats.bavail * stats.bsize;
+  } catch {
+    /* The volume may have been unmounted. */
+  }
+  const paths = [
+    'target',
+    'apps/terminal-pr/target',
+    'node_modules',
+    'dist',
+    'build',
+    '.next',
+    'apps/web/.next',
+  ]
+    .map((p) => resolve(folder, p))
+    .filter((p) => existsSync(p));
+  let estimated: number | null = null;
+  if (paths.length) {
+    const scan = spawnSync('/usr/bin/du', ['-sk', ...paths], { encoding: 'utf8', timeout: 3000 });
+    if (scan.status === 0) {
+      const size = scan.stdout
+        .trim()
+        .split('\n')
+        .reduce((total, row) => total + Number(row.split('\t')[0]) * 1024, 0);
+      if (Number.isFinite(size) && size > 0) estimated = size;
+    }
+  }
+  return { available, estimated };
+}
+
 function action([cmd, ...args]: string[]): number {
   if (!cmd) return runEngine(['console']);
   if (cmd === 'help') {
     console.log(help);
+    return 0;
+  }
+  if (cmd === 'build-space' && args[0]) {
+    console.log(JSON.stringify(buildSpace(args[0], args[1] === 'qa')));
     return 0;
   }
   if (cmd === 'board' && args.length === 0) return runEngine(['board', 'all']);

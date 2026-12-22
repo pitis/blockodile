@@ -191,7 +191,42 @@ export default class Blockodile extends View {
       }
     });
   }
+  prepareBuild(cx, action) {
+    this.pending = action;
+    this.message = '';
+    this.globalAction = null;
+    this.buildPreview = { action, checking: true };
+    cx.spawn(async (cx) => {
+      let result;
+      try {
+        result = JSON.parse(await this.cli(['build-space', this.scope.folder, action[0]]));
+      } catch {
+        /* Keep the decision available even if the CLI is offline. */
+      }
+      if (this.pending !== action) return;
+      const bytes = (n) => (Number.isFinite(n) && n >= 0 ? n : null);
+      const available = bytes(result?.available);
+      const estimated = bytes(result?.estimated);
+      const gib = 2 ** 30;
+      const size = (n) =>
+        n < gib ? Math.ceil(n / 2 ** 20) + ' MiB' : (n / gib).toFixed(1) + ' GiB';
+      const low = available !== null && available < (estimated ?? 0) + gib;
+      this.buildPreview = {
+        action,
+        low,
+        label: [
+          low ? 'Low disk space' : 'Build space',
+          available === null ? 'Free space unavailable' : size(available) + ' available',
+          estimated === null
+            ? 'Estimate unavailable'
+            : size(estimated) + ' estimated from local outputs',
+        ].join(' · '),
+      };
+      cx.notify();
+    });
+  }
   deliver(cx, pr, action) {
+    if (action === 'qa' && this.buildPreview?.checking) return;
     if (this.busy || this.delivering || this.selected !== prKey(pr)) return;
     this.delivering = action;
     this.busy = true;
@@ -418,6 +453,7 @@ export default class Blockodile extends View {
   }
   load(cx, action, background = false) {
     if (this.busy || checking()) return;
+    if (action && this.buildPreview?.action === action && this.buildPreview.checking) return;
     this.drag = null;
     if (this.page === 'Board') {
       if (!action) {
@@ -746,6 +782,35 @@ export default class Blockodile extends View {
         }),
       );
     root.child(nav);
+    const preview = this.buildPreview;
+    if (this.pending && preview?.action === this.pending) {
+      const space = line()
+        .flex_wrap()
+        .py(8)
+        .child(
+          text(
+            preview.checking ? 'Checking build space…' : preview.label,
+            preview.low ? t.blocked : t.foreground,
+            13,
+          ).font_medium(),
+        );
+      if (preview.low)
+        space
+          .child(
+            button('build-postpone', 'Postpone', () => {
+              this.pending = null;
+            }),
+          )
+          .child(
+            button('build-cleanup', 'Review cleanup', (cx) => {
+              this.pending = null;
+              this.page = 'Settings';
+              this.preferences.section = 'cleanup';
+              this.load(cx);
+            }),
+          );
+      root.child(space);
+    }
     const ui = { line, button, text, t, spinner, click };
     if (this.page === 'Readiness') return root.child(this.readiness.render(ui, this));
     if (this.page === 'Wiki') return root.child(this.wiki.render(ui, this));
@@ -1200,7 +1265,10 @@ export default class Blockodile extends View {
             button(
               'quick-' + key,
               pos ? 'Start' : 'Resume',
-              () => request(pos ? 'start' : 'unpause', key),
+              (cx) => {
+                this.selected = key;
+                this.prepareBuild(cx, [pos ? 'start' : 'unpause', key]);
+              },
               pos === 1,
             ).w(78),
           );
@@ -1276,7 +1344,12 @@ export default class Blockodile extends View {
               .child(button('approve-' + key, 'Approve', () => request('approve', key), true))
               .child(button('skip-' + key, 'Skip', () => request('skip', key)));
           if (status === 'failed' && !r.pid && !r.prEnded)
-            actions.child(button('retry-' + key, 'Retry', () => request('retry', key)));
+            actions.child(
+              button('retry-' + key, 'Retry', (cx) => {
+                this.selected = key;
+                this.prepareBuild(cx, ['retry', key]);
+              }),
+            );
           if (r.flow?.number || running || ['flagged', 'failed'].includes(status))
             content.child(actions);
         }

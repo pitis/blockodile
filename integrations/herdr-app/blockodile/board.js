@@ -143,9 +143,7 @@ export function kanban(panel, rows, visible, ui) {
             button(
               'act-Start ticket',
               'Start ticket',
-              () => {
-                panel.pending = ['start', r.url];
-              },
+              (cx) => panel.prepareBuild(cx, ['start', r.url]),
               true,
             ),
           );
@@ -306,7 +304,7 @@ export function kanban(panel, rows, visible, ui) {
           panel.pending !== pending
         )
           return;
-        if (extra.kind === 'start') panel.pending = ['start', selected.url];
+        if (extra.kind === 'start') panel.prepareBuild(cx, ['start', selected.url]);
         if (extra.kind === 'cancel') reset();
         if (extra.kind === 'confirm') panel.load(cx, pending);
         cx.notify();
