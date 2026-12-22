@@ -31,7 +31,7 @@ const efforts = {
   xhigh: 'Extra high',
   max: 'Max',
 };
-const providers = { claude: 'Claude', codex: 'Codex', both: 'Both' };
+export const providers = { claude: 'Claude', codex: 'Codex', both: 'Both' };
 const list = (value) =>
   value
     .split(',')

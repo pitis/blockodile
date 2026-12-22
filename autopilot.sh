@@ -55,6 +55,7 @@ RUN_MINUTES=30  # how long a run may go before it's stopped and told to finish u
 RUN_MINUTES_BY_REPO=""  # a project's own, space separated: "owner/repo=60 ABC=45" (a tracker's project key)
 WIKI_DIR_BY_REPO=""  # a project's wiki folder when not .blockodile/wiki, space separated: "owner/repo=docs/vault"
 WRAP_UP_MINUTES=5  # how long it then has to push what it has
+PROVIDER_FALLBACK=0  # 1: a step whose provider is out of quota, signed out or down goes on with the other one, where the project allows it too
 PR_SCREENSHOTS=1  # a change you can see gets before and after screenshots on its PR; 0: it doesn't
 REVIEW_RULES=""  # what a review also looks for, in every project
 REVIEW_RULES_BY_REPO=""  # a project's own: "owner/repo: no debug logs | ABC: every fix has a test"
@@ -143,7 +144,7 @@ settings_shell() {
        providers:["OPERATION_PROVIDERS","providers"], codexHelperByRepo: ["CODEX_HELPER_BY_REPO", "helpers"],
        ticketModelByRepo: ["TICKET_MODEL_BY_REPO", "ticketmodels"], ticketPrRepos: ["TICKET_PR_REPOS", "word"],
        runModelByKind: ["RUN_MODEL_BY_KIND", "models"], runEffort: ["RUN_EFFORT", "word"], runEffortByKind: ["RUN_EFFORT_BY_KIND", "efforts"], runMinutes: ["RUN_MINUTES", "count0"], runMinutesByRepo: ["RUN_MINUTES_BY_REPO", "word"], wikiDirByRepo: ["WIKI_DIR_BY_REPO", "wikidirs"],
-       prScreenshots: ["PR_SCREENSHOTS", "flag"], reviewRules: ["REVIEW_RULES", "word"], reviewRulesByRepo: ["REVIEW_RULES_BY_REPO", "word"],
+       prScreenshots: ["PR_SCREENSHOTS", "flag"], providerFallback: ["PROVIDER_FALLBACK", "flag"], reviewRules: ["REVIEW_RULES", "word"], reviewRulesByRepo: ["REVIEW_RULES_BY_REPO", "word"],
        reviewRounds: ["REVIEW_ROUNDS", "count0"], reviewPriority: ["REVIEW_PRIORITY", "priority"], reviewSkillsByRepo: ["REVIEW_SKILLS_BY_REPO", "skills"],
        permissionMode: ["PERMISSION_MODE", "word"],
        contextWindowTokens: ["CONTEXT_WINDOW_TOKENS", "count0"], screenWithClaude: ["SCREEN_WITH_CLAUDE", "flag"],
@@ -1214,7 +1215,8 @@ project_config() {
     def flag: type=="boolean";
     def paths: type=="array" and length<=50 and all(.[]; type=="string" and length<=200 and test("\\A(?!(.*/)?\\.\\.(/|\\z))[^:\\s/,][^,\\p{Cc}]*\\z"));
     if length==1 and (.[0] |
-      fields(["providers","review","wiki","pullRequest"]) and
+      fields(["providers","providerFallback","review","wiki","pullRequest"]) and
+      opt("providerFallback"; flag) and
       opt("providers"; fields(["planning","implementation","fixing","wiki","processes","automations","chat"]) and all(.[]; IN("claude","codex"))) and
       opt("review"; fields(["enabled","provider","claude","codex","minimumPriority","maxFixRounds","skills"]) and
         opt("provider"; IN("claude","codex","both")) and
@@ -1931,7 +1933,17 @@ operation_of() {
 provider_failure() {
   put "$id" --arg t "$(now)" --arg n "$1" '.status="failed" | .note=$n | .finished=$t | del(.pid)'
   log "$id: $1"
+  if [ -n "${2:-}" ]; then
+    save_fault "$id" "$2"
+    if fall_back "$id" "$project"; then continue_after; return; fi
+  fi
   auto_ended "$id"; continue_after
+}
+
+# The provider the owner chose for this step alone, over the project's and this Mac's. Never over a reviewer the project sets.
+with_choice() {
+  jq -c --arg o "$2" --arg p "$(get "$1" .useProvider)" \
+    'if $p=="" then . elif $o=="review" then .review.provider//=$p else .providers[$o]=$p end'
 }
 
 # Select once from the same trusted snapshot used for the prompt. Never use
@@ -1945,8 +1957,12 @@ select_provider() {
     command -v claude >/dev/null || { provider_failure "Mention replies require Claude"; return 1; }
     return 0
   fi
-  local operation selected plan missing reason
-  operation="$(operation_of "$kind")" &&
+  local operation selected plan missing reason fault=""
+  operation="$(operation_of "$kind")" || { provider_failure "Invalid provider settings"; return 1; }
+  # A repository's own reviewer or review tool is a requirement. This Mac's default is a preference, and may be switched.
+  put "$id" --argjson fixed "$(jq --arg o "$operation" '$o=="review" and (.review.provider // .review.claude.command)!=null' <<<"$project")" \
+    'if $fixed then .providerRequired=true else del(.providerRequired) end'
+  project="$(with_choice "$id" "$operation" <<<"$project")" &&
     plan="$(provider_plan "$target" "$project")" &&
     selected="$(jq -ce --arg k "$operation" '.[$k]' <<<"$plan")" ||
     { provider_failure "Invalid provider settings"; return 1; }
@@ -1959,8 +1975,9 @@ select_provider() {
   if [ "$worker" = claude ]; then label="$(run_model "$id")"; fi
   put "$id" --arg p "$worker" --arg m "$label" '.provider=$p | .model=$m' || return 1
   if [ -n "$missing" ]; then
-    if [ -n "$reason" ]; then provider_failure "Missing $missing for $operation. $reason. Install $missing."
-    else provider_failure "Missing $missing for $operation. Install it or change Providers in Settings."; fi
+    fault="$(provider_fault "${missing%%,*}" /dev/null 127)"
+    if [ -n "$reason" ]; then provider_failure "Missing $missing for $operation. $reason. Install $missing." "$fault"
+    else provider_failure "Missing $missing for $operation. Install it or change Providers in Settings." "$fault"; fi
     return 1
   fi
   if [[ ! "$kind" =~ ^(ticket|review|findings)$ ]] && [ "$worker" != claude ] && [ "${#EXTRA_DENIED_TOOLS[@]}" -gt 0 ]; then
@@ -2046,6 +2063,7 @@ ticket_codex() {
     if [ "$mode" = review ]; then opts+=(review); fi
   fi
   local command=(env -i HOME="$HOME" PATH="$PATH" LANG="${LANG:-en_US.UTF-8}" BLOCKODILE_RUN="$id" BLOCKODILE_LOCAL_TICKET=1
+    BLOCKODILE_ERROR_FILE="$scratch/error"
     python3 -I "$HERE/hooks/ticket-process.py" "$seconds" "$bin" exec --ignore-user-config "${sandbox[@]}"
     --ephemeral --color never -c 'approval_policy="never"' -c allow_login_shell=false --disable unified_exec --disable multi_agent --disable shell_snapshot -c 'web_search="disabled"'
     -c 'shell_environment_policy.inherit="core"'
@@ -2160,6 +2178,7 @@ codex_ticket() {
     config="$tree/.blockodile/config.json"; project='{}'
     [ ! -L "$tree/.blockodile" ] && [ ! -L "$config" ] || break
     if [ -e "$config" ]; then project="$(project_config < "$config")" || break; fi
+    project="$(with_choice "$id" implementation <<<"$project")"
     why="Provider changed on main. Retry after refreshing the checkout."
     provider_plan "$repo" "$project" | jq -e '.implementation.provider=="codex"' >/dev/null || break
     put "$id" --argjson p "$project" '.project=$p' || break
@@ -2351,11 +2370,13 @@ codex_ticket() {
     kill -TERM "$session_pid" 2>/dev/null || :
     wait "$session_pid" 2>/dev/null || :
   fi
+  local fault; fault="$(provider_fault codex "$scratch/error" "$rc")"
   rm -rf "$scratch"
-  guards_hold "$id" after || { status=failed; why="Guard files changed"; }
+  guards_hold "$id" after || { status=failed; why="Guard files changed"; fault=""; }
   if [ "$status" = failed ] && (( limit > 0 && SECONDS >= start + limit * SECONDS_PER_MINUTE )); then
-    why="Ticket timed out after $limit minutes"
+    why="Ticket timed out after $limit minutes"; fault="$(provider_fault codex /dev/null 124)"
   fi
+  if [ "$status" = failed ] && [ "$rc" != 0 ] && [ -n "$(jq -r .why <<<"$fault")" ]; then why="$(jq -r '.why | rtrimstr(".")' <<<"$fault")"; fi
   if [ "$status" = failed ] && [ -n "$tree" ]; then why+=". Inspect $tree"; fi
   jq -nc --arg msg "$why" --arg answer "$answer" '{type:"result",result:($answer+"\n"+$msg)}' >> "$logf"
   put "$id" --arg s "$status" --arg n "$why" --arg t "$(now)" 'if .status=="running" then .status=$s | .note=$n | .finished=$t | del(.pid) else . end'
@@ -2363,10 +2384,14 @@ codex_ticket() {
   if [ "$status" = done ] && [ -n "$url" ]; then
     provider tickets review "$ticket_key" >/dev/null || log "$id: review column update failed"
     # Board transition only. The ticket already used its review before publishing.
-    put "$id" 'del(.deliverySource,.verified,.publication,.reviewDigest)'
+    put "$id" 'del(.deliverySource,.verified,.publication,.reviewDigest,.useProvider,.tried)'
   fi
   log "$id Codex $status: $why"
   ledger "$id" "$status"
+  if [ "$status" = failed ] && [ -n "$fault" ]; then
+    save_fault "$id" "$fault"
+    if fall_back "$id" "$project"; then continue_after; return; fi
+  fi
   notify "$id $status" "$why" "$(get "$id" .url)"
   continue_after
 }
@@ -2390,11 +2415,14 @@ work() {
   if [ "$(get "$id" .kind)" = ticket ] && [ "$(ticket_done "$id")" = true ]; then
     drop_closed "$id"; notify "$id not run" "Its ticket is closed" "$(get "$id" .url)"; continue_after; return
   fi
-  local reviewer=claude verified_review="" toolkit="" native_codex=""
+  local reviewer=claude verified_review="" toolkit="" native_codex="" fault=""
+  . "$HERE/hooks/provider-failure.sh" || return 1
+  keep_acted "$id"
+  put "$id" 'del(.failure)'
   kind="$(get "$id" .kind)"
   resume_msg="$(get "$id" .resumeMsg)"
   # Work that starts over after its PR ended: the old PR would end this run too.
-  [ "$kind" != ticket ] || [ -n "$resume_msg" ] || put "$id" 'if .prEnded!=null then del(.prs,.prEnded) else . end'
+  [ "$kind" != ticket ] || [ -n "$resume_msg" ] || put "$id" 'if .prEnded!=null then del(.prs,.prEnded,.acted,.useProvider,.tried) else . end'
   local ticket_model="" ticket_helper=gpt-6-luna helper_pair helper_repo target previous original_key=""
   local worker=claude project='{}' repo base raw rules=""
   target="$(project_of "$id")"
@@ -2652,6 +2680,8 @@ work() {
     local failure="" project_tmp
     project_tmp="$(mktemp -d)" || exit 1
     run_project_review "$id" "$reviewer" "$project_tmp" || rc=$?
+    # In Both mode, what the provider reported comes before a reviewer's own failure.
+    [ "$rc" = 0 ] || fault="$(cat "$project_tmp"/fault-* 2>/dev/null | jq -cs 'sort_by(.kind=="task") | first // empty')"
     rm -rf "$project_tmp"
     if [ "$rc" != 0 ]; then
       review_stage Interrupted
@@ -2685,6 +2715,7 @@ work() {
     if [ -n "$held" ]; then rc=1
     elif [ "$limit" != 0 ] && [ "$left" -le 0 ]; then rc=124
     else turn "$left" "$logf" "${claude[@]}" "$(cat "$HERE/prompts/findings-check.md")" --resume "$sid" "${args[@]}" || rc=$?; fi
+    [ "$rc" = 0 ] || [ -n "$held" ] || fault="$(provider_fault claude "$logf" "$rc")"  # before the line below, which reads as an answer
     [ "$rc" = 0 ] && [ "$(grep -c '"type":"result"' "$logf")" -gt "$answers" ] || jq -nc --arg r "AUTOPILOT: FAILED its second pass didn't finish (rc=$rc), so its candidates aren't shown" '{type: "result", result: $r}' >> "$logf"
   fi
   [ -n "$held" ] || guards_hold "$id" after || true
@@ -3829,8 +3860,10 @@ finalize() {
   esac
   [ "$(get "$id" .status)" = cancelled ] && status=cancelled
   auto_changed "$id"
+  if [ "$status" = failed ] && [ -z "$fault" ]; then fault="$(provider_fault "${worker:-claude}" "$logf" "" "$out_of_time")"; fi
   # API overloaded / 5xx mid-run isn't the run's fault: resume the same session after 2 minutes, twice at most.
-  if [ "${reviewer:-claude}" = claude ] && [ -z "${toolkit:-}" ] && [ "$status" = failed ] && [ -z "$out_of_time" ] && grep -qE '"terminal_reason":"api_error"|API Error: (5[0-9][0-9]|Overloaded)' "$logf" \
+  # A used-up limit or a lost sign-in is no better in 2 minutes.
+  if [[ "$(jq -r '.kind // ""' <<<"$fault")" != @(quota|signin) ]] && [ "${reviewer:-claude}" = claude ] && [ -z "${toolkit:-}" ] && [ "$status" = failed ] && [ -z "$out_of_time" ] && grep -qE '"terminal_reason":"api_error"|API Error: (5[0-9][0-9]|Overloaded)' "$logf" \
      && [ "$(get "$id" '.apiRetries // 0')" -lt 2 ]; then
     put "$id" --arg c "${cost:-0}" '.status="queued" | .apiRetries=((.apiRetries // 0) + 1) | .cost=((.cost // 0) + ($c|tonumber)) | del(.pid)
       | .resumeMsg="The previous turn was cut off by an API error, not by anything you did. Check where you are (git status, the PR) and continue exactly where you stopped. End with the AUTOPILOT line."'
@@ -3841,6 +3874,7 @@ finalize() {
   fi
   note="${marker#AUTOPILOT: }"; [ -n "$note" ] || note="no result marker (rc=$rc)"
   [ -n "$marker" ] || [ -z "$out_of_time" ] || note="out of time, and it didn't finish up: its worktree has what it got to"
+  if [ "$status" = failed ] && [ -n "$(jq -r '.why // ""' <<<"$fault")" ]; then note="$(jq -r .why <<<"$fault")"; fi
   prs="$(grep -oE 'https?://[^ )>"]+' <<<"$marker" | sed 's/[,.;]*$//' | jq -Rsc 'split("\n") | map(select(. != ""))')"
   # A ticket run that ended done, whose PR changed files in a repository with a wiki and nothing in the wiki's folder, isn't
   # finished (#37): sent back once with one line, as this repo's own Stop hook blocks once per branch. Its DONE line, PRs and
@@ -3870,9 +3904,14 @@ finalize() {
     [ -n "$unfinished" ] && { status=failed; note="FAILED it said DONE, but $unfinished"; log "$id: $note"; }
   fi
   put "$id" --arg s "$status" --arg n "$note" --arg c "${cost:-0}" --arg t "$(now)" --argjson p "$prs" \
-    '.status=$s | .note=$n | .cost=((.costSoFar // 0) + ($c|tonumber)) | .finished=$t | .prs=(if ($p|length) > 0 then $p else .prs end) | del(.pid, .apiRetries, .prEnded, .ticketClosed, .wikiDone, .costSoFar)'
+    '.status=$s | .note=$n | .cost=((.costSoFar // 0) + ($c|tonumber)) | .finished=$t | .prs=(if ($p|length) > 0 then $p else .prs end) | del(.pid, .apiRetries, .prEnded, .ticketClosed, .wikiDone, .costSoFar)
+      | if .status=="done" and .kind!="ticket" then del(.useProvider,.tried) else . end' # a ticket's session can still be replied to
   log "$id $status: $note (\$$cost)"
   ledger "$id" "$status" "${cost:-0}"
+  if [ "$status" = failed ] && [ -n "$fault" ]; then
+    save_fault "$id" "$fault"
+    if fall_back "$id" "$project"; then continue_after; return 0; fi
+  fi
   [ "$status" = cancelled ] || auto_ended "$id"  # cancel writes that line: the worker it stops rarely gets here
   if [ "$(get "$id" .kind)" = ticket ]; then
     key="$(get "$id" .key)"
@@ -4052,7 +4091,7 @@ codex_call() {
   rm -f "$dir/output"
   mkdir -p "$dir/empty" || return 1
   BLOCKODILE_RUN="${id:-review}" "$bin" exec --sandbox read-only --ephemeral --ignore-user-config \
-    --skip-git-repo-check -C "$dir/empty" "${opts[@]}" "${mode[@]}" -o "$dir/output" - < "$dir/input" >/dev/null 2>>"$STATE/autopilot.log" &
+    --skip-git-repo-check -C "$dir/empty" "${opts[@]}" "${mode[@]}" -o "$dir/output" - < "$dir/input" >/dev/null 2>"$dir/stderr" &
   pid=$!
   if (( seconds > 0 )); then
     ( sleep "$seconds"; kill -TERM "$pid" 2>/dev/null && sleep 5 && kill -KILL "$pid" 2>/dev/null ) >/dev/null 2>&1 &
@@ -4060,6 +4099,8 @@ codex_call() {
   fi
   wait "$pid" || rc=$?
   if [ -n "$dog" ]; then pkill -P "$dog" 2>/dev/null; kill "$dog" 2>/dev/null; fi
+  cat "$dir/stderr" >> "$STATE/autopilot.log"
+  if [ "$rc" = 0 ]; then rm -f "$dir/stderr"; fi  # what's left is why it stopped
   [ "$rc" = 0 ] && [ -s "$dir/output" ]
 }
 
@@ -4199,7 +4240,13 @@ review_reader() {
     Claude) claude_findings || failed=1 ;;
   esac
   review_stage "$name finished" "$(now)" "$failed"
-  [ -z "$failed" ] || return 1
+  if [ -n "$failed" ]; then
+    local late="" said="$dir/stderr"
+    if (( limit > 0 && SECONDS - t0 >= limit * SECONDS_PER_MINUTE )); then late=1; fi
+    [ "$name" != Claude ] || said="$(ls -t "$dir"/turn-* 2>/dev/null | head -1)"
+    provider_fault "${name,,}" "$said" "" "$late" > "$dir/fault-$name"
+    return 1
+  fi
   put "$id" --arg k "$review_key" --arg n "$name" --slurpfile result "$file" '
     if .reviewResume.key==$k and .status=="running" then .reviewResume[$n]=$result[0] else empty end'
 }
@@ -4372,6 +4419,9 @@ auto_review() {
   [[ "$sha" =~ ^[A-Za-z0-9]{4,64}$ ]] && [ "$sha" != "$(jq -r '.head // ""' "$f")" ] || return 0
   if [ "$sha" = "$(get "$id" .sha)" ]; then
     [ "$(get "$id" .note)" != "worker died" ] || return 0
+    # Its one more try is worth something only once the limit has reset.
+    local until; until="$(get "$id" .failure.retryAt)"
+    [[ -z "$until" || "$until" < "$(now)" ]] || return 0
     [ "$(get "$id" .status)" = failed ] && [ "$(get "$id" .retried)" != "$sha" ] || return 0
     prior="$(item "$id")"; again="$sha"; manual="$(get "$id" .manual)"
   fi
@@ -4419,7 +4469,7 @@ queue_findings_locked() {
     put "$id" --arg t "$(now)" '
       if .status=="failed" then
         .reviewRequested //= .queued | .queued=$t | .status="queued" | .manual=true |
-        del(.note,.finished,.reviewProgress,.session,.resumeMsg,.questions)
+        del(.note,.finished,.reviewProgress,.session,.resumeMsg,.questions,.failure,.useProvider,.tried)
       else empty end' || return 1
     log "$id queued: Retry review"
     detach "$BASH" "$SELF" _continue
@@ -5270,8 +5320,17 @@ main() {
         put "$2" --argjson was "$was" '$was'
         echo "Herdr didn't start it, so nothing was sent (herdr.log says why)"; exit 1
       fi ;;
-    retry) valid_id "$2"; { [ "$(get "$2" .status)" != flagged ] || confirm_approval "$2"; } || exit 1; put "$2" --arg t "$(now)" 'if .reviewResume then .reviewRequested //= .queued | .queued=$t else . end | if .kind=="ticket" and .prEnded!=null then del(.prs) else . end  # its old PR is over, and would end the new run too
-      | .status="queued" | del(.note, .session, .resumeMsg, .prEnded, .ticketClosed, .manual, .questions)' && echo "$2 queued" ;;
+    # --with <provider>: this step alone, by the one its failure offers. Without it, the configured one again.
+    retry) valid_id "$2"; { [ "$(get "$2" .status)" != flagged ] || confirm_approval "$2"; } || exit 1
+      local with="" SWITCH_JQ=.
+      if [ -n "${3:-}" ]; then
+        with="${4:-}"
+        [ "$3" = --with ] && jq -e --arg p "$with" '.status=="failed" and ((.failure.switch // []) | index($p)!=null)' "$(item "$2")" >/dev/null ||
+          { echo "$2 can't switch to ${with:-that}: see what its failure offers" >&2; exit 1; }
+        . "$HERE/hooks/provider-failure.sh" || exit 1
+      fi
+      put "$2" --arg with "$with" --arg t "$(now)" "if \$with==\"\" then (if .verified or .publication then . else del(.useProvider,.tried) end) else $SWITCH_JQ end | "'if .reviewResume then .reviewRequested //= .queued | .queued=$t else . end | if .kind=="ticket" and .prEnded!=null then del(.prs) else . end  # its old PR is over, and would end the new run too
+      | .status="queued" | del(.note, .session, .resumeMsg, .prEnded, .ticketClosed, .manual, .questions, .failure)' && echo "$2 queued" ;;
     skip) valid_id "$2"; put "$2" '.status="skipped"' && echo "$2 skipped" ;;
     order) order_item "${2:-}" "${3:-}" "${4:-1}" ;;
     # On from now: what came while off is left alone (the next read only notes the time).

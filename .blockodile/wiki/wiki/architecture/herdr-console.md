@@ -4,7 +4,7 @@ project: blockodile
 tags: [herdr, cli, autopilot]
 created: 2026-12-17
 updated: 2026-12-22
-sources: [hooks/session-recovery.sh, test/session-recovery.sh, integrations/herdr-app/blockodile/reviews.js, hooks/codex-operation.sh, hooks/operation-tool.py, test/operation-providers.sh, integrations/herdr-app/blockodile/settings-store.mjs, Makefile, apps/cli/src/commands/herdr.ts, apps/cli/src/commands/apply.ts, autopilot.sh, hooks/remove-ticket.sh, hooks/ticket-sync.sh, test/ticket-sync.sh, integrations/herdr-app/blockodile/workflow.js, hooks/herdr-console.sh, apps/terminal-pr/src/terminal_pr.rs, integrations/herdr-app/blockodile/main.js, test/herdr-console.sh]
+sources: [hooks/provider-failure.sh, test/provider-failure.sh, hooks/session-recovery.sh, test/session-recovery.sh, integrations/herdr-app/blockodile/reviews.js, hooks/codex-operation.sh, hooks/operation-tool.py, test/operation-providers.sh, integrations/herdr-app/blockodile/settings-store.mjs, Makefile, apps/cli/src/commands/herdr.ts, apps/cli/src/commands/apply.ts, autopilot.sh, hooks/remove-ticket.sh, hooks/ticket-sync.sh, test/ticket-sync.sh, integrations/herdr-app/blockodile/workflow.js, hooks/herdr-console.sh, apps/terminal-pr/src/terminal_pr.rs, integrations/herdr-app/blockodile/main.js, test/herdr-console.sh]
 ---
 
 # Herdr console
@@ -67,6 +67,20 @@ the run again, behind a confirmation. It is also there beside Resume session, in
 recorded it is recognised by its parent and digest, and resumes. No unattended
 replay of a fix, push or approval happens on startup. The background check refreshes Reviews' data
 without moving the reader. The Board tab always opens the Board.
+
+A failed run keeps `.failure`: its `kind` (`quota`, `signin`, `outage`, `cli`, `timeout` or `task`), the
+provider, `retryAt` when Claude reports a reset, and what can go on. `hooks/provider-failure.sh` reads it only
+from the provider: Claude's `result`, assistant `error` and `rate_limit_event` records, and an
+`ERROR:` line in Codex's last five. A tool's output never counts. `.failure.switch` names the provider that can run this step
+instead. It is empty for a reviewer set in the repository's `review.provider`, for Both, for fixes and Wiki
+(Codex has no GitHub login), for a saved publication, for a provider already in `.tried`, and once Claude used
+a tool that may change something: a fresh run could open a second PR, so `.failure.resume` offers its session. `.acted` remembers that
+across retries until the ticket starts over after its PR ended.
+`retry <id> --with <provider>` sets `.useProvider`, which overrides the project's choice for that step and is
+cleared when it is done or retried without it. A used-up limit skips the 2-minute retry an overloaded API gets, and
+a PR reviewed by itself waits for `retryAt` before its one more try. `providerFallback` must be true in this Mac's
+settings and in the project's trusted configuration for a switch without a click. Other queued runs still
+start while a provider is out of quota, and fail with the same reason.
 
 Board reads the configured tracker. Queue and Reviews poll the engine's JSON while idle.
 Row shortcuts resolve against the displayed page. Settings open the same guarded files in

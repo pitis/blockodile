@@ -29,7 +29,7 @@ codex_operation() {
   printf '%s\n' "$prompt" > "$dir/input" || rc=1
   if [ "$rc" = 0 ] && decision="$(jq -n --rawfile prompt "$dir/input" --arg cwd "$WORKSPACE" '{prompt:$prompt,cwd:$cwd}' |
     BLOCKODILE_RUN="$id" "$BLOCKODILE_BIN" hook codex UserPromptSubmit)" && [ -z "$decision" ]; then
-    env -i HOME="$HOME" PATH="$PATH" LANG="${LANG:-en_US.UTF-8}" BLOCKODILE_RUN="$id" \
+    env -i HOME="$HOME" PATH="$PATH" LANG="${LANG:-en_US.UTF-8}" BLOCKODILE_RUN="$id" BLOCKODILE_ERROR_FILE="$dir/error" \
       python3 -I "$HERE/hooks/ticket-process.py" "$((limit * SECONDS_PER_MINUTE))" "$bin" exec \
       --ignore-user-config --strict-config --ephemeral --skip-git-repo-check -C "$dir/empty" \
       --sandbox read-only --disable shell_tool --disable unified_exec --disable multi_agent --disable shell_snapshot \
@@ -54,6 +54,7 @@ codex_operation() {
     [ "$rc" != 124 ] || timeout=1
     [ "$rc" != 0 ] || rc=1
   fi
+  if [ "$rc" != 0 ]; then fault="$(provider_fault codex "$dir/error" "$rc")"; fi
   rm -rf "$dir"
   if [ "$rc" != 0 ]; then
     jq -nc --arg rc "$rc" '{type:"result",result:("AUTOPILOT: FAILED Codex unavailable, blocked or interrupted (exit "+$rc+")")}' >> "$logf"

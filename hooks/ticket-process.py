@@ -5,6 +5,7 @@ import signal
 import subprocess
 import sys
 import threading
+from collections import deque
 
 
 def cancel(*_):
@@ -13,9 +14,11 @@ def cancel(*_):
 
 def read_banner(stream):
     # Codex stderr includes the prompt and command output. Keep only the startup model.
+    # Codex says why it stopped at the end: an earlier error can be a command's.
     model = None
     header = True
     for line in stream:
+        last.append(line.rstrip()[:1000] + b"\n")
         if not header:
             continue
         if line.startswith(b"model:"):
@@ -106,6 +109,8 @@ def diagnostics(path):
 if sys.argv[1] == 'diagnostics':
     sys.exit(diagnostics(sys.argv[2]))
 
+last = deque(maxlen=5)
+error_file = os.environ.pop("BLOCKODILE_ERROR_FILE", None)
 signal.signal(signal.SIGTERM, cancel)
 seconds = int(sys.argv[1])
 argv = sys.argv[2:]
@@ -121,6 +126,9 @@ with subprocess.Popen(argv, cwd=cwd, start_new_session=True,
         code = child.wait(timeout=seconds or None)
         if codex:
             reader.join(1)
+            if code and error_file:
+                with open(error_file, "wb") as out:
+                    out.writelines(list(last))
         sys.exit(code)
     except subprocess.TimeoutExpired:
         sys.exit(124)
