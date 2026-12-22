@@ -34,6 +34,9 @@ export FAKE_GH_STATE=MERGED
 # Existing installations without a per-project choice now preview only.
 kept
 preview() { ./autopilot.sh cleanup acme/web; }
+git -C "$tree" switch -q --orphan autopilot/unborn
+preview | jq -e 'any(.trees[]; .id=="T-1" and .token==null and (.why|contains("HEAD")))'
+git -C "$tree" switch -q "$FAKE_GH_BRANCH"
 token="$(preview | jq -er '.trees[] | select(.id=="T-1" and .why==null) | .token')"
 test -d "$tree"
 FAKE_GH_FAIL=headRefName preview | jq -e '.trees[0].why | contains("verify")'
@@ -80,7 +83,7 @@ kept
 jq 'del(.pid)' "$item" > "$tmp/new" && mv "$tmp/new" "$item"
 echo '{"kind":"ticket","id":"old","repo":"acme/web","status":"failed","note":"worker died"}' > "$tmp/state/items/old.json"
 preview | jq -e '.sessions[0].id=="old"'
-echo '{"kind":"ticket","id":"lost","key":"T-3","status":"failed","pid":99999999,"prs":["https://github.com/acme/api/pull/12","https://github.com/acme/web/pull/11"]}' > "$tmp/state/items/lost.json"
+echo '{"kind":"ticket","id":"lost","key":"T-3","status":"failed","note":"worker died","pid":99999999,"prs":["https://github.com/acme/api/pull/12","https://github.com/acme/web/pull/11"]}' > "$tmp/state/items/lost.json"
 ./autopilot.sh json >/dev/null
 jq -e '.abandoned and .pid==null' "$tmp/state/items/lost.json"
 preview | jq -e 'any(.sessions[]; .id=="lost" and .why=="Takeover disconnected")'

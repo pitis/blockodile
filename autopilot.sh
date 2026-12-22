@@ -2893,13 +2893,12 @@ cleanup_session_matches() {
 }
 
 cleanup_sessions() {
-  local id why
+  local id
   for id in $(ids_where '.note=="worker died" or .abandoned or .pid!=null or .status=="running"'); do
     alive "$id" && continue
     cleanup_session_matches "$id" "$1" || continue
-    why="Worker stopped"
-    if [ "$(get "$id" .status)" != running ] && [ "$(get "$id" .note)" != "worker died" ]; then why="Takeover disconnected"; fi
-    jq -c --arg why "$why" '{id,title,status,why:$why}' "$(item "$id")" || return 1
+    jq -c '{id,title,status,why:(if .status!="running" and (.abandoned or .pid!=null)
+      then "Takeover disconnected" else "Worker stopped" end)}' "$(item "$id")" || return 1
   done
   return 0
 }
@@ -2928,14 +2927,15 @@ clean_merged_worktrees() {
           checked=1
         fi
       fi
-      branch="$(disk_branch "$path")" || continue
-      head="$(disk_git -C "$path" rev-parse --verify HEAD 2>/dev/null)" || continue
-      users="$(disk_users "${path##*/}" "$branch" "${clone##*/}")" || continue
-      id="$(awk -F '\t' '$2=="folder"{print $1}' <<<"$users")"
-      why=""; key=""
-      if [[ ! "$id" =~ ^[A-Za-z0-9._-]+$ ]] ||
-         ! before="$(jq -ce --arg id "$id" 'select(.id==$id)' "$(item "$id")")"; then
+      id=""; why=""; key=""
+      if ! branch="$(disk_branch "$path")"; then why="Could not read the Git branch"
+      elif ! users="$(disk_users "${path##*/}" "$branch" "${clone##*/}")"; then why="Could not verify ownership"
+      elif ! id="$(awk -F '\t' '$2=="folder"{print $1}' <<<"$users")" ||
+           [[ ! "$id" =~ ^[A-Za-z0-9._-]+$ ]] ||
+           ! before="$(jq -ce --arg id "$id" 'select(.id==$id)' "$(item "$id")")"; then
         why="No unique owning run"; id=""
+      elif ! head="$(disk_git -C "$path" rev-parse --verify HEAD 2>/dev/null)"; then
+        why="Could not verify the checkout commit (HEAD)"
       elif ! why="$(disk_why worktree "$path" "$id")"; then why="Could not verify local work"
       elif [ -n "$why" ]; then :
       elif ! jq -e '.prEnded=="merged" and .pid==null and ((.status | IN("done","skipped")) or (.kind=="ticket" and .status=="failed"))' <<<"$before" >/dev/null; then

@@ -662,3 +662,7 @@ The [[wiki/architecture/herdr-console|provider fixture]] marks only its two fake
 ## [2026-12-22 03:37] change | Preview cleanup and recover abandoned sessions (#57)
 
 [[wiki/architecture/disk-use|Cleanup]] defaults to preview per project. Herdr explains kept worktrees and links stopped workers and disconnected takeovers back to Queue.
+
+## [2026-12-22 03:54] fix | Cleanup preview review (#114)
+
+[[wiki/architecture/disk-use|Cleanup]] shows a reason for unreadable checkout revisions. A disconnected takeover takes precedence over an earlier worker failure.
