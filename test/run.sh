@@ -2329,6 +2329,16 @@ FAKE_GH_COMMENTS="$T/accepted.json" check
 eq "recovery records the actual publication time" Published "$(jq -r '.reviewProgress.stages[-1].name' "$FI21")"
 eq "a lost comment response recovers the first post by its marker" 922 "$(fd21 .comment)"
 hasnt "the summary is never created twice" "issues/21/comments -f body" "$(gh_calls)"
+# The desired summary is back to its original hash, but the intervening edit may have landed.
+jq '.pendingSummary="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" | .postFailed=true' "$FD21" > "$T/uncertain" && mv "$T/uncertain" "$FD21"
+check
+eq "a matching old checksum cannot hide an uncertain edit" null "$(fd21 .pendingSummary)"
+has "the requested content is restored in place" "issues/comments/922 -f body" "$(gh_calls)"
+own '{"auto":true,"findings":[],"rounds":2}'
+jq '.status="failed" | .since="sha10" | .reviewResume={key:"old"} | .retried=.sha' "$FI21" > "$T/retry" && mv "$T/retry" "$FI21"
+"$A" findings acme/web#21 >/dev/null
+eq "Retry review preserves scope, ownership and both retry limits" "sha10|true|sha12|2" \
+  "$(jq -r '[.since,.auto,.retried]|join("|")' "$FI21")|$(fd21 .rounds)"
 toolkit_cfg='{"review":{"provider":"claude","claude":{"command":"/pr-review-toolkit:review-pr"}}}'
 own; FAKE_REVIEW_DIFF="+ghp_$(printf 'a%.0s' {1..36})" FAKE_GH_CONFIG="$toolkit_cfg" run findings-acme-web-21 "$clean"
 eq "a possible credential stops review before sending the diff" failed "$(jq -r .status "$FI21")"

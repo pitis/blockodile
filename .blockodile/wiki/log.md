@@ -678,3 +678,7 @@ The [[wiki/architecture/herdr-console|provider fixture]] marks only its two fake
 ## [2026-12-22 04:41] update | Review recovery and timing (#108)
 
 [[wiki/architecture/auto-review|Project reviews]] retain verified readers across retries, time dispatch and publication, and reconcile interrupted GitHub summary writes. Herdr shows timing and offers Retry review on failed findings runs.
+
+## [2026-12-22 04:51] fix | Preserve retry scope and reconcile uncertain summary edits (#116)
+
+Retry review requeues the failed item in place. Only a new review resets fix rounds. A pending summary is reconciled even when the desired content matches the last confirmed checksum.

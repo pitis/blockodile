@@ -4090,7 +4090,7 @@ review_stage() {
     if $name=="Prepare" then .reviewProgress={
       ciSeconds:(.ciWaitSeconds // 0),
       retrySeconds:(try ((.queued|fromdateiso8601)-(.reviewRequested|fromdateiso8601)) catch null),
-      stages:[],retry:(.reviewResume!=null or .retried!=null),
+      stages:[],retry:(.reviewRequested!=null or .retried!=null),
       queueSeconds:(try ([0,(((.reviewDispatch // .started)|fromdateiso8601)-(.queued|fromdateiso8601)-(.ciWaitSeconds // 0))]|max) catch null)}
     else . end |
     if $name=="Published" or $name=="Interrupted" then
@@ -4353,15 +4353,24 @@ queue_findings() (
 )
 
 queue_findings_locked() {
-  local repo="$1" n="$2" id tmp f prior=/dev/null
+  local repo="$1" n="$2" id tmp f
   id="findings-$(id_for "$repo")-$n"
   case "$(get "$id" .status)" in running|queued|paused) echo "$id is already $(get "$id" .status)" >&2; return 1 ;; esac
-  [ "$(get "$id" .status)" != failed ] || prior="$(item "$id")"
+  # Retry the failed request in place. Only a new review resets the fix budget.
+  if [ "$(get "$id" .status)" = failed ]; then
+    put "$id" --arg t "$(now)" '
+      if .status=="failed" then
+        .reviewRequested //= .queued | .queued=$t | .status="queued" | .manual=true |
+        del(.note,.finished,.reviewProgress,.session,.resumeMsg,.questions)
+      else empty end' || return 1
+    log "$id queued: Retry review"
+    detach "$BASH" "$SELF" _continue
+    return
+  fi
   tmp="$(mktemp "$ITEMS/$id.json.XXXXXX")" || return 1
-  jq -n --slurpfile prior "$prior" --arg id "$id" --arg r "$repo" --argjson n "$n" --arg t "$(now)" \
+  jq -n --arg id "$id" --arg r "$repo" --argjson n "$n" --arg t "$(now)" \
     '{id: $id, kind: "findings", repo: $r, number: $n, url: "https://github.com/\($r)/pull/\($n)", status: "queued",
-      queued: $t, manual: true} + (if $prior[0].reviewResume then
-        {reviewResume:$prior[0].reviewResume,reviewRequested:($prior[0].reviewRequested // $prior[0].queued)} else {} end)' > "$tmp" && mv "$tmp" "$(item "$id")" || { rm -f "$tmp"; echo "couldn't write $id" >&2; return 1; }
+      queued: $t, manual: true}' > "$tmp" && mv "$tmp" "$(item "$id")" || { rm -f "$tmp"; echo "couldn't write $id" >&2; return 1; }
   # You asked: on a PR reviewed by itself, its findings may be fixed again (REVIEW_ROUNDS).
   f="$(findings_file "$repo" "$n")"; [ "$(jq -r '.auto // false' "$f" 2>/dev/null)" != true ] || put_file "$f" -c '.rounds = 0 | del(.idle)'
   log "$id queued: Review now"
@@ -4571,7 +4580,7 @@ summary_post() {
   body="$(jq -r --argjson max "$(review_rounds "$id")" --arg fix "$st" "$SUMMARY_JQ" "$f" 2>>"$STATE/autopilot.log")" && [ -n "$body" ] \
     || { log "$1#$2: its review's summary couldn't be written"; return 0; }
   sum="$(sha256 <<<"$body" | cut -d' ' -f1)"
-  [ "$sum" != "$(jq -r '.posted // ""' "$f")" ] || return 0
+  jq -e --arg sum "$sum" '.posted==$sum and .pendingSummary==null and .postFailed!=true' "$f" >/dev/null && return 0
   # A delayed retry of a managed review must still describe the live revision.
   if jq -e '.reviewProgress!=null' "$(item "$id")" >/dev/null; then
     provider code pr-head "$1" "$2" | jq -e --arg h "$(jq -r '.failed.sha // .head' "$f")" --arg b "$(get "$id" .baseSha)" '
