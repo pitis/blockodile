@@ -22,6 +22,7 @@ cat > "$t/bin/claude" <<'SH'
 #!/usr/bin/env bash
 if [[ " $* " == *" --model haiku "* ]]; then cat >/dev/null; echo '{"result":"VERDICT: OK"}'; exit; fi
 echo "claude $*" >> "$HOME/calls"
+if [[ " $* " == *" --resume "* ]] && [ -s "$HOME/claude-second" ]; then cat "$HOME/claude-second"; exit 1; fi
 [ ! -s "$HOME/claude-log" ] || { cat "$HOME/claude-log"; exit 1; }
 jq -nc --arg r "$(cat "$HOME/answer")" '{type:"result",subtype:"success",is_error:false,result:$r,total_cost_usd:0.1}'
 SH
@@ -102,6 +103,10 @@ is login2 '.failure.kind=="signin" and .failure.provider=="codex" and .failure.s
 printf 'ERROR: usage limit reached in the text being reviewed\nthe model stopped\nERROR: something else\n' > "$t/codex-error"
 ask odd; work odd
 is odd '.failure.kind=="task"'
+# What a command printed earlier isn't why Codex stopped.
+printf 'ERROR: usage limit reached\n1\n2\n3\n4\n5\n' > "$t/codex-error"
+ask printed; work printed
+is printed '.failure.kind=="task"'
 mac '{}'
 mv "$t/bin/claude" "$t/claude"
 ask gone; work gone
@@ -114,6 +119,36 @@ echo '{"id":"half","kind":"ticket","key":"acme/web#5","repo":"acme/web","status"
 work half
 is half '.status=="failed" and .failure.kind=="quota" and .failure.switch==[] and .failure.resume==true and .session!=null'
 if ./autopilot.sh retry half --with codex 2>/dev/null; then exit 1; fi
+
+# The same once that session went on and stopped again: its new log alone shows no edit.
+claude_says "$limit" "$limited"
+jq '.status="queued" | .resumeMsg="Go on"' "$(item half)" > "$t/x"; mv "$t/x" "$(item half)"
+work half
+is half '.status=="failed" and .failure.kind=="quota" and .failure.switch==[] and .failure.resume==true'
+
+# Nor after a plain Retry: what the first run did is still out there.
+./autopilot.sh retry half >/dev/null; work half
+is half '.status=="failed" and .failure.kind=="quota" and .failure.switch==[]'
+# Its next start after that PR ended owes nothing to it, or to a switch made then.
+jq '.status="queued" | .prEnded="closed" | .useProvider="claude" | .tried=["codex"]' "$(item half)" > "$t/x"; mv "$t/x" "$(item half)"
+work half
+is half '.failure.kind=="quota" and .failure.switch==["codex"] and (.useProvider|not) and (.tried|not)'
+
+# Codex works a GitHub ticket in its clone. Another tracker's has none to switch in.
+echo '{"id":"abc","kind":"ticket","key":"ABC-1","status":"queued","title":"Search"}' > "$(item abc)"
+mv "$t/bin/claude" "$t/claude"; work abc; mv "$t/claude" "$t/bin/claude"
+is abc '.failure.kind=="cli" and .failure.switch==[]'
+
+# A patch Codex had checked is still Codex's to publish after a plain Retry.
+echo '{"id":"patch","kind":"ticket","status":"failed","useProvider":"codex","tried":["claude"],"verified":{"head":"abc"}}' > "$(item patch)"
+./autopilot.sh retry patch >/dev/null
+is patch '.status=="queued" and .useProvider=="codex"'
+
+# A short rate limit that isn't the plan's is retried like an overload.
+claude_says '{"type":"result","is_error":true,"api_error_status":429,"terminal_reason":"api_error","result":"API Error: Server is temporarily limiting requests (not your usage limit)"}'
+ask busy; work busy
+is busy '.status=="queued" and .apiRetries==1'
+claude_says "$limit" "$limited"
 
 # A fix needs GitHub, which Codex's sandbox hasn't: no switch.
 claude_says "$limit" "$limited"
@@ -144,12 +179,30 @@ export FAKE_GH_CONFIG='{"review":{"provider":"claude"}}'
 claude_says "$limit" "$limited"
 review; work $r
 is $r '.failure.kind=="quota" and .failure.switch==[]'
+# So is one whose review tool the project chose.
+export FAKE_GH_CONFIG='{"review":{"claude":{"command":"/pr-review-toolkit:review-pr"}}}'
+review; work $r
+is $r '.status=="failed" and .failure.switch==[]'
 # This Mac's own default is a preference, so it can be switched for this review.
 export FAKE_GH_CONFIG='{}'
 review; work $r
 is $r '.failure.kind=="quota" and .failure.switch==["codex"]'
 ./autopilot.sh retry $r --with codex >/dev/null; work $r
 is $r '.status=="done" and .provider=="codex"'
+# Unless the project asks for its own reviewer before the switched review starts.
+review; work $r
+./autopilot.sh retry $r --with codex >/dev/null
+export FAKE_GH_CONFIG='{"review":{"provider":"claude"}}'
+work $r
+is $r '.status=="failed" and .provider=="claude" and .failure.switch==[]'
+
+# A limit reached while its findings are checked again says so too, and isn't retried at once.
+export FAKE_GH_CONFIG='{}'
+printf '%s\n' "$limit" "$limited" > "$t/claude-second"; : > "$t/claude-log"
+printf '<<<FINDINGS\n{"changes":"Adds search.","findings":[{"path":"a.ts","line":1,"priority":"P1","text":"Breaks"}]}\nFINDINGS>>>\nAUTOPILOT: DONE https://github.com/acme/web/pull/21 — found\n' > "$t/answer"
+review; work $r
+is $r '.status=="failed" and .failure.kind=="quota" and .failure.retryAt!=null and (.apiRetries|not)'
+rm "$t/claude-second"; claude_says "$limit" "$limited"
 
 # By itself only when this Mac and the project both allow it, once per provider.
 echo 'AUTOPILOT: DONE answered' > "$t/answer"

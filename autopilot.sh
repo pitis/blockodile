@@ -1939,10 +1939,10 @@ provider_failure() {
   auto_ended "$id"; continue_after
 }
 
-# The provider the owner chose for this step alone, over the project's and this Mac's.
+# The provider the owner chose for this step alone, over the project's and this Mac's. Never over a reviewer the project sets.
 with_choice() {
   jq -c --arg o "$2" --arg p "$(get "$1" .useProvider)" \
-    'if $p=="" then . elif $o=="review" then .review.provider=$p else .providers[$o]=$p end'
+    'if $p=="" then . elif $o=="review" then .review.provider//=$p else .providers[$o]=$p end'
 }
 
 # Select once from the same trusted snapshot used for the prompt. Never use
@@ -1958,8 +1958,8 @@ select_provider() {
   fi
   local operation selected plan missing reason fault=""
   operation="$(operation_of "$kind")" || { provider_failure "Invalid provider settings"; return 1; }
-  # A repository's own reviewer is a requirement. This Mac's default is a preference, and may be switched.
-  put "$id" --argjson fixed "$(jq --arg o "$operation" '$o=="review" and .review.provider!=null' <<<"$project")" \
+  # A repository's own reviewer or review tool is a requirement. This Mac's default is a preference, and may be switched.
+  put "$id" --argjson fixed "$(jq --arg o "$operation" '$o=="review" and (.review.provider // .review.claude.command)!=null' <<<"$project")" \
     'if $fixed then .providerRequired=true else del(.providerRequired) end'
   project="$(with_choice "$id" "$operation" <<<"$project")" &&
     plan="$(provider_plan "$target" "$project")" &&
@@ -2416,11 +2416,12 @@ work() {
   fi
   local reviewer=claude verified_review="" toolkit="" native_codex="" fault=""
   . "$HERE/hooks/provider-failure.sh" || return 1
+  keep_acted "$id"
   put "$id" 'del(.failure)'
   kind="$(get "$id" .kind)"
   resume_msg="$(get "$id" .resumeMsg)"
   # Work that starts over after its PR ended: the old PR would end this run too.
-  [ "$kind" != ticket ] || [ -n "$resume_msg" ] || put "$id" 'if .prEnded!=null then del(.prs,.prEnded) else . end'
+  [ "$kind" != ticket ] || [ -n "$resume_msg" ] || put "$id" 'if .prEnded!=null then del(.prs,.prEnded,.acted,.useProvider,.tried) else . end'
   local ticket_model="" ticket_helper=gpt-6-luna helper_pair helper_repo target previous original_key=""
   local worker=claude project='{}' repo base raw rules=""
   target="$(project_of "$id")"
@@ -2713,6 +2714,7 @@ work() {
     if [ -n "$held" ]; then rc=1
     elif [ "$limit" != 0 ] && [ "$left" -le 0 ]; then rc=124
     else turn "$left" "$logf" "${claude[@]}" "$(cat "$HERE/prompts/findings-check.md")" --resume "$sid" "${args[@]}" || rc=$?; fi
+    [ "$rc" = 0 ] || [ -n "$held" ] || fault="$(provider_fault claude "$logf" "$rc")"  # before the line below, which reads as an answer
     [ "$rc" = 0 ] && [ "$(grep -c '"type":"result"' "$logf")" -gt "$answers" ] || jq -nc --arg r "AUTOPILOT: FAILED its second pass didn't finish (rc=$rc), so its candidates aren't shown" '{type: "result", result: $r}' >> "$logf"
   fi
   [ -n "$held" ] || guards_hold "$id" after || true
@@ -5314,7 +5316,7 @@ main() {
           { echo "$2 can't switch to ${with:-that}: see what its failure offers" >&2; exit 1; }
         . "$HERE/hooks/provider-failure.sh" || exit 1
       fi
-      put "$2" --arg with "$with" --arg t "$(now)" "if \$with==\"\" then del(.useProvider,.tried) else $SWITCH_JQ end | "'if .reviewResume then .reviewRequested //= .queued | .queued=$t else . end | if .kind=="ticket" and .prEnded!=null then del(.prs) else . end  # its old PR is over, and would end the new run too
+      put "$2" --arg with "$with" --arg t "$(now)" "if \$with==\"\" then (if .verified or .publication then . else del(.useProvider,.tried) end) else $SWITCH_JQ end | "'if .reviewResume then .reviewRequested //= .queued | .queued=$t else . end | if .kind=="ticket" and .prEnded!=null then del(.prs) else . end  # its old PR is over, and would end the new run too
       | .status="queued" | del(.note, .session, .resumeMsg, .prEnded, .ticketClosed, .manual, .questions, .failure)' && echo "$2 queued" ;;
     skip) valid_id "$2"; put "$2" '.status="skipped"' && echo "$2 skipped" ;;
     order) order_item "${2:-}" "${3:-}" "${4:-1}" ;;

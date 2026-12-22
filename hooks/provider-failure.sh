@@ -2,7 +2,7 @@
 # itself: a tool's output or a ticket can say "usage limit" too.
 
 # provider_fault <claude|codex> <file> [rc] [timed out]: {kind, provider, why?, retryAt?}. The file is Claude's
-# stream-json log, or Codex's last error line. kind: quota, signin, outage, cli, timeout or task (not the provider's).
+# stream-json log, or the end of Codex's stderr. kind: quota, signin, outage, cli, timeout or task (not the provider's).
 provider_fault() {
   local fault at
   if [ -n "${4:-}" ] || [ "${3:-}" = 124 ]; then fault='{"kind":"timeout"}'
@@ -16,6 +16,7 @@ provider_fault() {
       | (($r.api_error_status | numbers) // 0) as $status
       | (($r.result | strings) // "") as $text
       | if $r != null and $r.is_error != true then {kind:"task"}
+        elif ($text | test("not your usage limit")) then {kind:"outage"}
         elif $status==429 or ($error | IN("rate_limit","billing_error")) or $reset != null then {kind:"quota"} + (if $reset then {reset:$reset} else {} end)
         elif ($status | IN(401,403)) or ($error | IN("authentication_failed","oauth_org_not_allowed")) then {kind:"signin"}
         elif $status>=500 or ($error | IN("overloaded","server_error")) or ($text | test("^API Error: (5[0-9][0-9]|Overloaded)")) then {kind:"outage"}
@@ -46,6 +47,11 @@ claude_acted() {
     | select(.type=="tool_use" and (.name | IN("Read","Glob","Grep","Skill","ToolSearch","TodoWrite") | not))] | length>0' "$1" >/dev/null 2>&1
 }
 
+# Remembered on the item, as each run has a new log: a Retry can't take back what an earlier run pushed.
+keep_acted() {
+  if [[ ! "$(get "$1" .kind)" =~ ^(findings|chat|plan|process-edit)$ ]] && claude_acted "$(get "$1" .log)"; then put "$1" '.acted=true'; fi
+}
+
 # The provider that can run this step instead, or nothing. Never one already tried for it, one that can't do this
 # kind of work, or a stand-in for a reviewer the project asked for.
 switch_target() {
@@ -53,6 +59,7 @@ switch_target() {
   [ "$from" = claude ] || to=claude
   kind="$(get "$id" .kind)"; repo="$(project_of "$id")"
   op="$(operation_of "$kind")" || return 0
+  [ "$kind" != ticket ] || [[ "$repo" == */* ]] || return 0  # Codex works a ticket in its GitHub clone
   jq -e --arg to "$to" '.providerRequired==true or .provider=="both" or .verified!=null or .publication!=null or
     ((.tried // []) | index($to))' "$(item "$id")" >/dev/null && return 0
   [ "$to" = claude ] || [ "$op" = review ] || [ "${#EXTRA_DENIED_TOOLS[@]}" = 0 ] || return 0
@@ -63,9 +70,10 @@ switch_target() {
 
 # Kept on the item for the Queue. $1 the item, $2 its fault.
 save_fault() {
-  local id="$1" fault="$2" to="" resume=false from acted="" kind
-  from="$(jq -r .provider <<<"$fault")"; kind="$(get "$id" .kind)"
-  if [ "$from" = claude ] && [[ ! "$kind" =~ ^(findings|chat|plan|process-edit)$ ]] && claude_acted "$(get "$id" .log)"; then acted=1; fi
+  local id="$1" fault="$2" to="" resume=false from acted=""
+  from="$(jq -r .provider <<<"$fault")"
+  keep_acted "$id"
+  if [ "$from" = claude ] && [ "$(get "$id" .acted)" = true ]; then acted=1; fi
   if [ "$(jq -r .kind <<<"$fault")" != task ]; then
     if [ -z "$acted" ]; then to="$(switch_target "$id" "$from")"
     elif [ -n "$(get "$id" .session)" ]; then resume=true; fi
