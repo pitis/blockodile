@@ -24,12 +24,13 @@ unknown demand, the owner can postpone, inspect Cleanup or continue. Automatic r
 
 On macOS, Make seeds empty terminal-pr debug and release profiles with APFS clones. Each snapshot
 is local to a Git repository, toolchain, profile, manifest, lockfile, Cargo configuration and build
-environment. The staged copy loses terminal-pr artifacts before publication. Concurrent builds
-write to their own targets. Custom target directories and unsupported filesystems skip reuse.
+environment. Only dependency artifacts matching names in Cargo.lock enter the snapshot. One snapshot per
+repository and profile is retained. A busy cache, custom target directory, missing Python or
+unsupported filesystem skips reuse. Concurrent builds write to their own targets.
 
 On 2026-12-22, `bash test/cargo-cache.sh` measured free volume space in KiB before and after each
 offline debug build at one commit. Without reuse the second checkout used 101,488 KiB. With reuse,
-free space went from 46,984,520 to 46,885,828 to 46,869,420 KiB. B used 16,408 KiB. These
+free space went from 46,802,280 to 46,700,656 to 46,681,404 KiB. B used 19,252 KiB. These
 volume deltas include unrelated activity. Changing B and building both concurrently produced
 distinct executable output. The benchmark requires macOS, APFS and locally available crates.
 

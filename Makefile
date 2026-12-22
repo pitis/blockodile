@@ -15,10 +15,13 @@ check:
 check-engine:
 	test/run.sh
 
+# Dependency reuse is optional, including on machines without Python.
+cargo_cache = cd apps/terminal-pr && if command -v python3 >/dev/null; then python3 ../../scripts/cargo-cache.py $(1) || :; fi
+
 check-terminal:
-	cd apps/terminal-pr && python3 ../../scripts/cargo-cache.py restore debug
+	$(call cargo_cache,restore debug)
 	cd apps/terminal-pr && cargo fmt --check && cargo test --locked && cargo clippy --locked --all-targets -- -D warnings
-	cd apps/terminal-pr && python3 ../../scripts/cargo-cache.py save debug
+	$(call cargo_cache,save debug)
 
 check-workspace:
 	pnpm quality:check
@@ -26,9 +29,9 @@ check-workspace:
 .PHONY: terminal herdr-app
 terminal:
 	pnpm turbo run build --filter=@blockodile/cli
-	cd apps/terminal-pr && python3 ../../scripts/cargo-cache.py restore release
+	$(call cargo_cache,restore release)
 	cd apps/terminal-pr && CARGO_TARGET_DIR=target cargo build --locked --release
-	cd apps/terminal-pr && python3 ../../scripts/cargo-cache.py save release
+	$(call cargo_cache,save release)
 	cp apps/terminal-pr/target/release/terminal-pr apps/cli/dist/terminal-pr
 	node apps/cli/dist/blockodile.mjs apply
 

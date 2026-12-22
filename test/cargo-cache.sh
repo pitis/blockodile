@@ -6,6 +6,9 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 export BLOCKODILE_CARGO_CACHE="$tmp/cache"
 unset CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR CARGO_BUILD_BUILD_DIR
+mkdir "$tmp/no-python"
+ln -s /usr/bin/true "$tmp/no-python/cargo"
+/usr/bin/make check-terminal PATH="$tmp/no-python"
 git init -q -b main "$tmp/repo"
 mkdir -p "$tmp/repo/apps/terminal-pr" "$tmp/repo/scripts"
 cp -R apps/terminal-pr/{Cargo.toml,Cargo.lock,src,rust-toolchain.toml} "$tmp/repo/apps/terminal-pr/"
@@ -19,6 +22,9 @@ build(){
   cd "$tmp/$1/apps/terminal-pr"
   python3 ../../scripts/cargo-cache.py restore debug
   cargo build --locked --offline 2>"$tmp/$1.log" || { cat "$tmp/$1.log"; exit 1; }
+  if [ "$1" = a ]; then
+    touch target/debug/private-note target/debug/deps/unrelated
+  fi
   python3 ../../scripts/cargo-cache.py save debug
 }
 before=$(free_kib)
@@ -51,3 +57,9 @@ done
 wait
 grep '^Use blockodile' "$tmp/a.out"
 grep '^Checkout B uses blockodile' "$tmp/b.out"
+# A replacement snapshot must retire the old key in this repository and profile.
+(cd "$tmp/a/apps/terminal-pr" && RUSTFLAGS='-C debuginfo=1' python3 ../../scripts/cargo-cache.py save debug)
+test "$(find "$tmp/cache" -name .fingerprint -type d | wc -l)" -eq 1
+test ! -e target/debug/private-note
+test ! -e target/debug/deps/unrelated
+echo "Cargo cache isolation passed"
