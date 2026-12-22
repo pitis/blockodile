@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [cli, hooks, globs, traps]
 created: 2026-12-13
-updated: 2026-12-13
+updated: 2026-12-21
 sources: [apps/cli/src/evaluate.ts, apps/cli/src/evaluate.test.ts, apps/cli/src/shell.ts]
 ---
 
@@ -95,7 +95,4 @@ reading is judged like any glob (#18, #23). Each line below was checked in zsh 5
 - **More than 64 brace alternatives beside a class that is widened**
   (`ls {a,b,c,d}{a,b,c,d}{a,b,c,d}{1,2}[!0-9].txt`) asks: each alternative is a reading. So does
   a quoted word like that with a brace or a comma between its brackets.
-- **A command string handed to a program the parser doesn't know as a shell** (`watch '…'`,
-  `fish -c`, `csh -c`, `su -c`) is one quoted word, not a command: `watch 'cat ~/.ssh/id_rsa'` is
-  allowed, before #23 and after (#27).
 - zsh with `extendedglob` was not checked.

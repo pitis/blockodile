@@ -42,7 +42,7 @@ const MAX_DEPTH = 5;
 const MAX_RUNS = 16;
 // eslint-disable-next-line no-control-regex -- finding them is the point
 const CONTROL = /[\x00-\x08\x0b-\x1f]/;
-const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'ash', 'mksh']);
+const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'ash', 'mksh', 'fish', 'csh', 'tcsh']);
 // Builtins that run a script file the way a shell does, in command position only.
 const SOURCES = new Set(['source', '.']);
 const SHELL_VALUE_OPTIONS = new Set(['--rcfile', '--init-file']);
@@ -138,7 +138,7 @@ function checkDepth(depth: number): void {
 }
 
 // A word whose value exists only at run time ($X, $(…), a backtick, a glob, a brace expansion) goes into a masked copy of its command as core's RUN_TIME_WORDS (unquoted: it splits) or RUN_TIME_WORD (double-quoted: one word) followed by its text, so core asks when a rule needs it to match; the command also goes in as written, so a written match (`$HOME/bin/git push`) blocks. `words` gets the text, and for a word with quoted glob or brace characters also the pattern form (`{x\{y,.env}`), so a quoted `{` stays literal.
-// shortcut: runners such as `su -c`, `watch`, `parallel` and `python -c`, and a pipe into `sudo -s`, `su` or a later command of a group or loop body, are not seen; add a runner to `expand` when a policy needs it.
+// shortcut: runners such as `parallel` and `python -c`, and a pipe into `sudo -s`, `su` or a later command of a group or loop body, are not seen; add a runner to `expand` when a policy needs it.
 /**
  * `substitutionsOnly`: `src` is an unquoted heredoc body, where only `$(…)` and backticks run.
  * `piped`: `src` runs with a pipe on its stdin, so a shell in it may run what the pipe carries.
@@ -521,6 +521,87 @@ function decodeAnsiC(body: string): string {
   return text;
 }
 
+// Only flags without operands can precede the command flag in a short option group.
+const COMMAND_FLAGS = {
+  fish: /^-[ilnNPS]*[cC](.*)$/s,
+  su: /^-[flmpPT]*c(.*)$/s,
+  script: /^-[adefqr]*c(.*)$/s,
+};
+const FISH_VALUE_OPTIONS = new Set([
+  '-C',
+  '--init-command',
+  '-d',
+  '--debug',
+  '-o',
+  '--debug-output',
+  '-p',
+  '--profile',
+  '--profile-startup',
+  '-f',
+  '--features',
+  '-D',
+  '--debug-stack-frames',
+]);
+
+// Limit the runner scan to the actual command when a wrapper's operands
+// are known. With unfamiliar options keep the conservative scan of every tail.
+const wrapperValues: Record<string, RegExp> = {
+  sudo: /^(-[ugChprtUDR]|--(user|group|close-from|host|prompt|role|type|other-user|chdir|chroot))$/,
+  time: /^(-[fo]|--format|--output)$/,
+  timeout: /^(-[ks]|--kill-after|--signal)$/,
+  env: /^(-[uC]|--unset|--chdir)$/,
+  nice: /^(-n|--adjustment)$/,
+  exec: /^-a$/,
+  nohup: /^$/,
+  command: /^$/,
+};
+function wrappedCommand(seg: string[], marks: Marks, at: number, name: string): number {
+  if (!Object.hasOwn(wrapperValues, name)) return seg.length;
+  let i = at + 1;
+  while (i < seg.length) {
+    const opt = seg[i]!;
+    if (opt === '--') {
+      i++;
+      break;
+    }
+    if (!opt.startsWith('-')) break;
+    if (wrapperValues[name]!.test(opt)) i++;
+    else if (!/^--[^=]+=/.test(opt)) {
+      if (
+        !(name === 'sudo' && /^-[AbEHiklnPSvV]+$/.test(opt)) &&
+        !(name === 'time' && /^-[apv]+$/.test(opt))
+      )
+        return seg.length;
+    }
+    i++;
+  }
+  if (name === 'timeout') i++;
+  while (i < seg.length && ENV_ASSIGNMENT.test(seg[i]!)) i++;
+  // A computed word could expand to a wrapper or additional options.
+  for (let j = at + 1; j <= i; j++) if (marks[j] !== undefined) return seg.length;
+  return i;
+}
+
+// watch normally joins its operands for sh. With -x it executes the argv directly.
+function watchInput(seg: string[], at: number) {
+  let exec = false;
+  for (; at < seg.length; at++) {
+    const w = seg[at]!;
+    if (w === '--') return { at: at + 1, exec };
+    if (!w.startsWith('-')) break;
+    if (w.startsWith('--')) {
+      exec ||= w === '--exec';
+      if (w === '--interval' || w === '--equexit') at++;
+    } else {
+      const flags = w.slice(1).split(/[nq]/, 1)[0]!;
+      exec ||= flags.includes('x');
+      // -n and -q consume the next word unless the number is attached.
+      if (/^[^nq]*[nq]$/.test(w)) at++;
+    }
+  }
+  return { at, exec };
+}
+
 /**
  * Records a segment, then the commands it runs through a shell string, eval, env -S, xargs or
  * find. `seg` holds the words as written, `marks` the run-time sentinel of each word that has one.
@@ -538,17 +619,79 @@ function expand(seg: string[], marks: Marks, depth: number, out: Out, piped: boo
   const lastRunTime = marks.findLastIndex((m) => m !== undefined);
   const head = commandHead(seg, marks);
   let runs = 0;
+  let through = head;
+  const starts = new Set<number>();
+  const readString = (at: number, command = seg[at]) => {
+    if (marks[at] !== undefined) throw new Unparsable('-c string built at run time');
+    if (command !== undefined) parse(command, depth + 1, out, { piped });
+  };
   let reparsed = false;
   // Every word, not only the first: wrappers come first (`sudo`, `timeout 5`, `docker exec x`),
   // and a runner name may be only an argument (`--name find`).
   for (let k = 0; k < seg.length; k++) {
     const name = basename(seg[k]!);
+    const program = k <= through || starts.has(k);
+    if (program && WRAPPERS.has(name) && through < seg.length)
+      through = Math.max(through, wrappedCommand(seg, marks, k, name));
+    if (program && name === 'watch') {
+      if (++runs > MAX_RUNS) throw new Unparsable('too many command runners');
+      const { at, exec } = watchInput(seg, k + 1);
+      if (exec) {
+        starts.add(at);
+        both(at, seg.length);
+        continue;
+      }
+      if (lastRunTime >= at) throw new Unparsable('watch command built at run time');
+      parse(seg.slice(at).join(' '), depth + 1, out, { piped });
+      if (k === head) return;
+      continue;
+    }
+    // su accepts options after the login name. Fish accepts several command strings.
+    if (!program && (name === 'fish' || name === 'csh' || name === 'tcsh')) continue;
+    if (program && (name === 'su' || name === 'script' || name === 'fish')) {
+      if (++runs > MAX_RUNS) throw new Unparsable('too many command runners');
+      let file = false;
+      let options = true;
+      for (let j = k + 1; j < seg.length; j++) {
+        const w = seg[j]!;
+        if (options && w === '--' && name !== 'su') {
+          options = false;
+          continue;
+        }
+        if (options && w.startsWith('-') && w !== '-') {
+          const short = COMMAND_FLAGS[name].exec(w);
+          if (short?.[1]) readString(j, short[1]);
+          else if (
+            short ||
+            w === '--command' ||
+            w === '--session-command' ||
+            (name === 'fish' && w === '--init-command')
+          )
+            readString(++j);
+          else if (/^--(command|session-command|init-command)=/.test(w))
+            readString(j, w.slice(w.indexOf('=') + 1));
+          else if (name === 'script' && /^-[adeFkqr]*t$/.test(w)) j++;
+          else if (name === 'fish' && FISH_VALUE_OPTIONS.has(w)) j++;
+          continue;
+        }
+        if (name === 'fish') break;
+        // BSD script takes a log file followed by argv. Leave the child's options to it.
+        if (name === 'script') {
+          if (file) {
+            starts.add(j);
+            both(j, seg.length);
+            break;
+          }
+          file = true;
+        }
+      }
+      continue;
+    }
     // A run-time program word may be a shell too (`$SHELL -c '…'`).
     if (SHELLS.has(name) || isRunTimeWord(masked[k])) {
       const { command, at } = shellInput(seg, k + 1);
       if (command === undefined) continue;
-      if (marks[at] !== undefined) throw new Unparsable('-c string built at run time');
-      parse(command, depth + 1, out, { piped });
+      readString(at, command);
     } else if (name === 'eval') {
       // A builtin, so it runs only in command position: as an argument (`grep -rn eval $DIR`) it is
       // a word. Its rest is re-parsed once either way, over-matching, and the scan goes on, since
@@ -571,7 +714,11 @@ function expand(seg: string[], marks: Marks, depth: number, out: Out, piped: boo
       const spans =
         name === 'xargs' ? [[xargsCommandStart(seg, k + 1), seg.length]] : findCommands(seg, k + 1);
       // Only recorded: this loop scans their words too.
-      for (const [a, b] of spans) if (b! > a!) both(a!, b!);
+      for (const [a, b] of spans)
+        if (b! > a!) {
+          starts.add(a!);
+          both(a!, b!);
+        }
     }
   }
 }
@@ -620,6 +767,7 @@ function shellInput(
   seg: string[],
   from: number,
 ): { command?: string; at: number; script?: string; stdin: boolean } {
+  const fish = basename(seg[from - 1]!) === 'fish';
   let c = false;
   let s = false;
   let j = from;
@@ -632,7 +780,13 @@ function shellInput(
       break;
     }
     if (!/^[-+]/.test(w)) break;
-    if (SHELL_VALUE_OPTIONS.has(w)) j++;
+    if (fish) {
+      const match = /^(?:--command=|-[ilnNPS]*c)(.*)$/s.exec(w);
+      if (match?.[1]) return { at: j, stdin: false, command: match[1] };
+      if (match || w === '--command') return { at: j + 1, stdin: false, command: seg[j + 1] };
+    }
+    if (fish && FISH_VALUE_OPTIONS.has(w)) j++;
+    else if (SHELL_VALUE_OPTIONS.has(w)) j++;
     else if (!w.startsWith('--')) {
       c ||= w.includes('c');
       s ||= w.includes('s');
@@ -651,8 +805,14 @@ function shellInput(
 function scriptFds(seg: string[], marks: Marks): Map<number, boolean> {
   const fds = new Map<number, boolean>();
   const head = commandHead(seg, marks);
+  let through = head;
   seg.forEach((w, k) => {
-    if (!SHELLS.has(basename(w)) && !(SOURCES.has(w) && k <= head)) return;
+    const name = basename(w);
+    if (k <= through && ['find', 'xargs', 'script', 'watch'].includes(name)) through = seg.length;
+    if (k <= through && WRAPPERS.has(name) && through < seg.length)
+      through = Math.max(through, wrappedCommand(seg, marks, k, name));
+    if (k > through && ['fish', 'csh', 'tcsh'].includes(name)) return;
+    if (!SHELLS.has(name) && !(SOURCES.has(w) && k <= head)) return;
     const { command, script, stdin } = shellInput(seg, k + 1);
     if (command !== undefined) return;
     if (stdin) return void fds.set(0, fds.get(0) ?? false);
