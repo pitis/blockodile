@@ -1354,7 +1354,11 @@ export default class Blockodile extends View {
                 this.load(cx);
               }),
             );
-          if ((running || r.pid) && r.kind !== 'workflow')
+          if (r.pid && r.tabUnavailable)
+            actions.child(
+              text('Original tab unavailable. Inspect the active session in Herdr.', t.blocked, 12),
+            );
+          else if ((running || r.pid) && r.kind !== 'workflow')
             actions.child(
               button('focus-' + key, 'Open session', (cx) =>
                 this.load(cx, ['focus', key, '--attach-info']),

@@ -3,7 +3,7 @@
 recovery_plan() {
   local record="$1" id repo kind tree dirty head pr number action=inspect reason
   id="$(jq -r .id <<<"$record")"
-  repo="$(jq -r '.repo // ""' <<<"$record")"
+  repo="$(project_of "$id")"
   kind="$(jq -r .kind <<<"$record")"
   tree="$(jq -r '.worktree // .publication.tree // .verified.tree // ""' <<<"$record")"
   number="$(jq -r '.number // ""' <<<"$record")"
@@ -13,10 +13,7 @@ recovery_plan() {
       head="$(disk_git -C "$tree" rev-parse --verify HEAD)" &&
       dirty="$(GIT_OPTIONAL_LOCKS=0 disk_git -C "$tree" status --porcelain)"; } 2>/dev/null; then
       reason="Cannot verify the worktree. Check its location and the log."
-    elif jq -e --arg tree "$tree" --arg head "$head" '
-      .kind=="ticket" and .provider=="codex" and
-      ((.publication.tree==$tree and .publication.head==$head) or
-       (.publication==null and .verified.tree==$tree and .verified.base==$head))' <<<"$record" >/dev/null; then
+    elif publication_matches "$record" "$tree" "$head" "$dirty"; then
       action=retry; reason="Resume publication after rechecking the saved patch and remote branch."
     elif [ -n "$dirty" ]; then
       reason="Inspect local edits in the worktree. Save them before starting another run."
@@ -45,13 +42,29 @@ recovery_plan() {
   jq -cn --arg a "$action" --arg r "$reason" --arg t "$token" '{action:$a,reason:$r,token:$t}'
 }
 
+# A committed publication must be clean. Before commit the reviewed diff itself
+# is expected to be dirty, so compare it with the original verification digest.
+publication_matches() {
+  local record="$1" tree="$2" head="$3" dirty="$4" digest extra
+  jq -e --arg tree "$tree" '.kind=="ticket" and .provider=="codex" and .worktree==$tree and
+    ((.publication // .verified).tree==$tree)' <<<"$record" >/dev/null || return 1
+  if jq -e '.publication!=null' <<<"$record" >/dev/null; then
+    [ -z "$dirty" ] && [ "$(jq -r .publication.head <<<"$record")" = "$head" ]
+    return
+  fi
+  [ "$(jq -r .verified.base <<<"$record")" = "$head" ] &&
+    extra="$(disk_git -C "$tree" ls-files --others --exclude-standard)" && [ -z "$extra" ] &&
+    digest="$(disk_git -C "$tree" diff --no-ext-diff --no-textconv "$head" -- | sha256 | cut -d' ' -f1)" &&
+    [ "$digest" = "$(jq -r .verified.digest <<<"$record")" ]
+}
+
 interrupted_item() {
   jq -ec 'select(.status=="failed" and .note=="worker died" and .pid==null and .prEnded==null and
     (.kind|IN("ticket","fix","review","findings")))' "$(item "$1")"
 }
 
 reconcile_sessions() {
-  local id before plan tab tabs
+  local id before plan tab tabs update
   reap
   # Restore links from a single snapshot. Never focus, close or launch tabs on refresh.
   if tabs="$(herdr_ api snapshot 2>/dev/null | jq -ce '.result.snapshot |
@@ -60,8 +73,12 @@ reconcile_sessions() {
     for id in $(ids_where '.pid!=null'); do
       before="$(jq -ce 'select(.pid!=null)' "$(item "$id")")" || continue
       tab="$(jq -c --arg id "$id" 'map(select(.label==$id)) | if length==1 then .[0].tab_id else null end' <<<"$tabs")"
-      jq -e --argjson t "$tab" '.attachedTab==$t' <<<"$before" >/dev/null && continue
-      put "$id" --argjson before "$before" --argjson t "$tab" 'if .==$before then .attachedTab=$t else . end' || return 1
+      # Bind once per worker. Reusing the label does not transfer the session.
+      update="$(jq -c --argjson t "$tab" '
+        .attachedTab //= $t | .tabUnavailable=($t==null or .attachedTab!=$t)
+      ' <<<"$before")" || return 1
+      [ "$update" != "$before" ] || continue
+      put "$id" --argjson before "$before" --argjson updated "$update" 'if .==$before then $updated else . end' || return 1
     done
   fi
   for id in $(ids_where '.status=="failed" and .note=="worker died" and .prEnded==null'); do

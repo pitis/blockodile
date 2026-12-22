@@ -1565,7 +1565,15 @@ run_tabs() {
     | [.workspaces[] | select(.label == "Autopilot") | .workspace_id] as $w
     | .tabs[] | select(.label == $l and (.workspace_id | IN($w[]))) | .tab_id'
 }
-close_tabs() { local t; for t in $(run_tabs "$1"); do herdr_ tab close "$t" >/dev/null 2>&1; done; }
+close_tabs() {
+  local t attached
+  attached="$(get "$1" .attachedTab)"
+  if [ -z "$attached" ] && [ "$(get "$1" .tabUnavailable)" = true ]; then return 0; fi
+  while IFS= read -r t; do
+    [ -n "$t" ] && { [ -z "$attached" ] || [ "$attached" = "$t" ]; } || continue
+    herdr_ tab close "$t" >/dev/null 2>&1
+  done < <(run_tabs "$1")
+}
 
 # Opens a tab labelled $1 in the Autopilot workspace (made when there is none) and types `exec $2` into its
 # shell. Prints the shell's pid, which the command keeps; the tab closes when the command exits, the
@@ -1650,7 +1658,7 @@ start_now() {
   printf -v cmd '%q ' "$BASH" "$SELF" _work "$1" --linger
   pid="$(run_tab "$1" "$cmd" 2>>"$STATE/herdr.log")" \
     || { log "Herdr didn't start $1 (see herdr.log)"; notify "not started" "Herdr didn't start $1"; return 1; }
-  put "$1" --argjson pid "$pid" --arg stamp "$(pid_start "$pid")" '.pid=$pid | .pidStart={pid:.pid,at:$stamp} | .status="running" | del(.reviewProgress,.abandoned,.recovery,.attachedTab) | if (.note // "" | startswith("Waiting: ")) then del(.note) else . end'
+  put "$1" --argjson pid "$pid" --arg stamp "$(pid_start "$pid")" '.pid=$pid | .pidStart={pid:.pid,at:$stamp} | .status="running" | del(.reviewProgress,.abandoned,.recovery,.attachedTab,.tabUnavailable) | if (.note // "" | startswith("Waiting: ")) then del(.note) else . end'
   log "started $1 pid $pid"
 }
 
@@ -4881,7 +4889,7 @@ take_over_now() {
   else close_tabs "$1"; fi
   pid="$(run_tab "$1" "$(printf '%q ' "$BASH" "$SELF" _resume "$1")" 2>>"$STATE/herdr.log")" \
     || { echo "couldn't open a Herdr tab for $1 (see $STATE/herdr.log)" >&2; return 1; }
-  put "$1" --argjson p "$pid" --arg stamp "$(pid_start "$pid")" '.pid=$p | .pidStart={pid:.pid,at:$stamp} | del(.abandoned,.attachedTab)'
+  put "$1" --argjson p "$pid" --arg stamp "$(pid_start "$pid")" '.pid=$p | .pidStart={pid:.pid,at:$stamp} | del(.abandoned,.attachedTab,.tabUnavailable)'
   log "took over $1"; echo "took over $1: claude --resume $sid"
 }
 resume_live() {
@@ -5061,7 +5069,7 @@ main() {
     focus) valid_id "$2"; t="$(run_tabs "$2")"
       if [[ "$t" == *$'\n'* ]]; then echo "Multiple tabs for $2. Inspect them in Herdr." >&2; exit 1; fi
       if [ -n "$(get "$2" .attachedTab)" ] && [ "$(get "$2" .attachedTab)" != "$t" ]; then
-        echo "Herdr tab changed. Refresh first." >&2; exit 1
+        echo "Original tab unavailable. Inspect the active session in Herdr." >&2; exit 1
       fi
       [ -n "$t" ] || { echo "no Herdr tab for $2" >&2; exit 1; }
       herdr_ tab focus "$t" >/dev/null || return 1

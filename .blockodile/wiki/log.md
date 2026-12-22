@@ -686,3 +686,7 @@ Retry review requeues the failed item in place. Only a new review resets fix rou
 ## [2026-12-22 05:20] update | Recover interrupted sessions in Herdr (#64)
 
 [[wiki/architecture/herdr-console|Herdr]] reconciles saved sessions on launch. Interrupted steps retain their logs and edits. Recovery checks the PR and worktree again before a targeted retry or interactive session, leaving unrelated queued work alone.
+
+## [2026-12-22 05:30] fix | Recheck edits and preserve the original worker tab (#117)
+
+Session recovery uses the ticket key when a GitHub item has no repository field. A changed publication worktree requires inspection. A replacement tab with the same label cannot claim an existing attachment. An interrupted interactive session remains resumable after its process disappears.

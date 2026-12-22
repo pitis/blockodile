@@ -18,6 +18,8 @@ A="$PWD/autopilot.sh"
 "$A" trust-guards
 git init -q "$tree"
 git -C "$tree" remote add origin https://github.com/acme/web.git
+echo original > "$tree/edited"
+git -C "$tree" add edited
 git -C "$tree" -c user.email=test@example.com -c user.name=test commit -qm base --allow-empty
 echo keep > "$tree/edited"
 echo 'w1:t5 live' > "$FAKE_HERDR/tabs"
@@ -26,7 +28,7 @@ echo '{"kind":"ticket","id":"approval","status":"flagged","note":"Needs approval
 jq -n --argjson pid "$live" '{kind:"ticket",id:"live",status:"running",pid:$pid}' > "$items/live.json"
 jq '.id="reused" | .pidStart={pid:.pid,at:"old process"}' "$items/live.json" > "$items/reused.json"
 jq '.id="new" | .pidStart={pid:99999999,at:"earlier attempt"}' "$items/live.json" > "$items/new.json"
-jq -n --arg w "$tree" '{id:"build",kind:"ticket",repo:"acme/web",status:"running",pid:99999999,provider:"codex",worktree:$w,stage:"Implementation",log:"saved.jsonl"}' > "$items/build.json"
+jq -n --arg w "$tree" '{id:"build",kind:"ticket",key:"acme/web#64",status:"running",pid:99999999,provider:"codex",worktree:$w,stage:"Implementation",log:"saved.jsonl"}' > "$items/build.json"
 review='{"id":"read","kind":"findings","status":"running","pid":99999999,"repo":"acme/web","number":21,"sha":"sha12","baseSha":"base12","reviewResume":{"key":"old"},"reviewProgress":{"stages":[{"name":"Codex"}]}}'
 echo "$review" > "$items/read.json"
 jq '.id="fix" | .kind="fix" | .provider="claude" | .session="1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d" | del(.reviewProgress,.reviewResume)' <<<"$review" > "$items/fix.json"
@@ -67,4 +69,33 @@ resume="$(jq -r .recovery.token "$items/fix.json")"
 "$A" recover fix "$resume"
 grep -q '_resume fix' "$FAKE_LOG"
 ! grep -Eq '_work (fix|waiting|approval)' "$FAKE_LOG" || exit 1
+# The takeover's shell disappeared without calling its exit handler.
+"$A" reconcile
+jq -e '.pid==null and .abandoned and .status=="failed" and .recovery.action=="resume"' "$items/fix.json"
+# A replacement with the same label must never become the original worker.
+echo 'w1:t7 live' > "$FAKE_HERDR/tabs"
+head="$(git -C "$tree" rev-parse HEAD)"
+jq --arg h "$head" '.publication={tree:.worktree,head:$h}' "$items/build.json" > "$tmp/build"
+mv "$tmp/build" "$items/build.json"
+"$A" reconcile
+jq -r '.recovery.action' "$items/build.json"
+jq -r '.attachedTab' "$items/live.json"
+jq -e '.recovery.action=="inspect"' "$items/build.json"
+jq -e '.attachedTab=="w1:t5" and .tabUnavailable' "$items/live.json"
+if "$A" focus live; then exit 1; fi
+! grep -q 'tab focus w1:t7' "$FAKE_LOG" || exit 1
+# A verified patch can include expected local changes. Compare the precise patch.
+digest="$(git -C "$tree" diff --no-ext-diff --no-textconv "$head" -- | shasum -a 256 | cut -d' ' -f1)"
+jq --arg h "$head" --arg digest "$digest" 'del(.publication) | .verified={tree:.worktree,base:$h,digest:$digest}' "$items/build.json" > "$tmp/build"
+mv "$tmp/build" "$items/build.json"
+"$A" reconcile
+jq -e '.recovery.action=="retry"' "$items/build.json"
+token="$(jq -r .recovery.token "$items/build.json")"
+echo changed > "$tree/edited"
+if "$A" recover build "$token"; then exit 1; fi
+"$A" reconcile
+jq -e '.recovery.action=="inspect"' "$items/build.json"
+[ "$(cat "$tree/edited")" = changed ]
+"$A" pause live
+! grep -q "tab close w1:t7" "$FAKE_LOG" || { echo "Closed replacement tab"; exit 1; }
 echo 'Session recovery passed'
