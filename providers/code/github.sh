@@ -69,6 +69,12 @@ case "${1:-}" in
     api "repos/$2/contents/.blockodile/$path?ref=$3" -H "Accept: application/vnd.github.raw" || [ $? = 4 ] ;;
   # A review's one summary comment on the PR: $5 its id, edited in place. A new one only with no id, or when GitHub
   # says that comment is gone (404): any other failed edit fails, and posts no second comment. Prints the comment's id.
+  find-summary) safe_repo "$2" "$3"
+    [[ "$4" =~ ^[a-f0-9-]{36}$ ]] || die "invalid summary marker"
+    me="$(api user -q .login)" && [ -n "$me" ] || exit 1
+    api "repos/$2/issues/$3/comments?per_page=100" --paginate | jq -ers --arg me "$me" --arg marker "<!-- blockodile-summary:$4 -->" '
+      if length==0 or any(.[];type!="array") then error("missing comments")
+      else [.[][] | select(.user.login==$me and (.body | endswith($marker))) | .id] | first // "" end' ;;
   summary) safe_repo "$2" "$3"; [[ "${5:-}" =~ ^[0-9]{0,20}$ ]] || die "summary: bad comment id"
     if [ -n "${5:-}" ]; then
       api -X PATCH "repos/$2/issues/comments/$5" -f body="$4" --jq .id && exit 0

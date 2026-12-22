@@ -3,10 +3,12 @@ type: architecture
 project: blockodile
 tags: [autopilot, review, findings, fix-round, pull-request, desktop]
 created: 2026-12-15
-updated: 2026-12-15
+updated: 2026-12-22
 sources:
   [
     autopilot.sh,
+    integrations/herdr-app/blockodile/reviews.js,
+    test/herdr-reviews.mjs,
     providers/code/github.sh,
     prompts/findings.md,
     prompts/findings-check.md,
@@ -52,6 +54,22 @@ and text, marking agreement as `both`. Only shared closures count. Distinct issu
 same line can be combined. Review requests get one GitHub verdict. Review now and automatic
 reviews use the findings file, with the same summary and follow-up policy as before.
 Fix rounds still run on Claude. The recorded cost covers Claude only.
+
+## Recovery and timing (#108)
+
+Project reviews checkpoint each verified reader on the item. The key covers the exact
+prompt and diff, both revisions, project configuration and trusted guard manifest.
+A new worker repeats screening and guard checks. A failed automatic head gets one
+retry. Retry review in Herdr requests findings again. An uncertain formal submission
+stops for inspection. Summary retries look for the authenticated user's marked comment.
+The manifest, target configuration and policy still apply after restart.
+
+Herdr shows queue and prior-attempt time, local provider startup through dispatch,
+reader totals, publication and wall time since the request, with the last event time.
+Startup is included in each reader's time. Parallel reader durations overlap.
+This engine queues reviews directly, so CI wait is zero unless recorded separately.
+GitHub merge requirements are independent. Session timeouts still use the configured
+run limit, with an elapsed wall-clock check after the last remote read.
 
 ## The loop (`autopilot.sh`)
 

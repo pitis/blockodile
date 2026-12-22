@@ -12,6 +12,7 @@ while [ "$1" != -o ]; do shift; done
 input="$(cat)"
 if [[ "$input" == "The text on stdin"* ]]; then printf "%s\n" "$input" > "$FAKE_LOG.screen"; echo "VERDICT: OK" > "$2"; exit; fi
 [[ "$input" == *"diff --git"* ]] || exit 2
+[ -z "${FAKE_CODEX_DELAY:-}" ] || sleep "$FAKE_CODEX_DELAY"
 if [ -n "$native" ]; then
   [ -z "${FAKE_NATIVE_FAIL:-}" ] || exit 1
   echo "Codex native candidate report" > "$2"

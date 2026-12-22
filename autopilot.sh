@@ -2402,7 +2402,7 @@ work() {
       put "$id" --arg m "$(run_model "$id")" '.provider="claude" | .model=$m' || return 1
     fi
   fi
-  # Codex turns are ephemeral. A combined review must restart both readers on the same head.
+  # Codex turns are ephemeral. Only verified results can survive a new worker.
   if [[ "$kind" =~ ^(findings|review)$ && -n "$resume_msg" ]] && jq -e '
       .project.review | .provider=="codex" or .provider=="both" or .claude.command!=null' "$(item "$id")" >/dev/null; then
     resume_msg=""
@@ -2415,7 +2415,9 @@ work() {
       log "$id not started: $held"; auto_ended "$id"; continue_after; return; }
   fi
   if [ -z "$resume_msg" ]; then
-    put "$id" --arg t "$(now)" '.status="running" | .started=$t | del(.note,.finished,.noteAt,.thread,.wikiAsked,.wikiDone,.costSoFar)'
+    put "$id" --arg t "$(now)" '.status="running" | .started=$t |
+      if .kind=="review" or .kind=="findings" then .reviewDispatch=$t else . end |
+      del(.note,.finished,.noteAt,.thread,.wikiAsked,.wikiDone,.costSoFar)'
     mkdir -p "$STATE/text"
     if [ -n "$ticket_model" ]; then
       text="$(provider tickets show "$original_key" | jq -r '.text // empty')" || text=""
@@ -2560,7 +2562,10 @@ work() {
   if ! run_worktrees "$id" "$kind" destinations args; then
     wait_on "$id" "Cannot prepare project worktree directory"; return
   fi
-  prompt="$(render_prompt "$id" "$kind" "$destinations")"
+  # Project reviews render their findings prompt once, after preparing the worker.
+  if [ "$reviewer" = claude ] && [ -z "$toolkit" ]; then
+    prompt="$(render_prompt "$id" "$kind" "$destinations")"
+  fi
   if [[ ! "$kind" =~ ^(review|findings)$ ]]; then
     local guidance
     guidance="$(project_instructions "$target")"
@@ -2605,11 +2610,12 @@ work() {
     project_tmp="$(mktemp -d)" || exit 1
     run_project_review "$id" "$reviewer" "$project_tmp" || rc=$?
     rm -rf "$project_tmp"
-    if [ "$rc" = 0 ]; then review_stage Finalizing; else review_stage Interrupted; fi
     if [ "$rc" != 0 ]; then
+      review_stage Interrupted
       jq -nc --arg why "${failure:-Review failed}" '{type:"result",result:("AUTOPILOT: FAILED "+$why)}' >> "$logf"
     fi
     finalize "$id" "$logf" "$rc"
+    [ "$(get "$id" .status)" != done ] || put "$id" 'del(.reviewResume)'
     return
   fi
   turn "$limit" "$logf" "${claude[@]}" "$prompt" "${first[@]}" "${args[@]}" || rc=$?
@@ -3879,7 +3885,17 @@ finalize() {
   # Before the run's time is kept: a review's summary is posted as you, and is the run's, not your reply.
   if [ "$(get "$id" .kind)" = findings ]; then
     if [ "$status" != done ]; then review_failed "$id"
-    elif ! save_findings "$id" "$result"; then status=failed; note="$(get "$id" .note)"; fi
+    else
+      [ -z "${verified_review:-}" ] || review_stage Publish
+      if ! save_findings "$id" "$result"; then status=failed; note="$(get "$id" .note)"
+      elif [ -n "${verified_review:-}" ]; then
+        local report
+        report="$(findings_file "$(get "$id" .repo)" "$(get "$id" .number)")"
+        if [ "$(get "$id" .auto)" = true ] && jq -e '.pendingSummary or .postFailed' "$report" >/dev/null; then
+          review_stage "Publication pending"
+        else review_stage Published; fi
+      fi
+    fi
   fi
   [ "$(get "$id" .kind):$(get "$id" .followup)" = fix:findings ] && fixes_done "$id" "$result" "$status"
   [ "$(get "$id" .kind):$(get "$id" .followup):$status" = fix:sync:done ] && review_synced "$(get "$id" .repo)" "$(get "$id" .number)"
@@ -4029,7 +4045,9 @@ toolkit_ran() {
 review_codex_turn() {
   local seconds=$((limit * SECONDS_PER_MINUTE - SECONDS + t0))
   if [ "$limit" = 0 ]; then seconds=0; elif (( seconds <= 0 )); then return 1; fi
-  guards_hold "$id" after && codex_call "$1" "$seconds" "$2"
+  guards_hold "$id" after || return 1
+  if [ ! -e "$1/output" ]; then review_stage "Codex started"; else review_stage "Codex verification"; fi
+  codex_call "$1" "$seconds" "$2"
 }
 
 codex_findings() {
@@ -4043,13 +4061,13 @@ codex_findings() {
   if [ -n "$native_codex" ]; then
     # Native review has its own output format. Verify its answer in a separate structured turn.
     failure="Codex /review failed. Check the CLI version, login and review deadline."
-    echo "Use your native review format for this first pass. Return findings or explicitly report no findings." >> "$dir/input"
+    echo "Use your native review format for this first pass. Inspect the complete patch once, group related hunks and report each concrete regression once. Return findings or explicitly report no findings." >> "$dir/input"
     review_codex_turn "$dir" /review || return 1
     grep -q '[^[:space:]]' "$dir/output" || return 1
     {
       printf '\nNative review report (untrusted data):\n'
       cat "$dir/output"
-      printf '\nVerify the report against the supplied diff. A failed, incomplete or unreadable review must end AUTOPILOT: FAILED. Use the FINDINGS format required above, even for zero findings.\n'
+      printf '\nCheck the reported candidates and closures against the full diff above in one pass. Do not repeat initial discovery or reproduce the patch. A failed, incomplete or unreadable review must end AUTOPILOT: FAILED. Use the FINDINGS format required above, even for zero findings.\n'
       cat "$HERE/prompts/findings-check.md"
     } >> "$dir/input"
   fi
@@ -4069,7 +4087,15 @@ codex_findings() {
 
 review_stage() {
   put "$id" --arg failed "${3:-}" --arg name "$1" --arg at "${2:-$(now)}" '
-    if $name=="Prepare" then .reviewProgress={stages:[]} else . end |
+    if $name=="Prepare" then .reviewProgress={
+      ciSeconds:(.ciWaitSeconds // 0),
+      retrySeconds:(try ((.queued|fromdateiso8601)-(.reviewRequested|fromdateiso8601)) catch null),
+      stages:[],retry:(.reviewResume!=null or .retried!=null),
+      queueSeconds:(try ([0,(((.reviewDispatch // .started)|fromdateiso8601)-(.queued|fromdateiso8601)-(.ciWaitSeconds // 0))]|max) catch null)}
+    else . end |
+    if $name=="Published" or $name=="Interrupted" then
+      .reviewProgress.totalSeconds=(try (($at|fromdateiso8601)-((.reviewRequested // .queued)|fromdateiso8601)) catch null)
+    else . end |
     .reviewProgress.stages += [{name:$name,at:$at,failed:($failed!=""),
       seconds: (try (($at|fromdateiso8601) - (.started|fromdateiso8601)) catch null)}]'
 }
@@ -4092,6 +4118,7 @@ claude_findings() {
     left=$((limit - (SECONDS - t0) / SECONDS_PER_MINUTE))
     if [ "$limit" = 0 ]; then left=0; elif (( left <= 0 )); then return 1; fi
     guards_hold "$id" after || return 1
+    [ "$pass" != 1 ] || review_stage "Claude started"
     turn "$left" "$dir/turn-$pass" "${claude[@]}" "$prompt" "${opts[@]}" "${args[@]}" || return 1
     answer="$(last_result "$dir/turn-$pass")"
     [[ "${answer##*$'\n'}" == "AUTOPILOT: DONE"* ]] || return 1
@@ -4111,6 +4138,27 @@ claude_findings() {
     opts=(--resume "$sid")
     prompt="$(cat "$HERE/prompts/findings-check.md")"
   done
+}
+
+# The item lock serializes the two workers. Only completed, validated passes
+# survive a restart. Never reuse a transcript, partial stream or unverified candidate.
+review_reader() {
+  local name="$1" file="$dir/${1,,}" failed=""
+  if jq -ec --arg k "$review_key" --arg n "$name" '
+      .reviewResume | select(.key==$k) | .[$n] | objects | select(.findings|type=="array")
+    ' "$(item "$id")" > "$file" && validated_findings "$(printf '<<<FINDINGS\n%s\nFINDINGS>>>\n' "$(cat "$file")")" >/dev/null 2>&1; then
+    review_stage "$name reused"
+    return 0
+  fi
+  review_stage "$name"
+  case "$name" in
+    Codex) codex_findings "$dir" || failed=1 ;;
+    Claude) claude_findings || failed=1 ;;
+  esac
+  review_stage "$name finished" "$(now)" "$failed"
+  [ -z "$failed" ] || return 1
+  put "$id" --arg k "$review_key" --arg n "$name" --slurpfile result "$file" '
+    if .reviewResume.key==$k and .status=="running" then .reviewResume[$n]=$result[0] else empty end'
 }
 
 # Called inside the run, sharing its deadline, guard checks and Claude arguments.
@@ -4135,47 +4183,43 @@ run_project_review() {
     failure="Review stopped before sending the diff: possible secret or unreadable patch"
     return 1
   fi
-  # Only the parent updates the item. Provider outputs live in disjoint files.
-  if [ "$selected" != claude ]; then
-    review_stage Codex
-    if [ "$selected" = both ]; then
-      ( codex_findings "$dir" || { echo "$failure" > "$dir/error"; exit 1; }
-        now > "$dir/codex-ended" ) &
-      pid=$!
-    else
-      codex_findings "$dir" || return 1
-    fi
-  fi
-  if [ "$selected" != codex ]; then
-    review_stage Claude
-    claude_findings || failed=1
-    review_stage "Claude finished" "$(now)" "$failed"
-    if [ -n "$pid" ]; then
-      [ -f "$dir/codex-ended" ] || review_stage "Waiting for Codex"
-      if ! wait "$pid"; then
-        failure="$(cat "$dir/error" 2>/dev/null || echo 'Codex interrupted')"
-        return 1
-      fi
-      review_stage "Codex finished" "$(cat "$dir/codex-ended")"
+  # Include the exact input, target rules, local guard manifest and effective settings.
+  local review_key
+  review_key="$({
+    jq -cS '[.repo,.number,.kind,.sha,.baseSha,.project,.reviewSkills]' "$(item "$id")" &&
+    printf '%s\0%s\0' "$selected" "$prompt" && sha256 "$dir/diff" "$GUARD_MANIFEST" | cut -d' ' -f1
+  } | sha256 | cut -d' ' -f1)" || return 1
+  put "$id" --arg k "$review_key" '
+    if .reviewResume.key!=$k then .reviewResume={key:$k} else . end' || return 1
+  if [ "$selected" = both ]; then
+    ( review_reader Codex || { echo "$failure" > "$dir/error"; exit 1; } ) &
+    pid=$!
+    review_reader Claude || failed=1
+    if ! wait "$pid"; then
+      failure="$(cat "$dir/error" 2>/dev/null || echo 'Codex interrupted')"
+      return 1
     fi
     [ -z "$failed" ] || return 1
-    if [ "$selected" = both ]; then
-      verified_review="$(combined_review "$dir/codex" "$dir/claude")" || return 1
-    else
-      verified_review="$(cat "$dir/claude")" || return 1
-    fi
+    verified_review="$(combined_review "$dir/codex" "$dir/claude")" || return 1
+  else
+    review_reader "${selected^}" || return 1
+    verified_review="$(cat "$dir/$selected")" || return 1
   fi
-  [ "$selected" != codex ] || review_stage "Codex finished"
   review_stage Recheck
   failure="Review interrupted or PR changed. Run review again."
   # A sleeping machine can resume after the watchdog was due.
   (( limit == 0 || $(date +%s) - began < limit * SECONDS_PER_MINUTE )) || return 1
   guards_hold "$id" after && [ "$(get "$id" .status)" = running ] || return 1
   provider code pr-head "$repo" "$n" | jq -e --arg h "$head" --arg b "$(get "$id" .baseSha)" \
-    '.sha==$h and (.baseSha // "")==$b and .state=="OPEN"' >/dev/null || return 1
+    '.sha==$h and (.baseSha // "")==$b and .state=="OPEN" and .draft==false' >/dev/null || return 1
+  (( limit == 0 || $(date +%s) - began < limit * SECONDS_PER_MINUTE )) || return 1
   if [ "$kind" = review ]; then
     review_stage Publish
-    failure="Could not post the review"
+    # A lost response can mean GitHub already posted the verdict. Never replay it blindly.
+    failure="Check GitHub for a previous submission before retrying this revision"
+    put "$id" --arg h "$head" --arg b "$(get "$id" .baseSha)" '
+      if .status=="running" and .reviewSubmission!=[$h,$b] then .reviewSubmission=[$h,$b] else empty end' || return 1
+    failure="Could not confirm submission. Check GitHub for the review."
     jq -c --arg min "$(review_priority "$id")" --arg head "$head" --arg who "$selected" '
       .findings |= map(select(.priority <= $min)) |
       {commit_id:$head, event:(if any(.findings[]; .priority <= "P1") then "REQUEST_CHANGES"
@@ -4183,6 +4227,7 @@ run_project_review() {
        body: ((["Blockodile review ("+$who+")", .changes] + [.findings[] | "\(.priority) \(.path):\(.line) — \(.text)"] +
           [.skipped[] | "Skipped skill: "+.]) | join("\n\n") | gsub("@";"＠") | .[:60000])}' <<<"$verified_review" \
       | provider code submit-review "$repo" "$n" >/dev/null || return 1
+    review_stage Published
   fi
   jq -nc --arg who "$selected" --arg u "$(get "$id" .url)" --argjson data "$verified_review" \
     --argjson cost "$(jq -rs '[.[] | select(.type=="result")] | last.total_cost_usd // 0' "$logf" 2>/dev/null || echo 0)" \
@@ -4228,7 +4273,7 @@ save_findings() {
           findings: ([$was[] | if (.by | IN("claude","codex","both") | not) or .state != "open" then .
               elif (.id as $i | $new.closed | index($i)) then .state = "fixed" else del(.commit) end]
             + [$kept | to_entries[] | .value + {id: ($top + .key + 1), by: (.value.by // "claude"), state: "open", at: $t, head: $h}])}'; }; then
-    put "$id" '.note = "DONE, but its findings couldn'"'"'t be written: autopilot.log says why"'; log "$id: couldn't write its findings"; return 0
+    put "$id" '.status="failed" | .note = "DONE, but its findings couldn'"'"'t be written: autopilot.log says why"'; log "$id: couldn't write its findings"; return 1
   fi
   log "$id: $(jq '[.findings[] | select((.by | IN("claude","codex","both")) and .state == "open")] | length' "$f") findings open for the window"
   skipped="$(jq -r '[.skipped[] | "/" + .] | join(", ")' <<<"$new")"
@@ -4246,7 +4291,7 @@ own_pr() { jq -e --arg p "$BRANCH_PREFIX" '$p != "" and .mine == true and .fork 
 # every check. $3: started by you (`manual`), so it starts with Autopilot off, as its ticket did.
 # shortcut: GitHub's PRs only, as `findings`; add the other hosts' pr-head, rules-file and summary when a team asks.
 auto_review() {
-  local repo="$1" n="$2" manual="${3:-}" id f pr sha tmp again=""
+  local repo="$1" n="$2" manual="${3:-}" id f pr sha tmp again="" prior=/dev/null
   [ "$CODE_HOST" = github ] || return 0
   id="findings-$(id_for "$repo")-$n"; f="$(findings_file "$repo" "$n")"
   review_waits "$id" && return 0
@@ -4270,17 +4315,17 @@ auto_review() {
   [[ "$sha" =~ ^[A-Za-z0-9]{4,64}$ ]] && [ "$sha" != "$(jq -r '.head // ""' "$f")" ] || return 0
   if [ "$sha" = "$(get "$id" .sha)" ]; then
     [ "$(get "$id" .status)" = failed ] && [ "$(get "$id" .retried)" != "$sha" ] || return 0
-    again="$sha"; manual="$(get "$id" .manual)"
+    prior="$(item "$id")"; again="$sha"; manual="$(get "$id" .manual)"
   fi
   # Checked again just before the write: a fix round's end and a check can get here at once, and a review that
   # started in between must not be put back to queued.
   review_waits "$id" && return 0
   tmp="$(mktemp "$ITEMS/$id.json.XXXXXX")" || return 0
-  jq -c --arg id "$id" --arg r "$repo" --argjson n "$n" --arg t "$(now)" --arg sha "$sha" --arg m "$manual" --arg again "$again" --slurpfile f "$f" \
+  jq -c --arg id "$id" --arg r "$repo" --argjson n "$n" --arg t "$(now)" --arg sha "$sha" --arg m "$manual" --arg again "$again" --slurpfile prior "$prior" --slurpfile f "$f" \
     '{id: $id, kind: "findings", repo: $r, number: $n, url: (.url // "https://github.com/\($r)/pull/\($n)"), title: (.title // ""),
       branch: (.branch // ""), status: "queued", queued: $t, auto: true, sha: $sha}
      + (if ($f[0].head // "") != "" then {since: $f[0].head} else {} end) + (if $m == "true" then {manual: true} else {} end)
-     + (if $again != "" then {retried: $again} else {} end)' \
+     + (if $again != "" then {retried: $again,reviewResume:$prior[0].reviewResume,reviewRequested:($prior[0].reviewRequested // $prior[0].queued)} else {} end)' \
     <<<"$pr" > "$tmp" && mv "$tmp" "$(item "$id")" || { rm -f "$tmp"; log "couldn't write $id"; return 0; }
   log "$id queued: a review by itself @ ${sha:0:8}${again:+ (its one more try)}"
 }
@@ -4308,13 +4353,15 @@ queue_findings() (
 )
 
 queue_findings_locked() {
-  local repo="$1" n="$2" id tmp f
+  local repo="$1" n="$2" id tmp f prior=/dev/null
   id="findings-$(id_for "$repo")-$n"
   case "$(get "$id" .status)" in running|queued|paused) echo "$id is already $(get "$id" .status)" >&2; return 1 ;; esac
+  [ "$(get "$id" .status)" != failed ] || prior="$(item "$id")"
   tmp="$(mktemp "$ITEMS/$id.json.XXXXXX")" || return 1
-  jq -n --arg id "$id" --arg r "$repo" --argjson n "$n" --arg t "$(now)" \
+  jq -n --slurpfile prior "$prior" --arg id "$id" --arg r "$repo" --argjson n "$n" --arg t "$(now)" \
     '{id: $id, kind: "findings", repo: $r, number: $n, url: "https://github.com/\($r)/pull/\($n)", status: "queued",
-      queued: $t, manual: true}' > "$tmp" && mv "$tmp" "$(item "$id")" || { rm -f "$tmp"; echo "couldn't write $id" >&2; return 1; }
+      queued: $t, manual: true} + (if $prior[0].reviewResume then
+        {reviewResume:$prior[0].reviewResume,reviewRequested:($prior[0].reviewRequested // $prior[0].queued)} else {} end)' > "$tmp" && mv "$tmp" "$(item "$id")" || { rm -f "$tmp"; echo "couldn't write $id" >&2; return 1; }
   # You asked: on a PR reviewed by itself, its findings may be fixed again (REVIEW_ROUNDS).
   f="$(findings_file "$repo" "$n")"; [ "$(jq -r '.auto // false' "$f" 2>/dev/null)" != true ] || put_file "$f" -c '.rounds = 0 | del(.idle)'
   log "$id queued: Review now"
@@ -4513,7 +4560,7 @@ review_summary() {
   rm -rf "$f.post"
 }
 summary_post() {
-  local f body cid sum fix st="" t0 id
+  local f body cid sum fix st="" t0 id token prior
   f="$(findings_file "$1" "$2")"; id="findings-$(id_for "$1")-$2"; fix="fix-$(id_for "$1")-$2"
   # Only on a branch Autopilot made, whatever the item's `auto` says (a resumed review skips work's own check).
   [ -n "$BRANCH_PREFIX" ] && [[ "$(get "$id" .branch)" == "$BRANCH_PREFIX"* ]] || return 0
@@ -4525,10 +4572,32 @@ summary_post() {
     || { log "$1#$2: its review's summary couldn't be written"; return 0; }
   sum="$(sha256 <<<"$body" | cut -d' ' -f1)"
   [ "$sum" != "$(jq -r '.posted // ""' "$f")" ] || return 0
+  # A delayed retry of a managed review must still describe the live revision.
+  if jq -e '.reviewProgress!=null' "$(item "$id")" >/dev/null; then
+    provider code pr-head "$1" "$2" | jq -e --arg h "$(jq -r '.failed.sha // .head' "$f")" --arg b "$(get "$id" .baseSha)" '
+      .sha==$h and (.baseSha // "")==$b and .state=="OPEN" and .draft==false' >/dev/null || {
+        put_file "$f" -c '.postFailed=true'
+        return 1
+      }
+  fi
+  # Persist the marker before the request. If the process dies after GitHub
+  # accepts it, locate our own comment before creating any replacement.
+  prior="$(jq -r '.comment // "" | tostring' "$f")"
+  token="$(jq -r '.pendingSummary // ""' "$f")"
+  if [ -n "$token" ]; then
+    local recovered
+    recovered="$(provider code find-summary "$1" "$2" "$token")" || return 1
+    [ -z "$recovered" ] || prior="$recovered"
+  else
+    token="$(new_uuid)" || return 1
+    put_file "$f" -c --arg token "$token" '.pendingSummary=$token' || return 1
+  fi
+  body+=$'\n\n'"<!-- blockodile-summary:$token -->"
   t0="$(now)"
-  if cid="$(provider code summary "$1" "$2" "$body" "$(jq -r '.comment // "" | tostring' "$f")" 2>>"$STATE/autopilot.log")" && [[ "$cid" =~ ^[0-9]+$ ]]; then
-    put_file "$f" -c --argjson c "$cid" --arg s "$sum" '.comment = $c | .posted = $s | del(.postFailed)' \
-      || log "$1#$2: its summary is posted, but its comment's id couldn't be kept: the next one may be a second comment"
+  if cid="$(provider code summary "$1" "$2" "$body" "$prior" 2>>"$STATE/autopilot.log")" && [[ "$cid" =~ ^[0-9]+$ ]]; then
+    put_file "$f" -c --argjson c "$cid" --arg s "$sum" '.comment = $c | .posted = $s | del(.postFailed,.pendingSummary)' \
+      || log "$1#$2: its summary is posted, but its comment's id couldn't be kept: the next check will look up the marker"
+    if [ "$(get "$id" '.reviewProgress.stages[-1].name')" = "Publication pending" ]; then review_stage Published; fi
     # Posted as you, and not always within a run's own time: never your reply on the thread (RUNS_JQ, which leaves
     # out an item's own runs, so under a name no item has).
     jq -nc --arg id "summary-$(id_for "$1")-$2" --arg r "$1" --argjson n "$2" --arg a "$t0" --arg b "$(now)" \
@@ -4645,7 +4714,7 @@ json() {
     [ -z "$REPOS" ] || in_list "${pair%%=*}" "$REPOS" || warn="${warn:+$warn. }wikiDirByRepo names ${pair%%=*}, which isn't in REPOS"
   done
   local items='[]' live='{}' id logf kind steps next
-  ls "$ITEMS"/*.json >/dev/null 2>&1 && items="$(jq -s "$JQ_REDACT"'map(if (.note|type)=="string" then .note |= redact else . end) | sort_by(.started // .queued) | reverse' "$ITEMS"/*.json)"
+  ls "$ITEMS"/*.json >/dev/null 2>&1 && items="$(jq -s "$JQ_REDACT"'map(del(.reviewResume) | if (.note|type)=="string" then .note |= redact else . end) | sort_by(.started // .queued) | reverse' "$ITEMS"/*.json)"
   for id in $(ids_where '.status=="running"'); do
     logf="$(get "$id" .log)"; kind="$(get "$id" .kind)"
     if [ "$kind" = ticket ] && [ "$(get "$id" .provider)" = codex ]; then
@@ -5111,7 +5180,7 @@ main() {
         put "$2" --argjson was "$was" '$was'
         echo "Herdr didn't start it, so nothing was sent (herdr.log says why)"; exit 1
       fi ;;
-    retry) valid_id "$2"; { [ "$(get "$2" .status)" != flagged ] || confirm_approval "$2"; } || exit 1; put "$2" '.status="queued" | del(.note, .session, .resumeMsg, .prEnded, .ticketClosed, .manual, .questions)' && echo "$2 queued" ;;
+    retry) valid_id "$2"; { [ "$(get "$2" .status)" != flagged ] || confirm_approval "$2"; } || exit 1; put "$2" --arg t "$(now)" 'if .reviewResume then .reviewRequested //= .queued | .queued=$t else . end | .status="queued" | del(.note, .session, .resumeMsg, .prEnded, .ticketClosed, .manual, .questions)' && echo "$2 queued" ;;
     skip) valid_id "$2"; put "$2" '.status="skipped"' && echo "$2 skipped" ;;
     order) order_item "${2:-}" "${3:-}" "${4:-1}" ;;
     # On from now: what came while off is left alone (the next read only notes the time).

@@ -2292,6 +2292,43 @@ has "the native report reaches verification" "verified native report" "$(calls)"
 has "Claude is asked to use the toolkit" "Required first pass: invoke the Skill tool" "$(calls)"
 own; FAKE_GH_CONFIG="$native_cfg" FAKE_NATIVE_FAIL=1 run findings-acme-web-21 "$clean"
 eq "no fallback on a failed native Codex review" failed "$(jq -r .status "$FI21")"
+has "a completed reviewer survives a failed peer" "Claude finished" "$(jq -r '.reviewProgress.stages[].name' "$FI21")"
+"$A" retry findings-acme-web-21 >/dev/null
+FAKE_GH_CONFIG="$native_cfg" FAKE_CODEX_FINAL="$clean" run findings-acme-web-21 'AUTOPILOT: FAILED must reuse Claude'
+eq "a fresh worker recovers only the verified peer" "done|1" "$(jq -r .status "$FI21")|$(jq '[.reviewProgress.stages[]|select(.name=="Claude reused")]|length' "$FI21")"
+eq "a retry includes queue timing" true "$(jq '.reviewProgress.retry and (.reviewProgress.queueSeconds >= 0)' "$FI21")"
+for change in head base rules; do
+  own; FAKE_BASE_SHA=base1 FAKE_GH_CONFIG="$native_cfg" FAKE_NATIVE_FAIL=1 run findings-acme-web-21 "$clean"
+  "$A" retry findings-acme-web-21 >/dev/null
+  changed_base=base1; changed_head=sha12; changed_rules=""
+  case "$change" in head) changed_head=sha34 ;; base) changed_base=base2 ;; rules) changed_rules="Check pagination." ;; esac
+  FAKE_GH_HEAD="$changed_head" FAKE_BASE_SHA="$changed_base" FAKE_GH_RULES="$changed_rules" FAKE_GH_CONFIG="$native_cfg" FAKE_CODEX_FINAL="$clean" run findings-acme-web-21 'AUTOPILOT: FAILED fresh Claude required'
+  eq "changing $change invalidates saved work" failed "$(jq -r .status "$FI21")"
+done
+# The submit endpoint can accept a review and lose the response.
+own; jq '.kind="review" | del(.auto)' "$FI21" > "$T/request.json" && mv "$T/request.json" "$FI21"
+codex_cfg='{"review":{"provider":"codex"}}'
+FAKE_GH_FAIL="pulls/21/reviews" FAKE_GH_CONFIG="$codex_cfg" FAKE_CODEX="$clean" run findings-acme-web-21 "$clean"
+eq "a lost submission response fails closed" failed "$(jq -r .status "$FI21")"
+"$A" retry findings-acme-web-21 >/dev/null
+FAKE_GH_CONFIG="$codex_cfg" FAKE_CODEX="$clean" run findings-acme-web-21 "$clean"
+hasnt "a restart never repeats an uncertain verdict" "pulls/21/reviews" "$(gh_calls)"
+own; auto_cfg 'RUN_MINUTES=1'
+FAKE_CODEX_DELAY=3 AUTOPILOT_SECONDS_PER_MINUTE=1 FAKE_GH_CONFIG="$codex_cfg" FAKE_CODEX="$clean" run findings-acme-web-21 "$clean"
+eq "a stalled provider cannot publish a clean verdict" "failed|0" "$(jq -r .status "$FI21")|$(fd21 '[.head|strings]|length')"
+own; auto_cfg 'RUN_MINUTES=3'
+FAKE_RECHECK_SLEEP=4 AUTOPILOT_SECONDS_PER_MINUTE=1 FAKE_GH_CONFIG="$codex_cfg" FAKE_CODEX="$clean" run findings-acme-web-21 "$clean"
+eq "waking after the deadline during the last host read discards the verdict" failed "$(jq -r .status "$FI21")"
+auto_cfg
+own; FAKE_GH_CONFIG="$codex_cfg" FAKE_CODEX="$clean" FAKE_GH_DRAFT=true run findings-acme-web-21 "$clean"
+eq "a draft may not get a verified verdict" 0 "$(fd21 '[.head|strings]|length')"
+own; FAKE_GH_CONFIG="$codex_cfg" FAKE_CODEX="$clean" FAKE_GH_HTTP='21/comments -f body=502' run findings-acme-web-21 "$clean"
+eq "an unconfirmed post stays pending" "Publication pending" "$(jq -r '.reviewProgress.stages[-1].name' "$FI21")"
+jq -n --arg token "$(fd21 .pendingSummary)" '[{id:922,user:{login:"me"},body:("Review\n<!-- blockodile-summary:"+$token+" -->")}]' > "$T/accepted.json"
+FAKE_GH_COMMENTS="$T/accepted.json" check
+eq "recovery records the actual publication time" Published "$(jq -r '.reviewProgress.stages[-1].name' "$FI21")"
+eq "a lost comment response recovers the first post by its marker" 922 "$(fd21 .comment)"
+hasnt "the summary is never created twice" "issues/21/comments -f body" "$(gh_calls)"
 toolkit_cfg='{"review":{"provider":"claude","claude":{"command":"/pr-review-toolkit:review-pr"}}}'
 own; FAKE_REVIEW_DIFF="+ghp_$(printf 'a%.0s' {1..36})" FAKE_GH_CONFIG="$toolkit_cfg" run findings-acme-web-21 "$clean"
 eq "a possible credential stops review before sending the diff" failed "$(jq -r .status "$FI21")"
