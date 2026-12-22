@@ -124,6 +124,22 @@ try {
     review: { enabled: false, provider: 'both' },
     pullRequest: { requireHumanMerge: true },
   });
+  const ops = { planning:'codex', implementation:'codex', fixing:'claude', review:'both', wiki:'codex', processes:'claude', automations:'codex', chat:'codex' };
+  const draft = request('providers');
+  assert.equal(draft.providers.review,'both');
+  assert.throws(()=>save('providers',draft.version,{providers:{fixing:'both'}}));
+  assert.throws(()=>save('providers',draft.version,{providers:{chat:'other'}}));
+  save('providers',draft.version,{providers:ops});
+  const saved=JSON.parse(readFileSync(config,'utf8'));
+  assert.equal(saved.review.enabled,false);
+  assert.equal(saved.review.provider,'both');
+  assert.equal(saved.providers.implementation,'codex');
+  assert.equal(saved.providers.review,undefined);
+  assert.deepEqual(request('providers').providers,ops);
+  update('providers',{providers:{chat:'claude',review:'codex'}});
+  assert.equal(local('providers').providers.chat,'claude');
+  assert.equal(request('providers').providers.chat,'codex');
+  assert.equal(JSON.parse(readFileSync(file,'utf8')).theme,'dark');
   const check = {
     name: 'lint',
     run: 'echo "hello" && false',

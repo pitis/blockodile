@@ -19,7 +19,7 @@ const defaults: Record<string, string> = {
   'config.json':
     JSON.stringify(
       {
-        review: { enabled: true, provider: 'claude' },
+        review: { enabled: true },
         wiki: { enabled: true, updateOnPullRequest: true },
         pullRequest: { requireHumanMerge: true },
       },

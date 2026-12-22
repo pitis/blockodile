@@ -54,10 +54,12 @@ it('does not follow a linked project folder', () => {
   symlinkSync(tmpdir(), join(dir, '.blockodile'));
   expect(() => inspect(dir, 'init')).toThrow('link');
 });
-it('accepts one reviewer, both or the existing Claude default', () => {
+it('accepts one reviewer, both or the machine default', () => {
   for (const provider of ['codex', 'claude', 'both', undefined])
     expect(config.safeParse({ review: { provider } }).success).toBe(true);
-  expect(JSON.parse(inspect(dir, 'init')[1].text!).review.provider).toBe('claude');
+  expect(JSON.parse(inspect(dir, 'init')[1].text!).review.provider).toBeUndefined();
+  expect(config.safeParse({ providers: { fixing: 'codex', chat: 'claude' } }).success).toBe(true);
+  expect(config.safeParse({ providers: { chat: 'both' } }).success).toBe(false);
 });
 it('accepts independent native review tools and rejects arbitrary commands', () => {
   const review = {

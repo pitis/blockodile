@@ -589,6 +589,7 @@ globalThis.store = (req) => {
     stdout: JSON.stringify({
       model: 'opus',
       ticket: 'codex',
+      providers: {},
       enabled: true,
       provider: 'claude',
       checks: [],
@@ -607,6 +608,13 @@ await click('Queue');
 assert.equal(panel.page, 'Settings');
 await click('save');
 assert.deepEqual(edits.pop(), { model: 'sonnet', effort: 'high', ticket: 'gpt-6.3-astra' });
+await click('settings-providers');
+await click('provider-implementation-codex');
+await click('provider-review-both');
+await click('provider-fixing-claude');
+assert.ok(!buttons.has('provider-fixing-both'));
+await click('save');
+assert.deepEqual(edits.pop(),{providers:{implementation:'codex',review:'both',fixing:'claude'}});
 await click('settings-review');
 buttons.clear();
 panel.render(cx);

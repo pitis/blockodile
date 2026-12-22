@@ -1736,12 +1736,12 @@ mkrepo() {
   local src="$T/src-$1"
   mkdir -p "$src/src" && gitq -C "$src" init -b main && echo x > "$src/src/a.ts"
   if [ -n "${2:-}" ]; then mkdir -p "$src/$2"; printf -- '---\ntitle: Index\n---\n# Index\n' > "$src/$2/index.md"; fi
-  gitq -C "$src" add -A && gitq -C "$src" commit -m init && gitq clone --bare "$src" "$T/origins/$1.git" && gitq clone "$T/origins/$1.git" "$T/wikiws/$1"
+  gitq -C "$src" add -A && gitq -C "$src" commit -m init && gitq clone --bare "$src" "$T/origins/acme/$1.git" && gitq clone "$T/origins/acme/$1.git" "$T/wikiws/$1"
 }
 # index <clone> <dir> <text>: the origin's default branch gets that index, pushed from elsewhere, and the clone fetches it
 # (UNFETCHED: not).
 index() {
-  local o="$T/other-$1"; [ -d "$o" ] || gitq clone "$T/origins/$1.git" "$o"
+  local o="$T/other-$1"; [ -d "$o" ] || gitq clone "$T/origins/acme/$1.git" "$o"
   gitq -C "$o" pull -q; mkdir -p "$o/$2"; printf '%s\n' "$3" > "$o/$2/index.md"; gitq -C "$o" add -A && gitq -C "$o" commit -m index && gitq -C "$o" push -q origin main
   [ -n "${UNFETCHED:-}" ] || gitq -C "$T/wikiws/$1" fetch -q
 }
@@ -1754,7 +1754,8 @@ pages() {
   gitq -C "$w" add -A && gitq -C "$w" commit -m pages && gitq -C "$w" push -q origin HEAD
   export FAKE_GH_BRANCH="$b"
 }
-head_of() { git -C "$T/origins/$1.git" rev-parse main; }
+head_of() { git -C "$T/origins/acme/$1.git" rev-parse main; }
+mkdir -p "$T/origins/acme"
 mkrepo web; mkrepo api docs/vault; mkrepo ls
 eq "wiki wants owner/repo" "usage: wiki <owner/repo>" "$("$A" wiki 'acme/web#7' 2>&1)"
 eq "and one of REPOS" "acme/other isn't in REPOS" "$("$A" wiki acme/other 2>&1)"
@@ -1771,8 +1772,8 @@ has "and starts it, Autopilot off or not" "autopilot.sh _continue" "$(calls)"
 eq "a run that writes the wiki, yours to start even with Autopilot off" "wiki|queued|true|acme/web" \
   "$(jq -r '"\(.kind)|\(.status)|\(.manual)|\(.repo)"' "$WI")"
 eq "one at a time" "wiki-acme-web is already queued" "$("$A" wiki acme/web 2>&1)"
-eq "in the tickets' lane" '(.kind=="ticket" or .kind=="wiki")' "$(bash -c ". <(sed -n '/^lane_of()/p' '$ROOT/autopilot.sh'); lane_of wiki")"
-eq "and so are tickets" '(.kind=="ticket" or .kind=="wiki")' "$(bash -c ". <(sed -n '/^lane_of()/p' '$ROOT/autopilot.sh'); lane_of ticket")"
+eq "in the tickets' lane" '(.kind|IN("ticket","wiki","plan","process-edit","chat"))' "$(bash -c ". <(sed -n '/^lane_of()/p' '$ROOT/autopilot.sh'); lane_of wiki")"
+eq "and so are tickets" '(.kind|IN("ticket","wiki","plan","process-edit","chat"))' "$(bash -c ". <(sed -n '/^lane_of()/p' '$ROOT/autopilot.sh'); lane_of ticket")"
 pages web wiki-acme-web .blockodile/wiki "$(head_of web)"
 : > "$FAKE_LOG"; "$A" _work wiki-acme-web >/dev/null 2>&1
 eq "the run ends done, with its PR and its record" 'done|["https://git.example.com/acme/app/pulls/1"]' "$(jq -r '"\(.status)|\(.prs | tojson)"' "$WI")"
@@ -2744,6 +2745,8 @@ eq "nor one GitHub can't compare" "acme/web#9 couldn't be compared with main: no
 eq "a merged one has nothing to sync" "acme/web#9 is merged: nothing to sync|1" "$(FAKE_GH_STATE=MERGED "$A" sync acme/web#9 2>&1)|$?"
 # The PR's worktree in the workspace's clone, with a change nobody committed.
 git init -q -b main "$T/ws/web" && git -C "$T/ws/web" commit -q --allow-empty -m base \
+  && git -C "$T/ws/web" remote add origin "$T/acme/web" \
+  && git -C "$T/ws/web" update-ref refs/remotes/origin/main HEAD \
   && git -C "$T/ws/web" worktree add -q -b autopilot/acme-web-5-export "$T/ws/.worktrees/web-9" && touch "$T/ws/.worktrees/web-9/half-done.txt"
 out="$(FAKE_GH_BEHIND=3 "$A" sync acme/web#9 2>&1)"; rc=$?
 has "a worktree with uncommitted changes is left alone" "web-9 has uncommitted changes: not synced, finish or put them away first" "$out"
@@ -4071,6 +4074,7 @@ eq "new activity leaves the old ticket removed" false "$(D_has_item ABC-1)"
 }
 
 codex_tests() {
+bash "$ROOT/test/operation-providers.sh" && ok "Operation providers" || bad "Operation providers"
 bash "$ROOT/test/codex-ticket.sh" && ok "Codex ticket and review model" || bad "Codex ticket and review model"
 }
 

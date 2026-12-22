@@ -642,3 +642,19 @@ The [[wiki/architecture/cli|CLI]] checks macOS script commands after the log fil
 ## [2026-12-21 21:25] change | Ticket workflow review (#112)
 
 [[wiki/architecture/herdr-console|Herdr]] refreshes evidence on return and scopes pending writes by project. Inactive cards release stale lookups. A linked PR closed without merging keeps a visible warning when another PR merges.
+
+## [2026-12-21 22:18] change | Choose providers by operation (#59)
+
+[[wiki/architecture/herdr-console|Herdr]] and the CLI show provider choices, models and availability. Fake CLIs exercise a Codex ticket handoff, paired PR review and a Claude fix.
+
+## [2026-12-21 22:30] fix | Isolate provider test executables (#113)
+
+The [[wiki/architecture/herdr-console|provider fixture]] marks only its two fake CLIs executable. The Bash, jq and Python links keep the runner’s permissions.
+
+## [2026-12-21 23:06] fix | Provider review compatibility (#113)
+
+[[wiki/architecture/herdr-console|Herdr]] explains the GitHub requirement for Codex reviews. Public mentions keep authenticated Claude tools. Missing refs inherit defaults, mismatched origins stop runs and Codex automations ignore Claude model overrides.
+
+## [2026-12-22 03:43] fix | Provider review settings and diagnostics (#113)
+
+[[wiki/architecture/herdr-console|Provider settings]] follow the engine settings path. Non-GitHub reviews retain verified project rules with Claude. Doctor checks for Claude when public mentions are on.

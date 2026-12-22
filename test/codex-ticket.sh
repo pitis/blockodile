@@ -64,6 +64,8 @@ echo 'hidden.cjs' > "$t/work/web/.gitignore"
 git -C "$t/work/web" add pages apps .gitignore search.ts .blockodile/config.json large-a.ts
 git -C "$t/work/web" -c user.email=test@example.com -c user.name=Test commit -qm initial
 git -C "$t/work/web" remote add origin "$t/work/web"
+git -C "$t/work/web" fetch -q origin
+git -C "$t/work/web" remote set-head origin main
 cat > "$t/bin/blockodile" <<'SH'
 #!/usr/bin/env bash
 if [ -f "$HOME/slow-policy" ] && [ "$3" = PreToolUse ]; then sleep 12; fi
