@@ -380,7 +380,7 @@ export default class Blockodile extends View {
     this.target = job;
     if (job) this.filter = archived(job) ? 'history' : 'active';
     if (page === 'Settings') {
-      this.preferences.section = requestReview ? 'review' : 'models';
+      this.preferences.section = requestReview ? 'review' : 'providers';
       this.preferences.scope = requestReview ? 'project' : 'local';
     }
     this.load(cx);

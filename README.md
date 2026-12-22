@@ -36,7 +36,7 @@ space. The tab uses the GitHub origin of the current checkout or the single chec
 identify among the space's terminals. Add the repository to Blockodile first. Switch between
 Queue, Board, Reviews, Readiness, Wiki and Settings from the tab. Readiness shows the last
 report and can run a fresh check. Wiki reads the configured folder in the active checkout (default `.blockodile/wiki`).
-Choose AutoWiki to review update options. Settings manages models, repository review providers, local review instructions and QA checks.
+Choose AutoWiki to review update options. Settings manages models, operation providers, local review instructions and QA checks.
 Dragging a ticket in Queue changes priority immediately.
 Board asks before moving a tracker card. Review actions check the PR revisions again on confirmation.
 
@@ -191,7 +191,7 @@ to apply the choice. The checkout label shows what is on disk. A PR cannot pick 
 }
 ```
 
-GitHub projects without `review.provider` use Claude. This repository uses Codex alone. Sign in to
+GitHub projects without `review.provider` inherit this Mac’s review choice, initially Claude. This repository selects Codex for reviews. Sign in to
 each selected CLI on the machine running Blockodile. Use **Review now** on a PR or
 `blockodile findings owner/repo#123`. Automatic reviews and GitHub review requests use the same choice.
 
@@ -208,7 +208,43 @@ Findings on the same line or with matching text in the same file are combined at
 In **Both** mode each reviewer must confirm a fix before it closes. An unavailable selected reviewer fails the review.
 The app shows one report. A requested GitHub review posts one verdict. Local Claude skills run
 only with Claude. Codex usage is billed separately and is absent from the Claude cost total.
-The provider selector applies to review, leaving ticket execution and fix rounds on Claude.
+## Choose a provider for each kind of work
+
+In **Settings → Providers**, choose **This Mac** for defaults or **Repository** for overrides.
+Each row shows the active provider and model for the selected project and whether the executable
+is installed. Sign in separately. Approval activates local changes. Commit, merge and refresh the
+workspace clone to activate project changes. Reviews use the PR target branch.
+
+```sh
+blockodile providers owner/repo
+blockodile providers owner/repo --machine planning codex
+blockodile providers owner/repo /absolute/checkout implementation codex
+blockodile providers owner/repo /absolute/checkout review both
+blockodile providers owner/repo /absolute/checkout fixing claude
+blockodile providers owner/repo /absolute/checkout planning inherit
+```
+
+Set `planning`, `implementation`, `review`, `fixing`, `wiki`, `processes`, `automations` and
+`chat` to `claude` or `codex`. Only review accepts `both`. Use `inherit` to clear an override.
+This Mac stores `autopilot.providers` in `~/.config/blockodile/settings.json`. The repository stores
+`providers` in `.blockodile/config.json` and keeps the existing `review.provider` for reviews.
+Existing per-project ticket model choices take priority over machine defaults. Explicit repository
+choices take priority over both. Unset choices default to Claude. Missing providers stop the run.
+Codex PR reviews require GitHub. Other hosts retain their Claude reviewer. Public mention
+replies also use Claude because they need authenticated posting tools. The Chat choice applies
+to private questions. Automation model overrides are Claude settings. Codex uses its default.
+
+Pipe a question into `blockodile chat owner/repo`, a planning request into `blockodile plan owner/repo`,
+or a proposed process change into `blockodile process-edit owner/repo`. Each returns a Queue ID.
+Read the answer with `blockodile tail <id>`. These requests are read-only. Review a proposed process
+edit before applying it with the existing process workflow.
+
+Codex implementation retains its local checkpoint and review. For a mixed workflow, inspect the
+handoff, publish the branch yourself, then run **Review now** and request fixes on the PR.
+The separate automatic Astra publication path still requires its existing Codex review and project
+opt-in. Codex operations use ephemeral sessions. Inspect a stopped run before retrying. Sandboxed
+commands receive no login tokens from the parent shell. A task needing credentials unavailable in
+the sandbox may require owner action.
 
 ## Project processes
 

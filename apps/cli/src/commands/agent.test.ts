@@ -242,3 +242,30 @@ it('drives the existing Herdr engine without a desktop process', async () => {
     'json',
   ]);
 });
+
+it('edits machine provider choices without changing other settings or allowing runs to edit them', async () => {
+  const file = join(root, 'home', '.config', 'blockodile', 'settings.json');
+  expect(await main(['providers', 'one/a', '--machine', 'chat', 'codex'])).toBe(0);
+  expect(await main(['providers', 'one/a', '--machine', 'review', 'both'])).toBe(0);
+  expect(await main(['providers', 'one/a', '--machine', 'chat', 'both'])).toBe(1);
+  expect(await main(['providers', 'one/a', '--machine', 'chat', 'inherit'])).toBe(0);
+  vi.stubEnv('BLOCKODILE_RUN', 'test');
+  try {
+    expect(await main(['providers', 'one/a', '--machine', 'review', 'claude'])).toBe(1);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+  expect(JSON.parse(readFileSync(file, 'utf8')).autopilot.providers).toEqual({ review: 'both' });
+});
+
+it('edits the same alternate settings file as the engine', async () => {
+  const alternate = join(root, 'alternate.json');
+  vi.stubEnv('BLOCKODILE_SETTINGS', alternate);
+  try {
+    expect(await main(['providers', 'one/a', '--machine', 'chat', 'codex'])).toBe(0);
+    expect(JSON.parse(readFileSync(alternate, 'utf8')).autopilot.providers.chat).toBe('codex');
+    expect(existsSync(join(root, 'home', '.config', 'blockodile', 'settings.json'))).toBe(false);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

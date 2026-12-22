@@ -4,6 +4,7 @@ import { exec, home, spaces } from 'herdr';
 
 const sections = {
   models: 'Models',
+  providers: 'Providers',
   review: 'Reviews',
   qa: 'QA checks',
   cleanup: 'Cleanup',
@@ -76,6 +77,7 @@ export class Preferences {
     };
   }
   draft() {
+    if (this.section === 'providers') return { providers: this.choices };
     if (this.section === 'models')
       return { model: this.model.value().trim(), effort: this.effort, ticket: this.ticket };
     if (this.section === 'cleanup') return { automatic: this.automatic };
@@ -115,7 +117,15 @@ export class Preferences {
     this.folder = folder || this.panel.scope.folder;
     this.location = this.field(this.folder, 'Absolute checkout path');
     const doc = await store(this.request());
-    if (section === 'models') {
+    if (section === 'providers') {
+      this.choices = doc.providers;
+      this.effective = {};
+      try {
+        this.effective = JSON.parse(await this.panel.cli(['providers', this.repo]));
+      } catch (error) {
+        this.error = 'Active providers unavailable. ' + error.message;
+      }
+    } else if (section === 'models') {
       this.model = this.field(doc.model, 'Claude model ID or alias');
       this.ticket = doc.ticket;
       this.effort = doc.effort ?? '';
@@ -306,7 +316,8 @@ export class Preferences {
             key === this.scope,
           ),
         );
-      if (local) scope.child(note('Only for ' + this.repo + ' · No commit needed'));
+      if (local && this.section === 'providers') scope.child(note('Defaults for all projects'));
+      else if (local) scope.child(note('Only for ' + this.repo + ' · No commit needed'));
       box.child(scope);
     }
     if (!local && this.location) {
@@ -369,7 +380,54 @@ export class Preferences {
         .border_1()
         .border_color(t.border)
         .child(text(title, t.foreground, 14).font_semibold());
-    if (this.section === 'models') {
+    if (this.section === 'providers') {
+      body.child(
+        note('Active choices for ' + this.repo + ' · Changes take effect after approval or merge.'),
+      );
+      for (const [op, title] of Object.entries({
+        planning: 'Planning',
+        implementation: 'Implementation',
+        review: 'Review',
+        fixing: 'Fixing',
+        wiki: 'Wiki',
+        processes: 'Process editing',
+        automations: 'Automations',
+        chat: 'Chat',
+      })) {
+        const active = this.effective[op];
+        const choices = {
+          '': local ? 'Default' : 'Inherit',
+          claude: 'Claude',
+          codex: 'Codex',
+          ...(op === 'review' ? { both: 'Both' } : {}),
+        };
+        body.child(
+          card(title).child(
+            line()
+              .flex_wrap()
+              .child(
+                group('provider-' + op, choices, this.choices[op] || '', (value) => {
+                  if (value) this.choices[op] = value;
+                  else delete this.choices[op];
+                }),
+              )
+              .child(
+                note(
+                  active
+                    ? providers[active.provider] +
+                        ' · ' +
+                        active.model +
+                        ' · ' +
+                        (active.available ? 'Installed' : 'Missing ' + active.missing.join(', ')) +
+                        (active.reason ? ' · ' + active.reason : '')
+                    : 'Preview unavailable',
+                  active?.available ? t.muted : t.blocked,
+                ),
+              ),
+          ),
+        );
+      }
+    } else if (this.section === 'models') {
       const defaults = card('Claude defaults').child(
         line()
           .flex_wrap()
@@ -509,7 +567,7 @@ export class Preferences {
         body.child(
           card('Pull request reviews')
             .child(
-              group('provider', providers, this.provider, (key) => {
+              group('provider', { '': 'Inherit', ...providers }, this.provider, (key) => {
                 this.provider = key;
               }),
             )

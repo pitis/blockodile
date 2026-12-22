@@ -28,6 +28,10 @@ const COMMANDS: Record<string, string> = {
   tail: "Follow an item's run",
   usage: 'Runs, PRs and cost per project: [week|month|all] [--json|--csv]',
   disk: 'Disk use by project and ticket, and what may go: [--json] | clean <path>…',
+  providers: 'Effective providers, models and availability: owner/repo',
+  plan: 'Plan a task for owner/repo (request on stdin)',
+  chat: 'Ask about owner/repo (question on stdin)',
+  'process-edit': 'Draft a process change for owner/repo (instructions on stdin)',
   findings: "Review a GitHub PR with the project's reviewers (owner/repo#number)",
   wiki: "Write a project's wiki into its repository (owner/repo)",
   automation:

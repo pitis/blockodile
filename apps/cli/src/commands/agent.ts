@@ -3,6 +3,7 @@ import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync } from 'node:fs'
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { setProvider } from '../../../../integrations/herdr-app/blockodile/settings-store.mjs';
 import { engineDir } from './apply.js';
 
 /** The agent's daily commands: each runs the installed engine's own (`start` is its `run`). */
@@ -20,6 +21,10 @@ export const AGENT_COMMANDS: Record<string, string> = {
   tail: 'tail',
   usage: 'usage',
   disk: 'disk',
+  providers: 'providers',
+  plan: 'plan',
+  chat: 'chat',
+  'process-edit': 'process-edit',
   findings: 'findings',
   wiki: 'wiki',
   automation: 'automation',
@@ -50,6 +55,25 @@ export function asRoot(): boolean {
 
 export function agentCommand(name: string, argv: string[]): number {
   if (asRoot()) return 1;
+  if (name === 'providers' && argv.length > 1) {
+    const [repo, target, operation, choice] = argv;
+    try {
+      if (!repo || !target || !operation || !choice || argv.length !== 4)
+        throw Error(
+          'Usage: blockodile providers owner/repo --machine|/checkout operation claude|codex|both|inherit',
+        );
+      setProvider(repo, target, operation, choice);
+      process.stdout.write(
+        target === '--machine'
+          ? 'Saved. Review the settings before starting new runs.\n'
+          : 'Saved. Commit and merge the project configuration.\n',
+      );
+      return 0;
+    } catch (error) {
+      process.stderr.write(String(error) + '\n');
+      return 1;
+    }
+  }
   return runEngine([AGENT_COMMANDS[name]!, ...argv]);
 }
 
