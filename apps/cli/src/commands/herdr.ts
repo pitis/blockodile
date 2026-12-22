@@ -18,7 +18,7 @@ const help = [
   'View     /search · / clears · [ previous · ] next · Enter reload · q close tab',
 ].join('\n');
 const commands = new Set(
-  'next unpause order focus takeover cleanup deliver fix-pr sync scan refresh reconcile doctor clone board ticket-text move check mentions-on mentions-off json'.split(
+  'next unpause order focus takeover cleanup deliver fix-pr sync scan refresh reconcile recover doctor clone board ticket-text move check mentions-on mentions-off json'.split(
     ' ',
   ),
 );

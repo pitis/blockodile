@@ -4,7 +4,7 @@ project: blockodile
 tags: [herdr, cli, autopilot]
 created: 2026-12-17
 updated: 2026-12-22
-sources: [hooks/codex-operation.sh, hooks/operation-tool.py, test/operation-providers.sh, integrations/herdr-app/blockodile/settings-store.mjs, Makefile, apps/cli/src/commands/herdr.ts, apps/cli/src/commands/apply.ts, autopilot.sh, hooks/remove-ticket.sh, hooks/ticket-sync.sh, test/ticket-sync.sh, integrations/herdr-app/blockodile/workflow.js, hooks/herdr-console.sh, apps/terminal-pr/src/terminal_pr.rs, integrations/herdr-app/blockodile/main.js, test/herdr-console.sh]
+sources: [hooks/session-recovery.sh, test/session-recovery.sh, integrations/herdr-app/blockodile/reviews.js, hooks/codex-operation.sh, hooks/operation-tool.py, test/operation-providers.sh, integrations/herdr-app/blockodile/settings-store.mjs, Makefile, apps/cli/src/commands/herdr.ts, apps/cli/src/commands/apply.ts, autopilot.sh, hooks/remove-ticket.sh, hooks/ticket-sync.sh, test/ticket-sync.sh, integrations/herdr-app/blockodile/workflow.js, hooks/herdr-console.sh, apps/terminal-pr/src/terminal_pr.rs, integrations/herdr-app/blockodile/main.js, test/herdr-console.sh]
 ---
 
 # Herdr console
@@ -46,6 +46,21 @@ closing PRs independently of the recent PR search. It requires every recorded an
 PR to be among the same repository's merged closers. The local `merge-sync.json` keeps
 verified links and pending project writes. Queue and Chrome read the same saved item.
 Passive checks do not dispatch jobs or retire worktrees.
+
+## Restart recovery (#64)
+
+Queue keeps live workers attached by item ID. Open session selects their existing Herdr
+tab and reuses the local client. New workers record their process start time to distinguish
+a reused PID. Pending approvals still need a human click. Reopening the panel checks
+interrupted workers against the saved worktree, session or PR. Reviews links back to the
+affected Queue row, which shows the saved stage, recovery guidance and log when available.
+
+Retry step starts only the selected review or checkpointed publication after rechecking
+the saved record, current revision and tab. A busy lane leaves the interruption in place.
+Resume session opens a saved Claude implementation or fix interactively for inspection.
+An unknown submission, changed PR, or unverified worktree needs manual inspection.
+Check the log, local edits and GitHub before deciding how to continue. No unattended
+replay of a fix, push or approval happens on startup.
 
 Board reads the configured tracker. Queue and Reviews poll the engine's JSON while idle.
 Row shortcuts resolve against the displayed page. Settings open the same guarded files in

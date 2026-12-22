@@ -682,3 +682,7 @@ The [[wiki/architecture/herdr-console|provider fixture]] marks only its two fake
 ## [2026-12-22 04:51] fix | Preserve retry scope and reconcile uncertain summary edits (#116)
 
 Retry review requeues the failed item in place. Only a new review resets fix rounds. A pending summary is reconciled even when the desired content matches the last confirmed checksum.
+
+## [2026-12-22 05:20] update | Recover interrupted sessions in Herdr (#64)
+
+[[wiki/architecture/herdr-console|Herdr]] reconciles saved sessions on launch. Interrupted steps retain their logs and edits. Recovery checks the PR and worktree again before a targeted retry or interactive session, leaving unrelated queued work alone.

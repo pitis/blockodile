@@ -316,7 +316,17 @@ put_file() {
   rmdir "$lock" 2>/dev/null
   return "$rc"
 }
-alive() { local pid; pid="$(get "$1" .pid)"; [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; }
+# PIDs can be reused after a restart. Older records have no start stamp.
+pid_start() { LC_ALL=C TZ=UTC ps -o lstart= -p "$1" 2>/dev/null; }
+alive() {
+  local pid expected actual
+  pid="${2:-$(get "$1" .pid)}"
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null || return 1
+  expected="$(get "$1" 'select(.pidStart.pid==.pid) | .pidStart.at')"
+  [ -n "$expected" ] || return 0
+  actual="$(pid_start "$pid")" || return 0 # an unavailable process list is not proof of death
+  [ "$actual" = "$expected" ]
+}
 # Whether this command was started from inside a live run: a running item's process among its ancestors.
 # shortcut: a run that detaches itself (a double fork) leaves the tree; the policy hook and the denied tools are the bar before this.
 # An item it can't read counts as a run's: the gate fails closed.
@@ -406,7 +416,7 @@ reap() {
   for id in $(ids_where '.status=="running"'); do
     # The pid found dead is the one the write checks for: read once.
     pid="$(get "$id" .pid)"
-    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && continue
+    alive "$id" "$pid" && continue
     t="$(now)"
     put "$id" --arg t "$t" --arg p "$pid" \
       'if .status == "running" and ((.pid // "") | tostring) == $p then .status="failed" | .note="worker died" | .finished=$t | del(.pid) else . end'
@@ -1620,6 +1630,7 @@ start_now() {
   kind="$(get "$1" .kind)"; max="$(max_for "$kind")"
   running="$(ids_where "$(lane_of "$kind") and .status==\"running\" and .id!=\"$1\"" | wc -l | tr -d ' ')"
   if [ "$running" -ge "$max" ]; then
+    [ "${2:-}" != recover ] || { echo "No slot free. Retry when a run finishes." >&2; return 1; }
     put "$1" '.status="queued"'
     echo "$1 queued: $running/$max $([[ "$kind" =~ ^(review|fix|mention|findings)$ ]] && echo reviews || echo tickets) already running"
     return 1
@@ -1628,13 +1639,18 @@ start_now() {
   alive "$1" && { echo "$1 is already running"; return 1; }
   # No run without the policy hook. It stays queued: the next start or tick asks again. 2: runs wait.
   local policy; policy="$(policy_status)"; policy_tell "$policy"; POLICY_WAIT="$(policy_why "$policy")"
+  if [ "${2:-}" = recover ] && [ -n "$POLICY_WAIT" ]; then echo "$POLICY_WAIT" >&2; return 1; fi
   if [ -n "$POLICY_WAIT" ]; then wait_on "$1" "$POLICY_WAIT"; echo "$1 waits: $POLICY_WAIT"; return 2; fi
   herdr_ready || { log "Herdr unavailable"; notify "not started" "Herdr isn't available"; return 1; }
-  close_tabs "$1"  # an earlier run's tab, open for WINDOW_LINGER seconds after it ended
+  if [ "${2:-}" = recover ]; then
+    recovery_tab_free "$1" || return 1
+  else
+    close_tabs "$1"  # an earlier run's tab, open for WINDOW_LINGER seconds after it ended
+  fi
   printf -v cmd '%q ' "$BASH" "$SELF" _work "$1" --linger
   pid="$(run_tab "$1" "$cmd" 2>>"$STATE/herdr.log")" \
     || { log "Herdr didn't start $1 (see herdr.log)"; notify "not started" "Herdr didn't start $1"; return 1; }
-  put "$1" --argjson pid "$pid" '.pid=$pid | .status="running" | del(.reviewProgress,.abandoned) | if (.note // "" | startswith("Waiting: ")) then del(.note) else . end'
+  put "$1" --argjson pid "$pid" --arg stamp "$(pid_start "$pid")" '.pid=$pid | .pidStart={pid:.pid,at:$stamp} | .status="running" | del(.reviewProgress,.abandoned,.recovery,.attachedTab) | if (.note // "" | startswith("Waiting: ")) then del(.note) else . end'
   log "started $1 pid $pid"
 }
 
@@ -4314,6 +4330,7 @@ auto_review() {
   sha="$(jq -r '.sha // ""' <<<"$pr")"
   [[ "$sha" =~ ^[A-Za-z0-9]{4,64}$ ]] && [ "$sha" != "$(jq -r '.head // ""' "$f")" ] || return 0
   if [ "$sha" = "$(get "$id" .sha)" ]; then
+    [ "$(get "$id" .note)" != "worker died" ] || return 0
     [ "$(get "$id" .status)" = failed ] && [ "$(get "$id" .retried)" != "$sha" ] || return 0
     prior="$(item "$id")"; again="$sha"; manual="$(get "$id" .manual)"
   fi
@@ -4775,7 +4792,7 @@ tail_item() {
 
 stop_run() {
   local pid; pid="$(get "$1" .pid)"
-  [ -n "$pid" ] && pkill -TERM -P "$pid" 2>/dev/null; [ -n "$pid" ] && kill "$pid" 2>/dev/null
+  if alive "$1" "$pid"; then pkill -TERM -P "$pid" 2>/dev/null; kill "$pid" 2>/dev/null; fi
   close_tabs "$1"
 }
 
@@ -4850,17 +4867,21 @@ take_over_now() {
   local sid t pid
   sid="$(session_of "$1")" || { echo "$1 has no session to take over" >&2; return 1; }
   # --if-idle is the window's Open session, acting on its last read: a run started since goes on.
+  if [ "$2" = --recover ]; then
+    interrupted_item "$1" >/dev/null || return 1
+  fi
   case "$2:$(get "$1" .status)" in --if-idle:running|--if-idle:queued) echo "$1 is $(get "$1" .status): it goes on"; return 0 ;; esac
   t="$(run_tabs "$1" | head -1)"
   if [ -n "$t" ] && [ "$(get "$1" .status)" != running ] && alive "$1"; then
     herdr_ tab focus "$t" >/dev/null; echo "$1 is open in Herdr tab $t"; return 0
   fi
   herdr_ready || { echo "Herdr isn't available, so nothing was stopped" >&2; return 1; }
-  case "$(get "$1" .status)" in running|queued) pause_item "$1" >/dev/null || return 1 ;; esac
-  close_tabs "$1"
+  case "$(get "$1" .status)" in running|queued) [ "$2" != --recover ] && pause_item "$1" >/dev/null || return 1 ;; esac
+  if [ "$2" = --recover ]; then recovery_tab_free "$1" || return 1
+  else close_tabs "$1"; fi
   pid="$(run_tab "$1" "$(printf '%q ' "$BASH" "$SELF" _resume "$1")" 2>>"$STATE/herdr.log")" \
     || { echo "couldn't open a Herdr tab for $1 (see $STATE/herdr.log)" >&2; return 1; }
-  put "$1" --argjson p "$pid" '.pid=$p | del(.abandoned)'
+  put "$1" --argjson p "$pid" --arg stamp "$(pid_start "$pid")" '.pid=$p | .pidStart={pid:.pid,at:$stamp} | del(.abandoned,.attachedTab)'
   log "took over $1"; echo "took over $1: claude --resume $sid"
 }
 resume_live() {
@@ -5037,7 +5058,12 @@ main() {
     herdr) herdr_ready && echo "Herdr session \"$HERDR_SESSION\" ready" ;;
     takeover) take_over "$2" "${3:-}" ;;
     _resume) resume_live "$2" ;;
-    focus) valid_id "$2"; t="$(run_tabs "$2" | head -1)"; [ -n "$t" ] || { echo "no Herdr tab for $2" >&2; exit 1; }
+    focus) valid_id "$2"; t="$(run_tabs "$2")"
+      if [[ "$t" == *$'\n'* ]]; then echo "Multiple tabs for $2. Inspect them in Herdr." >&2; exit 1; fi
+      if [ -n "$(get "$2" .attachedTab)" ] && [ "$(get "$2" .attachedTab)" != "$t" ]; then
+        echo "Herdr tab changed. Refresh first." >&2; exit 1
+      fi
+      [ -n "$t" ] || { echo "no Herdr tab for $2" >&2; exit 1; }
       herdr_ tab focus "$t" >/dev/null || return 1
       if [ "${3:-}" = --attach-info ]; then
         jq -cn --arg bin "$(command -v herdr)" --arg session "$HERDR_SESSION" '{bin:$bin,session:$session}'
@@ -5094,7 +5120,9 @@ main() {
     disk) shift; if [ "${1:-}" = clean ]; then shift; disk_clean "$@"; else disk "$@"; fi ;;
     automation) shift; automation "$@" ;;
     reconcile) [ -z "${BLOCKODILE_RUN:-}" ] && ! from_a_run && [ -z "$(guard_changes)" ] || exit 1
-      mark_ended passive ;;
+      . "$HERE/hooks/session-recovery.sh" && reconcile_sessions && mark_ended passive ;;
+    recover) [ -z "${BLOCKODILE_RUN:-}" ] && ! from_a_run && [ -z "$(guard_changes)" ] || exit 1
+      . "$HERE/hooks/session-recovery.sh" && recover_session "${2:-}" "${3:-}" ;;
     ended) mark_ended ;;
     board) [ -n "$(ticket_sources)" ] || { echo "no ticket tracker: set TICKETS in config.env" >&2; exit 1; }
       # A ticket two sources list (the Mac's own Jira board and a project's own Jira project) once, as the first says it.

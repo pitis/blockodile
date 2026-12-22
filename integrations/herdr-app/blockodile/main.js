@@ -386,11 +386,13 @@ export default class Blockodile extends View {
           !this.pending &&
           !this.busy &&
           !this.drag &&
-          ['Queue', 'Board'].includes(this.page)
+          ['Queue', 'Board', 'Reviews'].includes(this.page) &&
+          !this.delivering &&
+          !this.fetching
         )
           this.load(cx, null, true);
       } catch {
-        this.message = 'Merge sync unavailable. Refresh to retry.';
+        this.message = 'Session or merge sync unavailable. Refresh to retry.';
       } finally {
         this.syncing = false;
         cx.notify();
@@ -400,6 +402,7 @@ export default class Blockodile extends View {
   visit(cx, page, job, pr, requestReview = false) {
     if (this.busy || this.pending) return;
     this.returnTo = {
+      page: this.page,
       key: job?.key,
       query: this.input.value() || '',
       filter: this.filter,
@@ -433,12 +436,12 @@ export default class Blockodile extends View {
     this.input.set_value(saved.query);
     this.query = saved.query.trim().toLowerCase();
     this.filter = saved.filter;
-    this.page = 'Board';
+    this.page = saved.page || 'Board';
     this.ticket = saved.ticket;
     this.selected = saved.selected;
     this.target = this.returnTo = this.pending = this.globalAction = null;
     this.error = this.reviewWarning = this.message = '';
-    if (!this.boardFreshMs) this.load(cx, null, true);
+    if (this.page === 'Reviews' || !this.boardFreshMs) this.load(cx, null, true);
     else refreshEvidence(this, cx);
   }
   localTicket(key) {
@@ -549,6 +552,11 @@ export default class Blockodile extends View {
             this.target = null;
             if (this.returnTo) this.returnTo.ticket = null;
           }
+          if (
+            action[0] === 'recover' &&
+            this.data.items.find((row) => row.id === action[1])?.recovery?.action === 'resume'
+          )
+            this.openSession(await this.cli(['focus', action[1], '--attach-info']));
           if (action[0] === 'focus') {
             this.openSession(output);
             return;
@@ -768,8 +776,14 @@ export default class Blockodile extends View {
       );
     if (this.returnTo)
       nav.child(
-        button('back-ticket', this.returnTo.ticket ? 'Back to ticket' : 'Back to Board', (cx) =>
-          this.back(cx),
+        button(
+          'back-ticket',
+          this.returnTo.page === 'Reviews'
+            ? 'Back to Reviews'
+            : this.returnTo.ticket
+              ? 'Back to ticket'
+              : 'Back to Board',
+          (cx) => this.back(cx),
         ),
       );
     if (this.returnTo?.key && !this.returnTo.ticket && queue)
@@ -1148,6 +1162,10 @@ export default class Blockodile extends View {
       const pos = queue && positions.get(key);
       const card = queue && !pos && !archived(r);
       const running = queue && status === 'running';
+      const interrupted =
+        status === 'failed' &&
+        (r.recovery ||
+          (r.note === 'worker died' && ['ticket', 'findings', 'review', 'fix'].includes(r.kind)));
       const row = v_flex()
         .flex_none()
         .border_b(queue ? 0 : 1)
@@ -1308,7 +1326,12 @@ export default class Blockodile extends View {
             );
         }
         const activity =
-          [r.doing, r.wait, r.note].find((value) => value && !/^running[. …]*$/i.test(value)) ||
+          [
+            interrupted && 'Interrupted · ' + (r.recovery?.reason || 'Refresh to check recovery'),
+            r.doing,
+            r.wait,
+            r.note,
+          ].find((value) => value && !/^running[. …]*$/i.test(value)) ||
           (running ? fallback : status);
         if (!(selected && status === 'failed'))
           content.child(
@@ -1331,7 +1354,7 @@ export default class Blockodile extends View {
                 this.load(cx);
               }),
             );
-          if (running && r.kind !== 'workflow')
+          if ((running || r.pid) && r.kind !== 'workflow')
             actions.child(
               button('focus-' + key, 'Open session', (cx) =>
                 this.load(cx, ['focus', key, '--attach-info']),
@@ -1343,7 +1366,22 @@ export default class Blockodile extends View {
             actions
               .child(button('approve-' + key, 'Approve', () => request('approve', key), true))
               .child(button('skip-' + key, 'Skip', () => request('skip', key)));
-          if (status === 'failed' && !r.pid && !r.prEnded)
+          if (
+            interrupted &&
+            !r.pid &&
+            !r.prEnded &&
+            ['retry', 'resume'].includes(r.recovery?.action)
+          ) {
+            const resume = r.recovery.action === 'resume';
+            actions.child(
+              button('recover-' + key, resume ? 'Resume session' : 'Retry step', (cx) => {
+                this.selected = key;
+                const action = ['recover', key, r.recovery.token];
+                if (resume) this.pending = action;
+                else this.prepareBuild(cx, action);
+              }),
+            );
+          } else if (status === 'failed' && !interrupted && !r.pid && !r.prEnded)
             actions.child(
               button('retry-' + key, 'Retry', (cx) => {
                 this.selected = key;
@@ -1363,7 +1401,15 @@ export default class Blockodile extends View {
           .join('   ·   ');
         detail.child(text(info, t.muted, 12));
         if (queue && status === 'failed') {
-          detail.child(text(r.note || 'Failure reason unavailable', t.blocked));
+          if (interrupted) {
+            detail.child(
+              text(
+                'Interrupted · ' + (r.recovery?.reason || 'Refresh to check recovery'),
+                t.blocked,
+              ),
+            );
+            if (r.worktree) detail.child(text(r.worktree, t.muted, 12).tooltip(r.worktree));
+          } else detail.child(text(r.note || 'Failure reason unavailable', t.blocked));
           const stage = r.stage || r.reviewProgress?.stages?.at(-1)?.name;
           if (stage) detail.child(text('Stage · ' + stage));
           const folder = home() + '/.local/state/blockodile/logs/';
@@ -1387,6 +1433,10 @@ export default class Blockodile extends View {
             start: 'Start',
             unpause: 'Resume',
             retry: 'Retry',
+            recover:
+              r.recovery?.action === 'resume'
+                ? 'Open saved session for'
+                : 'Retry interrupted step for',
             pause: 'Pause',
             approve: 'Approve',
             skip: 'Skip',
@@ -1397,7 +1447,7 @@ export default class Blockodile extends View {
                 ' ' +
                 target +
                 '?' +
-                (['start', 'unpause'].includes(cmd)
+                (['start', 'unpause', 'recover'].includes(cmd)
                   ? ' This can run even with Autopilot off.'
                   : ''),
             ),

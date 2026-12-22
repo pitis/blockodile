@@ -119,3 +119,4 @@ const timed = {...tracked,status:'failed',note:'Provider unavailable',reviewProg
 ]}};
 assert.match(reviewStatus([timed],snapshot), /Retry.*CI 3s.*Queue 8s.*Codex startup 2s.*Codex 39s.*Publish 3s.*Provider unavailable.*00:01:44/);
 assert.match(reviewStatus([{...tracked,status:'queued',wait:'Waiting for CI'}],snapshot), /Waiting for CI/);
+assert.match(reviewStatus([{...tracked,status:'failed',note:'worker died',recovery:{action:'retry',reason:'Retry the review'}}],snapshot), /Interrupted.*Retry the review/);
