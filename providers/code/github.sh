@@ -107,7 +107,7 @@ case "${1:-}" in
       | jq -rs --arg me "$me" --arg for "${4:-}" "$PR_TEXT_JQ"'map(.data.repository | .issueOrPullRequest // .pullRequest) | .[0] as $p
         | "# " + ($p.title | line) + "\n\n" + ($p.body // "" | esc) + ([.[].comments.nodes[]
             | (.author.login == $me and .userContentEdits.totalCount <= 20 and all(.userContentEdits.nodes[]; .editor.login == $me)) as $mine
-            | select(($for == "review" and $mine and ((.body // "") | contains("<!-- blockodile-summary:"))) | not)
+            | select(($for == "review" and .author.login == $me and ((.body // "") | contains("<!-- blockodile-summary:"))) | not)
             | comment(.author.login; .body; $mine)] | join(""))' ;;
   mine)
     # asks: what a fix round answers (#117, as the old fork did): change requests, and comments that open a thread or

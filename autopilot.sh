@@ -908,10 +908,10 @@ mark_ended() {
       key="$(jq -r .key <<<"$before")"
       linked="$(jq -c --arg k "$key" '.[$k]' <<<"$sync")"
       if jq -e '.merged' <<<"$linked" >/dev/null; then
-        jq -e --argjson l "$linked" '((.prs // []) - $l.prs)|length==0' <<<"$before" >/dev/null || continue
         # The saved entry outlives the card's column. A ticket reopened since then has new work to do.
-        linked="$(provider code ticket-closers "${key%#*}" "${key##*#}" </dev/null)" || continue
-        if ! jq -e '.merged' <<<"$linked" >/dev/null; then
+        linked="$(provider code ticket-closers "${key%#*}" "${key##*#}" </dev/null)" ||
+          { failed+=("$id"); log "$id: couldn't look up its ticket's linked PRs"; continue; }
+        if ! jq -e --argjson item "$before" '.merged and ((($item.prs // []) - .prs)|length)==0' <<<"$linked" >/dev/null; then
           put_file "$STATE/merge-sync.json" --arg k "$key" 'del(.[$k])'
           continue
         fi
@@ -923,12 +923,13 @@ mark_ended() {
         continue
       fi
       # An open issue still has work: its linked PRs aren't all of it, and a held run may be waiting for your answer.
-      jq -e --argjson item "$before" '.pending or (.open and ((.prs|length)>0 or $item.status!="done"))' <<<"$linked" >/dev/null && continue
+      jq -e --argjson item "$before" '.pending or (. and .open!=false and ((.prs|length)>0 or $item.status!="done"))' <<<"$linked" >/dev/null && continue
       jq -e '(.prs|length)>0 and .prEnded==null' <<<"$before" >/dev/null || continue
     fi
-    # A ticket can span repositories. Never infer the other PRs from the first: every recorded and linked one counts.
+    # A ticket can span repositories. Never infer the other PRs from the first: every recorded and linked one counts,
+    # but a linked one closed unmerged was replaced.
     # A review held before it started only has its input URL.
-    links="$(jq -er --argjson linked "$linked" 'if (.prs | length) > 0 then .prs + ($linked.prs // []) else [.url] end
+    links="$(jq -er --argjson linked "$linked" 'if (.prs | length) > 0 then .prs + (($linked.prs // []) - ($linked.closed // [])) else [.url] end
       | select(type=="array" and all(.[]; type=="string" and length>0 and (test("[\r\n]")|not)))
       | unique[]' <<<"$before")" || continue
     result=merged
@@ -1933,7 +1934,8 @@ select_provider() {
   if [ "$worker" = claude ]; then label="$(run_model "$id")"; fi
   put "$id" --arg p "$worker" --arg m "$label" '.provider=$p | .model=$m' || return 1
   if [ -n "$missing" ]; then
-    provider_failure "Missing $missing for $operation. Install it or change Providers in Settings."
+    if [ -n "$reason" ]; then provider_failure "Missing $missing for $operation. $reason. Install $missing."
+    else provider_failure "Missing $missing for $operation. Install it or change Providers in Settings."; fi
     return 1
   fi
   if [[ ! "$kind" =~ ^(ticket|review|findings)$ ]] && [ "$worker" != claude ] && [ "${#EXTRA_DENIED_TOOLS[@]}" -gt 0 ]; then
@@ -4237,23 +4239,25 @@ run_project_review() {
   if [ "$kind" = review ]; then
     review_stage Publish
     # A lost response can mean GitHub already posted the verdict. Never replay it blindly.
-    # Its marker tells it from an earlier verdict on the same commit.
-    local submitted=false marker
-    marker="$(get "$id" .reviewSubmission.token)"
+    # Its marker tells it from an earlier verdict on the same commit. A verdict that changed since is a new one.
+    local submitted=false marker verdict sum
+    verdict="$(jq -c --arg min "$(review_priority "$id")" --arg head "$head" --arg who "$selected" '
+      .findings |= map(select(.priority <= $min)) |
+      {commit_id:$head, event:(if any(.findings[]; .priority <= "P1") then "REQUEST_CHANGES"
+         elif (.findings + .skipped | length)>0 then "COMMENT" else "APPROVE" end),
+       body: ((["Blockodile review ("+$who+")", .changes] + [.findings[] | "\(.priority) \(.path):\(.line) — \(.text)"] +
+          [.skipped[] | "Skipped skill: "+.]) | join("\n\n") | gsub("@";"＠") | .[:60000])}' <<<"$verified_review")" || return 1
+    sum="$(sha256 <<<"$verdict" | cut -d' ' -f1)"
+    marker="$(jq -r --arg v "$sum" '.reviewSubmission | objects | select(.verdict==$v) | .token' "$(item "$id")")"
     if [ -n "$marker" ]; then
       failure="Could not check GitHub for the previous submission. Retry the review."
       submitted="$(provider code review-submitted "$repo" "$n" "$head" "$marker")" || return 1
     else marker="$(new_uuid)" || return 1; fi
     failure="The review was stopped before it was posted. Run it again."
-    put "$id" --arg token "$marker" '
-      if .status=="running" then .reviewSubmission={token:$token} else empty end' || return 1
-    failure="Could not confirm submission. Retry checks GitHub before posting again."
-    [ "$submitted" = true ] || jq -c --arg min "$(review_priority "$id")" --arg head "$head" --arg who "$selected" --arg marker "$marker" '
-      .findings |= map(select(.priority <= $min)) |
-      {commit_id:$head, event:(if any(.findings[]; .priority <= "P1") then "REQUEST_CHANGES"
-         elif (.findings + .skipped | length)>0 then "COMMENT" else "APPROVE" end),
-       body: ((["Blockodile review ("+$who+")", .changes] + [.findings[] | "\(.priority) \(.path):\(.line) — \(.text)"] +
-          [.skipped[] | "Skipped skill: "+.]) | join("\n\n") | gsub("@";"＠") | .[:60000] + "\n\n<!-- blockodile-review:"+$marker+" -->")}' <<<"$verified_review" \
+    put "$id" --arg token "$marker" --arg v "$sum" '
+      if .status=="running" then .reviewSubmission={token:$token,verdict:$v} else empty end' || return 1
+    failure="Could not confirm submission. autopilot.log has GitHub's answer. Retry checks GitHub before posting again."
+    [ "$submitted" = true ] || jq -c --arg marker "$marker" '.body += "\n\n<!-- blockodile-review:"+$marker+" -->"' <<<"$verdict" \
       | provider code submit-review "$repo" "$n" >/dev/null || return 1
     review_stage Published
   fi

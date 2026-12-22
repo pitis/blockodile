@@ -46,7 +46,7 @@ closing PRs independently of the recent PR search. It requires every recorded an
 PR to be merged in a project of `REPOS`. A linked PR closed unmerged is ignored once another one completed
 the issue, unless the run recorded it. A saved merge is checked again before it settles a held run, since
 the issue may have been reopened, and a ticket that starts over drops its old PR. Recorded PRs that don't link
-the issue settle a finished run by their own state, without moving the card. An open issue never settles a held run (#118). The local `merge-sync.json` keeps
+the issue settle a finished run by their own state, without moving the card. While its card is In Progress or In Review, an open issue doesn't settle a held run (#118). The local `merge-sync.json` keeps
 verified links and pending project writes. Queue and Chrome read the same saved item.
 Passive checks do not dispatch jobs or retire worktrees.
 

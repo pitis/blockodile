@@ -131,7 +131,7 @@ if grep -q -- '--model sonnet' "$t/worker.log"; then exit 1; fi
 grep -q 'Sample report' "$(jq -er '.report' "$t/state/items/automation-report.json")"
 echo '{"id":"wiki","kind":"wiki","repo":"acme/web","status":"queued"}' > "$t/state/items/wiki.json"
 ./autopilot.sh _work wiki
-jq -e '.provider=="claude" and .status=="failed" and (.note|startswith("Missing claude"))' "$t/state/items/wiki.json"
+jq -e '.provider=="claude" and .status=="failed" and (.note|startswith("Missing claude") and contains("no GitHub login"))' "$t/state/items/wiki.json"
 touch "$t/broken"
 ./autopilot.sh _work "$key" >/dev/null
 jq -e '.status=="failed"' "$t/state/items/$key.json" >/dev/null

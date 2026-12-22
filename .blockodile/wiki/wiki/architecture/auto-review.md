@@ -62,7 +62,7 @@ prompt and diff (none for an incremental Claude review, which reads its own rang
 A new worker repeats screening and guard checks. A failed automatic head gets one
 retry. Retry review in Herdr requests findings again. Blockodile's own summary comment is left
 out of the prompt, or each failure it reports would discard the saved work. An uncertain formal submission
-is looked up on GitHub before the retry posts it: each verdict carries a hidden marker, so it is never posted twice and never taken for an earlier one.
+is looked up on GitHub before the retry posts it: each verdict carries a hidden marker, so it is never posted twice and never taken for an earlier one. A verdict that changed is posted.
 A draft stops before any reviewer runs (#118). Summary retries look for the authenticated user's marked comment.
 The manifest, target configuration and policy still apply after restart.
 

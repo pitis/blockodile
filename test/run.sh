@@ -2304,9 +2304,12 @@ eq "a retry includes queue timing" true "$(jq '.reviewProgress.retry and (.revie
 # The engine's own summary of the failure lands on the PR between the two attempts.
 own; FAKE_GH_CONFIG="$native_cfg" FAKE_NATIVE_FAIL=1 run findings-acme-web-21 "$clean"
 "$A" retry findings-acme-web-21 >/dev/null
-jq '.data.repository.pullRequest.comments.nodes += [{body:"**The review did not finish**\n\n<!-- blockodile-summary:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa -->",author:{login:"me"},userContentEdits:{totalCount:0,nodes:[]}}]' \
+jq '.data.repository.pullRequest.comments.nodes += [{body:"**The review did not finish**\n\n<!-- blockodile-summary:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa -->",author:{login:"me"},userContentEdits:{totalCount:21,nodes:[]}}]' \
   "$ROOT/test/fixtures/gh-pr-text.json" > "$T/pr-text.json"
 FAKE_GH_PR_TEXT="$T/pr-text.json" FAKE_GH_CONFIG="$native_cfg" FAKE_CODEX_FINAL="$clean" run findings-acme-web-21 'AUTOPILOT: FAILED must reuse Claude'
+jq '.data.repository.pullRequest.comments.nodes[-1] |= (.author.login="dev2" | .body="Not yours\n\n<!-- blockodile-summary:x -->")' "$T/pr-text.json" > "$T/pr-text-2.json"
+has "someone else's comment with that marker stays in the prompt" "Not yours" \
+  "$(CODE_HOST=github FAKE_GH_PR_TEXT="$T/pr-text-2.json" bash "$ROOT/providers/code/github.sh" pr-text acme/web 21 review)"
 eq "Blockodile's own summary comment does not discard saved work" "done|1" "$(jq -r .status "$FI21")|$(jq '[.reviewProgress.stages[]|select(.name=="Claude reused")]|length' "$FI21")"
 for change in head base rules; do
   own; FAKE_BASE_SHA=base1 FAKE_GH_CONFIG="$native_cfg" FAKE_NATIVE_FAIL=1 run findings-acme-web-21 "$clean"
@@ -2321,9 +2324,12 @@ own; jq '.kind="review" | del(.auto)' "$FI21" > "$T/request.json" && mv "$T/requ
 codex_cfg='{"review":{"provider":"codex"}}'
 FAKE_GH_FAIL="pulls/21/reviews" FAKE_GH_CONFIG="$codex_cfg" FAKE_CODEX="$clean" run findings-acme-web-21 "$clean"
 eq "a lost submission response fails closed" failed "$(jq -r .status "$FI21")"
+token="$(jq -r .reviewSubmission.token "$FI21")"
 "$A" retry findings-acme-web-21 >/dev/null
 FAKE_GH_CONFIG="$codex_cfg" FAKE_CODEX="$clean" run findings-acme-web-21 "$clean"
 eq "a refused verdict that never reached GitHub is posted on retry" "done|1" "$(jq -r .status "$FI21")|$(gh_calls | grep -c 'pulls/21/reviews --method POST')"
+has "with the marker its item kept" "<!-- blockodile-review:$token -->" "$(calls)"
+eq "and a finished review keeps no submission" null "$(jq .reviewSubmission "$FI21")"
 own; jq '.kind="review" | del(.auto)' "$FI21" > "$T/request.json" && mv "$T/request.json" "$FI21"
 FAKE_GH_FAIL="pulls/21/reviews" FAKE_GH_CONFIG="$codex_cfg" FAKE_CODEX="$clean" run findings-acme-web-21 "$clean"
 "$A" retry findings-acme-web-21 >/dev/null
@@ -2340,6 +2346,13 @@ FAKE_GH_FAIL="pulls/21/reviews" FAKE_GH_CONFIG="$codex_cfg" FAKE_CODEX="$clean" 
 "$A" retry findings-acme-web-21 >/dev/null
 FAKE_GH_REVIEWS_REST="$(verdicts "")" FAKE_GH_CONFIG="$codex_cfg" FAKE_CODEX="$clean" run findings-acme-web-21 "$clean"
 eq "an earlier verdict on the same commit isn't taken for the refused one" "done|1" "$(jq -r .status "$FI21")|$(gh_calls | grep -c 'pulls/21/reviews --method POST')"
+own; jq '.kind="review" | del(.auto)' "$FI21" > "$T/request.json" && mv "$T/request.json" "$FI21"
+FAKE_GH_FAIL="pulls/21/reviews" FAKE_GH_CONFIG="$codex_cfg" FAKE_CODEX="$clean" run findings-acme-web-21 "$clean"
+"$A" retry findings-acme-web-21 >/dev/null
+token="$(jq -r .reviewSubmission.token "$FI21")"
+FAKE_BASE_SHA=moved FAKE_GH_REVIEWS_REST="$(verdicts $'\n\n<!-- blockodile-review:'"$token -->")" \
+  FAKE_GH_CONFIG="$codex_cfg" FAKE_CODEX="$cand" FAKE_CODEX_FINAL="$kept" run findings-acme-web-21 "$clean"
+eq "a verdict that changed since the lost one is posted" "done|1" "$(jq -r .status "$FI21")|$(gh_calls | grep -c 'pulls/21/reviews --method POST')"
 own; auto_cfg 'RUN_MINUTES=1'
 FAKE_CODEX_DELAY=3 AUTOPILOT_SECONDS_PER_MINUTE=1 FAKE_GH_CONFIG="$codex_cfg" FAKE_CODEX="$clean" run findings-acme-web-21 "$clean"
 eq "a stalled provider cannot publish a clean verdict" "failed|0" "$(jq -r .status "$FI21")|$(fd21 '[.head|strings]|length')"

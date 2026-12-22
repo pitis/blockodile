@@ -29,15 +29,16 @@ sync_cards() (
       recorded="$(jq -ce --arg k "$key" 'select(.kind=="ticket" and .key==$k) | .prs // []' "$(item "$id")")" || continue
     fi
     # Extra links from a card or a local run are requirements too, never inferred from its first PR.
+    # A card lists replaced PRs as well: one closed unmerged only counts when the run recorded it.
     if jq -e '(.prs|length)>0' <<<"$card" >/dev/null || [ "$recorded" != '[]' ]; then
       result="$(jq -c '.required=true' <<<"$result")"
     fi
     urls="$(jq -c .prs <<<"$result")"
     if ! jq -e --argjson card "$card" --argjson local "$recorded" '
-        .merged and ((($card.prs+$local)-.prs)|length)==0' <<<"$result" >/dev/null; then
+        .merged and ((($card.prs-.closed+$local)-.prs)|length)==0' <<<"$result" >/dev/null; then
       put_file "$file" --arg k "$key" --argjson r "$result" --argjson card "$card" --argjson local "$recorded" '
         .[$k]=$r + {merged:false, prs:($r.prs+$card.prs|unique)}
-        | if $r.merged and any(($card.prs+$local)[]; IN($r.closed[]))
+        | if $r.merged and any($local[]; IN($r.closed[]))
           then .[$k].pending="A linked PR closed without merging. Check the required PRs" else . end'
       continue
     fi
