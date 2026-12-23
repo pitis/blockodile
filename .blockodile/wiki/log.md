@@ -709,4 +709,4 @@ A project can require a finished review, screenshots and Wiki updates beside its
 
 ## [2026-12-23 12:55] fix | An open Blockodile tab no longer uses up GitHub's hourly limit
 
-Each read of a project board cost 101 of GitHub's 5000 points an hour, and an open tab makes two a minute, so the limit was gone in about 25 minutes. The GitHub provider now asks only for the fields it uses, at 4 points a read ([[wiki/architecture/herdr-console|Herdr console]]).
+An open tab reads the project board twice a minute, which used about 400 of GitHub's 5000 points an hour each minute, so the limit was gone in about 12 minutes. The GitHub provider now asks only for the fields it uses, at 4 points a read ([[wiki/architecture/herdr-console|Herdr console]]).
