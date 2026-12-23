@@ -706,3 +706,7 @@ An interrupted run that needs inspection, or whose session no longer opens, can 
 ## [2026-12-22 17:30] feature | Show and enforce what a project requires before a merge (#61)
 
 A project can require a finished review, screenshots and Wiki updates beside its required tests. Reviews and ticket details show each one with its reason and what to do, and Merge waits for them on the exact commit. [[wiki/architecture/merge-requirements|What a merge requires]] has the rules and the boundary with GitHub's branch protection.
+
+## [2026-12-23 12:55] fix | An open Blockodile tab no longer uses up GitHub's hourly limit
+
+An open tab reads the project board twice a minute, which used about 400 of GitHub's 5000 points an hour each minute, so the limit was gone in about 12 minutes. The GitHub provider now asks only for the fields it uses, at 4 points a read ([[wiki/architecture/herdr-console|Herdr console]]).

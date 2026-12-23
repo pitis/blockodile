@@ -19,13 +19,25 @@ fi
 
 split_key() { safe_key "$1"; repo="${1%#*}"; num="${1##*#}"; [[ "$num" =~ ^[0-9]+$ ]] || die "bad key $1"; }
 
-# shortcut: 500 cards a board. A board with more loses the rest, and a repo only past that reads as on no board; raise --limit then.
+# Every card of a board, in the shape of `gh project item-list`, which GitHub charges 101 of the 5000 points an hour for
+# each 100 cards: it asks for 100 fields of each and lists inside those. Only the fields read here cost 4.
+CARDS_QUERY='query BoardCards($owner: String!, $number: Int!, $endCursor: String) { repositoryOwner(login: $owner) {
+  ... on ProjectV2Owner { projectV2(number: $number) { items(first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes { id
+    status: fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } }
+    prs: fieldValueByName(name: "Linked pull requests") { ... on ProjectV2ItemFieldPullRequestValue { pullRequests(first: 10) { nodes { url } } } }
+    fieldValues(first: 50) { nodes { ... on ProjectV2ItemFieldIterationValue { startDate duration } } }
+    content { __typename ... on PullRequest { repository { nameWithOwner } } ... on Issue { number title url repository { nameWithOwner }
+      labels(first: 10) { nodes { name } } assignees(first: 10) { nodes { login } } } } } } } } } }'
 # PROJECT_ITEMS_CACHE (sync_merged's): a folder that keeps each board's cards for one check. A card moved in that check
 # still reads as it was: a second PR of its ticket moves it to the same status again.
 project_items() {
   local f="${PROJECT_ITEMS_CACHE:+$PROJECT_ITEMS_CACHE/${1//\//_}.json}" out
   [ -z "$f" ] || [ ! -s "$f" ] || { cat "$f"; return; }
-  out="$(gh project item-list "${1#*/}" --owner "${1%/*}" --format json --limit 500)" || return 1
+  out="$(gh api graphql --paginate -f owner="${1%/*}" -F number="${1#*/}" -f query="$CARDS_QUERY")" || return 1
+  out="$(jq -cs 'if length == 0 or any(.[]; .data.repositoryOwner.projectV2 == null) then error("no such project") else . end | {items: [.[].data.repositoryOwner.projectV2.items.nodes[] | {id, status: .status.name,
+      "linked pull requests": [.prs.pullRequests.nodes[]?.url], labels: [.content.labels.nodes[]?.name], assignees: [.content.assignees.nodes[]?.login],
+      content: (.content // {} | {type: .__typename, number, title, url, repository: .repository.nameWithOwner})}
+    + ([.fieldValues.nodes[] | select(.startDate)] | to_entries | map({key: "iteration \(.key)", value}) | from_entries)]}' <<<"$out")" || return 1
   [ -z "$f" ] || printf '%s\n' "$out" > "$f"
   printf '%s\n' "$out"
 }

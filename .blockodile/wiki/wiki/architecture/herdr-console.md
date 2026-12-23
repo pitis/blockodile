@@ -3,8 +3,8 @@ type: architecture
 project: blockodile
 tags: [herdr, cli, autopilot]
 created: 2026-12-17
-updated: 2026-12-22
-sources: [hooks/provider-failure.sh, test/provider-failure.sh, hooks/session-recovery.sh, test/session-recovery.sh, integrations/herdr-app/blockodile/reviews.js, hooks/codex-operation.sh, hooks/operation-tool.py, test/operation-providers.sh, integrations/herdr-app/blockodile/settings-store.mjs, Makefile, apps/cli/src/commands/herdr.ts, apps/cli/src/commands/apply.ts, autopilot.sh, hooks/remove-ticket.sh, hooks/ticket-sync.sh, test/ticket-sync.sh, integrations/herdr-app/blockodile/workflow.js, hooks/herdr-console.sh, apps/terminal-pr/src/terminal_pr.rs, integrations/herdr-app/blockodile/main.js, test/herdr-console.sh]
+updated: 2026-12-23
+sources: [providers/tickets/github.sh, hooks/provider-failure.sh, test/provider-failure.sh, hooks/session-recovery.sh, test/session-recovery.sh, integrations/herdr-app/blockodile/reviews.js, hooks/codex-operation.sh, hooks/operation-tool.py, test/operation-providers.sh, integrations/herdr-app/blockodile/settings-store.mjs, Makefile, apps/cli/src/commands/herdr.ts, apps/cli/src/commands/apply.ts, autopilot.sh, hooks/remove-ticket.sh, hooks/ticket-sync.sh, test/ticket-sync.sh, integrations/herdr-app/blockodile/workflow.js, hooks/herdr-console.sh, apps/terminal-pr/src/terminal_pr.rs, integrations/herdr-app/blockodile/main.js, test/herdr-console.sh]
 ---
 
 # Herdr console
@@ -40,7 +40,9 @@ A failed card opens the exact Queue ID. Ticket details join review evidence by P
 check both revisions for QA. The provider commands and base guidance come from the review run.
 The merge action stays in Reviews with [[wiki/architecture/sync-before-merge|human confirmation]].
 
-`blockodile herdr reconcile` runs on startup, refresh and a one-minute timer. Paused ticks
+`blockodile herdr reconcile` runs on startup, refresh and a one-minute timer. It and the Board each read every card then,
+so a read has to stay cheap: GitHub allows 5000 points an hour, and `gh project item-list` costs 101 for each 100
+cards against 4 for the provider's own `CARDS_QUERY`. Paused ticks
 also check active GitHub Projects cards. The engine verifies the completed issue and its
 closing PRs independently of the recent PR search. It requires every recorded and linked
 PR to be merged in a project of `REPOS`. A linked PR closed unmerged is ignored once another one completed

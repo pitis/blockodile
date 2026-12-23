@@ -35,7 +35,20 @@ case "$1 $2" in
       *state*) echo "{\"state\": \"${FAKE_GH_STATE:-OPEN}\"}" | out ;;
       *) echo "fake gh: unexpected $*" >&2; exit 1 ;;
     esac ;;
-  "api graphql") case "$*" in *TicketClosers*)
+  # A board's cards: the fixtures keep the flat shape project_items gives, an iteration field under any name. The last
+  # card is on a second page, which only --paginate reads. FAKE_BOARD is a whole reply instead.
+  "api graphql") case "$*" in *BoardCards*) [[ "$*" =~ number=([0-9]+) ]]; one="FAKE_PROJECT_ITEMS_${BASH_REMATCH[1]}"
+      [ -z "${FAKE_BOARD+set}" ] || { printf '%s' "$FAKE_BOARD"; exit; }
+      for field in 'name: "Status"' 'name: "Linked pull requests"' 'startDate duration' 'number title url' 'labels(' 'assignees(' 'PullRequest { repository' 'after: $endCursor' 'hasNextPage endCursor'; do
+        [[ "$*" == *"$field"* ]] || { echo "fake gh: the board query lacks $field" >&2; exit 1; }
+      done
+      pages='.[:-1]'; [[ " $* " != *" --paginate "* ]] || pages='.[:-1], .[-1:]'
+      jq '.items | '"$pages"' | {data: {repositoryOwner: {projectV2: {items: {pageInfo: {hasNextPage: false}, nodes: [.[] | {id,
+        status: (.status | if . then {name: .} else null end), prs: {pullRequests: {nodes: ((."linked pull requests" // []) | map({url: .}))}},
+        fieldValues: {nodes: ([{}] + [to_entries[] | .value | objects | select(has("startDate"))])},
+        content: (.content | . + {__typename: .type} | del(.type) | if .repository then .repository |= {nameWithOwner: .} else . end)
+          + {labels: {nodes: ((.labels // []) | map({name: .}))}, assignees: {nodes: ((.assignees // []) | map({login: .}))}}}]}}}}}' \
+        "${!one:-${FAKE_PROJECT_ITEMS:-$F/gh-project-items.json}}" ;; *TicketClosers*)
     if [ -n "${FAKE_CLOSERS:-}" ]; then for a; do case "$a" in n=*) cat "$FAKE_CLOSERS/${a#n=}"; exit ;; esac; done
     else for a; do case "$a" in n=*) jq -nc --argjson n "${a#n=}" '{data:{repository:{issue:{number:$n,state:"OPEN",closedByPullRequestsReferences:{pageInfo:{hasNextPage:false},nodes:[]}}}}}';; esac; done; fi ;;
     *DefaultReviewBase*) echo "${FAKE_DEFAULT_BASE:-}"; exit "${FAKE_DEFAULT_RC:-0}" ;; *MergedTickets*) jq '{data:{search:{nodes:.}}}' "${FAKE_GH_MERGED:-$F/gh-merged.json}" ;; *author:@me*) cat "${FAKE_GH_MINE:-$F/gh-mine.json}" ;; *ReviewText*) cat "${FAKE_GH_REVIEWS:-$F/gh-review-text.json}" ;;
@@ -56,7 +69,6 @@ case "$1 $2" in
   "api repos/"*/reviews*) echo "${FAKE_GH_REVIEWS_REST:-[]}" | out ;;
   "api repos/"*/comments*) case "$*" in *" -f body="*) echo "{\"created_at\": \"${FAKE_GH_COMMENT_AT:-2026-11-14T10:00:00Z}\", \"id\": ${FAKE_GH_COMMENT_ID:-501}}" | out ;;
       *) case "$2" in */pulls/*) echo '[]' | out ;; *) out < "${FAKE_GH_COMMENTS:-$F/gh-mention-comments.json}" ;; esac ;; esac ;;
-  "project item-list") one="FAKE_PROJECT_ITEMS_$3"; cat "${!one:-${FAKE_PROJECT_ITEMS:-$F/gh-project-items.json}}" ;;
   "project view") echo "{\"id\": \"PVT_$3\"}" | out ;;
   "project field-list") cat "$F/gh-project-fields.json" ;;
   *) echo "fake gh: unexpected $*" >&2; exit 1 ;;
