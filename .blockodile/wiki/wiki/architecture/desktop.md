@@ -181,7 +181,7 @@ green and mint, a deliberate difference the owner reversed. On screen **unverifi
   the cards; a repo with no Project still shows), and `GITHUB_PROJECT`, one board or several,
   space separated (the owner has one per repo), which also puts the provider in projects mode (its `list` then reads the projects and those repos' issues assigned to you, not
   `GITHUB_ISSUES_QUERY`): each project's issues in `GITHUB_PROJECT_STATUS` (default Todo), anyone's,
-  in the order named and `gh project item-list`'s order within each, a card on two boards once; in
+  in the order named and the board's own order within each, a card on two boards once; in
   `REPOS` when set (▶'s `key` reads REPOS' issues only; with REPOS empty every ▶ says to set it);
   while an iteration runs on a project (an item value with `startDate` and `duration` whose days,
   counted in UTC, include today), that project's issues in it only, else all (a break between

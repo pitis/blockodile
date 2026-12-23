@@ -34,7 +34,7 @@ project_items() {
   local f="${PROJECT_ITEMS_CACHE:+$PROJECT_ITEMS_CACHE/${1//\//_}.json}" out
   [ -z "$f" ] || [ ! -s "$f" ] || { cat "$f"; return; }
   out="$(gh api graphql --paginate -f owner="${1%/*}" -F number="${1#*/}" -f query="$CARDS_QUERY")" || return 1
-  out="$(jq -cs '{items: [.[].data.repositoryOwner.projectV2.items.nodes[] | {id, status: .status.name,
+  out="$(jq -cs 'if length == 0 or any(.[]; .data.repositoryOwner.projectV2 == null) then error("no such project") else . end | {items: [.[].data.repositoryOwner.projectV2.items.nodes[] | {id, status: .status.name,
       "linked pull requests": [.prs.pullRequests.nodes[]?.url], labels: [.content.labels.nodes[]?.name], assignees: [.content.assignees.nodes[]?.login],
       content: (.content // {} | {type: .__typename, number, title, url, repository: .repository.nameWithOwner})}
     + ([.fieldValues.nodes[] | select(.startDate)] | to_entries | map({key: "iteration \(.key)", value}) | from_entries)]}' <<<"$out")" || return 1

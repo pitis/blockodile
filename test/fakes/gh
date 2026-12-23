@@ -35,9 +35,15 @@ case "$1 $2" in
       *state*) echo "{\"state\": \"${FAKE_GH_STATE:-OPEN}\"}" | out ;;
       *) echo "fake gh: unexpected $*" >&2; exit 1 ;;
     esac ;;
-  # A board's cards: the fixtures keep the flat shape project_items gives, an iteration field under any name.
+  # A board's cards: the fixtures keep the flat shape project_items gives, an iteration field under any name. The last
+  # card is on a second page, which only --paginate reads. FAKE_BOARD is a whole reply instead.
   "api graphql") case "$*" in *BoardCards*) [[ "$*" =~ number=([0-9]+) ]]; one="FAKE_PROJECT_ITEMS_${BASH_REMATCH[1]}"
-      jq '{data: {repositoryOwner: {projectV2: {items: {pageInfo: {hasNextPage: false}, nodes: [.items[] | {id,
+      [ -z "${FAKE_BOARD+set}" ] || { printf '%s' "$FAKE_BOARD"; exit; }
+      for field in 'name: "Status"' 'name: "Linked pull requests"' 'startDate duration' 'number title url' 'labels(' 'assignees(' 'PullRequest { repository' 'after: $endCursor' 'hasNextPage endCursor'; do
+        [[ "$*" == *"$field"* ]] || { echo "fake gh: the board query lacks $field" >&2; exit 1; }
+      done
+      pages='.[:-1]'; [[ " $* " != *" --paginate "* ]] || pages='.[:-1], .[-1:]'
+      jq '.items | '"$pages"' | {data: {repositoryOwner: {projectV2: {items: {pageInfo: {hasNextPage: false}, nodes: [.[] | {id,
         status: (.status | if . then {name: .} else null end), prs: {pullRequests: {nodes: ((."linked pull requests" // []) | map({url: .}))}},
         fieldValues: {nodes: ([{}] + [to_entries[] | .value | objects | select(has("startDate"))])},
         content: (.content | . + {__typename: .type} | del(.type) | if .repository then .repository |= {nameWithOwner: .} else . end)

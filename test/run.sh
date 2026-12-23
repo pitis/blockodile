@@ -527,6 +527,9 @@ eq "printing no list" "" "$(FAKE_GH_FAIL='number=7' p tickets github board 2>/de
 eq "and naming it and gh's reason on its last line" "github.sh: can't read acme/7: fake gh: failing" \
   "$(FAKE_GH_FAIL='number=7' p tickets github board 2>&1 | tail -1)"
 FAKE_GH_FAIL='number=3' fails_ok "the first one too" p tickets github board
+FAKE_BOARD='' fails_ok "an empty reply fails it too: an empty board would offer its repos' issues as loose ones" p tickets github board
+has "and so does a project GitHub doesn't know, saying so" "no such project" \
+  "$(FAKE_BOARD='{"data":{"repositoryOwner":null}}' p tickets github board 2>&1 | tail -1)"
 FAKE_GH_FAIL='number=7' fails_ok "and list" p tickets github list
 FAKE_GH_FAIL='number=3' fails_ok "the first one too, in list" p tickets github list
 : > "$FAKE_LOG"; p tickets github start 'acme/web#4'; eq "a card on the first project only starts" 0 "$?"
