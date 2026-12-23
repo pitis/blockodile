@@ -68,7 +68,7 @@ grep -q 'item-edit --id card87 ' "$FAKE_LOG"
 # An old draft receipt can outlive a project outage. A retry must repair its note.
 jq '.prEnded="merged" | .note="Draft PR ready" | .questions=["Main moved"]' "$items/pitis-blockodile-81.json" > "$tmp/old"
 mv "$tmp/old" "$items/pitis-blockodile-81.json"
-FAKE_GH_FAIL="project item-list" ./autopilot.sh reconcile
+FAKE_GH_FAIL="BoardCards" ./autopilot.sh reconcile
 ./autopilot.sh json | jq -e '.mergeSync.board.pending' >/dev/null
 ./autopilot.sh reconcile
 jq -e '.note=="PR merged" and .questions==null' "$items/pitis-blockodile-81.json" >/dev/null

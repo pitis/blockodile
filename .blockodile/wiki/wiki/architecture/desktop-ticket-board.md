@@ -106,7 +106,7 @@ holds tasks written here: the two aren't joined.
   Finder writes no log of its own (its stderr reaches `~/Library/Logs/Blockodile.log` only when the
   login item started it).
 - **Linked pull requests.** The GitHub provider reads the `linked pull requests` URLs from
-  `gh project item-list` for project cards and `closedByPullRequestsReferences` for loose issues.
+  the board's cards (`CARDS_QUERY`) and `closedByPullRequestsReferences` for loose issues.
   `ticket_prs` combines these with the local run's links without duplicates. The card shows the first
   two links. Ticket details show all links, even when someone opened the PR outside Blockodile.
 - **A ticket picked in the sidebar picks its project**: the Board follows the project whose

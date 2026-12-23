@@ -522,16 +522,16 @@ eq "list: mine on each" "acme/web#4 acme/api#9" "$(p tickets github list | jq -r
 has "start moves the card on the project that has it" "gh project item-edit --id PVTI_9" "$(calls)"
 eq "and only there" "1" "$(calls | grep -c 'project item-edit')"
 fails_ok "a card on neither can't start" p tickets github start 'acme/api#99'
-FAKE_GH_FAIL='item-list 7' fails_ok "a project that can't be read fails the board, not a shorter board" p tickets github board
-eq "printing no list" "" "$(FAKE_GH_FAIL='item-list 7' p tickets github board 2>/dev/null)"
+FAKE_GH_FAIL='number=7' fails_ok "a project that can't be read fails the board, not a shorter board" p tickets github board
+eq "printing no list" "" "$(FAKE_GH_FAIL='number=7' p tickets github board 2>/dev/null)"
 eq "and naming it and gh's reason on its last line" "github.sh: can't read acme/7: fake gh: failing" \
-  "$(FAKE_GH_FAIL='item-list 7' p tickets github board 2>&1 | tail -1)"
-FAKE_GH_FAIL='item-list 3' fails_ok "the first one too" p tickets github board
-FAKE_GH_FAIL='item-list 7' fails_ok "and list" p tickets github list
-FAKE_GH_FAIL='item-list 3' fails_ok "the first one too, in list" p tickets github list
+  "$(FAKE_GH_FAIL='number=7' p tickets github board 2>&1 | tail -1)"
+FAKE_GH_FAIL='number=3' fails_ok "the first one too" p tickets github board
+FAKE_GH_FAIL='number=7' fails_ok "and list" p tickets github list
+FAKE_GH_FAIL='number=3' fails_ok "the first one too, in list" p tickets github list
 : > "$FAKE_LOG"; p tickets github start 'acme/web#4'; eq "a card on the first project only starts" 0 "$?"
 has "and moves there" "gh project item-edit --id PVTI_1" "$(calls)"
-: > "$FAKE_LOG"; err="$(FAKE_GH_FAIL='item-list 3' p tickets github start 'acme/api#9' 2>&1)"; eq "a project that can't be read fails start" 1 "$?"
+: > "$FAKE_LOG"; err="$(FAKE_GH_FAIL='number=3' p tickets github start 'acme/api#9' 2>&1)"; eq "a project that can't be read fails start" 1 "$?"
 has "but the card still moves on the project that can" "gh project item-edit --id PVTI_9" "$(calls)"
 has "and start says which one failed" 'couldn'"'"'t move acme/api#9 to "In Progress" on: acme/3' "$err"
 for step in 'project view' field-list item-edit; do
@@ -550,7 +550,7 @@ has "and fields" "gh project field-list 7 --owner acme" "$(calls)"
 has "but still moves it on the other" "--project-id PVT_7" "$(calls)"
 unset FAKE_PROJECT_ITEMS_7
 cfg 'GITHUB_PROJECT="acme/3 other/7"'; p tickets github start 'acme/web#4'
-has "a project is read under its own owner" "gh project item-list 7 --owner other" "$(calls)"
+has "a project is read under its own owner" "-f owner=other -F number=7" "$(calls)"
 has "and moved under it" "gh project view 7 --owner other" "$(calls)"
 
 echo "# code: github"
@@ -1645,7 +1645,7 @@ eq "json says when it last failed" "true" "$("$A" json | jq -r '.mineFailed | te
 "$A" refresh >/dev/null
 eq "a good read clears that" "" "$("$A" json | jq -r .mineFailed)"
 cfg 'TICKETS=github' 'GITHUB_PROJECT="acme/3 acme/7"' 'CODE_HOST=github' 'REPOS="acme/web acme/api"' "WORKSPACE=$T/ws" "HERDR_SESSION=autopilot-test-$$"; "$A" trust-guards >/dev/null
-out="$(FAKE_GH_FAIL='item-list 7' "$A" refresh 2>&1)"
+out="$(FAKE_GH_FAIL='number=7' "$A" refresh 2>&1)"
 eq "a ticket read that fails fails refresh, saying so" "1|couldn't read tickets from a tracker: see autopilot.log" "$?|$(tail -1 <<<"$out")"
 echo '{"items": []}' > "$T/no-items.json"
 eq "a good ticket read says refreshed" "0|refreshed" "$(out="$(FAKE_PROJECT_ITEMS="$T/no-items.json" "$A" refresh 2>&1)"; echo "$?|$out")"
@@ -2703,7 +2703,7 @@ rm -f "$AUTOPILOT_STATE/merged-done" "$AUTOPILOT_STATE/merged-since"
 merged_cfg 'TICKETS=github' 'GITHUB_PROJECT=acme/3'
 : > "$FAKE_LOG"; FAKE_PROJECT_ITEMS="$T/in-review.json" "$A" refresh >/dev/null 2>&1
 has "with no merged status set, a GitHub card moves to Done, as it went to In Progress and In Review" "--single-select-option-id o5" "$(calls)"
-eq "and its board's cards are read once for it, not again for the move (the other read is the ticket list's)" "2" "$(calls | grep -c 'project item-list')"
+eq "and its board's cards are read once for it, not again for the move (the other read is the ticket list's)" "2" "$(calls | grep -c BoardCards)"
 rm -f "$AUTOPILOT_STATE/merged-done" "$AUTOPILOT_STATE/merged-since"
 merged_cfg 'TICKETS=github'
 : > "$FAKE_LOG"; "$A" refresh >/dev/null 2>&1
