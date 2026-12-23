@@ -1,15 +1,17 @@
 //! QA and merge preflight for Herdr.
-use crate::{git, pr, qa};
+use crate::{git, pr, qa, requirements};
 use std::io::{self, IsTerminal, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-#[derive(serde::Deserialize, PartialEq)]
+#[derive(serde::Deserialize)]
 struct Context {
     dir: PathBuf,
     state: PathBuf,
     qa: Option<serde_json::Value>,
+    review: requirements::Review,
+    wiki: String,
 }
 
 // The helper can also be started directly. Resolve the real user's installation,
@@ -137,33 +139,24 @@ fn require_terminal() -> Result<(), String> {
 fn confirm(
     action: &str,
     name: &str,
-    head: &str,
+    rev: Revision,
     initial: &Context,
-    native: Option<Revision>,
+    typed: bool,
     url: &str,
-) -> Result<(), String> {
-    if native.is_none() {
-        typed_confirmation(action, name, head)?;
+) -> Result<Context, String> {
+    if typed {
+        typed_confirmation(action, name, rev.head)?;
     }
     // Both interfaces require the engine's independent macOS approval for this exact head.
-    if context(action, name, Some(head))? != *initial {
+    let now = context(action, name, Some(rev.head))?;
+    if (&now.dir, &now.state, &now.qa) != (&initial.dir, &initial.state, &initial.qa) {
         return Err("Project changed during confirmation".into());
     }
-    if let Some(rev) = native {
-        let json = git::run_first(
-            "gh",
-            &[
-                "pr",
-                "view",
-                url,
-                "--json",
-                "headRefOid,baseRefOid,state,isCrossRepository",
-            ],
-            &initial.dir,
-        )?;
-        rev.verify(&serde_json::from_str(&json).map_err(|e| e.to_string())?)?;
-    }
-    Ok(())
+    // The approval can take minutes: the commit and its base are read again after it.
+    let fields = "headRefOid,baseRefOid,state,isCrossRepository";
+    let json = git::run_first("gh", &["pr", "view", url, "--json", fields], &initial.dir)?;
+    rev.verify(&serde_json::from_str(&json).map_err(|e| e.to_string())?)?;
+    Ok(now)
 }
 
 // Herdr caps exec at ten minutes. Keep QA in a separate process with its own
@@ -202,7 +195,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
             execute(action, name, None)
         }
         [mode, action, name, head, base]
-            if mode == "--herdr-app" && matches!(action.as_str(), "qa" | "ready" | "merge") =>
+            if mode == "--herdr-app"
+                && matches!(action.as_str(), "qa" | "ready" | "merge" | "checks") =>
         {
             let rev = Revision::new(head, base)?;
             if action == "qa" {
@@ -227,7 +221,7 @@ fn execute(action: &str, name: &str, native: Option<Revision>) -> Result<(), Str
     let initial = context(action, name, None)?;
     let (dir, state) = (initial.dir.as_path(), initial.state.as_path());
     let url = url(name, dir)?;
-    let fields = format!("{},baseRefOid", pr::FIELDS);
+    let fields = format!("{},baseRefOid,baseRefName", pr::FIELDS);
     let json = git::run_first("gh", &["pr", "view", &url, "--json", &fields], dir)?;
     let value: serde_json::Value = serde_json::from_str(&json).map_err(|e| e.to_string())?;
     if value["isCrossRepository"] != false || value["state"] != "OPEN" || value["url"] != url {
@@ -236,17 +230,35 @@ fn execute(action: &str, name: &str, native: Option<Revision>) -> Result<(), Str
     if let Some(revision) = native {
         revision.verify(&value)?;
     }
+    let text = |key: &str| value[key].as_str().unwrap_or_default().to_string();
+    let (base, base_name) = (text("baseRefOid"), text("baseRefName"));
     let current: pr::Pr = serde_json::from_value(value).map_err(|e| e.to_string())?;
     let head = &current.head_ref_oid;
     if head.len() != 40 || !head.bytes().all(|c| c.is_ascii_hexdigit()) {
         return Err("Missing head commit".into());
     }
-    if native.is_none() {
+    let (rev, typed) = (Revision::new(head, &base)?, native.is_none());
+    if typed {
         println!("{name}  {head}\n{}", pr::says(&current));
     }
+    let required = |now: &Context| {
+        let pull = requirements::Pull {
+            url: &url,
+            head,
+            base: &base,
+            base_name: &base_name,
+        };
+        requirements::check(dir, &pull, state, now.qa.as_ref(), &now.review, &now.wiki)
+    };
     match action {
+        // Read only: nothing here runs the pull request's code or asks for approval.
+        "checks" => {
+            let all = serde_json::to_string(&required(&initial)?).map_err(|e| e.to_string())?;
+            println!("{all}");
+            Ok(())
+        }
         "ready" if current.is_draft => {
-            confirm(action, name, head, &initial, native, &url)?;
+            confirm(action, name, rev, &initial, typed, &url)?;
             let latest = git::run_first(
                 "gh",
                 &[
@@ -279,7 +291,7 @@ fn execute(action: &str, name: &str, native: Option<Revision>) -> Result<(), Str
             if native.is_none() {
                 println!("QA runs this commit's code locally.");
             }
-            confirm(action, name, head, &initial, native, &url)?;
+            confirm(action, name, rev, &initial, typed, &url)?;
             let path = std::env::var("PATH").map_err(|e| e.to_string())?;
             let result = qa::run_local(dir, &url, head, state, &path, initial.qa.as_ref())?;
             if native.is_some() {
@@ -295,12 +307,15 @@ fn execute(action: &str, name: &str, native: Option<Revision>) -> Result<(), Str
             qa::merge_local(Some(dir), &url, state, head, initial.qa.as_ref())
         }
         "merge" => {
-            confirm(action, name, head, &initial, native, &url)?;
+            let now = confirm(action, name, rev, &initial, typed, &url)?;
             let (merged, message) = pr::merge_fresh(
                 &url,
                 Some(head),
                 dir,
-                |oid| qa::merge_local(Some(dir), &url, state, oid, initial.qa.as_ref()),
+                |oid| {
+                    qa::merge_local(Some(dir), &url, state, oid, initial.qa.as_ref())?;
+                    requirements::gate(&required(&now)?)
+                },
                 |_| Err(format!("run sync {name} first")),
             )?;
             if !merged {

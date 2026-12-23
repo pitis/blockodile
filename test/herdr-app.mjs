@@ -44,7 +44,7 @@ const mocks = {
     'export const TextView={markdown:(id,s)=>h_flex().child(s)},VirtualListScrollHandle={new:()=>({offset:()=>({y:304}),release(){},scroll_to_item(){}})}, Scrollbar={vertical:globalThis.element}, v_virtual_list=(id,count,height,key,render)=>{render({start:0,end:Math.min(count,6)});return h_flex().id(id);}, h_flex = globalThis.element, v_flex = h_flex, InputState={new:(opts)=>globalThis.makeField(opts)}, Input={new:h_flex}, Textarea=Input, TextareaState=InputState, Popup=Input;',
   'gpui-kit': 'export class View {} export const div = globalThis.element, svg=div;',
   herdr:
-    'export const checking=()=>false, theme=()=>({background:"#151515"}), exec=async(cmd,args)=>cmd.endsWith("/git")?globalThis.git(args):args[0]==="readiness"?globalThis.readiness(args):cmd.endsWith("/python3")?globalThis.lab(args):cmd.endsWith("/node")?globalThis.store(JSON.parse(args[1])):({code:0,stdout:JSON.stringify({pid:52,path:"/home/dev/.local/state/blockodile/herdr-qa/result-test"})}), readTextFile=async path=>globalThis.qaResult, run=(...a)=>globalThis.commands.push(a),settings=()=>({}),spaces=()=>globalThis.spaces,focused=()=>({pane:1}), home=()=>"/home/dev", panes=()=>globalThis.panes, props=()=>null, window=null;',
+    'export const checking=()=>false, theme=()=>({background:"#151515"}), exec=async(cmd,args)=>cmd.endsWith("/git")?globalThis.git(args):args[0]==="readiness"?globalThis.readiness(args):cmd.endsWith("/python3")?globalThis.lab(args):cmd.endsWith("/node")?globalThis.store(JSON.parse(args[1])):args[2]==="checks"?({code:0,stdout:globalThis.required||"[]"}):({code:0,stdout:JSON.stringify({pid:52,path:"/home/dev/.local/state/blockodile/herdr-qa/result-test"})}), readTextFile=async path=>globalThis.qaResult, run=(...a)=>globalThis.commands.push(a),settings=()=>({}),spaces=()=>globalThis.spaces,focused=()=>({pane:1}), home=()=>"/home/dev", panes=()=>globalThis.panes, props=()=>null, window=null;',
 };
 const hooks = registerHooks({
   resolve(name, context, next) {
@@ -292,8 +292,31 @@ assert.equal(panel.section, 'Comments');
 await click('section-Findings');
 assert.equal(panel.section, 'Findings');
 await click('section-Diff');
+// Merge isn't offered while the project requires more, and says what is missing.
+const wikiRule = (state) => JSON.stringify([{name:'Wiki',state,why:'src/a.rs changed',fix:'Update the Wiki',evidence:''}]);
+globalThis.required = wikiRule('failed');
+await click('row-0');
+buttons.clear(); labels.length=0; panel.render(cx);
+assert.ok(!buttons.has('act-Merge PR') && buttons.has('act-Run QA'));
+assert.ok(labels.includes('src/a.rs changed · Update the Wiki') && labels.some(label=>label.includes('Merge waits')));
+// A run that ended is asked about again, without opening the PR anew.
+globalThis.required = wikiRule('passed');
+panel.recheck(cx);
+await task;
 await click('act-Merge PR');
 assert.deepEqual(panel.pending, ['merge', 'one/a#92']);
+await click('cancel');
+// A push, or a failed read, takes the old answers away. The next check brings them back.
+globalThis.required = 'Pull request changed';
+panel.recheck(cx);
+await task;
+buttons.clear(); labels.length=0; panel.render(cx);
+assert.ok(!buttons.has('act-Merge PR') && !labels.includes('src/a.rs changed · Update the Wiki'));
+assert.ok(labels.some(label=>label.includes('Requirements unavailable')));
+delete globalThis.required;
+panel.recheck(cx);
+await task;
+await click('act-Merge PR');
 await click('cancel');
 await click('act-Run QA');
 assert.equal(panel.buildPreview.action[0],'qa');
@@ -642,7 +665,12 @@ assert.deepEqual(edits.pop(), {rules:'Check migrations'});
 await click('scope-project');
 await click('provider-both');
 await click('save');
-assert.deepEqual(edits.pop(), {provider:'both'});
+assert.deepEqual(edits.pop(), {provider:'both',required:{review:false,screenshots:[],wiki:[]}});
+await click('require-review');
+panel.preferences.shots.set_value('apps/web, src/*.vue');
+panel.preferences.pages.set_value('src');
+await click('save');
+assert.deepEqual(edits.pop().required, {review:true,screenshots:['apps/web','src/*.vue'],wiki:['src']});
 await click('scope-local');
 const cleanupCalls=[];
 const savedQueue=panel.cli;
@@ -883,6 +911,10 @@ assert.equal(delivery(workflowPr,{...reviewed,status:'failed'},cleanReport,qa).n
 assert.equal(delivery(workflowPr,reviewed,{head:'a',findings:[{state:'open'}]},qa).next,'Resolve 1 open finding');
 assert.equal(delivery({...workflowPr,headRefOid:'c'},reviewed,cleanReport,qa).next,'Review again');
 assert.equal(delivery({state:'MERGED'}).next,'Merged');
+const need = (state,fix='') => ({name:'Wiki',state,why:'src/a.rs changed',fix,evidence:''});
+assert.equal(delivery(workflowPr,reviewed,cleanReport,qa,[need('failed','Update the Wiki')]).next,'Update the Wiki');
+assert.equal(delivery(workflowPr,reviewed,cleanReport,qa,[need('waiting')]).next,'src/a.rs changed');
+assert.equal(delivery(workflowPr,reviewed,cleanReport,qa,[need('passed'),need('inapplicable')]).next,'Confirm merge in Reviews');
 assert.equal(delivery({state:'CLOSED'}).next,'Closed without merge');
 
 panel.globalAction='resume';

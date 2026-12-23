@@ -119,6 +119,19 @@ function qaRows(checks) {
   if (rows.length) validateQA(rows);
   return rows;
 }
+// Files, folders or patterns as git reads them: inside the repository, without its pathspec magic.
+function validPaths(paths) {
+  return (
+    Array.isArray(paths) &&
+    paths.length <= 50 &&
+    paths.every(
+      (p) =>
+        typeof p === 'string' &&
+        p.length <= 200 &&
+        /^(?!(.*\/)?\.\.(\/|$))[^:\s/,][^,\p{Cc}]*$/u.test(p),
+    )
+  );
+}
 function pairs(value = '') {
   ensure(typeof value === 'string', 'Invalid per-project model settings.');
   return value.split(/\s+/).filter(Boolean);
@@ -354,12 +367,36 @@ export function settings(req, home = homedir()) {
   if (section === 'review') {
     const review = (doc.value.review ??= {});
     ensure(object(review), 'Invalid review configuration.');
+    const pull = doc.value.pullRequest ?? {};
+    ensure(object(pull) && object(pull.required ?? {}), 'Invalid pull request configuration.');
+    const none = { review: false, screenshots: [], wiki: [] };
     if (!change)
       return {
         version: doc.version,
         provider: review.provider ?? '',
         enabled: review.enabled !== false,
+        required: { ...none, ...pull.required },
       };
+    if (change.required) {
+      const { review: finished, screenshots, wiki, ...other } = { ...none, ...change.required };
+      ensure(
+        typeof finished === 'boolean' && !Object.keys(other).length,
+        'Unsupported merge requirement.',
+      );
+      ensure(
+        validPaths(screenshots) && validPaths(wiki),
+        'List up to 50 files or folders inside the repository, separated by commas.',
+      );
+      const required = {
+        ...(finished && { review: true }),
+        ...(screenshots.length && { screenshots }),
+        ...(wiki.length && { wiki }),
+      };
+      if (Object.keys(required).length) pull.required = required;
+      else delete pull.required;
+      if (Object.keys(pull).length) doc.value.pullRequest = pull;
+      else delete doc.value.pullRequest;
+    }
     ensure(['', 'claude', 'codex', 'both'].includes(change.provider), 'Select a review provider.');
     if (change.provider) review.provider = change.provider;
     else delete review.provider;

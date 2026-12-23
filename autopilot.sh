@@ -1213,6 +1213,7 @@ project_config() {
     def fields($names): type=="object" and (keys - $names | length == 0);
     def opt($k; test_value): (has($k)|not) or (.[$k] | test_value);
     def flag: type=="boolean";
+    def paths: type=="array" and length<=50 and all(.[]; type=="string" and length<=200 and test("\\A(?!(.*/)?\\.\\.(/|\\z))[^:\\s/,][^,\\p{Cc}]*\\z"));
     if length==1 and (.[0] |
       fields(["providers","providerFallback","review","wiki","pullRequest"]) and
       opt("providerFallback"; flag) and
@@ -1225,7 +1226,7 @@ project_config() {
         opt("maxFixRounds"; type=="number" and .==floor and .>=0 and .<=10) and
         opt("skills"; type=="array" and length<=20 and all(.[]; type=="string" and test("\\A[A-Za-z0-9][A-Za-z0-9:._-]{0,99}\\z")))) and
       opt("wiki"; fields(["enabled","updateOnPullRequest"]) and opt("enabled"; flag) and opt("updateOnPullRequest"; flag)) and
-      opt("pullRequest"; fields(["screenshots","requireHumanMerge"]) and opt("screenshots"; IN("ui-changes","never")) and opt("requireHumanMerge"; .==true)))
+      opt("pullRequest"; fields(["screenshots","requireHumanMerge","required"]) and opt("required"; fields(["review","screenshots","wiki"]) and opt("review"; flag) and opt("screenshots"; paths) and opt("wiki"; paths)) and opt("screenshots"; IN("ui-changes","never")) and opt("requireHumanMerge"; .==true)))
     then .[0] else error("invalid .blockodile/config.json") end'
 }
 
@@ -5075,6 +5076,16 @@ EOF
   launchctl load "$PLIST" && echo "installed: a check every $((TICK_EVERY / 60)) minutes"
 }
 
+# This Mac's reviews of a PR, for its project's requirements (#61): the commit its report is of, and each run of it.
+review_evidence() {
+  local file report runs; file="$(findings_file "$1" "$2")"
+  report="$(jq -c --arg url "https://github.com/$1/pull/$2" --arg file "$file" \
+    'select(.url==$url) | {head:(.head // ""), open:([.findings[]? | select(.state=="open")] | length), file:$file}' "$file" 2>/dev/null)"
+  runs="$({ cat "$STATE"/items/*-"$2".json 2>/dev/null || :; } | jq -cs --arg r "$1" --argjson n "$2" \
+    '[.[] | select((.kind | IN("review","findings")) and .repo==$r and .number==$n) | {sha:(.sha // ""), base:(.baseSha // ""), status, note:(.note // "")}]')" || return 1
+  jq -nc --argjson report "${report:-null}" --argjson runs "$runs" '($report // {head:"",open:0,file:""}) + {runs:$runs}'
+}
+
 local_workflow() {
   jq -ce --arg repo "${1,,}" '.[$repo] // {} | objects' <<<"$LOCAL_WORKFLOWS"
 }
@@ -5131,13 +5142,15 @@ main() {
         in_list "$repo" "$REPOS" && [ "$CODE_HOST" = github ] || { echo "Not a configured GitHub project" >&2; exit 1; }
         [ -x "${HERE%/*}/terminal-pr" ] || { echo 'Install the PR helper with make terminal' >&2; exit 1; }
         [ -z "$(guard_changes)" ] || { echo "Review changed guards first" >&2; exit 1; }
-        case "$2" in qa|merge|ready) ;; *) exit 1 ;; esac
+        case "$2" in qa|merge|ready|checks) ;; *) exit 1 ;; esac
         if [ "$1" = terminal-context ]; then
           if [ -n "${4:-}" ]; then
             [[ "$4" =~ ^[0-9a-f]{40}$ ]] && dialog_approves "Allow $2 for $3 at $4?" >&2 || exit 1
           fi
           [ -z "$SETTINGS_UNTRUSTED" ] || { echo "Review local settings first" >&2; exit 1; }
-          local_workflow "$repo" | jq -e --arg dir "$WORKSPACE/${repo##*/}" --arg state "$STATE" '{dir:$dir,state:$state,qa:.qa}'
+          review="$(review_evidence "$repo" "${3##*#}")" || { echo "Cannot read this PR's reviews" >&2; exit 1; }
+          local_workflow "$repo" | jq -e --arg dir "$WORKSPACE/${repo##*/}" --arg state "$STATE" --argjson review "$review" --arg wiki "$(wiki_dir "$repo")" \
+            '{dir:$dir,state:$state,qa:.qa,review:$review,wiki:$wiki}'
         else
           if [ "$2" = ready ] && [ "$#" = 5 ]; then
             exec "${HERE%/*}/terminal-pr" --terminal-pr --herdr-app ready "$3" "$4" "$5"

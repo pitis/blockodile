@@ -1,4 +1,5 @@
 import { exec, home, readTextFile } from 'herdr';
+import { requirements, unmet } from './reviews.js';
 import { archived } from './timeline.js';
 
 // The QA helper lives outside the agent scheduler. Read only the small status
@@ -162,7 +163,7 @@ export function ticketFlows(data, records, pulls) {
 }
 
 // Only verification of this revision can advance the next action to human merge.
-export function delivery(pr, review, report, qa) {
+export function delivery(pr, review, report, qa, required) {
   if (pr?.state === 'MERGED') return { next: 'Merged' };
   if (pr?.state === 'CLOSED') return { next: 'Closed without merge' };
   if (!pr?.headRefOid) return { next: 'Refresh PR state' };
@@ -192,6 +193,8 @@ export function delivery(pr, review, report, qa) {
         : verification === 'Pending'
           ? 'Run QA in Reviews'
           : 'Check QA in Reviews';
+  const [first] = unmet(required);
+  if (first && next === 'Confirm merge in Reviews') next = first.fix || first.why;
   return { next, verification, open };
 }
 
@@ -243,6 +246,7 @@ export async function evidence(panel, row) {
       ])
       .catch(() => null);
     if (String(pr?.number) !== number) continue;
+    const { required, warning } = await requirements({ ...pr, repo });
     const qa = records.find(
       (q) => q.url === url && q.head === pr.headRefOid && q.base === pr.baseRefOid,
     );
@@ -255,7 +259,7 @@ export async function evidence(panel, row) {
     }
     const rules =
       review && /^[\w.-]+$/.test(review.id) ? await read('text/' + review.id + '.rules.txt') : '';
-    result[url] = { pr, qa, report, rules };
+    result[url] = { pr, qa, report, rules, required, warning };
   }
   return result;
 }

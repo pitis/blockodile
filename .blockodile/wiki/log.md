@@ -702,3 +702,7 @@ An interrupted run that needs inspection, or whose session no longer opens, can 
 ## [2026-12-22 16:05] feature | Say why a provider stopped and switch one step (#65)
 
 [[wiki/architecture/herdr-console|Queue]] tells a usage limit, a lost sign-in, an outage, a missing CLI and a timeout from a failed task, with the reset time when known. A failed step can be retried with the other provider, or continued in Claude's session once it changed something. A reviewer the repository requires is never replaced. Switching without a click needs `providerFallback` in both this Mac's settings and the project.
+
+## [2026-12-22 17:30] feature | Show and enforce what a project requires before a merge (#61)
+
+A project can require a finished review, screenshots and Wiki updates beside its required tests. Reviews and ticket details show each one with its reason and what to do, and Merge waits for them on the exact commit. [[wiki/architecture/merge-requirements|What a merge requires]] has the rules and the boundary with GitHub's branch protection.

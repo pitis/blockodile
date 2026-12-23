@@ -1,6 +1,7 @@
 import { h_flex, Textarea, TextareaState, TextView, v_flex } from 'gpui-base';
 import { div } from 'gpui-kit';
 import { run } from 'herdr';
+import { requirementRows } from './reviews.js';
 import { delivery, evidence, linksFor } from './workflow.js';
 
 // Jira and Linear share the engine's escaped ticket-text format.
@@ -337,13 +338,13 @@ function workflow(panel, state, row, local, body, { line, text, button, t }) {
   for (const url of links) {
     const number = url.split('/').pop();
     const key = panel.data.repos + '#' + number;
-    const { pr, qa, report, rules } = state.evidence?.[url] || {};
+    const { pr, qa, report, rules, required, warning } = state.evidence?.[url] || {};
     const runs = panel.data.items.filter((r) => r.url === url);
     const review = runs.find((r) => ['review', 'findings'].includes(r.kind));
     const merged =
       (sync?.merged && sync.prs.includes(url)) ||
       (local?.prEnded === 'merged' && local.prs?.includes(url));
-    const progress = delivery(merged ? { state: 'MERGED' } : pr, review, report, qa);
+    const progress = delivery(merged ? { state: 'MERGED' } : pr, review, report, qa, required);
     const controls = line()
       .flex_wrap()
       .child(button('pr-' + number, 'PR #' + number, (cx) => cx.open_url(url)))
@@ -364,6 +365,10 @@ function workflow(panel, state, row, local, body, { line, text, button, t }) {
         '   Verification · ' +
         (progress.verification || (progress.next === 'Merged' ? 'Merged' : 'Unavailable')),
     );
+    if (!merged) {
+      if (warning) note(warning, t.blocked);
+      for (const item of requirementRows(required || [], { t, text, line })) body.child(item);
+    }
     if (review) {
       const config = review.project?.review || {};
       const stages = review.reviewProgress?.stages || [];

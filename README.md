@@ -285,6 +285,11 @@ into instructions.md if absent. Review what you import before committing. Keep e
   `review.maxFixRounds` (0–10), and `review.skills` (installed skill names). GitHub reviews use the target
   branch’s rules. The lower of the local and project fix-round limits applies. Local approvals still apply. `pullRequest.screenshots` accepts
   `ui-changes` or `never`. Only `true` is allowed for `pullRequest.requireHumanMerge`.
+- `pullRequest.required` lists what **Merge PR** waits for, beside the required checks in `.blockodile/qa.json`:
+  `review` (`true`: a finished Blockodile review of the latest commit), and `screenshots` and `wiki` (files or folders
+  whose changes need screenshots on the PR or a Wiki update). Reviews and ticket details show each one as passed, failed,
+  waiting or not needed, with what to do. Edit them in Settings → Repository → Reviews. They apply from the default
+  branch, and only to merges made in Blockodile. For merges on github.com, use GitHub's branch rules.
 - `wiki.enabled` controls generation and `wiki.updateOnPullRequest` controls ticket updates.
   **Wiki** reads `.blockodile/wiki/` by default. Move an existing wiki there with Git or set
   `wikiDirByRepo` explicitly. Blockodile leaves a project's own `docs/wiki/` alone.

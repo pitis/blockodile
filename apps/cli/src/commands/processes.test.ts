@@ -78,11 +78,17 @@ it('accepts independent native review tools and rejects arbitrary commands', () 
     expect(config.safeParse({ review: invalid }).success).toBe(false);
 });
 it('rejects invalid overrides', () => {
+  const required = { review: true, screenshots: ['apps/web'], wiki: ['src/*.ts'] };
+  expect(config.safeParse({ pullRequest: { required } }).success).toBe(true);
   for (const settings of [
     { review: { maxFixRounds: 11 } },
     { review: { provider: 'other' } },
     { review: { skills: ['bad name'] } },
     { pullRequest: { requireHumanMerge: false } },
+    { pullRequest: { required: { tests: true } } },
+    ...[':!src', '/src', '../src', 'a/../b', 'a,b', ' '].map((path) => ({
+      pullRequest: { required: { wiki: [path] } },
+    })),
     { wiki: { enabled: 0 } },
     { typo: 1 },
   ])
