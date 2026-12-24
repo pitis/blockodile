@@ -67,7 +67,13 @@ exec /usr/bin/mktemp -p "$TMPDIR" "$@"
                'cd "$1"; shift; exec "$@"', "check", str(tree), *sys.argv[2:]]
     # Node aborts at startup when its output is a file the sandbox can't see, such as the ticket's log.
     child = subprocess.Popen(command, cwd=work, env=env, bufsize=0, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    output = threading.Thread(target=shutil.copyfileobj, args=(child.stdout, open(1, "wb", 0, closefd=False)), daemon=True)
+
+    def copy():
+        # Closing the pipe when a write fails makes the check fail too, not wait on a full pipe.
+        with child.stdout:
+            shutil.copyfileobj(child.stdout, open(1, "wb", 0, closefd=False))
+
+    output = threading.Thread(target=copy, daemon=True)
     output.start()
     code = child.wait()
     # A process the check left running keeps the pipe open. Don't wait for it.

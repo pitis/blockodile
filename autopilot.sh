@@ -2735,7 +2735,7 @@ review_unread() {
 
 # A time limit's sleep, for the subshell that waits it out: stopping that subshell ends the sleep too. pkill can't, in
 # a sandbox that hides processes.
-nap() { local napping=""; trap '[ -z "${napping:-}" ] || kill "$napping"; exit' TERM; sleep "$1" & napping=$!; wait "$napping"; }
+nap() { trap 'kill $(jobs -p); exit' TERM; sleep "$1" & wait "$!"; }
 
 # One claude turn of a run, logged and shown in its tab: 124 if it took more than $1 minutes (0: no limit) and was
 # stopped. claude stays a direct child of this process, so Cancel and Pause (stop_run) reach it.
