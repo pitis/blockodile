@@ -108,11 +108,17 @@ with minimal runtime reads, workspace writes and network access disabled for com
 excludes Git metadata, sensitive paths and dependencies and keeps build entry points read-only.
 Codex applies a rule on a link to the file behind it, and does not start when it can't read
 `AGENTS.md`. A link to an ordinary tracked file therefore has no rule of its own; any other link is blocked.
+`project_root_markers=[]` keeps Codex from looking for instructions above the worktree, in the project's own checkout.
 It checks paths, patch contents and changes to ignored files at each handoff. Policy checks
 share the ticket deadline. Workspace manifests and Makefiles stay protected at every depth.
 Formatting, checks and in-tree Git hooks use an offline Codex sandbox with a temporary home.
 This repository uses a fixed WXT test port and selects Webpack for the offline Next.js build
 because the default tools probe or open local sockets. Normal builds keep Turbopack. New files enter the diff with intent to add.
+The sandbox also hides other processes, the shared temporary folder, Git metadata and the folders above the worktree.
+`hooks/ticket-check.py` puts a `mktemp` that stays in the temporary home first on `PATH`, and passes output on through a pipe: Node aborts when its output is a
+file the sandbox can't see. A test that needs what the
+sandbox hides skips itself when `CODEX_SANDBOX_NETWORK_DISABLED` is set (Codex sets it for any command without network) and prints `SKIPPED IN SANDBOX: <what>`.
+The draft PR lists those lines under "Not run in the ticket sandbox": run `make check` outside it before merging.
 The private tool in `hooks/ticket-session.py` reports readiness or a blocker. An independent
 reviewer sees the diff while the implementation session waits for feedback. Ending the run
 closes the session. A retry starts fresh unless a verified publication checkpoint applies.

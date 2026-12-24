@@ -92,13 +92,19 @@ ticket_unchanged() {
     extra="$(git -C "$tree" ls-files --others --exclude-standard)" && [ -z "$extra" ]
 }
 
+# Checks that can't run in the sandbox print this line. Keep plain words only: the text comes from project code.
+ticket_skipped() {
+  LC_ALL=C sed -nE "/SKIPPED IN SANDBOX: /{s/^.*SKIPPED IN SANDBOX: //;s#(/Users/|/private/|/var/|/home/).*##;s/[^a-zA-Z0-9 ,.()_'-]//g;p;}" "$scratch/make-started" |
+    cut -c1-160 | sort -u | head -50
+}
+
 ticket_save_verified() {
   local digest
   digest="$(sha256 "$scratch/complete" | cut -d' ' -f1)" && [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || return 1
   put "$id" --arg id "$id" --arg repo "$repo" --arg base "$base" --arg tree "$tree" --arg digest "$digest" \
-    --arg key "$ticket_key" --arg model "$ticket_model" --arg open "$outstanding" --rawfile report "$scratch/report" '
+    --arg key "$ticket_key" --arg model "$ticket_model" --arg open "$outstanding" --rawfile report "$scratch/report" --arg skipped "$(ticket_skipped)" '
     if .status!="running" or .kind!="ticket" or .id!=$id or .key!=$key or .worktree!=$tree or .baseSha!=$base then error("ticket changed")
-    else .testsPassed=true | .verified={id:$id,key:$key,repo:$repo,tree:$tree,base:$base,digest:$digest,model:$model,
+    else .testsPassed=true | .skippedChecks=($skipped|split("\n")|map(select(.!=""))) | .verified={id:$id,key:$key,repo:$repo,tree:$tree,base:$base,digest:$digest,model:$model,
       rounds:.fixRounds,repairs:.compilerRepairs,open:$open,report:(if $open=="yes" then $report else "" end)} end'
 }
 
@@ -162,7 +168,7 @@ ticket_git() (
 ticket_publish() (
   set -e
   cd "$tree"
-  local key="$ticket_key" number branch title head url remote digest
+  local key="$ticket_key" number branch title head url remote digest skipped
   number="${key##*#}"
   [[ "$number" =~ ^[1-9][0-9]{0,8}$ && "$key" = "$repo#$number" ]] || exit 1
   branch="codex/ticket-$number"
@@ -190,6 +196,7 @@ ticket_publish() (
   cmp -s "$scratch/complete" "$scratch/committed" || exit 1
   [ "$(git show -s --format=%P "$head")" = "$base" ] || exit 1
   digest="$(sha256 "$scratch/committed" | cut -d' ' -f1)"
+  skipped="$(get "$id" '.skippedChecks[]?')"
   {
     printf 'Closes #%s\n\n%s\n\n' "$number" "$title"
     printf 'Blockodile ran Astra 6.3 at medium effort for implementation and review, including %s fix round(s).\n\n' "$round"
@@ -198,6 +205,11 @@ ticket_publish() (
       printf '### Open review findings\n\nDraft only. The automated fix budget is exhausted. Check these P2 items before merging.\n\n'
       # Keep only brief headings, excluding local paths, mentions and Markdown commands.
       LC_ALL=C sed -n 's/^.*\[P2\] *//p' "$scratch/report" | sed -E 's/—.*//;s#(/Users/|/private/|/var/|/home/).*##;s/[^a-zA-Z0-9 ,.()_-]//g;s/^/- /' | cut -c1-160
+      printf '\n'
+    fi
+    if [ -n "$skipped" ]; then
+      printf '### Not run in the ticket sandbox\n\nRun `make check` outside it before merging.\n\n'
+      sed 's/^/- /' <<<"$skipped"
       printf '\n'
     fi
     printf 'Changed files\n\n```\n'

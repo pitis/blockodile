@@ -3,6 +3,7 @@
   "tasks": {
     "build": {
       "env": ["CODEX_SANDBOX_NETWORK_DISABLED"],
+      "passThroughEnv": ["BROWSERSLIST_ROOT_PATH"],
       "dependsOn": ["^build"],
       "outputs": [
         "dist/**",

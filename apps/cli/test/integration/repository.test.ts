@@ -6,7 +6,11 @@ import { useFakeCli } from '../setup.js';
 
 useFakeCli();
 
-it('scores this checkout at Level 4 or higher and saves the report for later reads', async () => {
+// Readiness reads what Git tracks, and the ticket sandbox hides the repository. Its draft PR lists this line.
+const sandboxed = !!process.env.CODEX_SANDBOX_NETWORK_DISABLED;
+if (sandboxed) console.log('SKIPPED IN SANDBOX: the readiness score of this repository');
+
+it.skipIf(sandboxed)('scores this checkout at Level 4 or higher and saves the report for later reads', async () => {
   vi.stubEnv('AUTOPILOT_STATE', join(paths().dir, 'state'));
   const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
   try {

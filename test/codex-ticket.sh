@@ -31,7 +31,7 @@ case "$1" in
   trust) guard_sums > "$GUARD_MANIFEST" ;;
   work) main _work search ;;
   retry) main retry search ;;
-  review) id=search; mkdir -p "$HOME/review"; echo test > "$HOME/review/input"; codex_call "$HOME/review" 10 /review ;;
+  review) id=search; mkdir -p "$HOME/review"; echo test > "$HOME/review/input"; codex_call "$HOME/review" 30 /review ;;
   snapshot) json ;;
   disk) disk_scan ;;
   prompt) render_prompt search ;;
@@ -187,7 +187,13 @@ if grep -Eq 'bypass|--add-dir|--trust' "$t/calls"; then exit 1; fi
 [ "$(grep -c -- '--model gpt-6-luna -c model_reasoning_effort=low' "$t/calls")" = 1 ]
 [ "$(grep -c 'mcp_servers.blockodile.args' "$t/calls")" = 1 ]
 grep -q 'mcp_servers.blockodile.tools.ticket.approval_mode="approve"' "$t/calls"
-engine review
+# The time limit's sleep ends with the review, also where pkill sees no processes: `make -j` waits for whatever
+# still holds a file it opened, here descriptor 9.
+printf '#!/bin/sh\nexit 3\n' > "$t/bin/pkill"; chmod +x "$t/bin/pkill"
+began=$SECONDS
+held="$(engine review 9>&1 >/dev/null 2>&1)"
+[ -z "$held" ] && [ "$((SECONDS - began))" -lt 20 ] || { echo "the time limit's sleep outlived the review"; exit 1; }
+rm "$t/bin/pkill"
 tail -1 "$t/calls" | grep -q -- '--model gpt-6.3-astra -c model_reasoning_effort=medium -c review_model=gpt-6.3-astra review'
 cat > "$t/bin/gh" <<'SH'
 #!/usr/bin/env bash
@@ -201,6 +207,14 @@ printf '#!/bin/sh\nexit 0\n' > "$t/bin/pnpm"
 cat > "$t/bin/make" <<'SH'
 #!/bin/sh
 [ "$1" = check ] || exit 2
+printf 'SKIPPED IN SANDBOX: a bad byte \377 at /Users/someone/project\n'
+echo "@web/cli:test: SKIPPED IN SANDBOX: stopping a live run for @someone"
+# Node stops at startup when its output is a log the sandbox can't see, so it gets a pipe.
+[ -p /dev/stdout ] && [ -p /dev/stderr ] || { echo "output goes straight to a file"; exit 2; }
+# Temporary files stay in the sandbox's private folder. A given path is kept.
+case "$(mktemp -d)" in "$TMPDIR"*) ;; *) echo "mktemp left the private folder"; exit 2 ;; esac
+case "$(mktemp -t name.XXXXXX)" in "$TMPDIR"*) ;; *) echo "mktemp -t left the private folder"; exit 2 ;; esac
+case "$(mktemp "$HOME/given.XXXXXX")" in "$HOME/given."*) ;; *) echo "mktemp moved a given path"; exit 2 ;; esac
 cat search.ts >> "$HOME/check-ran"
 case "$(cat "$HOME/check-mode" 2>/dev/null)" in
   compiler)
@@ -245,6 +259,8 @@ engine work
 jq -e '.status=="done" and .fixRounds==1 and .prs==["https://github.com/acme/web/pull/42"]' "$f" || { cat "$f"; cat "$t/state/logs/"*.checks; exit 1; }
 [ "$(grep -c -- '--disable shell_tool review' "$t/calls")" = 1 ]
 [ ! -e "$t/review-queued" ] && [ -f "$t/check-ran" ] || exit 1
+grep -Fxq -- '- stopping a live run for someone' "$t/pr-body"
+grep -Fxq -- '- a bad byte  at ' "$t/pr-body"
 git -C "$t/work/web" show codex/ticket-1:search.ts | grep -q "search = 1"
 # A worker cannot pass review just by reporting the same diff a second time.
 echo unchanged > "$t/mode"
@@ -305,6 +321,26 @@ jq -e '.status=="failed" and .compilerRepairs==0 and .verified==null' "$f"
 # Compiler-shaped test output is insufficient, even without a known test prefix.
 printf '%s\n' 'error[E0308]: mismatched types' '  --> src/lib.rs:3:4' 'unexpected fixture' > "$t/fixture"
 if python3 -I "$t/hooks/ticket-process.py" diagnostics "$t/fixture"; then exit 1; fi
+# macOS refuses to signal a group whose last process has ended but isn't cleaned up yet. The exit code stays.
+cat > "$t/ended.py" <<'PY'
+import os
+import time
+
+ready, tell = os.pipe()
+if os.fork() == 0:
+    ended, hold = os.pipe()
+    if os.fork() == 0:
+        os._exit(0)
+    os.setsid()
+    os.close(hold)
+    os.read(ended, 1)
+    time.sleep(0.2)
+    os.write(tell, b"x")
+    time.sleep(3)
+    os._exit(0)
+os.read(ready, 1)
+PY
+python3 -I "$t/hooks/ticket-process.py" 20 python3 -I "$t/ended.py"
 : > "$t/calls"; : > "$t/check-ran"
 echo mixed > "$t/check-mode"
 jq '.key="acme/web#10" | del(.deliverySource)' "$t/seed" > "$f"
@@ -340,7 +376,9 @@ jq '.verified.base="stale"' "$t/verified" > "$f"
 engine retry; engine work
 jq -e '.status=="failed" and .verified!=null and .prs==null' "$f"
 cp "$t/verified" "$f"
+rm "$t/pr-body"
 engine retry; engine work
+grep -Fxq -- '- stopping a live run for someone' "$t/pr-body"
 jq -e '.status=="done" and .verified==null and .publication==null and .fixRounds==1' "$f"
 [ ! -s "$t/calls" ] && [ ! -s "$t/check-ran" ] || exit 1
 git -C "$t/work/web" show codex/ticket-8:search.ts | grep -q 'search = 1'

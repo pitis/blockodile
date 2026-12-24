@@ -2051,7 +2051,9 @@ ticket_codex() {
   if [ "$mode" = implement ]; then
     # Never fall back to unrestricted reads or to the user's configured sandbox.
     sandbox=(--strict-config -c 'default_permissions="blockodile"'
-      -c "permissions.blockodile.filesystem=$profile" -c permissions.blockodile.network.enabled=false)
+      -c "permissions.blockodile.filesystem=$profile" -c permissions.blockodile.network.enabled=false
+      # The worktree is inside the project. Codex would look above it for AGENTS.md, and stop when it can't read that.
+      -c 'project_root_markers=[]')
     output="$scratch/session-final"
     banner="$scratch/session-model"
     arguments="$(jq -cn --arg tool "$HERE/hooks/ticket-session.py" --arg dir "$scratch" '["-I",$tool,$dir]')" || return 1
@@ -2731,6 +2733,10 @@ review_unread() {
   log "$1 failed: GitHub couldn't be read ($2)"; review_failed "$1"; continue_after
 }
 
+# A time limit's sleep, for the subshell that waits it out: stopping that subshell ends the sleep too. pkill can't, in
+# a sandbox that hides processes.
+nap() { trap 'kill $(jobs -p); exit' TERM; sleep "$1" & wait "$!"; }
+
 # One claude turn of a run, logged and shown in its tab: 124 if it took more than $1 minutes (0: no limit) and was
 # stopped. claude stays a direct child of this process, so Cancel and Pause (stop_run) reach it.
 turn() {
@@ -2738,15 +2744,15 @@ turn() {
   over="$logf.over"
   if [ "$minutes" -gt 0 ]; then
     # Its output isn't the pipeline's: a sleep left behind would keep tee from ever seeing the end.
-    ( sleep "$((minutes * SECONDS_PER_MINUTE))" && touch "$over" && pkill -TERM -P "$$" -f 'claude -p'
-      sleep 15; pkill -KILL -P "$$" -f 'claude -p' ) >/dev/null 2>&1 &
+    ( nap "$((minutes * SECONDS_PER_MINUTE))" && touch "$over" && pkill -TERM -P "$$" -f 'claude -p'
+      nap 15; pkill -KILL -P "$$" -f 'claude -p' ) >/dev/null 2>&1 &
     dog=$!
   fi
   local logs=("$logf")
   [ -z "${review_log:-}" ] || logs+=("$review_log")
   "$@" < "${review_input:-/dev/null}" 2>&1 | tee -a "${logs[@]}" | pretty
   rc=${PIPESTATUS[0]}
-  [ -z "$dog" ] || { pkill -P "$dog" 2>/dev/null; kill "$dog" 2>/dev/null; }
+  [ -z "$dog" ] || kill "$dog" 2>/dev/null
   # A turn that gave its result just as the limit came is finished. Only an unescaped quote is a line's own type:
   # in a tool's output it's escaped.
   [ -f "$over" ] && { rm -f "$over"; grep -q '"type":"result"' "$logf" || return 124; }
@@ -4094,11 +4100,11 @@ codex_call() {
     --skip-git-repo-check -C "$dir/empty" "${opts[@]}" "${mode[@]}" -o "$dir/output" - < "$dir/input" >/dev/null 2>"$dir/stderr" &
   pid=$!
   if (( seconds > 0 )); then
-    ( sleep "$seconds"; kill -TERM "$pid" 2>/dev/null && sleep 5 && kill -KILL "$pid" 2>/dev/null ) >/dev/null 2>&1 &
+    ( nap "$seconds"; kill -TERM "$pid" 2>/dev/null && nap 5 && kill -KILL "$pid" 2>/dev/null ) >/dev/null 2>&1 &
     dog=$!
   fi
   wait "$pid" || rc=$?
-  if [ -n "$dog" ]; then pkill -P "$dog" 2>/dev/null; kill "$dog" 2>/dev/null; fi
+  if [ -n "$dog" ]; then kill "$dog" 2>/dev/null; fi
   cat "$dir/stderr" >> "$STATE/autopilot.log"
   if [ "$rc" = 0 ]; then rm -f "$dir/stderr"; fi  # what's left is why it stopped
   [ "$rc" = 0 ] && [ -s "$dir/output" ]
@@ -4334,7 +4340,7 @@ run_project_review() {
     review_stage Published
   fi
   jq -nc --arg who "$selected" --arg u "$(get "$id" .url)" --argjson data "$verified_review" \
-    --argjson cost "$(jq -rs '[.[] | select(.type=="result")] | last.total_cost_usd // 0' "$logf" 2>/dev/null || echo 0)" \
+    --argjson cost "$(jq -rRs '[split("\n")[] | fromjson? | select(.type?=="result")] | last | .total_cost_usd // 0' "$logf")" \
     '{type:"result",total_cost_usd:$cost,result:("<<<FINDINGS\n"+($data|tojson)+"\nFINDINGS>>>\nAUTOPILOT: DONE "+$u+" — "+$who+" review complete")}' >> "$logf"
 }
 

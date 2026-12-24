@@ -714,3 +714,9 @@ An open tab reads the project board twice a minute, which used about 400 of GitH
 ## [2026-12-23 19:20] fix | Codex tickets start in projects where AGENTS.md is a link
 
 In a Codex ticket's worktree every link was blocked, and Codex applies that to the file behind the link. With `AGENTS.md` linked to `CLAUDE.md`, the worker could read neither, and Codex 0.180 stops at startup. A link to an ordinary tracked file now follows that file's own rule. A link that leaves the project, or leads to a folder or a sensitive file, stays blocked, and a ticket still can't change a link.
+
+## [2026-12-24 04:30] fix | Codex tickets on this repository start, and finish their checks
+
+#122 was not enough for #60. A ticket's worktree sits in the project's `.blockodile/worktrees`, and its own `.git` is blocked for the worker, so Codex looked further up for the project root and stopped at the main checkout's `AGENTS.md`, which it may not read. Codex no longer looks above the worktree for project instructions ([[wiki/architecture/autopilot-settings|Codex ticket delivery]]).
+
+This repository's own checks could not pass in the ticket sandbox either. Node aborted at startup because its output was the ticket's log, which the sandbox can't see: it now gets a pipe. `mktemp` and the website build stay inside the sandbox. The few tests that need other processes or Git's data skip themselves there, and the draft PR lists them. Each run also left its time limit's `sleep` behind there, and `make -j` waited half an hour for those: the timer now ends its own. Two failures were real bugs: a line that isn't JSON in a review's log made its cost 0, and a clean Codex exit could now and then become "exited 1", because macOS refuses to signal a process group that has already ended.

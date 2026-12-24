@@ -47,7 +47,7 @@ cp -R test/fakes "$t/fakes"
 ln -s "$PWD/test/fixtures" "$t/fixtures"
 mv "$t/fakes/claude" "$t/claude"
 mv "$t/fakes/codex" "$t/codex"
-for tool in jq bash python3; do ln -s "$(command -v "$tool")" "$t/bin/$tool"; done
+for tool in jq bash python3 git mktemp; do ln -s "$(command -v "$tool")" "$t/bin/$tool"; done
 export PATH="$t/bin:$t/fakes:/usr/bin:/bin:/usr/sbin:/sbin"
 if command -v claude; then exit 1; fi
 cat > "$t/bin/blockodile" <<'SH'

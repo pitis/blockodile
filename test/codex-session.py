@@ -34,6 +34,7 @@ assert Path(".git").is_file() and Path("search.ts").is_file()
 assert "--sandbox" not in sys.argv and "shell_tool" not in sys.argv
 assert 'default_permissions="blockodile"' in sys.argv
 assert "permissions.blockodile.network.enabled=false" in sys.argv
+assert "project_root_markers=[]" in sys.argv
 assert "source request" not in prompt and "Source turn" not in prompt
 assert call(read=["search.ts"]).startswith("Send ready=true")
 source = Path("search.ts")
