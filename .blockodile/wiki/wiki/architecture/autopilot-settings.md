@@ -106,6 +106,8 @@ It searches files and edits them natively. The worker uses a strict Codex permis
 with minimal runtime reads, workspace writes and network access disabled for commands.
 `hooks/ticket-policy.py` checks tracked paths against the local policy before launch. The worker
 excludes Git metadata, sensitive paths and dependencies and keeps build entry points read-only.
+Codex applies a rule on a link to the file behind it, and does not start when it can't read
+`AGENTS.md`. A link to an ordinary tracked file therefore has no rule of its own; any other link is blocked.
 It checks paths, patch contents and changes to ignored files at each handoff. Policy checks
 share the ticket deadline. Workspace manifests and Makefiles stay protected at every depth.
 Formatting, checks and in-tree Git hooks use an offline Codex sandbox with a temporary home.

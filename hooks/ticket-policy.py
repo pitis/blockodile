@@ -73,6 +73,16 @@ def restrict(path, access):
         rules[name] = access
 
 
+def blocked_link(path):
+    # Codex applies a link's rule to its target. A link to an ordinary tracked file
+    # (AGENTS.md -> CLAUDE.md) needs no rule of its own: the target's rule holds.
+    target = Path(os.path.realpath(root / path))
+    if not os.path.isfile(target) or not target.is_relative_to(root):
+        return True
+    name = str(target.relative_to(root))
+    return name not in tracked or bool(sensitive(name))
+
+
 def ignored():
     # ctime also catches in-place changes with a restored size and mtime.
     digest = hashlib.sha256()
@@ -92,10 +102,11 @@ elif action == "profile":
                  "**/.husky", "**/.codex", "**/.agents", "**/node_modules", "**/node_modules/**"):
         rules[path] = "deny"
     check = []
-    for path in paths("ls-files", "-z"):
+    tracked = set(paths("ls-files", "-z"))
+    for path in sorted(tracked):
         if not safe_name(path):
             sys.exit("Cannot represent a tracked path in the ticket sandbox")
-        if sensitive(path) or (root / path).is_symlink():
+        if blocked_link(path) if (root / path).is_symlink() else sensitive(path):
             restrict(path, "deny")
         else:
             if protected(path):

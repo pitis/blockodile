@@ -710,3 +710,7 @@ A project can require a finished review, screenshots and Wiki updates beside its
 ## [2026-12-23 12:55] fix | An open Blockodile tab no longer uses up GitHub's hourly limit
 
 An open tab reads the project board twice a minute, which used about 400 of GitHub's 5000 points an hour each minute, so the limit was gone in about 12 minutes. The GitHub provider now asks only for the fields it uses, at 4 points a read ([[wiki/architecture/herdr-console|Herdr console]]).
+
+## [2026-12-23 19:20] fix | Codex tickets start in projects where AGENTS.md is a link
+
+In a Codex ticket's worktree every link was blocked, and Codex applies that to the file behind the link. With `AGENTS.md` linked to `CLAUDE.md`, the worker could read neither, and Codex 0.180 stops at startup. A link to an ordinary tracked file now follows that file's own rule. A link that leaves the project, or leads to a folder or a sensitive file, stays blocked, and a ticket still can't change a link.
