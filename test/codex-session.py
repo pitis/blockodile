@@ -34,10 +34,6 @@ assert Path(".git").is_file() and Path("search.ts").is_file()
 assert "--sandbox" not in sys.argv and "shell_tool" not in sys.argv
 assert 'default_permissions="blockodile"' in sys.argv
 assert "permissions.blockodile.network.enabled=false" in sys.argv
-profile = next(a for a in sys.argv if a.startswith("permissions.blockodile.filesystem="))
-# Codex applies a link's rule to its target, and does not start when it can't read AGENTS.md.
-assert not any(f'"{name}"' in profile for name in ("AGENTS.md", ".cursorrules", "CLAUDE.md"))
-assert '"hidden-link"="deny"' in profile and '"outside-link"="deny"' in profile
 assert "source request" not in prompt and "Source turn" not in prompt
 assert call(read=["search.ts"]).startswith("Send ready=true")
 source = Path("search.ts")

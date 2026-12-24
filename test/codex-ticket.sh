@@ -116,11 +116,12 @@ else exit 9; fi
 SH
 printf '#!/bin/sh\ntouch "$HOME/bad"\nexit 1\n' > "$t/bin/claude"
 chmod +x "$t/bin/"*
-# A link to a file Git doesn't track stays blocked while that file exists.
+# Codex applies a link's rule to its target, and does not start when it can't read AGENTS.md.
+# Only a link to an ordinary tracked file goes without a rule.
 echo local > "$t/work/web/local.txt"
 BLOCKODILE_RUN=search python3 -I "$t/hooks/ticket-policy.py" profile "$t/work/web" "$BLOCKODILE_BIN" HEAD "$t/ignored" > "$t/profile"
-grep -q '"untracked-link"="deny"' "$t/profile"
-grep -q '"loop"="deny"' "$t/profile"
+if grep -Eq '"(AGENTS.md|.cursorrules|CLAUDE.md)"=' "$t/profile"; then exit 1; fi
+for link in hidden-link outside-link untracked-link loop; do grep -q "\"$link\"=\"deny\"" "$t/profile"; done
 rm "$t/work/web/local.txt"
 engine() { "$BASH" "$t/autopilot.sh" "$@"; }
 f="$t/state/items/search.json"
