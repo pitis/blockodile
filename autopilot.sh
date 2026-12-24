@@ -4336,7 +4336,7 @@ run_project_review() {
     review_stage Published
   fi
   jq -nc --arg who "$selected" --arg u "$(get "$id" .url)" --argjson data "$verified_review" \
-    --argjson cost "$(jq -rs '[.[] | select(.type=="result")] | last.total_cost_usd // 0' "$logf" 2>/dev/null || echo 0)" \
+    --argjson cost "$(jq -rRs '[split("\n")[] | fromjson? | select(.type=="result")] | last | .total_cost_usd // 0' "$logf")" \
     '{type:"result",total_cost_usd:$cost,result:("<<<FINDINGS\n"+($data|tojson)+"\nFINDINGS>>>\nAUTOPILOT: DONE "+$u+" — "+$who+" review complete")}' >> "$logf"
 }
 

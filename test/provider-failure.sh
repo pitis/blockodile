@@ -12,7 +12,7 @@ touch "$t/herdr/up" "$t/state/PAUSED" "$t/calls"
 printf 'CODE_HOST=github\nREPOS=acme/web\nTICKETS=github\nWORKSPACE="%s/ws"\n' "$t" > "$t/config"
 cp -R test/fakes "$t/fakes"; ln -s "$PWD/test/fixtures" "$t/fixtures"
 rm "$t/fakes/claude" "$t/fakes/codex"
-for tool in jq bash python3; do ln -s "$(command -v "$tool")" "$t/bin/$tool"; done
+for tool in jq bash python3 git mktemp; do ln -s "$(command -v "$tool")" "$t/bin/$tool"; done
 export PATH="$t/bin:$t/fakes:/usr/bin:/bin:/usr/sbin:/sbin"
 cat > "$t/bin/blockodile" <<'SH'
 #!/usr/bin/env bash

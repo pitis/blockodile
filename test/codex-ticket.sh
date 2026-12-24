@@ -201,6 +201,10 @@ printf '#!/bin/sh\nexit 0\n' > "$t/bin/pnpm"
 cat > "$t/bin/make" <<'SH'
 #!/bin/sh
 [ "$1" = check ] || exit 2
+echo "@web/cli:test: SKIPPED IN SANDBOX: stopping a live run for @someone"
+# Temporary files stay in the sandbox's private folder. A given path is kept.
+case "$(mktemp -d)" in "$TMPDIR"*) ;; *) echo "mktemp left the private folder"; exit 2 ;; esac
+case "$(mktemp "$HOME/given.XXXXXX")" in "$HOME/given."*) ;; *) echo "mktemp moved a given path"; exit 2 ;; esac
 cat search.ts >> "$HOME/check-ran"
 case "$(cat "$HOME/check-mode" 2>/dev/null)" in
   compiler)
@@ -245,6 +249,7 @@ engine work
 jq -e '.status=="done" and .fixRounds==1 and .prs==["https://github.com/acme/web/pull/42"]' "$f" || { cat "$f"; cat "$t/state/logs/"*.checks; exit 1; }
 [ "$(grep -c -- '--disable shell_tool review' "$t/calls")" = 1 ]
 [ ! -e "$t/review-queued" ] && [ -f "$t/check-ran" ] || exit 1
+grep -Fxq -- '- stopping a live run for someone' "$t/pr-body"
 git -C "$t/work/web" show codex/ticket-1:search.ts | grep -q "search = 1"
 # A worker cannot pass review just by reporting the same diff a second time.
 echo unchanged > "$t/mode"
@@ -340,7 +345,9 @@ jq '.verified.base="stale"' "$t/verified" > "$f"
 engine retry; engine work
 jq -e '.status=="failed" and .verified!=null and .prs==null' "$f"
 cp "$t/verified" "$f"
+rm "$t/pr-body"
 engine retry; engine work
+grep -Fxq -- '- stopping a live run for someone' "$t/pr-body"
 jq -e '.status=="done" and .verified==null and .publication==null and .fixRounds==1' "$f"
 [ ! -s "$t/calls" ] && [ ! -s "$t/check-ran" ] || exit 1
 git -C "$t/work/web" show codex/ticket-8:search.ts | grep -q 'search = 1'

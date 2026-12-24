@@ -4,6 +4,7 @@
 echo "claude $*" >> "$FAKE_LOG"
 if [ -n "${FAKE_PAIR:-}" ] && [[ "$*" == *"Required first pass:"* ]]; then
   touch "$FAKE_PAIR.claude"
+  echo "a warning that isn't JSON" >&2
   grep -q '^diff --git ' || exit 9
 fi
 echo "claude cwd $PWD" >> "$FAKE_LOG"

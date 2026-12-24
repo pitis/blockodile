@@ -29,12 +29,24 @@ with tempfile.TemporaryDirectory() as tmp:
         roots.append(Path(node).parent.parent)
         paths.insert(0, str(Path(node).parent))
     paths.append(str(home / ".cargo/bin"))
+    # macOS mktemp ignores TMPDIR and uses the shared temporary folder, which the sandbox blocks.
+    shims = private / "bin"
+    shims.mkdir()
+    (shims / "mktemp").write_text("""#!/bin/sh
+case "$*" in *XXX*) ;; *) set -- -p "$TMPDIR" "$@" ;; esac
+exec /usr/bin/mktemp "$@"
+""")
+    (shims / "mktemp").chmod(0o755)
+    rules[str(shims)] = "read"
+    paths.insert(0, str(shims))
     corepack = home / ".cache/node/corepack"
     roots.append(corepack / "v1")
     env = dict(HOME=str(work), TMPDIR=str(work) + "/", PATH=os.pathsep.join(paths),
                LANG="en_US.UTF-8", RUST_TEST_THREADS="1", RUSTUP_HOME=str(home / ".rustup"),
                CARGO_NET_OFFLINE="true", COREPACK_HOME=str(corepack), COREPACK_ENABLE_NETWORK="0",
-               TURBO_TELEMETRY_DISABLED="1", GIT_TERMINAL_PROMPT="0")
+               TURBO_TELEMETRY_DISABLED="1", GIT_TERMINAL_PROMPT="0",
+               # Browserslist looks for settings in every parent folder and fails on one it can't read.
+               BROWSERSLIST_ROOT_PATH=str(tree))
     # Cargo needs writable indices and a private lock, never credentials.toml.
     if sys.argv[2] == "make":
         registry = Path(".cargo/registry")
