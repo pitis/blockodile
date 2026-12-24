@@ -115,7 +115,8 @@ Formatting, checks and in-tree Git hooks use an offline Codex sandbox with a tem
 This repository uses a fixed WXT test port and selects Webpack for the offline Next.js build
 because the default tools probe or open local sockets. Normal builds keep Turbopack. New files enter the diff with intent to add.
 The sandbox also hides other processes, the shared temporary folder, Git metadata and the folders above the worktree.
-`hooks/ticket-check.py` puts a `mktemp` that stays in the temporary home first on `PATH`. A test that needs what the
+`hooks/ticket-check.py` puts a `mktemp` that stays in the temporary home first on `PATH`, and passes output on through a pipe: Node aborts when its output is a
+file the sandbox can't see. A test that needs what the
 sandbox hides skips itself when `CODEX_SANDBOX_NETWORK_DISABLED` is set and prints `SKIPPED IN SANDBOX: <what>`.
 The draft PR lists those lines under "Not run in the ticket sandbox": run `make check` outside it before merging.
 The private tool in `hooks/ticket-session.py` reports readiness or a blocker. An independent

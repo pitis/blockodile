@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 
 tree = Path(sys.argv[1]).resolve(strict=True)
 home = Path.home()
@@ -64,4 +65,11 @@ exec /usr/bin/mktemp "$@"
     command = [codex, "sandbox", "-P", "checks", "-c", "permissions.checks.filesystem=" + profile,
                "-c", "permissions.checks.network.enabled=false", "--", "/bin/sh", "-ec",
                'cd "$1"; shift; exec "$@"', "check", str(tree), *sys.argv[2:]]
-    sys.exit(subprocess.run(command, cwd=work, env=env).returncode)
+    # Node aborts at startup when its output is a file the sandbox can't see, such as the ticket's log.
+    child = subprocess.Popen(command, cwd=work, env=env, bufsize=0, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    output = threading.Thread(target=shutil.copyfileobj, args=(child.stdout, open(1, "wb", 0, closefd=False)), daemon=True)
+    output.start()
+    code = child.wait()
+    # A process the check left running keeps the pipe open. Don't wait for it.
+    output.join(5)
+    sys.exit(code)

@@ -202,6 +202,8 @@ cat > "$t/bin/make" <<'SH'
 #!/bin/sh
 [ "$1" = check ] || exit 2
 echo "@web/cli:test: SKIPPED IN SANDBOX: stopping a live run for @someone"
+# Node stops at startup when its output is a log the sandbox can't see, so it gets a pipe.
+[ -p /dev/stdout ] && [ -p /dev/stderr ] || { echo "output goes straight to a file"; exit 2; }
 # Temporary files stay in the sandbox's private folder. A given path is kept.
 case "$(mktemp -d)" in "$TMPDIR"*) ;; *) echo "mktemp left the private folder"; exit 2 ;; esac
 case "$(mktemp "$HOME/given.XXXXXX")" in "$HOME/given."*) ;; *) echo "mktemp moved a given path"; exit 2 ;; esac
