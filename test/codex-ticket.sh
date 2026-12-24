@@ -61,7 +61,14 @@ mkdir -p "$t/work/web/pages/users" "$t/work/web/apps/web"
 echo page > "$t/work/web/pages/users/[id].vue"
 echo '{}' > "$t/work/web/apps/web/package.json"
 echo 'hidden.cjs' > "$t/work/web/.gitignore"
-git -C "$t/work/web" add pages apps .gitignore search.ts .blockodile/config.json large-a.ts
+echo guide > "$t/work/web/CLAUDE.md"
+ln -s CLAUDE.md "$t/work/web/AGENTS.md"
+ln -s CLAUDE.md "$t/work/web/.cursorrules"
+ln -s local.txt "$t/work/web/untracked-link"
+ln -s loop "$t/work/web/loop"
+ln -s .gitignore "$t/work/web/hidden-link"
+ln -s "$t/mode" "$t/work/web/outside-link"
+git -C "$t/work/web" add pages apps .gitignore search.ts .blockodile/config.json large-a.ts CLAUDE.md AGENTS.md .cursorrules hidden-link outside-link untracked-link loop
 git -C "$t/work/web" -c user.email=test@example.com -c user.name=Test commit -qm initial
 git -C "$t/work/web" remote add origin "$t/work/web"
 git -C "$t/work/web" fetch -q origin
@@ -109,6 +116,13 @@ else exit 9; fi
 SH
 printf '#!/bin/sh\ntouch "$HOME/bad"\nexit 1\n' > "$t/bin/claude"
 chmod +x "$t/bin/"*
+# Codex applies a link's rule to its target, and does not start when it can't read AGENTS.md.
+# Only a link to an ordinary tracked file goes without a rule.
+echo local > "$t/work/web/local.txt"
+BLOCKODILE_RUN=search python3 -I "$t/hooks/ticket-policy.py" profile "$t/work/web" "$BLOCKODILE_BIN" HEAD "$t/ignored" > "$t/profile"
+if grep -Eq '"(AGENTS.md|.cursorrules|CLAUDE.md)"=' "$t/profile"; then exit 1; fi
+for link in hidden-link outside-link untracked-link loop; do grep -q "\"$link\"=\"deny\"" "$t/profile"; done
+rm "$t/work/web/local.txt"
 engine() { "$BASH" "$t/autopilot.sh" "$@"; }
 f="$t/state/items/search.json"
 run_fake() {
