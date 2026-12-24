@@ -2051,7 +2051,9 @@ ticket_codex() {
   if [ "$mode" = implement ]; then
     # Never fall back to unrestricted reads or to the user's configured sandbox.
     sandbox=(--strict-config -c 'default_permissions="blockodile"'
-      -c "permissions.blockodile.filesystem=$profile" -c permissions.blockodile.network.enabled=false)
+      -c "permissions.blockodile.filesystem=$profile" -c permissions.blockodile.network.enabled=false
+      # The worktree is inside the project. Codex would look above it for AGENTS.md, and stop when it can't read that.
+      -c 'project_root_markers=[]')
     output="$scratch/session-final"
     banner="$scratch/session-model"
     arguments="$(jq -cn --arg tool "$HERE/hooks/ticket-session.py" --arg dir "$scratch" '["-I",$tool,$dir]')" || return 1

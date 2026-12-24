@@ -714,3 +714,7 @@ An open tab reads the project board twice a minute, which used about 400 of GitH
 ## [2026-12-23 19:20] fix | Codex tickets start in projects where AGENTS.md is a link
 
 In a Codex ticket's worktree every link was blocked, and Codex applies that to the file behind the link. With `AGENTS.md` linked to `CLAUDE.md`, the worker could read neither, and Codex 0.180 stops at startup. A link to an ordinary tracked file now follows that file's own rule. A link that leaves the project, or leads to a folder or a sensitive file, stays blocked, and a ticket still can't change a link.
+
+## [2026-12-24 04:30] fix | Codex tickets start in a worktree inside the project
+
+#122 was not enough for #60. A ticket's worktree sits in the project's `.blockodile/worktrees`, and its own `.git` is blocked for the worker, so Codex looked further up for the project root and stopped at the main checkout's `AGENTS.md`, which it may not read. Codex now looks for instructions only in the worktree ([[wiki/architecture/autopilot-settings|Codex ticket delivery]]).
