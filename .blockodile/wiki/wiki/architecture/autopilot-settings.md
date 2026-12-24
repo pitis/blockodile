@@ -117,7 +117,7 @@ because the default tools probe or open local sockets. Normal builds keep Turbop
 The sandbox also hides other processes, the shared temporary folder, Git metadata and the folders above the worktree.
 `hooks/ticket-check.py` puts a `mktemp` that stays in the temporary home first on `PATH`, and passes output on through a pipe: Node aborts when its output is a
 file the sandbox can't see. A test that needs what the
-sandbox hides skips itself when `CODEX_SANDBOX_NETWORK_DISABLED` is set and prints `SKIPPED IN SANDBOX: <what>`.
+sandbox hides skips itself when `CODEX_SANDBOX_NETWORK_DISABLED` is set (Codex sets it for any command without network) and prints `SKIPPED IN SANDBOX: <what>`.
 The draft PR lists those lines under "Not run in the ticket sandbox": run `make check` outside it before merging.
 The private tool in `hooks/ticket-session.py` reports readiness or a blocker. An independent
 reviewer sees the diff while the implementation session waits for feedback. Ending the run

@@ -2660,7 +2660,7 @@ eq "a quoted line isn't a mention, nor @me-bot" "0" \
 
 echo "# merged PRs move their tickets on"
 bash "$ROOT/test/ticket-sync.sh" && ok "ticket reconciliation" || bad "ticket reconciliation"
-sandboxed "session recovery" || { bash "$ROOT/test/session-recovery.sh" && ok "session recovery" || bad "session recovery"; }
+bash "$ROOT/test/session-recovery.sh" && ok "session recovery" || bad "session recovery"
 bash "$ROOT/test/merged-links.sh" && ok "linked GitHub tickets move independently" || bad "linked GitHub tickets move independently"
 merged_cfg() { cfg 'TICKETS=jira' 'JIRA_URL=https://acme.atlassian.net' 'JIRA_EMAIL=a@b.c' 'JIRA_TOKEN=t' 'CODE_HOST=github' 'REPOS="acme/web acme/api"' \
   "WORKSPACE=$T/ws" "HERDR_SESSION=autopilot-test-$$" "$@"; "$A" trust-guards >/dev/null; }
@@ -4092,7 +4092,7 @@ done
 sleep 120 & sleeper=$!
 jq -n --argjson p "$sleeper" '{id:"stale",kind:"ticket",status:"running",pid:$p}' > "$T/dstate/items/stale.json"
 token="$(D remove stale | jq -r .token)"
-fails_ok "a reused pid cannot stop someone else" D remove stale "$token"
+sandboxed "a reused process ID cannot stop someone else" || fails_ok "a reused pid cannot stop someone else" D remove stale "$token"
 kill -0 "$sleeper" && kill "$sleeper" || bad "unrelated process survived"
 touch "$FAKE_HERDR/up"
 : > "$FAKE_LOG"

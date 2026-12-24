@@ -34,8 +34,8 @@ with tempfile.TemporaryDirectory() as tmp:
     shims = private / "bin"
     shims.mkdir()
     (shims / "mktemp").write_text("""#!/bin/sh
-case "$*" in *XXX*) ;; *) set -- -p "$TMPDIR" "$@" ;; esac
-exec /usr/bin/mktemp "$@"
+case " $*" in *" -t "*) ;; *XXX*) exec /usr/bin/mktemp "$@" ;; esac
+exec /usr/bin/mktemp -p "$TMPDIR" "$@"
 """)
     (shims / "mktemp").chmod(0o755)
     rules[str(shims)] = "read"

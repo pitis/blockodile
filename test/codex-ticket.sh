@@ -201,11 +201,13 @@ printf '#!/bin/sh\nexit 0\n' > "$t/bin/pnpm"
 cat > "$t/bin/make" <<'SH'
 #!/bin/sh
 [ "$1" = check ] || exit 2
+printf 'SKIPPED IN SANDBOX: a bad byte \377 at /Users/someone/project\n'
 echo "@web/cli:test: SKIPPED IN SANDBOX: stopping a live run for @someone"
 # Node stops at startup when its output is a log the sandbox can't see, so it gets a pipe.
 [ -p /dev/stdout ] && [ -p /dev/stderr ] || { echo "output goes straight to a file"; exit 2; }
 # Temporary files stay in the sandbox's private folder. A given path is kept.
 case "$(mktemp -d)" in "$TMPDIR"*) ;; *) echo "mktemp left the private folder"; exit 2 ;; esac
+case "$(mktemp -t name.XXXXXX)" in "$TMPDIR"*) ;; *) echo "mktemp -t left the private folder"; exit 2 ;; esac
 case "$(mktemp "$HOME/given.XXXXXX")" in "$HOME/given."*) ;; *) echo "mktemp moved a given path"; exit 2 ;; esac
 cat search.ts >> "$HOME/check-ran"
 case "$(cat "$HOME/check-mode" 2>/dev/null)" in
@@ -252,6 +254,7 @@ jq -e '.status=="done" and .fixRounds==1 and .prs==["https://github.com/acme/web
 [ "$(grep -c -- '--disable shell_tool review' "$t/calls")" = 1 ]
 [ ! -e "$t/review-queued" ] && [ -f "$t/check-ran" ] || exit 1
 grep -Fxq -- '- stopping a live run for someone' "$t/pr-body"
+grep -Fxq -- '- a bad byte  at ' "$t/pr-body"
 git -C "$t/work/web" show codex/ticket-1:search.ts | grep -q "search = 1"
 # A worker cannot pass review just by reporting the same diff a second time.
 echo unchanged > "$t/mode"

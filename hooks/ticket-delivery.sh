@@ -94,7 +94,8 @@ ticket_unchanged() {
 
 # Checks that can't run in the sandbox print this line. Keep plain words only: the text comes from project code.
 ticket_skipped() {
-  LC_ALL=C sed -n 's/^.*SKIPPED IN SANDBOX: //p' "$scratch/make-started" | sed "s/[^a-zA-Z0-9 ,.()_'-]//g" | cut -c1-160 | sort -u | head -50
+  LC_ALL=C sed -nE "/SKIPPED IN SANDBOX: /{s/^.*SKIPPED IN SANDBOX: //;s#(/Users/|/private/|/var/|/home/).*##;s/[^a-zA-Z0-9 ,.()_'-]//g;p;}" "$scratch/make-started" |
+    cut -c1-160 | sort -u | head -50
 }
 
 ticket_save_verified() {
