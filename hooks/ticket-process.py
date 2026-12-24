@@ -136,5 +136,6 @@ with subprocess.Popen(argv, cwd=cwd, start_new_session=True,
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         try:
             os.killpg(child.pid, signal.SIGKILL)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
+            # macOS gives PermissionError when all that's left has ended but isn't cleaned up yet.
             pass
