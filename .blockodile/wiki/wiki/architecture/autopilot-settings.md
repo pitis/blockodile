@@ -119,6 +119,11 @@ The sandbox also hides other processes, the shared temporary folder, Git metadat
 file the sandbox can't see. A test that needs what the
 sandbox hides skips itself when `CODEX_SANDBOX_NETWORK_DISABLED` is set (Codex sets it for any command without network) and prints `SKIPPED IN SANDBOX: <what>`.
 The draft PR lists those lines under "Not run in the ticket sandbox": run `make check` outside it before merging.
+
+When the checks fail and it isn't a compiler error, the ticket runs them once more on the same patch before it
+fails: a speed test can miss its limit on a busy Mac. The draft PR says when the first run failed. A failure
+that repeats still fails the ticket. The rerun takes a new baseline of ignored files first, because the first run's
+build output would otherwise count as a change by the worker.
 The private tool in `hooks/ticket-session.py` reports readiness or a blocker. An independent
 reviewer sees the diff while the implementation session waits for feedback. Ending the run
 closes the session. A retry starts fresh unless a verified publication checkpoint applies.

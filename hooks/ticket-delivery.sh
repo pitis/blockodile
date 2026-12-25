@@ -102,9 +102,9 @@ ticket_save_verified() {
   local digest
   digest="$(sha256 "$scratch/complete" | cut -d' ' -f1)" && [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || return 1
   put "$id" --arg id "$id" --arg repo "$repo" --arg base "$base" --arg tree "$tree" --arg digest "$digest" \
-    --arg key "$ticket_key" --arg model "$ticket_model" --arg open "$outstanding" --rawfile report "$scratch/report" --arg skipped "$(ticket_skipped)" '
+    --arg key "$ticket_key" --arg model "$ticket_model" --arg open "$outstanding" --rawfile report "$scratch/report" --arg skipped "$(ticket_skipped)" --arg rerun "$rerun" '
     if .status!="running" or .kind!="ticket" or .id!=$id or .key!=$key or .worktree!=$tree or .baseSha!=$base then error("ticket changed")
-    else .testsPassed=true | .skippedChecks=($skipped|split("\n")|map(select(.!=""))) | .verified={id:$id,key:$key,repo:$repo,tree:$tree,base:$base,digest:$digest,model:$model,
+    else .testsPassed=true | .checksRerun=($rerun=="yes") | .skippedChecks=($skipped|split("\n")|map(select(.!=""))) | .verified={id:$id,key:$key,repo:$repo,tree:$tree,base:$base,digest:$digest,model:$model,
       rounds:.fixRounds,repairs:.compilerRepairs,open:$open,report:(if $open=="yes" then $report else "" end)} end'
 }
 
@@ -201,6 +201,7 @@ ticket_publish() (
     printf 'Closes #%s\n\n%s\n\n' "$number" "$title"
     printf 'Blockodile ran Astra 6.3 at medium effort for implementation and review, including %s fix round(s).\n\n' "$round"
     printf 'Checks passed on %s with pnpm format, git diff --check and make check.\n\n' "$head"
+    [ "$(get "$id" .checksRerun)" != true ] || printf 'They failed on the first run and passed on the second, with the same code.\n\n'
     if [ -n "$outstanding" ]; then
       printf '### Open review findings\n\nDraft only. The automated fix budget is exhausted. Check these P2 items before merging.\n\n'
       # Keep only brief headings, excluding local paths, mentions and Markdown commands.
