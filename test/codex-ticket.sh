@@ -240,7 +240,16 @@ case "$(cat "$HOME/check-mode" 2>/dev/null)" in
     item="$HOME/state/items/search.json"
     jq '.key="acme/web#101"' "$item" > "$item.new" && mv "$item.new" "$item" || exit 2 ;;
   test) echo 'test result: FAILED'; echo 'error: test failed'; exit 2 ;;
-  flaky) [ -e "$HOME/flaked" ] || { touch "$HOME/flaked"; echo 'test result: FAILED'; exit 2; } ;;
+  flaky*)
+    # Real checks leave ignored build output behind.
+    echo built >> hidden.cjs
+    [ -e "$HOME/flaked" ] || { touch "$HOME/flaked"; echo 'test result: FAILED'; exit 2; }
+    if [ "$(cat "$HOME/check-mode")" = flaky-compiler ] && grep -q 'search = 1' search.ts; then
+      echo 'error[E0308]: mismatched types token=private-value'
+      echo '  --> src/lib.rs:3:4'
+      echo 'error: could not compile `web` (lib) due to 1 previous error'
+      exit 2
+    fi ;;
   guard) echo '# changed during checks' >> "$HOME/prompts/codex-session.md" ;;
 esac
 exit 0
@@ -329,6 +338,15 @@ jq -e '.status=="done" and .compilerRepairs==0 and .prs!=null' "$f"
 [ ! -s "$t/repairs" ] && [ "$(grep -c 'search =' "$t/check-ran")" = 2 ] || exit 1
 [ "$(grep -c 'shell_tool review' "$t/calls")" = 1 ]
 grep -q 'passed on the second' "$t/pr-body"
+# A repair after the second run changes the code, so the pull request doesn't call it the same.
+rm "$t/flaked"; : > "$t/repairs"; : > "$t/check-ran"
+echo flaky-compiler > "$t/check-mode"
+jq '.key="acme/web#15" | del(.deliverySource)' "$t/seed" > "$f"
+engine work
+jq -e '.status=="done" and .compilerRepairs==1 and .checksRerun==false' "$f"
+[ "$(grep -c 'search =' "$t/check-ran")" = 3 ]
+if grep -q 'passed on the second' "$t/pr-body"; then exit 1; fi
+: > "$t/repairs"
 # Compiler-shaped test output is insufficient, even without a known test prefix.
 printf '%s\n' 'error[E0308]: mismatched types' '  --> src/lib.rs:3:4' 'unexpected fixture' > "$t/fixture"
 if python3 -I "$t/hooks/ticket-process.py" diagnostics "$t/fixture"; then exit 1; fi
