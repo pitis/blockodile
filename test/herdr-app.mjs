@@ -44,7 +44,7 @@ const mocks = {
     'export const TextView={markdown:(id,s)=>h_flex().child(s)},VirtualListScrollHandle={new:()=>({offset:()=>({y:304}),release(){},scroll_to_item(){}})}, Scrollbar={vertical:globalThis.element}, v_virtual_list=(id,count,height,key,render)=>{render({start:0,end:Math.min(count,6)});return h_flex().id(id);}, h_flex = globalThis.element, v_flex = h_flex, InputState={new:(opts)=>globalThis.makeField(opts)}, Input={new:h_flex}, Textarea=Input, TextareaState=InputState, Popup=Input;',
   'gpui-kit': 'export class View {} export const div = globalThis.element, svg=div;',
   herdr:
-    'export const checking=()=>false, theme=()=>({background:"#151515"}), exec=async(cmd,args)=>cmd.endsWith("/git")?globalThis.git(args):args[0]==="readiness"?globalThis.readiness(args):cmd.endsWith("/python3")?globalThis.lab(args):cmd.endsWith("/node")?globalThis.store(JSON.parse(args[1])):args[2]==="checks"?({code:0,stdout:globalThis.required||"[]"}):({code:0,stdout:JSON.stringify({pid:52,path:"/home/dev/.local/state/blockodile/herdr-qa/result-test"})}), readTextFile=async path=>globalThis.qaResult, run=(...a)=>globalThis.commands.push(a),settings=()=>({}),spaces=()=>globalThis.spaces,focused=()=>({pane:1}), home=()=>"/home/dev", panes=()=>globalThis.panes, props=()=>null, window=null;',
+    'export const checking=()=>false, theme=()=>({background:"#151515"}), exec=async(cmd,args)=>cmd.endsWith("/git")?globalThis.git(args):args[0]==="readiness"?globalThis.readiness(args):args[0]==="processes"?globalThis.setup(args):cmd.endsWith("/python3")?globalThis.lab(args):cmd.endsWith("/node")?globalThis.store(JSON.parse(args[1])):args[2]==="checks"?({code:0,stdout:globalThis.required||"[]"}):({code:0,stdout:JSON.stringify({pid:52,path:"/home/dev/.local/state/blockodile/herdr-qa/result-test"})}), readTextFile=async path=>globalThis.qaResult, run=(...a)=>globalThis.commands.push(a),settings=()=>({}),spaces=()=>globalThis.spaces,focused=()=>({pane:1}), home=()=>"/home/dev", panes=()=>globalThis.panes, props=()=>null, window=null;',
 };
 const hooks = registerHooks({
   resolve(name, context, next) {
@@ -723,6 +723,38 @@ globalThis.store = () => ({
     wiki: { enabled: true, updateOnPullRequest: true },
   }),
 });
+const setupCalls = [];
+let setupFails = '';
+globalThis.setup = ([, action, folder, request]) => {
+  setupCalls.push({ action, folder, ...JSON.parse(request) });
+  if (action === 'setup' && setupFails) return { code: 1, stdout: '', stderr: setupFails };
+  return { code: 0, stdout: JSON.stringify(action === 'preview' ? {
+    sources: ['npm · package.json'], version: 'v1',
+    files: [{path:'instructions.md', after:'Guide\n'}, {path:'qa.json', after:'Checks\n'}],
+  } : 'https://github.com/one/a/pull/42') };
+};
+panel.data.wikiDirByRepo = 'two/b=notes one/a=docs/vault';
+await click('settings-setup');
+assert.deepEqual(setupCalls, [{action:'preview', folder:panel.scope.folder, repo:'one/a', wiki:'docs/vault'}]);
+await click('setup-cancel');
+assert.equal(setupCalls.length, 1);
+await click('setup-preview');
+await click('setup-file-0');
+labels.length = 0;
+panel.render(cx);
+assert.ok(labels.includes('+Checks') && !labels.includes('+Guide'));
+setupFails = 'Setup changed';
+await click('setup-publish');
+labels.length = 0;
+panel.render(cx);
+assert.ok(labels.includes('Setup changed') && labels.includes('+Checks'), 'a failure keeps the selection');
+setupFails = '';
+await click('setup-publish');
+assert.deepEqual(setupCalls.at(-1), {action:'setup', folder:panel.scope.folder, repo:'one/a', wiki:'docs/vault', version:'v1', paths:['qa.json']});
+labels.length = 0;
+panel.render(cx);
+assert.ok(labels.some(l => l.includes('/pull/42')));
+assert.equal(edits.length, 0);
 globalThis.readiness = (args) => {
   checks.push(args);
   return {
@@ -813,6 +845,26 @@ globalThis.git = ([,folder,cmd])=>({code:folder==='/home/dev'?1:0,stdout:cmd==='
 globalThis.spaces[0].folder='/home/dev';
 globalThis.panes.push({tab:2,cwd:'/other'}, {tab:1,cwd:'/work'});
 assert.deepEqual(await resolveProject(1),{repo:'two/b',folder:'/work'});
+const githubCheckout = globalThis.git;
+globalThis.git = ([,folder,cmd]) => ({code:cmd === 'rev-parse' ? 0 : 1, stdout:folder});
+assert.deepEqual(await resolveProject(1),{folder:'/home/dev'});
+const local = new Panel();
+local.init({}, cx);
+local.pane = 1;
+local.load(cx);
+await task;
+buttons.clear();
+local.render();
+buttons.get('setup-preview')(null, cx);
+await task;
+assert.deepEqual(setupCalls.at(-1), {action:'preview', folder:'/home/dev'});
+buttons.clear();
+labels.length = 0;
+local.render();
+assert.ok(labels.includes('+Guide') && !buttons.has('setup-publish'), 'no origin: preview only');
+globalThis.git = ([,folder,cmd]) => ({code:cmd === 'rev-parse' ? 0 : null, stdout:folder});
+await assert.rejects(resolveProject(1),/origin/);
+globalThis.git = githubCheckout;
 globalThis.panes.push({tab:1,cwd:'/another'});
 await assert.rejects(resolveProject(1),/Multiple checkouts/);
 globalThis.spaces[0].machine='remote';

@@ -53,7 +53,7 @@ The headless Rust helper in `apps/terminal-pr` checks QA and merge requests for 
 - **The decision log** (`~/.blockodile/decisions.jsonl`) keeps only `ask`, `warn` and `block`,
   never `allow`, and never the command, file or prompt text; the Rules panel and the chat read it.
 - **The CLI** (`apps/cli`): `status [--json]`, `apply [--off]`, `sudo apply --lock | --unlock`, `hook <agent> <event>`,
-  `processes [show|init|import|propose] [folder]` (project guidance in `.blockodile/`),
+  `processes [show|init|import|propose|preview|setup] [folder]` (project guidance in `.blockodile/`),
   `readiness [<folder>] [--json] [--last]` (a repository scored from its files, `.blockodile/wiki/wiki/architecture/readiness.md`);
   the agent's `start`, `approve`, `reply`,
   `continue`, `retry`, `skip`, `cancel`, `pause`, `resume`, `tail`, `usage`, `disk`, `wiki`, `automation` (each the installed engine's own,

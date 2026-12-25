@@ -3,6 +3,7 @@ import { div } from 'gpui-kit';
 import { exec, home, spaces } from 'herdr';
 
 const sections = {
+  setup: 'Project setup',
   models: 'Models',
   providers: 'Providers',
   review: 'Reviews',
@@ -123,8 +124,15 @@ export class Preferences {
     this.doc = null;
     this.error = this.message = '';
     this.section = section;
-    this.repo = this.panel.scope.repo;
-    this.folder = folder || this.panel.scope.folder;
+    const project = this.panel.scope || this.panel.localProject;
+    this.repo = project.repo;
+    this.folder = folder || project.folder;
+    this.plan = null;
+    if (section === 'setup') {
+      this.plan = await this.setupCommand('preview');
+      this.selected = new Set(this.plan.files.map((f) => f.path));
+      return;
+    }
     this.location = this.field(this.folder, 'Absolute checkout path');
     const doc = await store(this.request());
     if (section === 'providers') {
@@ -168,6 +176,27 @@ export class Preferences {
     this.doc = doc;
     this.saved = JSON.stringify(this.draft());
     if (section !== 'models' && scope === 'project') this.folders.set(this.repo, this.folder);
+  }
+  async setupCommand(action, selection = {}) {
+    if (
+      !spaces().some((s) => s.active && s.machine === null) ||
+      this.repo !== this.panel.scope?.repo
+    )
+      throw Error('Reopen setup in the local project.');
+    const prefix = this.repo + '=';
+    const wiki = (this.panel.data.wikiDirByRepo || '')
+      .split(/\s+/)
+      .filter((pair) => pair.startsWith(prefix))
+      .at(-1)
+      ?.slice(prefix.length);
+    const result = await exec(
+      home() + '/Library/Application Support/Blockodile/bin/blockodile',
+      ['processes', action, this.folder, JSON.stringify({ repo: this.repo, wiki, ...selection })],
+      { timeout: 120000 },
+    );
+    if (result.code !== 0)
+      throw Error(result.stderr || 'Project setup did not finish. Try again to continue.');
+    return JSON.parse(result.stdout);
   }
   async previewCleanup() {
     this.confirmTree = null;
@@ -299,7 +328,9 @@ export class Preferences {
       this.run(cx, () => this.open(repo, section, folder, scope));
     };
     const tabs = line().flex_wrap();
-    for (const [key, label] of Object.entries(sections))
+    for (const [key, label] of Object.entries(
+      this.panel.localProject ? { setup: sections.setup } : sections,
+    ))
       tabs.child(
         button(
           'settings-' + key,
@@ -319,6 +350,75 @@ export class Preferences {
         )
         .child(button('save', 'Save changes', (cx) => this.run(cx, () => this.save()), true));
     box.child(tabs);
+    if (this.section === 'setup') {
+      const plan = this.plan;
+      const actions = line()
+        .flex_wrap()
+        .child(note(this.panel.localProject?.folder || this.repo + ' · ' + this.folder));
+      box.child(actions);
+      if (this.error || this.panel.error)
+        box.child(note(this.error || this.panel.error, t.blocked));
+      if (this.message) box.child(note(this.message, t.ansi2));
+      if (!plan) {
+        actions.child(
+          button('setup-preview', 'Preview setup', (cx) => switchTo(cx, this.repo, 'setup')),
+        );
+        return box;
+      }
+      actions.child(
+        button('setup-cancel', 'Cancel', () => {
+          this.plan = null;
+          this.error = '';
+        }),
+      );
+      if (this.repo && this.selected.size)
+        actions.child(
+          button(
+            'setup-publish',
+            'Open draft setup PR',
+            (cx) =>
+              this.run(cx, async () => {
+                const url = await this.setupCommand('setup', {
+                  version: plan.version,
+                  paths: [...this.selected],
+                });
+                this.plan = null;
+                this.message = 'Draft PR opened · ' + url;
+              }),
+            true,
+          ),
+        );
+      const body = v_flex()
+        .id('setup-preview-body')
+        .flex_1()
+        .min_h(0)
+        .overflow_y_scrollbar()
+        .gap(6);
+      for (const source of plan.sources) body.child(note(source));
+      if (!plan.files.length) body.child(note('No missing files in this checkout.'));
+      else body.child(text('Select files to include in the draft. Existing files are preserved.'));
+      for (const [i, file] of plan.files.entries()) {
+        const selected = this.selected.has(file.path);
+        body.child(
+          button(
+            'setup-file-' + i,
+            (selected ? '✓ ' : '+ ') + file.path,
+            () => {
+              if (selected) this.selected.delete(file.path);
+              else this.selected.add(file.path);
+            },
+            selected,
+          ).flex_none(),
+        );
+      }
+      for (const { path, after } of plan.files) {
+        if (!this.selected.has(path)) continue;
+        body.child(text('--- /dev/null')).child(text('+++ b/.blockodile/' + path));
+        for (const row of after.replace(/\n$/, '').split('\n'))
+          body.child(note('+' + row, t.ansi2).flex_none());
+      }
+      return box.child(body);
+    }
     const local = this.section === 'models' || this.scope === 'local';
     if (this.section !== 'models' && this.section !== 'cleanup') {
       const scope = line().flex_wrap().child(note('Save to'));
