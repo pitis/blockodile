@@ -724,3 +724,7 @@ This repository's own checks could not pass in the ticket sandbox either. Node a
 ## [2026-12-25 09:00] feature | Preview project setup in Herdr Settings
 
 Select missing [[wiki/architecture/project-processes|project files]] from local evidence and propose them together in one draft PR (#60).
+
+## [2026-12-25 05:04] feature | Show the Herdr queue on one timeline
+
+The [[wiki/architecture/herdr-console|Herdr Queue]] shows the last three finished runs above Now and queued work under Next. Expand earlier runs or search the entire queue from the Autopilot row (#127).

@@ -5,6 +5,8 @@ import { registerHooks } from 'node:module';
 const labels = [];
 const mouse = new Map();
 const buttons = new Map();
+const scrolls = [];
+globalThis.queueScroll = { scroll_to_item: index => scrolls.push(index), release() {} };
 function element() {
   let id;
   return new Proxy(
@@ -41,6 +43,7 @@ globalThis.makeField = ({ value }) => ({ ...input, text: value, release() {} });
 globalThis.element = element;
 const mocks = {
   'gpui-base':
+    'export const ScrollHandle={new:()=>globalThis.queueScroll};' +
     'export const TextView={markdown:(id,s)=>h_flex().child(s)},VirtualListScrollHandle={new:()=>({offset:()=>({y:304}),release(){},scroll_to_item(){}})}, Scrollbar={vertical:globalThis.element}, v_virtual_list=(id,count,height,key,render)=>{render({start:0,end:Math.min(count,6)});return h_flex().id(id);}, h_flex = globalThis.element, v_flex = h_flex, InputState={new:(opts)=>globalThis.makeField(opts)}, Input={new:h_flex}, Textarea=Input, TextareaState=InputState, Popup=Input;',
   'gpui-kit': 'export class View {} export const div = globalThis.element, svg=div;',
   herdr:
@@ -150,8 +153,55 @@ async function click(id) {
   buttons.get(id)(null, cx);
   await task;
 }
-panel.render(cx);
-assert.ok(!buttons.has('row-3'), 'history stays out of the active queue');
+const initialItems = panel.data.items;
+const finished = [2, 5, 1, 4, 3].map(n => ({
+  id: 'past-' + n, title: 'Result ' + n, status: n === 1 ? 'skipped' : 'done',
+  finished: '2026-12-0' + n, inFlow: n === 1,
+}));
+panel.data.items = [...finished, {id:'live',status:'running'}, ...initialItems.slice(0,3)];
+function timelineLabels() {
+  labels.length = 0;
+  buttons.clear();
+  panel.render(cx);
+  return labels.filter(label => /^(Result \d|Now|Next|live|first|second|third)$/.test(label));
+}
+const preview = ['Result 3','Result 4','Result 5','Now','live','Next','first','second','third'];
+assert.deepEqual(timelineLabels(), preview);
+assert.ok(![...buttons.keys()].some(id => id.startsWith('filter-')));
+assert.ok(labels.includes('Show 2 earlier runs'));
+await click('earlier');
+assert.deepEqual(timelineLabels(), ['Result 1','Result 2', ...preview]);
+assert.equal(scrolls.at(-1), 1);
+assert.ok(labels.includes('Hide earlier runs'));
+await click('earlier');
+assert.equal(scrolls.at(-1), 0);
+assert.deepEqual(timelineLabels(), preview);
+panel.input.set_value('Result');
+assert.deepEqual(timelineLabels().slice(0,5), ['Result 1','Result 2','Result 3','Result 4','Result 5']);
+assert.ok(!buttons.has('earlier'));
+await click('clear');
+// An open ticket's card covers its own finished steps, and a merged one keeps its single row.
+panel.data.items = [...finished,
+  {id:'step',kind:'ticket',title:'Result 6',status:'done',finished:'2026-12-06',inFlow:true},
+  {id:'merged',kind:'workflow',title:'Result 7',status:'done',finished:'2026-12-07',flow:{key:'one/a#7',labels:['Implement'],index:0,done:[0]}},
+];
+assert.deepEqual(timelineLabels().slice(0,4), ['Result 4','Result 5','Result 7','Now']);
+assert.ok(labels.includes('Show 4 earlier runs'));
+await click('earlier');
+assert.deepEqual(timelineLabels().slice(0,7), ['Result 1','Result 2','Result 3','Result 4','Result 5','Result 6','Now']);
+assert.equal(scrolls.at(-1), 5, 'the newest hidden run comes into view');
+await click('earlier');
+panel.data.items = finished.slice(0,4);
+timelineLabels();
+assert.ok(labels.includes('Show 1 earlier run'));
+// A skipped run is not a result: it waits with the earlier ones, however recent.
+panel.data.items = [...finished, {id:'skip',kind:'findings',title:'Result 6',status:'skipped',finished:'2026-12-06'}];
+assert.deepEqual(timelineLabels().slice(0,4), ['Result 3','Result 4','Result 5','Now']);
+assert.ok(labels.includes('Show 3 earlier runs'));
+await click('earlier');
+assert.deepEqual(timelineLabels().slice(4,7), ['Result 5','Result 6','Now']);
+await click('earlier');
+panel.data.items = initialItems;
 await click('autopilot');
 await click('cancel-global');
 assert.deepEqual(calls, []);
@@ -188,10 +238,8 @@ assert.deepEqual(calls, []);
 drag('first', 'third');
 await task;
 assert.deepEqual(calls.shift(), ['order', 'first', 'down', '3']);
-await click('filter-history');
 await click('row-0');
 assert.equal(panel.selected, 'archived');
-await click('filter-queued');
 panel.input.set_value('  SECOND ');
 await click('row-0');
 assert.equal(panel.selected, 'second');
@@ -219,8 +267,6 @@ await click('confirm');
 assert.deepEqual(calls, [], 'a stale confirmation must not start a paused ticket');
 assert.match(panel.error, /changed/i);
 await click('refresh');
-await click('filter-paused');
-await click('row-0');
 await click('quick-third');
 await click('confirm');
 assert.deepEqual(calls, [['unpause', 'third']]);
@@ -233,8 +279,7 @@ confirm(null, cx);
 await task;
 assert.equal(calls.length, 2, 'double click must send just one more request');
 
-await click('filter-queued');
-await click('row-0');
+await click('row-2');
 await click('act-Pause');
 await click('confirm');
 assert.deepEqual(calls.at(-1), ['pause', 'first']);
@@ -347,7 +392,6 @@ await click('act-Review PR');
 assert.deepEqual(panel.pending, ['findings', 'one/a#92']);
 
 await click('Queue');
-await click('filter-active');
 panel.data.items.unshift(
   {
     id: 'run',
@@ -871,26 +915,38 @@ globalThis.spaces[0].machine='remote';
 await assert.rejects(resolveProject(1),/local Herdr/);
 assert.throws(()=>scoped({repos:'one/a'},'two/b'),/Add two/);
 
-// A failed attempt opens by ID, even from a collapsed timeline with a different filter.
+// Finished and failed attempts open by ID even from a collapsed timeline.
 const budget = 'Source exceeded the 650000-byte limit';
 const attempt = {kind:'ticket',key:'one/a#55',repo:'one/a',id:'attempt-2',started:'2026-12-11',status:'failed',note:budget,stage:'Planning'};
 panel.page='Board';
 panel.scope={repo:'one/a',folder:'/work'};
 panel.error=panel.query='';
-panel.filter='history';
 panel.pending=panel.selected=panel.ticket=null;
 panel.busy=false;
-panel.data={repos:'one/a',paused:true,items:[{...attempt,id:'attempt-1',started:'2026-12-10',note:'Earlier failure'},attempt]};
+panel.data={repos:'one/a',paused:true,items:finished.map(row=>({...row,repo:'one/a'}))};
+panel.data.items.push({id:'live',status:'running',repo:'one/a'});
+panel.cli=async args=>{assert.equal(args[0],'queue');return JSON.stringify(panel.data)};
+panel.visit(cx,'Queue',finished[2]);
+await task;
+assert.equal(panel.selected,'past-1');
+assert.deepEqual(timelineLabels(),['Result 1']);
+panel.input.set_value('Result 2');
+assert.deepEqual(timelineLabels(),['Result 2']);
+panel.input.set_value('live');
+assert.deepEqual(timelineLabels(),['Now','live']);
+await click('clear');
+assert.deepEqual(timelineLabels(),['Result 3','Result 4','Result 5','Now','live']);
+panel.page='Board';
+panel.returnTo=panel.selected=null;
+panel.data.items=[{...attempt,id:'attempt-1',started:'2026-12-10',note:'Earlier failure'},attempt];
 panel.setBoard([{key:attempt.key,title:'Ticket flow',status:'In Progress'}]);
 const handle=panel.boardHandles.get('In Progress');
-panel.cli=async args=>{assert.equal(args[0],'queue');return JSON.stringify(panel.data)};
 labels.length=0;
 panel.render(cx);
 assert.ok(labels.some(label=>label.includes('650000')));
 await click('row-0');
 assert.equal(panel.page,'Queue');
 assert.equal(panel.selected,attempt.id);
-assert.equal(panel.filter,'active');
 labels.length=0;
 panel.render(cx);
 assert.ok(labels.includes(budget) && labels.includes('Stage · Planning') && labels.includes('Log unavailable'));
@@ -940,7 +996,6 @@ panel.pending=null; panel.buildPreview=null; interrupted.note=budget; delete int
 await click('back-ticket');
 assert.equal(panel.page,'Board');
 assert.equal(panel.boardHandles.get('In Progress'),handle);
-assert.equal(panel.filter,'history');
 panel.render(cx);
 mouse.get('key:row-0')({keystroke:'enter'},cx);
 await task;
@@ -993,7 +1048,7 @@ await task;
 assert.equal(panel.data,newer);
 // The Board tab opens the Board, also after a visit that started in Reviews.
 panel.page='Queue'; panel.review=null;
-panel.returnTo={page:'Reviews',query:'',filter:'active',selected:'one/a#92',ticket:null};
+panel.returnTo={page:'Reviews',query:'',selected:'one/a#92',ticket:null};
 panel.render(cx);
 await click('Board');
 assert.equal(panel.page,'Board');
@@ -1004,7 +1059,7 @@ assert.deepEqual(Object.keys(syncState.mergeSync),['one/a#55']);
 const linked='https://github.com/one/a/pull/92';
 panel.board[0].prs=[linked];
 panel.gh=async()=>pr;
-panel.returnTo={query:'',filter:'active',selected:attempt.key,ticket:{key:attempt.key,evidence:{[linked]:{pr:{isDraft:true}}}}};
+panel.returnTo={query:'',selected:attempt.key,ticket:{key:attempt.key,evidence:{[linked]:{pr:{isDraft:true}}}}};
 panel.boardFreshMs=5000;
 panel.back(cx);
 await task;
