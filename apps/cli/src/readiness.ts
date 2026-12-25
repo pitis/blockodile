@@ -1142,10 +1142,10 @@ export function setupEvidence(dir: string) {
     )
     .slice(0, 10);
   for (const file of docs) sources.push('Documentation · ' + file);
-  const commands = new Set<string>();
-  const test = (command: string, file: string) => {
-    if (!commands.has(command)) sources.push(command + ' · ' + file);
-    commands.add(command);
+  const commands: { command: string; install?: string }[] = [];
+  const test = (command: string, file: string, install?: string) => {
+    sources.push(command + ' · ' + file);
+    commands.push({ command, install });
   };
   const managers = {
     'pnpm-lock.yaml': 'pnpm',
@@ -1176,14 +1176,21 @@ export function setupEvidence(dir: string) {
         )?.[1] ??
         'npm';
       sources.push(manager + (declared ? '' : ' (inferred)') + ' · package.json');
-      if (typeof pkg?.scripts?.test === 'string' && pkg.scripts.test.trim())
-        test(manager + ' test', 'package.json');
+      const script = pkg?.scripts?.test;
+      // `npm init` writes a placeholder that always fails.
+      if (typeof script === 'string' && script.trim() && !script.includes('no test specified'))
+        test(
+          // `bun test` is Bun's own runner, not the script.
+          manager + (manager === 'bun' ? ' run test' : ' test'),
+          'package.json',
+          manager === 'npm' && files.has('package-lock.json') ? 'npm ci' : manager + ' install',
+        );
     } catch {
       sources.push('Cannot parse package.json');
     }
   }
   for (const target of ['test', 'check'])
-    if (new RegExp('^' + target + '[ \\t]*:', 'm').test(repo.read('Makefile')))
+    if (new RegExp('^' + target + '[ \\t]*:(?!:?=)', 'm').test(repo.read('Makefile')))
       test('make ' + target, 'Makefile');
   if (files.has('Cargo.toml')) test('cargo test', 'Cargo.toml');
   if (files.has('go.mod')) test('go test ./...', 'go.mod');
@@ -1200,8 +1207,8 @@ export function setupEvidence(dir: string) {
           ? 'pyproject.toml'
           : 'requirements.txt',
     );
-  if (!commands.size) sources.push('No root test command detected');
-  return { sources, docs, commands: [...commands] };
+  if (!commands.length) sources.push('No root test command detected');
+  return { sources, files: new Set([...repo.files, ...repo.links]), docs, commands };
 }
 
 function score(repo: Repo): Score {

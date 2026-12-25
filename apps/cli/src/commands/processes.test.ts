@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { config } from '../project.js';
 import { git } from '../readiness.js';
 import { inspect, processesCommand, propose, proposeSetup, setupPreview } from './processes.js';
@@ -103,79 +103,231 @@ it('rejects invalid overrides', () => {
   ])
     expect(config.safeParse(settings).success).toBe(false);
 });
-it('compares the base before publishing and opens only a draft for the selected file', () => {
-  const requests: object[] = [];
-  let branch = '';
-  let open = false;
-  let disabled = false;
-  const api = (endpoint: string, body?: object) => {
-    if (endpoint.includes('/git/matching-refs/'))
-      return branch ? [{ ref: 'refs/heads/' + branch, object: { sha: 'prior' } }] : [];
-    if (endpoint.endsWith('/git/commits/prior'))
-      return { tree: { sha: 'new' }, parents: [{ sha: 'head' }] };
-    if (endpoint.includes('/pulls?'))
-      return open
-        ? [{ html_url: 'https://github.com/acme/web/pull/42', head: { sha: 'prior' } }]
-        : [];
-    if (endpoint.endsWith('/git/refs') && body && 'ref' in body)
-      branch = String(body.ref).slice('refs/heads/'.length);
-    if (body) requests.push(body);
-    if (endpoint.endsWith('pulls')) return { html_url: 'https://github.com/acme/web/pull/42' };
-    if (endpoint.endsWith('/web')) return { default_branch: 'main' };
-    if (endpoint.endsWith('heads/main')) return { object: { sha: 'head' } };
-    if (endpoint.endsWith('commits/head')) return { sha: 'head', tree: { sha: 'root' } };
-    if (endpoint.endsWith('/root'))
-      return { truncated: false, tree: [{ path: '.blockodile', mode: '040000', sha: 'bd' }] };
-    if (endpoint.endsWith('/bd'))
-      return {
-        truncated: false,
-        tree: [
-          ...(disabled ? [{ path: 'config.json', mode: '100644', sha: 'disabled' }] : []),
-          {
-            path: 'instructions.md',
-            mode: '100644',
-            sha: createHash('sha1').update('blob 3\0old').digest('hex'),
-          },
-        ],
-      };
-    return { sha: 'new' };
+const sha = (value: unknown) => createHash('sha1').update(JSON.stringify(value)).digest('hex');
+/** A GitHub whose default branch holds only `.blockodile/instructions.md`, saying "old". */
+function fakeGitHub() {
+  type Ref = { ref: string; sha: string };
+  const hub = {
+    head: 'head',
+    config: false,
+    pullFails: false,
+    refs: [] as Ref[],
+    pulls: new Map<string, string>(),
+    commits: new Map<string, string>(),
+    trees: [] as { base_tree: string; tree: { path: string; content: string }[] }[],
+    drafts: [] as object[],
+    api(endpoint: string, body?: object): unknown {
+      const path = endpoint.replace('repos/acme/web', '');
+      if (path === '/git/trees') {
+        hub.trees.push(body as (typeof hub.trees)[0]);
+        return { sha: sha(body) };
+      }
+      if (path === '/git/commits') {
+        const commit = sha([body, hub.commits.size]);
+        hub.commits.set(commit, (body as { tree: string }).tree);
+        return { sha: commit };
+      }
+      if (path === '/git/refs') {
+        hub.refs.push(body as Ref);
+        return { sha: 'ref' };
+      }
+      if (path === '/pulls') {
+        if (hub.pullFails) throw new Error('HTTP 502');
+        const { head } = body as { head: string };
+        hub.pulls.set(head, 'https://github.com/acme/web/pull/' + (42 + hub.drafts.length));
+        hub.drafts.push(body!);
+        return { html_url: hub.pulls.get(head) };
+      }
+      if (path === '') return { default_branch: 'main' };
+      if (path === '/git/ref/heads/main') return { object: { sha: hub.head } };
+      if (path === '/git/commits/' + hub.head) return { sha: hub.head, tree: { sha: 'root' } };
+      if (path.startsWith('/git/commits/'))
+        return { tree: { sha: hub.commits.get(path.slice(13)) } };
+      if (path === '/git/trees/root')
+        return { truncated: false, tree: [{ path: '.blockodile', mode: '040000', sha: 'bd' }] };
+      if (path === '/git/trees/bd')
+        return {
+          truncated: false,
+          tree: [
+            ...(hub.config ? [{ path: 'config.json', mode: '100644', sha: 'config' }] : []),
+            {
+              path: 'instructions.md',
+              mode: '100644',
+              sha: createHash('sha1').update('blob 3\0old').digest('hex'),
+            },
+          ],
+        };
+      if (path.startsWith('/git/matching-refs/heads/blockodile/setup-'))
+        return hub.refs
+          .filter((r) => r.ref.startsWith('refs/heads/blockodile/setup-'))
+          .map((r) => ({ ref: r.ref, object: { sha: r.sha } }));
+      if (path.startsWith('/pulls?')) {
+        const url = hub.pulls.get(
+          new URLSearchParams(path.slice(7)).get('head')!.replace('acme:', ''),
+        );
+        return url ? [{ html_url: url }] : [];
+      }
+      throw new Error('Unexpected ' + endpoint);
+    },
   };
-  expect(() => propose('acme/web', 'instructions.md', 'stale', 'new', api)).toThrow('differs');
-  expect(() => propose('acme/web', '../file', 'old', 'new', api)).toThrow('Unknown');
-  expect(requests).toEqual([]);
-  expect(propose('acme/web', 'instructions.md', 'old', 'new', api)).toContain('/pull/42');
-  expect(requests[0]).toMatchObject({
-    base_tree: 'root',
-    tree: [{ path: '.blockodile/instructions.md', content: 'new' }],
+  return hub;
+}
+it('compares the base before publishing and opens only a draft for the selected file', () => {
+  const hub = fakeGitHub();
+  expect(() => propose('acme/web', 'instructions.md', 'stale', 'new', hub.api)).toThrow('differs');
+  expect(() => propose('acme/web', '../file', 'old', 'new', hub.api)).toThrow('Unknown');
+  expect(hub.trees).toEqual([]);
+  expect(propose('acme/web', 'instructions.md', 'old', 'new', hub.api)).toContain('/pull/42');
+  expect(hub.trees).toMatchObject([
+    { base_tree: 'root', tree: [{ path: '.blockodile/instructions.md', content: 'new' }] },
+  ]);
+  expect(hub.drafts).toMatchObject([{ base: 'main', draft: true }]);
+});
+
+describe('setup PR', () => {
+  let hub: ReturnType<typeof fakeGitHub>;
+  let version: string;
+  beforeEach(() => {
+    hub = fakeGitHub();
+    ({ version } = setupPreview(dir));
   });
-  expect(requests.at(-1)).toMatchObject({ base: 'main', draft: true });
-  requests.length = 0;
-  const plan = setupPreview(dir);
-  const publish = (paths: string[]) =>
-    proposeSetup(dir, { repo: 'acme/web', version: plan.version, paths }, api);
-  expect(() => publish(['config.json', 'instructions.md'])).toThrow('differs');
-  expect(() => publish(['../bad'])).toThrow();
-  expect(requests).toEqual([]);
-  disabled = true;
-  expect(() => publish(['wiki/index.md'])).toThrow('differs');
-  disabled = false;
-  expect(requests).toEqual([]);
-  publish(['config.json', 'wiki/index.md']);
-  expect(requests[0]).toMatchObject({
-    tree: [{ path: '.blockodile/config.json' }, { path: '.blockodile/wiki/index.md' }],
+  const publish = (...paths: string[]) =>
+    proposeSetup(dir, { repo: 'acme/web', version, paths }, hub.api);
+
+  it('proposes the selected files in one draft', () => {
+    expect(publish('config.json', 'wiki/index.md')).toContain('/pull/42');
+    expect(hub.trees).toMatchObject([
+      { tree: [{ path: '.blockodile/config.json' }, { path: '.blockodile/wiki/index.md' }] },
+    ]);
+    expect(hub.drafts).toMatchObject([{ base: 'main', draft: true }]);
   });
-  expect(requests).toHaveLength(4);
-  open = true;
-  expect(publish(['config.json', 'wiki/index.md'])).toContain('/pull/42');
-  expect(requests).toHaveLength(5);
-  open = false;
-  expect(publish(['config.json', 'wiki/index.md'])).toContain('/pull/42');
-  expect(requests.slice(5)).toHaveLength(2);
-  requests.splice(4);
-  expect(requests.at(-1)).toMatchObject({ draft: true });
-  writeFileSync(join(dir, 'AGENTS.md'), 'New guidance');
-  expect(() => publish(['instructions.md'])).toThrow('Reload');
-  expect(requests).toHaveLength(4);
+  it('publishes nothing over existing files, an unknown path or a stale preview', () => {
+    expect(() => publish('config.json', 'instructions.md')).toThrow(
+      'differs from the preview at .blockodile/instructions.md',
+    );
+    expect(() => publish('../bad')).toThrow('Reload');
+    hub.config = true;
+    expect(() => publish('wiki/index.md')).toThrow('differs');
+    writeFileSync(join(dir, 'AGENTS.md'), 'New guidance');
+    expect(() => publish('processes/review.md')).toThrow('Reload');
+    expect([...hub.trees, ...hub.refs, ...hub.drafts]).toEqual([]);
+  });
+  it('names the open setup PR instead of opening a second one', () => {
+    publish('config.json');
+    expect(() => publish('config.json')).toThrow('already open');
+    hub.head = 'moved';
+    expect(() => publish('wiki/index.md')).toThrow('/pull/42');
+    expect(hub.drafts).toHaveLength(1);
+    expect(hub.refs).toHaveLength(1);
+  });
+  it('sets up again on the new base once the first PR closed', () => {
+    publish('config.json');
+    hub.pulls.clear();
+    hub.head = 'moved';
+    expect(publish('config.json')).toContain('/pull/43');
+    expect(hub.refs).toHaveLength(2);
+  });
+  it('retries on the branch a failed PR left, unless someone changed it', () => {
+    hub.pullFails = true;
+    expect(() => publish('config.json')).toThrow('Check branch blockodile/setup-');
+    hub.pullFails = false;
+    expect(publish('config.json')).toContain('/pull/42');
+    expect(hub.refs).toHaveLength(1);
+    hub.pulls.clear();
+    hub.commits.set(hub.refs[0].sha, 'edited');
+    expect(() => publish('config.json')).toThrow('was changed');
+    expect(hub.drafts).toHaveLength(1);
+  });
+  it('refuses a checkout of another repository', () => {
+    git(dir, ['remote', 'add', 'origin', 'https://github.com/acme/other.git']);
+    const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    try {
+      const request = JSON.stringify({ repo: 'acme/web', version, paths: ['config.json'] });
+      expect(processesCommand(['setup', dir, request])).toBe(1);
+      expect(stderr).toHaveBeenCalledWith(expect.stringContaining('matching github.com origin'));
+    } finally {
+      stderr.mockRestore();
+    }
+  });
+});
+
+describe('setup preview', () => {
+  const file = (path: string) => setupPreview(dir).files.find((f) => f.path === path)?.after;
+  const sources = () => setupPreview(dir).sources.join('\n');
+
+  it('never offers ignored guidance for publishing', () => {
+    writeFileSync(join(dir, '.gitignore'), 'CLAUDE.md\n.blockodile/review.md\n');
+    writeFileSync(join(dir, 'CLAUDE.md'), 'Private notes');
+    mkdirSync(join(dir, '.blockodile'));
+    writeFileSync(join(dir, '.blockodile/review.md'), 'Private rules');
+    expect(JSON.stringify(setupPreview(dir).files)).not.toContain('Private');
+    expect(sources()).toContain('Not imported · CLAUDE.md is not in the files Git lists');
+  });
+  it('points at guidance it cannot copy instead of failing', () => {
+    mkdirSync(join(dir, 'docs'));
+    writeFileSync(join(dir, 'docs/agents.md'), 'Use make');
+    symlinkSync('docs/agents.md', join(dir, 'AGENTS.md'));
+    writeFileSync(join(dir, 'CLAUDE.md'), Buffer.from([0xff, 0xfe]));
+    writeFileSync(join(dir, 'CONTRIBUTING.md'), 'x'.repeat(70000));
+    expect(file('instructions.md')).toContain('AGENTS.md, CLAUDE.md, CONTRIBUTING.md');
+    expect(sources()).toContain('CLAUDE.md is not UTF-8 text');
+  });
+  it('points at guidance too long to copy', () => {
+    writeFileSync(join(dir, 'AGENTS.md'), 'x'.repeat(9000));
+    expect(file('instructions.md')).toContain('repository guidance in AGENTS.md');
+  });
+  it('previews a configured project whose AGENTS.md links to its instructions', () => {
+    inspect(dir, 'init');
+    symlinkSync('.blockodile/instructions.md', join(dir, 'AGENTS.md'));
+    expect(setupPreview(dir).files.map((f) => f.path)).toEqual(['wiki/index.md', 'wiki/log.md']);
+  });
+  it('carries the old review guidance over', () => {
+    mkdirSync(join(dir, '.blockodile'));
+    writeFileSync(join(dir, '.blockodile/review.md'), 'Owner rules');
+    expect(file('processes/review.md')).toBe('Owner rules');
+  });
+  it('points at old review guidance it cannot copy instead of replacing it', () => {
+    mkdirSync(join(dir, '.blockodile'));
+    writeFileSync(join(dir, 'review.md'), 'Owner rules');
+    symlinkSync('../review.md', join(dir, '.blockodile/review.md'));
+    expect(file('processes/review.md')).toContain('Follow .blockodile/review.md');
+  });
+  it('leaves a disabled Wiki off and names a broken config', () => {
+    mkdirSync(join(dir, '.blockodile'));
+    const settings = join(dir, '.blockodile/config.json');
+    writeFileSync(settings, '{"wiki":{"enabled":false}}');
+    expect(file('wiki/index.md')).toBeUndefined();
+    writeFileSync(settings, '{ nope');
+    expect(() => setupPreview(dir)).toThrow('.blockodile/config.json');
+  });
+  it('does not propose a second Wiki beside an existing one', () => {
+    mkdirSync(join(dir, 'docs/wiki'), { recursive: true });
+    writeFileSync(join(dir, 'docs/wiki/index.md'), '# Wiki');
+    writeFileSync(join(dir, 'docs/wiki/log.md'), '# Log');
+    expect(file('wiki/index.md')).toBeUndefined();
+    expect(sources()).toContain('Existing Wiki · docs/wiki');
+  });
+  it.each([
+    ['package-lock.json', 'npm ci && npm test'],
+    ['other.lock', 'npm install && npm test'],
+    ['pnpm-lock.yaml', 'pnpm install && pnpm test'],
+    ['yarn.lock', 'yarn install && yarn test'],
+    ['bun.lock', 'bun install && bun run test'],
+  ])('installs before testing, as QA starts from a fresh checkout (%s)', (lock, run) => {
+    writeFileSync(join(dir, lock), '');
+    writeFileSync(join(dir, 'package.json'), '{"scripts":{"test":"vitest"}}');
+    const [check] = JSON.parse(file('qa.json')!).checks;
+    expect(check).toMatchObject({ run, name: run.split(' ')[0] + '-test' });
+    expect(file('processes/testing.md')).toContain('`' + run.split('&& ')[1] + '`');
+  });
+  it('suggests no check for a placeholder script or a Makefile variable', () => {
+    writeFileSync(
+      join(dir, 'package.json'),
+      JSON.stringify({ scripts: { test: 'echo "Error: no test specified" && exit 1' } }),
+    );
+    writeFileSync(join(dir, 'Makefile'), 'test := foo\n');
+    expect(file('qa.json')).toBeUndefined();
+  });
 });
 
 it('previews local evidence without writing and fills only gaps on repeated setup', () => {

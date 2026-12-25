@@ -12,12 +12,16 @@ sources: [apps/cli/src/project.ts, apps/cli/src/commands/processes.ts, apps/cli/
 Herdr Settings → Project setup runs `processes preview` locally. It uses the
 [[wiki/architecture/readiness|Readiness]] inventory and process import sources to show
 missing files and their contents. Suggested root QA checks are optional. Setup leaves
-existing files and custom or disabled Wikis alone. Cancel discards the selection in memory.
+existing files and custom or disabled Wikis alone, and doesn't propose a second Wiki beside one
+it finds (an `index.md` with a `log.md`). Guidance Git ignores is never offered, because it may be
+private. Linked, very long or unreadable guidance is named in the instructions instead of copied.
+QA checks install dependencies first. Cancel discards the selection in memory.
 
 Open draft setup PR sends the selected paths and preview digest to `processes setup`.
 The CLI regenerates the preview, checks the origin and default branch paths, then proposes
 one tree and commit through GitHub. Wiki additions also check the default branch's
-configuration. Identical changes reuse a verified setup branch and its open PR.
+configuration. One setup PR can be open at a time: another try names it. A branch left by a
+PR that failed to open is reused if nobody changed it.
 Without a GitHub origin, Settings offers local preview only.
 
 The Processes tab reads the selected checkout via `blockodile processes show`. Setup creates

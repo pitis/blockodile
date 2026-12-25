@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  existsSync,
   lstatSync,
   mkdirSync,
   readFileSync,
@@ -8,7 +9,7 @@ import {
   readlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { z } from 'zod';
 import { config, processes } from '../project.js';
 import { git, repositoryTop, setupEvidence } from '../readiness.js';
@@ -60,7 +61,12 @@ function read(root: string, file: string) {
   if (!stat) return null;
   if (!stat.isFile() || stat.size > 65536)
     throw new Error(file + ' must be a regular file of at most 64 KiB');
-  return new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(full));
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(full));
+  } catch (e) {
+    if (e instanceof TypeError) throw new Error(file + ' is not UTF-8 text', { cause: e });
+    throw e;
+  }
 }
 function check(root: string) {
   for (const name of [
@@ -77,8 +83,8 @@ function validate(file: string, text: string) {
     throw new Error(file + ' needs 1–8000 bytes of text');
   if (file === 'config.json') config.parse(JSON.parse(text));
 }
-function guidance(root: string) {
-  return legacy.flatMap((file) => {
+function guidance(root: string, files = legacy) {
+  return files.flatMap((file) => {
     // The other name is imported on its own turn. Never read through a link.
     const peer = file === 'AGENTS.md' ? 'CLAUDE.md' : file === 'CLAUDE.md' ? 'AGENTS.md' : null;
     const path = join(root, file);
@@ -178,25 +184,33 @@ export function propose(
   validate(file, after);
   if (before === after) throw new Error('No changes to propose');
   const path = '.blockodile/' + file;
-  return publish(
-    repo,
-    [{ path, before, after }],
-    'Update ' + path,
-    'process-' + randomUUID().slice(0, 12),
-    api,
-  );
+  return publish(repo, [{ path, before, after }], 'Update ' + path, api);
 }
 
 type Change = { path: string; before: string | null; after: string };
+/** `guards` makes it a setup: files that must still match, and one open setup PR at a time. */
 function publish(
   repo: string,
   changes: Change[],
   title: string,
-  suffix: string,
   api: Api,
-  guards: Pick<Change, 'path' | 'before'>[] = [],
+  guards?: Pick<Change, 'path' | 'before'>[],
 ) {
   const root = 'repos/' + repo;
+  const object = z.object({ sha: z.string() });
+  const setups = guards
+    ? z
+        .array(z.object({ ref: z.string(), object }))
+        .parse(api(root + '/git/matching-refs/heads/blockodile/setup-?per_page=100'))
+    : [];
+  for (const { ref } of setups) {
+    const head = repo.split('/')[0] + ':' + ref.replace('refs/heads/', '');
+    const [open] = z
+      .array(z.object({ html_url: z.string().url() }))
+      .parse(api(root + '/pulls?' + new URLSearchParams({ state: 'open', head })));
+    if (open)
+      throw new Error('A setup PR is already open. Merge or close it first · ' + open.html_url);
+  }
   const base = z.object({ default_branch: z.string() }).parse(api(root)).default_branch;
   const ref = z
     .object({ object: z.object({ sha: z.string() }) })
@@ -209,7 +223,7 @@ function publish(
     tree: z.array(z.object({ path: z.string(), sha: z.string(), mode: z.string() })),
   });
   const trees = new Map<string, z.infer<typeof tree>>();
-  for (const { path, before } of [...changes, ...guards]) {
+  for (const { path, before } of [...changes, ...(guards ?? [])]) {
     let current: string | undefined = head.tree.sha;
     const parts = path.split('/');
     for (const [index, name] of parts.entries()) {
@@ -232,48 +246,13 @@ function publish(
             .update('blob ' + Buffer.byteLength(before) + '\0' + before)
             .digest('hex');
     if (current !== expected)
-      throw new Error('Default branch differs from the preview. Sync the project and reload.');
-  }
-  const branch = 'blockodile/' + suffix;
-  const object = z.object({ sha: z.string() });
-  const refName = 'refs/heads/' + branch;
-  const existing = suffix.startsWith('setup-')
-    ? z
-        .array(z.object({ ref: z.string(), object }))
-        .parse(api(root + '/git/matching-refs/heads/' + branch))
-        .find((item) => item.ref === refName)
-    : undefined;
-  let baseTree = head.tree.sha;
-  let previous;
-  let open;
-  if (existing) {
-    previous = z
-      .object({ tree: object, parents: z.tuple([object]) })
-      .parse(api(root + '/git/commits/' + existing.object.sha));
-    const query = new URLSearchParams({
-      state: 'open',
-      head: repo.split('/')[0] + ':' + branch,
-      base,
-    });
-    open = z
-      .array(z.object({ html_url: z.string().url(), head: object }))
-      .parse(api(root + '/pulls?' + query))[0];
-    if (previous.parents[0].sha !== head.sha) {
-      const comparison = z
-        .object({ status: z.string() })
-        .parse(
-          api(root + '/compare/' + previous.parents[0].sha + '...' + head.sha + '?per_page=1'),
-        );
-      if (comparison.status !== 'ahead')
-        throw new Error('Setup branch has an unrelated base. Check ' + branch);
-      baseTree = z
-        .object({ tree: object })
-        .parse(api(root + '/git/commits/' + previous.parents[0].sha)).tree.sha;
-    }
+      throw new Error(
+        'Default branch differs from the preview at ' + path + '. Commit or sync it, then reload.',
+      );
   }
   const next = object.parse(
     api(root + '/git/trees', {
-      base_tree: baseTree,
+      base_tree: head.tree.sha,
       tree: changes.map(({ path, after }) => ({
         path,
         mode: '100644',
@@ -282,15 +261,24 @@ function publish(
       })),
     }),
   );
-  if (existing) {
-    if (previous?.tree.sha !== next.sha || (open && open.head.sha !== existing.object.sha))
-      throw new Error('Setup branch changed. Review ' + branch + ' before retrying.');
-    if (open) return open.html_url;
+  const branch =
+    'blockodile/' +
+    (guards
+      ? 'setup-' + digest([head.sha, changes]).slice(0, 16)
+      : 'process-' + randomUUID().slice(0, 12));
+  // Left by a try whose PR failed to open or was closed: reuse it only as it was.
+  const left = setups.find(({ ref }) => ref === 'refs/heads/' + branch);
+  if (left) {
+    const { tree } = z
+      .object({ tree: object })
+      .parse(api(root + '/git/commits/' + left.object.sha));
+    if (tree.sha !== next.sha)
+      throw new Error('Branch ' + branch + ' was changed. Delete it to set up again.');
   } else {
     const commit = object.parse(
       api(root + '/git/commits', { message: title, tree: next.sha, parents: [head.sha] }),
     );
-    api(root + '/git/refs', { ref: refName, sha: commit.sha });
+    api(root + '/git/refs', { ref: 'refs/heads/' + branch, sha: commit.sha });
   }
   try {
     return z.object({ html_url: z.string().url() }).parse(
@@ -314,45 +302,78 @@ export function setupPreview(dir: string, wiki = defaultWiki) {
   const root = repositoryTop(dir);
   check(root);
   const folder = join(root, '.blockodile');
-  const { sources, docs, commands } = setupEvidence(root);
+  const { sources, files: listed, docs, commands } = setupEvidence(root);
   const templates = { ...defaults };
   const present = (path: string) => !!lstatSync(join(folder, path), { throwIfNoEntry: false });
-  const imported = guidance(root);
-  for (const { file } of imported) sources.push('Guidance · ' + file);
-  if (imported.length) {
+  // A file Git ignores is private, and one that can't be copied must not stop the rest.
+  const copy = <T>(file: string, load: () => T) => {
+    if (!lstatSync(join(root, file), { throwIfNoEntry: false })) return;
+    try {
+      if (!listed.has(file)) throw new Error(file + ' is not in the files Git lists');
+      return load();
+    } catch (e) {
+      sources.push('Not imported · ' + (e instanceof Error ? e.message : String(e)));
+    }
+  };
+  const uncopied = (file: string) => listed.has(file) && existsSync(join(root, file));
+  if (!present('instructions.md')) {
+    const imported: ReturnType<typeof guidance> = [];
+    const linked: string[] = [];
+    for (const file of legacy) {
+      const found = copy(file, () => guidance(root, [file]));
+      if (found) imported.push(...found);
+      else if (uncopied(file)) linked.push(file);
+    }
+    for (const { file } of imported) sources.push('Guidance · ' + file);
     const text = instructions(imported);
-    templates['instructions.md'] =
-      Buffer.byteLength(text) <= limit
-        ? text
-        : defaults['instructions.md'] +
-          '\nRead the repository guidance in ' +
-          imported.map((s) => s.file).join(', ') +
-          '.\n';
+    if (linked.length || Buffer.byteLength(text) > limit)
+      templates['instructions.md'] +=
+        '\nRead the repository guidance in ' +
+        [...imported.map((s) => s.file), ...linked].join(', ') +
+        '.\n';
+    else if (imported.length) templates['instructions.md'] = text;
   }
   if (!present('processes/review.md')) {
-    const old = read(folder, 'review.md');
-    if (old?.trim()) {
-      sources.push('Review guidance · .blockodile/review.md');
+    const file = '.blockodile/review.md';
+    const old = copy(file, () => read(root, file));
+    if (old?.trim() || (old === undefined && uncopied(file))) {
+      sources.push('Review guidance · ' + file);
       templates['processes/review.md'] =
-        Buffer.byteLength(old) <= limit ? old : '# Review\n\nFollow .blockodile/review.md.\n';
+        old && Buffer.byteLength(old) <= limit ? old : '# Review\n\nFollow ' + file + '.\n';
     }
   }
   if (commands.length) {
-    const checks = commands.map((run) => ({
-      name: run.replace(/\s+.*/, '') + (run === 'make check' ? '-check' : '-test'),
-      run,
-      needs: [run.split(' ')[0]],
+    const checks = commands.map(({ command, install }) => ({
+      name: command.replace(/\s+.*/, '') + (command === 'make check' ? '-check' : '-test'),
+      // QA runs in a fresh checkout, without dependencies.
+      run: (install ? install + ' && ' : '') + command,
+      needs: [command.split(' ')[0]],
       required: false,
       timeoutMinutes: 20,
     }));
     templates['qa.json'] = JSON.stringify({ checks }, null, 2) + '\n';
     templates['processes/testing.md'] +=
-      '\nProject checks\n\n' + commands.map((c) => '- `' + c + '`').join('\n') + '\n';
+      '\nProject checks\n\n' + commands.map((c) => '- `' + c.command + '`').join('\n') + '\n';
   }
   const settings = wiki === defaultWiki ? read(folder, 'config.json') : null;
+  let disabled: boolean;
+  try {
+    disabled = !!settings && JSON.parse(settings)?.wiki?.enabled === false;
+  } catch (e) {
+    throw new Error('Fix .blockodile/config.json, then reload. ' + String(e), { cause: e });
+  }
+  const other = present('wiki')
+    ? undefined
+    : [...listed].find(
+        (f) =>
+          !f.startsWith('.blockodile/') &&
+          basename(f) === 'index.md' &&
+          listed.has(join(dirname(f), 'log.md')),
+      );
   if (wiki !== defaultWiki) sources.push('Keeping custom Wiki · ' + wiki);
-  else if (settings && JSON.parse(settings).wiki?.enabled === false)
-    sources.push('Wiki disabled · .blockodile/config.json');
+  else if (disabled) sources.push('Wiki disabled · .blockodile/config.json');
+  else if (other)
+    sources.push('Existing Wiki · ' + dirname(other) + ' · Set wikiDirByRepo to use it');
   else {
     const stat = lstatSync(join(folder, 'wiki'), { throwIfNoEntry: false });
     if (stat && !stat.isDirectory()) throw new Error('Expected a Wiki directory, not a link');
@@ -397,7 +418,6 @@ export function proposeSetup(dir: string, input: z.infer<typeof selection>, api:
     input.repo,
     changes,
     'Set up Blockodile',
-    'setup-' + digest(changes).slice(0, 16),
     api,
     selected.some((f) => f.path.startsWith('wiki/'))
       ? [
@@ -436,7 +456,9 @@ export function processesCommand(args: string[]) {
       return 0;
     }
     if (args.length > 2 || !['show', 'init', 'import', 'propose'].includes(action))
-      throw new Error('usage: blockodile processes [show|init|import|propose] [folder]');
+      throw new Error(
+        'usage: blockodile processes [show|init|import|propose|preview|setup] [folder]',
+      );
     const files = inspect(dir, action);
     if (action === 'propose') {
       const input = z

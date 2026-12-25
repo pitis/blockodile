@@ -4,16 +4,17 @@ const same = (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 
 async function checkout(folder) {
   if (!folder?.startsWith('/')) return;
-  const git = async (...args) => {
-    const result = await exec('/usr/bin/git', ['-C', folder, ...args], { timeout: 5000 });
-    return result.code === 0 ? result.stdout.trim() : '';
-  };
-  const root = await git('rev-parse', '--show-toplevel');
-  if (!root) return;
-  const origin = await git('config', '--local', '--get', 'remote.origin.url');
+  const git = (...args) => exec('/usr/bin/git', ['-C', folder, ...args], { timeout: 5000 });
+  const top = await git('rev-parse', '--show-toplevel');
+  if (top.code !== 0) return;
+  const root = top.stdout.trim();
+  const config = await git('config', '--local', '--get', 'remote.origin.url');
+  // Git exits 1 when there is no origin. Anything else, a timeout too, is not an answer.
+  if (config.code !== 0 && config.code !== 1)
+    throw Error('Git could not read the origin of ' + root + '. Retry.');
   const match =
     /^(?:git@github\.com:|(?:ssh:\/\/git@|https:\/\/)github\.com\/)([\w-]+\/[\w.-]+)$/i.exec(
-      origin,
+      config.code === 0 ? config.stdout.trim() : '',
     );
   if (!match) return { folder: root };
   return { folder: root, repo: match[1].replace(/\.git$/i, '') };

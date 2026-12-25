@@ -194,7 +194,8 @@ export class Preferences {
       ['processes', action, this.folder, JSON.stringify({ repo: this.repo, wiki, ...selection })],
       { timeout: 120000 },
     );
-    if (result.code !== 0) throw Error(result.stderr || 'Project setup failed.');
+    if (result.code !== 0)
+      throw Error(result.stderr || 'Project setup did not finish. Try again to continue.');
     return JSON.parse(result.stdout);
   }
   async previewCleanup() {
@@ -394,7 +395,7 @@ export class Preferences {
         .overflow_y_scrollbar()
         .gap(6);
       for (const source of plan.sources) body.child(note(source));
-      if (!plan.files.length) body.child(note('Setup complete. No missing files.'));
+      if (!plan.files.length) body.child(note('No missing files in this checkout.'));
       else body.child(text('Select files to include in the draft. Existing files are preserved.'));
       for (const [i, file] of plan.files.entries()) {
         const selected = this.selected.has(file.path);
