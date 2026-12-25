@@ -676,10 +676,13 @@ export default class Blockodile extends View {
     const rows = queue ? s.items : board ? this.board : this.pulls;
     const positions = new Map(queuedIds(s.items).map((id, i) => [id, i + 1]));
     const keyOf = (r) => (queue ? r.id : board ? r.key : r.repo + '#' + r.number);
+    const everything = this.earlier || this.query || this.target;
     const visible = rows.filter(
       (r) =>
         (!queue ||
-          (this.target ? r.id === this.target.id : !archived(r) || r.kind !== 'workflow')) &&
+          (this.target
+            ? r.id === this.target.id
+            : !everything || !archived(r) || r.kind !== 'workflow')) &&
         (!this.query ||
           [
             keyOf(r),
@@ -1129,22 +1132,28 @@ export default class Blockodile extends View {
       list.child(text(this.query ? 'No matches in this view' : 'No entries', t.muted).py(20));
 
     const finished = queue ? visible.filter(archived).sort(byFinish) : [];
-    const earlierCount = finished.length - 3;
-    const past = this.earlier || this.query || this.target ? finished : finished.slice(-3);
+    // An open ticket's card stands for its finished steps, and a merged one's row for its own.
+    const past = everything ? finished : finished.filter((r) => !r.inFlow).slice(-3);
+    const runs = queue
+      ? rows.filter((r) => archived(r) && r.kind !== 'workflow').sort(byFinish)
+      : [];
+    const hidden = runs.filter((r) => !past.includes(r));
     const queued = visible.filter((r) => r.status === 'queued');
     const current = visible.filter((r) => !archived(r) && r.status !== 'queued');
-    if (earlierCount > 0 && !this.query && !this.target)
+    if ((this.earlier || hidden.length) && !this.query && !this.target)
       root.child(
         click('earlier', () => {
           this.earlier = !this.earlier;
-          this.queueScroll.scroll_to_item(this.earlier ? earlierCount - 1 : 0);
+          this.queueScroll.scroll_to_item(this.earlier ? runs.indexOf(hidden.at(-1)) : 0);
         })
           .flex_none()
           .pl(82)
           .py(6)
           .child(
             text(
-              this.earlier ? 'Hide earlier runs' : 'Show ' + earlierCount + ' earlier runs',
+              this.earlier
+                ? 'Hide earlier runs'
+                : 'Show ' + hidden.length + ' earlier run' + (hidden.length === 1 ? '' : 's'),
               t.muted,
               12,
             ),

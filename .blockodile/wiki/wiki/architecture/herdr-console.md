@@ -52,13 +52,17 @@ the issue settle a finished run by their own state, without moving the card. Whi
 verified links and pending project writes. Queue and Chrome read the same saved item.
 Passive checks do not dispatch jobs or retire worktrees.
 
-## Restart recovery (#64)
+## Queue timeline (#127)
 
 Queue opens with the last three finished runs across all days, oldest first. **Now**
 marks current work and items that need attention. **Next** lists queued runs in start
 order. The control above the scrolling list reveals the newest of the earlier runs
 and returns to the top when collapsed. Search beside Check GitHub includes all finished
 runs, even those grouped into a workflow. Links to individual runs open by ID (#127).
+While a ticket's PR is open its card stands for its finished steps, so they aren't among the three.
+A merged ticket keeps one row there until its merge is recorded.
+
+## Restart recovery (#64)
 
 Queue keeps live workers attached by item ID. Open session selects their existing Herdr
 tab and reuses the local client. New workers record their process start time to distinguish

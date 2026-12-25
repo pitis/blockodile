@@ -72,7 +72,7 @@ const labels = ['Implement', 'Review', 'Fix', 'Re-review', 'QA', 'Merge'];
 const stageOf = (r) => (r.kind === 'ticket' ? 0 : r.kind === 'fix' ? 2 : r.since ? 3 : 1);
 
 // Join only by an exact PR URL recorded by the ticket. Keep the underlying
-// engine IDs and queue order intact for actions and the History filter.
+// engine IDs and queue order intact for actions and the timeline.
 export function ticketFlows(data, records, pulls) {
   const links = new Map();
   const prefix = 'https://github.com/' + data.repos + '/pull/';

@@ -180,6 +180,20 @@ panel.input.set_value('Result');
 assert.deepEqual(timelineLabels().slice(0,5), ['Result 1','Result 2','Result 3','Result 4','Result 5']);
 assert.ok(!buttons.has('earlier'));
 await click('clear');
+// An open ticket's card covers its own finished steps, and a merged one keeps its single row.
+panel.data.items = [...finished,
+  {id:'step',kind:'ticket',title:'Result 6',status:'done',finished:'2026-12-06',inFlow:true},
+  {id:'merged',kind:'workflow',title:'Result 7',status:'done',finished:'2026-12-07',flow:{key:'one/a#7',labels:['Implement'],index:0,done:[0]}},
+];
+assert.deepEqual(timelineLabels().slice(0,4), ['Result 4','Result 5','Result 7','Now']);
+assert.ok(labels.includes('Show 4 earlier runs'));
+await click('earlier');
+assert.deepEqual(timelineLabels().slice(0,7), ['Result 1','Result 2','Result 3','Result 4','Result 5','Result 6','Now']);
+assert.equal(scrolls.at(-1), 5, 'the newest hidden run comes into view');
+await click('earlier');
+panel.data.items = finished.slice(0,4);
+timelineLabels();
+assert.ok(labels.includes('Show 1 earlier run'));
 panel.data.items = initialItems;
 await click('autopilot');
 await click('cancel-global');
