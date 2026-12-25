@@ -15,7 +15,7 @@ async function checkout(folder) {
     /^(?:git@github\.com:|(?:ssh:\/\/git@|https:\/\/)github\.com\/)([\w-]+\/[\w.-]+)$/i.exec(
       origin,
     );
-  if (!match) throw Error('This checkout needs a GitHub origin to use Blockodile.');
+  if (!match) return { folder: root };
   return { folder: root, repo: match[1].replace(/\.git$/i, '') };
 }
 

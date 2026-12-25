@@ -3,11 +3,22 @@ type: architecture
 project: blockodile
 tags: [processes, reviews, desktop, cli]
 created: 2026-12-15
-updated: 2026-12-15
-sources: [apps/cli/src/project.ts, apps/cli/src/commands/processes.ts, apps/desktop/src/processes.rs, autopilot.sh]
+updated: 2026-12-25
+sources: [apps/cli/src/project.ts, apps/cli/src/commands/processes.ts, apps/cli/src/readiness.ts, integrations/herdr-app/blockodile/settings.js, apps/desktop/src/processes.rs, autopilot.sh]
 ---
 
 # Project processes
+
+Herdr Settings → Project setup runs `processes preview` locally. It uses the
+[[wiki/architecture/readiness|Readiness]] inventory and process import sources to show
+missing files and their contents. Suggested root QA checks are optional. Setup leaves
+existing files and custom or disabled Wikis alone. Cancel discards the selection in memory.
+
+Open draft setup PR sends the selected paths and preview digest to `processes setup`.
+The CLI regenerates the preview, checks the origin and default branch paths, then proposes
+one tree and commit through GitHub. Wiki additions also check the default branch's
+configuration. Identical changes reuse a verified setup branch and its open PR.
+Without a GitHub origin, Settings offers local preview only.
 
 The Processes tab reads the selected checkout via `blockodile processes show`. Setup creates
 missing guides and configuration under `.blockodile/`. Import is an explicit first step for

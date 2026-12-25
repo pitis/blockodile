@@ -1116,6 +1116,95 @@ export function scoreRepository(
   { ledger, maxFiles, maxBytes }: { ledger?: string; maxFiles?: number; maxBytes?: number } = {},
 ): Score {
   const repo = new Repo(dir, ledger, maxFiles, maxBytes);
+  return score(repo);
+}
+
+/** Reuse the report's bounded local inventory. Only suggest fixed commands, never script bodies. */
+export function setupEvidence(dir: string) {
+  const repo = new Repo(dir);
+  const { level, name } = score(repo);
+  const sources = ['Readiness · Level ' + level + ' · ' + name];
+  const files = new Set(repo.files);
+  for (const [language, rule] of Object.entries(LANGUAGES)) {
+    const source =
+      repo.files.find((f) => rule.source.test(f)) ??
+      repo.files.find((f) => rule.manifest.test(basename(f)));
+    if (source) sources.push(language + ' · ' + printable(source));
+  }
+  const ci = repo.files.find((f) => CI.test(f));
+  sources.push(ci ? 'CI · ' + printable(ci) : 'No CI detected');
+  const docs = repo.files
+    .filter(
+      (f) =>
+        /^(README(?:\.\w+)?|CONTRIBUTING\.md|docs\/.+\.md)$/i.test(f) &&
+        /^[\w./-]+$/.test(f) &&
+        f.length <= 160,
+    )
+    .slice(0, 10);
+  for (const file of docs) sources.push('Documentation · ' + file);
+  const commands = new Set<string>();
+  const test = (command: string, file: string) => {
+    if (!commands.has(command)) sources.push(command + ' · ' + file);
+    commands.add(command);
+  };
+  const managers = {
+    'pnpm-lock.yaml': 'pnpm',
+    'yarn.lock': 'yarn',
+    'bun.lock': 'bun',
+    'bun.lockb': 'bun',
+    'package-lock.json': 'npm',
+    'Cargo.toml': 'cargo',
+    'go.mod': 'go',
+    'uv.lock': 'uv',
+    'poetry.lock': 'poetry',
+    'requirements.txt': 'pip',
+    'pom.xml': 'maven',
+    Gemfile: 'bundler',
+  };
+  for (const [file, tool] of Object.entries(managers)) {
+    const hit = repo.files.find((f) => basename(f) === file);
+    if (hit) sources.push(tool + ' · ' + printable(hit));
+  }
+  if (files.has('package.json')) {
+    try {
+      const pkg = JSON.parse(repo.read('package.json'));
+      const declared = /^(pnpm|npm|yarn|bun)(?:@|$)/.exec(pkg?.packageManager)?.[1];
+      const manager =
+        declared ??
+        Object.entries(managers).find(
+          ([file, tool]) => files.has(file) && ['pnpm', 'npm', 'yarn', 'bun'].includes(tool),
+        )?.[1] ??
+        'npm';
+      sources.push(manager + (declared ? '' : ' (inferred)') + ' · package.json');
+      if (typeof pkg?.scripts?.test === 'string' && pkg.scripts.test.trim())
+        test(manager + ' test', 'package.json');
+    } catch {
+      sources.push('Cannot parse package.json');
+    }
+  }
+  for (const target of ['test', 'check'])
+    if (new RegExp('^' + target + '[ \\t]*:', 'm').test(repo.read('Makefile')))
+      test('make ' + target, 'Makefile');
+  if (files.has('Cargo.toml')) test('cargo test', 'Cargo.toml');
+  if (files.has('go.mod')) test('go test ./...', 'go.mod');
+  if (files.has('pom.xml')) test('mvn test', 'pom.xml');
+  if (
+    files.has('pytest.ini') ||
+    /\bpytest\b/.test(repo.read('pyproject.toml') + repo.read('requirements.txt'))
+  )
+    test(
+      'pytest',
+      files.has('pytest.ini')
+        ? 'pytest.ini'
+        : /\bpytest\b/.test(repo.read('pyproject.toml'))
+          ? 'pyproject.toml'
+          : 'requirements.txt',
+    );
+  if (!commands.size) sources.push('No root test command detected');
+  return { sources, docs, commands: [...commands] };
+}
+
+function score(repo: Repo): Score {
   const criteria = CRITERIA.map(({ check, ...c }): Criterion => {
     const outcome = check(repo);
     return { ...c, ...outcome, reason: printable(outcome.reason) };

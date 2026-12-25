@@ -723,6 +723,27 @@ globalThis.store = () => ({
     wiki: { enabled: true, updateOnPullRequest: true },
   }),
 });
+const setupCalls = [];
+panel.preferences.setupCommand = async (action, request) => {
+  setupCalls.push({action, request});
+  return action === 'preview' ? {
+    sources: ['npm · package.json'], version: 'v1',
+    files: [{path:'instructions.md', after:'Guide\n'}, {path:'qa.json', after:'Checks\n'}],
+  } : 'https://github.com/one/a/pull/42';
+};
+await click('settings-setup');
+await click('setup-cancel');
+assert.deepEqual(setupCalls.map(c => c.action), ['preview']);
+await click('setup-preview');
+await click('setup-file-0');
+labels.length = 0;
+panel.render(cx);
+assert.ok(labels.includes('+Checks') && !labels.includes('+Guide'));
+await click('setup-publish');
+assert.deepEqual(setupCalls.at(-1).request.paths, ['qa.json']);
+assert.equal(setupCalls.at(-1).request.version, 'v1');
+assert.equal(edits.length, 0);
+delete panel.preferences.setupCommand;
 globalThis.readiness = (args) => {
   checks.push(args);
   return {
@@ -813,6 +834,10 @@ globalThis.git = ([,folder,cmd])=>({code:folder==='/home/dev'?1:0,stdout:cmd==='
 globalThis.spaces[0].folder='/home/dev';
 globalThis.panes.push({tab:2,cwd:'/other'}, {tab:1,cwd:'/work'});
 assert.deepEqual(await resolveProject(1),{repo:'two/b',folder:'/work'});
+const githubCheckout = globalThis.git;
+globalThis.git = ([,folder,cmd]) => ({code:cmd === 'rev-parse' ? 0 : 1, stdout:folder});
+assert.deepEqual(await resolveProject(1),{folder:'/home/dev'});
+globalThis.git = githubCheckout;
 globalThis.panes.push({tab:1,cwd:'/another'});
 await assert.rejects(resolveProject(1),/Multiple checkouts/);
 globalThis.spaces[0].machine='remote';

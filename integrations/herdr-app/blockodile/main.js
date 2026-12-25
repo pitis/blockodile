@@ -527,7 +527,14 @@ export default class Blockodile extends View {
     cx.spawn(async (cx) => {
       try {
         if (!this.scope) {
+          this.localProject = null;
           const scope = await resolveProject(this.pane);
+          if (!scope.repo) {
+            this.localProject = scope;
+            this.preferences.section = 'setup';
+            this.preferences.plan = null;
+            return;
+          }
           this.data = await this.snapshot(scope.repo);
           this.scope = scope;
           scope.repo = this.data.repos;
@@ -609,7 +616,7 @@ export default class Blockodile extends View {
         this.error = clean(e);
       } finally {
         this.readiness.fresh = false;
-        if (this.page === 'Queue') {
+        if (this.page === 'Queue' && !this.localProject) {
           await annotate(this.data).catch(() => {
             this.data.clock = '';
           });
@@ -747,6 +754,16 @@ export default class Blockodile extends View {
         )?.pane;
         this.load(cx);
       };
+      if (this.localProject) {
+        const spinner = () => svg('mods/workspace-chrome/spinner.svg').size(16).spin(850);
+        return root
+          .child(
+            line()
+              .child(text('Settings · Local preview only. Add a GitHub origin to publish.'))
+              .child(button('retry', 'Retry', mount)),
+          )
+          .child(this.preferences.render({ line, button, text, t, spinner }));
+      }
       if (!this.pane) root.on_size_change((_, cx) => mount(cx));
       if (this.error) return root.child(text(this.error)).child(button('retry', 'Retry', mount));
       return root.child(

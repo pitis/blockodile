@@ -2,16 +2,25 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { config } from '../project.js';
 import { git } from '../readiness.js';
-import { inspect, propose } from './processes.js';
+import { inspect, processesCommand, propose, proposeSetup, setupPreview } from './processes.js';
 let dir: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'bd-process-'));
   git(dir, ['init', '-q']);
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
+it('previews a local repository without an origin', () => {
+  const stdout = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+  try {
+    expect(processesCommand(['preview', dir])).toBe(0);
+    expect(stdout).toHaveBeenCalledWith(expect.stringContaining('instructions.md'));
+  } finally {
+    stdout.mockRestore();
+  }
+});
 it('reads without creating files and sets up only missing processes', () => {
   expect(inspect(dir).every((f) => f.text === null)).toBe(true);
   expect(existsSync(join(dir, '.blockodile'))).toBe(false);
@@ -96,7 +105,20 @@ it('rejects invalid overrides', () => {
 });
 it('compares the base before publishing and opens only a draft for the selected file', () => {
   const requests: object[] = [];
+  let branch = '';
+  let open = false;
+  let disabled = false;
   const api = (endpoint: string, body?: object) => {
+    if (endpoint.includes('/git/matching-refs/'))
+      return branch ? [{ ref: 'refs/heads/' + branch, object: { sha: 'prior' } }] : [];
+    if (endpoint.endsWith('/git/commits/prior'))
+      return { tree: { sha: 'new' }, parents: [{ sha: 'head' }] };
+    if (endpoint.includes('/pulls?'))
+      return open
+        ? [{ html_url: 'https://github.com/acme/web/pull/42', head: { sha: 'prior' } }]
+        : [];
+    if (endpoint.endsWith('/git/refs') && body && 'ref' in body)
+      branch = String(body.ref).slice('refs/heads/'.length);
     if (body) requests.push(body);
     if (endpoint.endsWith('pulls')) return { html_url: 'https://github.com/acme/web/pull/42' };
     if (endpoint.endsWith('/web')) return { default_branch: 'main' };
@@ -108,6 +130,7 @@ it('compares the base before publishing and opens only a draft for the selected 
       return {
         truncated: false,
         tree: [
+          ...(disabled ? [{ path: 'config.json', mode: '100644', sha: 'disabled' }] : []),
           {
             path: 'instructions.md',
             mode: '100644',
@@ -126,6 +149,56 @@ it('compares the base before publishing and opens only a draft for the selected 
     tree: [{ path: '.blockodile/instructions.md', content: 'new' }],
   });
   expect(requests.at(-1)).toMatchObject({ base: 'main', draft: true });
+  requests.length = 0;
+  const plan = setupPreview(dir);
+  const publish = (paths: string[]) =>
+    proposeSetup(dir, { repo: 'acme/web', version: plan.version, paths }, api);
+  expect(() => publish(['config.json', 'instructions.md'])).toThrow('differs');
+  expect(() => publish(['../bad'])).toThrow();
+  expect(requests).toEqual([]);
+  disabled = true;
+  expect(() => publish(['wiki/index.md'])).toThrow('differs');
+  disabled = false;
+  expect(requests).toEqual([]);
+  publish(['config.json', 'wiki/index.md']);
+  expect(requests[0]).toMatchObject({
+    tree: [{ path: '.blockodile/config.json' }, { path: '.blockodile/wiki/index.md' }],
+  });
+  expect(requests).toHaveLength(4);
+  open = true;
+  expect(publish(['config.json', 'wiki/index.md'])).toContain('/pull/42');
+  expect(requests).toHaveLength(5);
+  open = false;
+  expect(publish(['config.json', 'wiki/index.md'])).toContain('/pull/42');
+  expect(requests.slice(5)).toHaveLength(2);
+  requests.splice(4);
+  expect(requests.at(-1)).toMatchObject({ draft: true });
+  writeFileSync(join(dir, 'AGENTS.md'), 'New guidance');
+  expect(() => publish(['instructions.md'])).toThrow('Reload');
+  expect(requests).toHaveLength(4);
+});
+
+it('previews local evidence without writing and fills only gaps on repeated setup', () => {
+  writeFileSync(join(dir, 'AGENTS.md'), 'Use make');
+  writeFileSync(join(dir, 'README.md'), 'Start here');
+  writeFileSync(join(dir, '.gitlab-ci.yml'), 'test: pnpm test');
+  writeFileSync(join(dir, 'pnpm-lock.yaml'), '');
+  writeFileSync(join(dir, 'src.ts'), '');
+  writeFileSync(join(dir, 'package.json'), '{"scripts":{"test":"exit 1"}}');
+  const plan = setupPreview(dir);
+  expect(plan.sources.join(' ')).toMatch(/TypeScript/);
+  expect(plan.sources.join(' ')).toContain('.gitlab-ci.yml');
+  expect(plan.files.find((f) => f.path === 'instructions.md')?.after).toContain('Use make');
+  expect(plan.files.find((f) => f.path === 'qa.json')?.after).toContain('pnpm test');
+  expect(plan.files.find((f) => f.path === 'wiki/index.md')?.after).toContain('README.md');
+  expect(existsSync(join(dir, '.blockodile'))).toBe(false);
+  expect(setupPreview(dir)).toEqual(plan);
+  inspect(dir, 'init');
+  expect(setupPreview(dir, 'docs/manual').files.map((f) => f.path)).toEqual(['qa.json']);
+  writeFileSync(join(dir, '.blockodile/qa.json'), '{}');
+  expect(setupPreview(dir, 'docs/manual').files).toEqual([]);
+  symlinkSync(tmpdir(), join(dir, '.blockodile/wiki'));
+  expect(() => setupPreview(dir)).toThrow('link');
 });
 
 it('lists shared skill and automation Markdown without running or importing it', () => {
