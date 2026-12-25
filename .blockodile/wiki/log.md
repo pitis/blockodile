@@ -725,6 +725,10 @@ This repository's own checks could not pass in the ticket sandbox either. Node a
 
 Select missing [[wiki/architecture/project-processes|project files]] from local evidence and propose them together in one draft PR (#60).
 
+## [2026-12-25 05:04] feature | Show the Herdr queue on one timeline
+
+The [[wiki/architecture/herdr-console|Herdr Queue]] shows the last three finished runs above Now and queued work under Next. Expand earlier runs or search the entire queue from the Autopilot row (#127).
+
 ## [2026-12-25 06:10] fix | A busy Mac no longer costs a finished ticket its pull request
 
 #127 was built and reviewed, then failed: one of the CLI's speed tests took 1,650 ms of its 1,500 ms while the engine, Herdr and workspace checks ran together. A ticket now runs failed checks once more on the same patch, and its draft PR says so ([[wiki/architecture/autopilot-settings|Codex ticket delivery]]). The two speed tests with that limit retry before they fail.
