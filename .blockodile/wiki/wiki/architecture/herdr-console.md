@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [herdr, cli, autopilot]
 created: 2026-12-17
-updated: 2026-12-23
+updated: 2026-12-25
 sources: [providers/tickets/github.sh, hooks/provider-failure.sh, test/provider-failure.sh, hooks/session-recovery.sh, test/session-recovery.sh, integrations/herdr-app/blockodile/reviews.js, hooks/codex-operation.sh, hooks/operation-tool.py, test/operation-providers.sh, integrations/herdr-app/blockodile/settings-store.mjs, Makefile, apps/cli/src/commands/herdr.ts, apps/cli/src/commands/apply.ts, autopilot.sh, hooks/remove-ticket.sh, hooks/ticket-sync.sh, test/ticket-sync.sh, integrations/herdr-app/blockodile/workflow.js, hooks/herdr-console.sh, apps/terminal-pr/src/terminal_pr.rs, integrations/herdr-app/blockodile/main.js, test/herdr-console.sh]
 ---
 
@@ -53,6 +53,12 @@ verified links and pending project writes. Queue and Chrome read the same saved 
 Passive checks do not dispatch jobs or retire worktrees.
 
 ## Restart recovery (#64)
+
+Queue opens with the last three finished runs across all days, oldest first. **Now**
+marks current work and items that need attention. **Next** lists queued runs in start
+order. The control above the scrolling list reveals the newest of the earlier runs
+and returns to the top when collapsed. Search beside Check GitHub includes all finished
+runs, even those grouped into a workflow. Links to individual runs open by ID (#127).
 
 Queue keeps live workers attached by item ID. Open session selects their existing Herdr
 tab and reuses the local client. New workers record their process start time to distinguish

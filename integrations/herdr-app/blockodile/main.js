@@ -1,4 +1,11 @@
-import { Input, InputState, VirtualListScrollHandle, h_flex, v_flex } from 'gpui-base';
+import {
+  Input,
+  InputState,
+  ScrollHandle,
+  VirtualListScrollHandle,
+  h_flex,
+  v_flex,
+} from 'gpui-base';
 import { View, div, svg } from 'gpui-kit';
 import { checking, exec, focused, home, panes, props, run, spaces, theme, window } from 'herdr';
 import { kanban, loadingBoard, statusOf } from './board.js';
@@ -89,10 +96,12 @@ const queuedIds = (items) => items.filter((r) => r.status === 'queued').map((r) 
 export default class Blockodile extends View {
   init(_, cx) {
     this.page = 'Queue';
-    this.filter = 'active';
+    this.queueScroll = ScrollHandle.new();
+    this.earlier = false;
     this.query = '';
     this.input = InputState.new({ placeholder: 'Search by title, repo or ID' });
     this.input.on('change', (_, cx) => {
+      if (this.page === 'Queue') this.resetTimeline();
       if (this.page === 'Board')
         for (const handle of this.boardHandles.values()) handle.scroll_to_item(0);
       this.drag = null;
@@ -425,24 +434,27 @@ export default class Blockodile extends View {
       }
     });
   }
+  resetTimeline() {
+    this.earlier = false;
+    this.queueScroll.scroll_to_item(0);
+  }
   visit(cx, page, job, pr, requestReview = false) {
     if (this.busy || this.pending) return;
     this.returnTo = {
       page: this.page,
       key: job?.key,
       query: this.input.value() || '',
-      filter: this.filter,
       ticket: this.ticket,
       selected: this.selected,
     };
     this.page = page;
+    if (page === 'Queue') this.resetTimeline();
     this.input.set_value('');
     this.query = '';
     this.pending = this.drag = this.ticket = null;
     this.selected = pr || job?.id;
     this.reviewRequest = requestReview ? pr : null;
     this.target = job;
-    if (job) this.filter = archived(job) ? 'history' : 'active';
     if (page === 'Settings') {
       this.preferences.section = requestReview ? 'review' : 'providers';
       this.preferences.scope = requestReview ? 'project' : 'local';
@@ -461,7 +473,6 @@ export default class Blockodile extends View {
     this.fetching = false;
     this.input.set_value(saved.query);
     this.query = saved.query.trim().toLowerCase();
-    this.filter = saved.filter;
     this.page = saved.page || 'Board';
     this.ticket = saved.ticket;
     this.selected = saved.selected;
@@ -648,6 +659,7 @@ export default class Blockodile extends View {
   }
   close() {
     this.boardRequest++;
+    this.queueScroll.release();
     for (const handle of this.boardHandles.values()) handle.release();
     for (const draft of this.commentDrafts.values()) draft.field.release();
     this.commentDrafts.clear();
@@ -662,17 +674,12 @@ export default class Blockodile extends View {
     const queue = this.page === 'Queue',
       board = this.page === 'Board';
     const rows = queue ? s.items : board ? this.board : this.pulls;
-    const matches = (r, filter) =>
-      filter === 'active'
-        ? !archived(r)
-        : filter === 'history'
-          ? archived(r) && r.kind !== 'workflow'
-          : r.status === filter;
     const positions = new Map(queuedIds(s.items).map((id, i) => [id, i + 1]));
     const keyOf = (r) => (queue ? r.id : board ? r.key : r.repo + '#' + r.number);
     const visible = rows.filter(
       (r) =>
-        (!queue || (this.target ? r.id === this.target.id : matches(r, this.filter))) &&
+        (!queue ||
+          (this.target ? r.id === this.target.id : !archived(r) || r.kind !== 'workflow')) &&
         (!this.query ||
           [
             keyOf(r),
@@ -791,6 +798,7 @@ export default class Blockodile extends View {
           this.readiness.confirm = false;
           reset();
           this.page = page;
+          if (page === 'Queue') this.resetTimeline();
           this.query = '';
           this.input.set_value('');
           this.load(cx, null, page === 'Board');
@@ -905,6 +913,31 @@ export default class Blockodile extends View {
       }
       return root.child(placeholders);
     }
+    const toolbar = line().flex_wrap();
+    const addSearch = () => {
+      toolbar
+        .child(div().flex_1())
+        .child(
+          Input.new(this.input)
+            .w(240)
+            .h(31)
+            .px(10)
+            .rounded(6)
+            .border_1()
+            .border_color(t.border)
+            .bg(t.canvas)
+            .text_size(13)
+            .text_color(t.foreground),
+        );
+      if (this.query)
+        toolbar.child(
+          button('clear', 'Clear', () => {
+            this.input.set_value('');
+            this.query = '';
+            reset();
+          }),
+        );
+    };
     if (queue) {
       const on = s.paused === false;
       const ask = (cmd) => {
@@ -912,7 +945,6 @@ export default class Blockodile extends View {
         reset();
         this.globalAction = cmd;
       };
-      const controls = line().flex_wrap();
       const toggle = click('autopilot', () => ask(on ? 'pause' : 'resume'))
         .w(34)
         .h(20)
@@ -922,17 +954,16 @@ export default class Blockodile extends View {
         .tooltip(on ? 'Turn Autopilot off' : 'Turn Autopilot on');
       if (on) toggle.justify_end();
       toggle.child(div().size(14).rounded(7).bg('#ffffff'));
-      controls
+      toolbar
         .child(toggle)
         .child(
           text('Autopilot ' + (s.paused === undefined ? '…' : on ? 'on' : 'off')).font_medium(),
         )
         .child(text(on ? 'All projects' : 'All projects · automatic starts paused', t.muted, 12));
-      if (this.limit != null) controls.child(text('·   ' + this.limit + ' at once', t.muted, 12));
-      controls
-        .child(div().flex_1())
-        .child(button('check-tracker', 'Check GitHub', () => ask('refresh')));
-      root.child(controls);
+      if (this.limit != null) toolbar.child(text('·   ' + this.limit + ' at once', t.muted, 12));
+      addSearch();
+      toolbar.child(button('check-tracker', 'Check GitHub', () => ask('refresh')));
+      root.child(toolbar);
       if (this.globalAction) {
         const cmd = this.globalAction;
         const prompt = {
@@ -950,67 +981,19 @@ export default class Blockodile extends View {
             .child(button('confirm-global', 'Confirm', (cx) => this.load(cx, [cmd]), true)),
         );
       }
-    }
-    const toolbar = line().flex_wrap();
-    if (queue) {
-      for (const filter of ['active', ...priorities, 'waiting', 'history']) {
-        const count = rows.filter((r) => matches(r, filter)).length;
-        if (
-          !count &&
-          (priorities.includes(filter) || filter === 'waiting') &&
-          this.filter !== filter
-        )
-          continue;
-        const active = filter === this.filter;
+    } else {
+      if (board) {
+        toolbar.child(text(visible.length + ' tickets', t.muted, 12));
+      } else
         toolbar.child(
-          click('filter-' + filter, () => {
-            reset();
-            this.target = null;
-            this.filter = filter;
-          })
-            .rounded(6)
-            .px(10)
-            .h(30)
-            .bg(active ? t.selected : t.background)
-            .hover((st) => st.bg(t.hover))
-            .child(
-              text(
-                filter[0].toUpperCase() + filter.slice(1),
-                active ? t.foreground : t.muted,
-              ).font_medium(),
-            )
-            .child(text(count, active ? t.accent : t.muted, 12)),
+          text(
+            visible.length + (visible.length === 1 ? ' pull request' : ' pull requests'),
+            t.muted,
+          ),
         );
-      }
-    } else if (board) {
-      toolbar.child(text(visible.length + ' tickets', t.muted, 12));
-    } else
-      toolbar.child(
-        text(visible.length + (visible.length === 1 ? ' pull request' : ' pull requests'), t.muted),
-      );
-    toolbar
-      .child(div().flex_1())
-      .child(
-        Input.new(this.input)
-          .w(240)
-          .h(31)
-          .px(10)
-          .rounded(6)
-          .border_1()
-          .border_color(t.border)
-          .bg(t.canvas)
-          .text_size(13)
-          .text_color(t.foreground),
-      );
-    if (this.query)
-      toolbar.child(
-        button('clear', 'Clear', () => {
-          this.input.set_value('');
-          this.query = '';
-          reset();
-        }),
-      );
-    root.child(toolbar);
+      addSearch();
+      root.child(toolbar);
+    }
     const note =
       this.error ||
       this.reviewWarning ||
@@ -1137,59 +1120,41 @@ export default class Blockodile extends View {
         ),
       );
     const list = v_flex()
-      .id(this.page + '-' + this.filter + (this.target?.id || ''))
+      .id(this.page + '-' + (this.target?.id || ''))
       .flex_1()
       .min_h(0)
       .overflow_y_scrollbar();
-    if (
-      (!queue || this.filter !== 'active' || this.query) &&
-      !visible.length &&
-      !this.busy &&
-      !this.error
-    )
-      list.child(
-        text(
-          this.query
-            ? 'No matches in this view'
-            : queue && this.filter === 'active'
-              ? 'Queue clear. Find past runs in History.'
-              : 'No entries',
-          t.muted,
-        ).py(20),
-      );
-    const recent =
-      queue && !this.target && this.filter === 'active' && !this.query
-        ? rows.filter((r) => archived(r) && !r.inFlow && r.today).sort(byFinish)
-        : [];
-    const earlier = this.earlier ? recent : recent.slice(-3);
+    if (queue) list.track_scroll(this.queueScroll);
+    if ((!queue || this.query) && !visible.length && !this.busy && !this.error)
+      list.child(text(this.query ? 'No matches in this view' : 'No entries', t.muted).py(20));
+
+    const finished = queue ? visible.filter(archived).sort(byFinish) : [];
+    const earlierCount = finished.length - 3;
+    const past = this.earlier || this.query || this.target ? finished : finished.slice(-3);
     const queued = visible.filter((r) => r.status === 'queued');
-    const current = visible.filter((r) => r.status !== 'queued');
-    const history = queue && this.filter === 'history';
-    if (recent.length > 3)
-      list.child(
+    const current = visible.filter((r) => !archived(r) && r.status !== 'queued');
+    if (earlierCount > 0 && !this.query && !this.target)
+      root.child(
         click('earlier', () => {
           this.earlier = !this.earlier;
+          this.queueScroll.scroll_to_item(this.earlier ? earlierCount - 1 : 0);
         })
+          .flex_none()
           .pl(82)
           .py(6)
           .child(
             text(
-              this.earlier ? 'Hide earlier runs' : 'Show ' + (recent.length - 3) + ' earlier today',
+              this.earlier ? 'Hide earlier runs' : 'Show ' + earlierCount + ' earlier runs',
               t.muted,
               12,
             ),
           ),
       );
-    const display = !queue
-      ? visible
-      : history
-        ? visible.sort(byFinish).reverse()
-        : [...earlier, ...current, ...queued];
+    const display = queue ? [...past, ...current, ...queued] : visible;
     const reorderable =
       queue && !this.error && !this.globalAction && !this.pending && queued.length > 1;
-    const showNow = queue && !history && this.filter === 'active';
     display.forEach((r, index) => {
-      if (showNow && index === earlier.length) list.child(track.now(s.clock));
+      if (queue && index === past.length) list.child(track.now(s.clock));
       if (queue && r === queued[0]) list.child(track.next(reorderable));
       const key = keyOf(r);
       const status =
@@ -1543,7 +1508,14 @@ export default class Blockodile extends View {
       }
       list.child(queue ? track.wrap(r, pos, row) : row);
     });
-    if (showNow && !visible.length && !this.busy && !this.error && !this.query)
+    if (
+      queue &&
+      display.length === past.length &&
+      !this.target &&
+      !this.busy &&
+      !this.error &&
+      !this.query
+    )
       list.child(track.now(s.clock)).child(text('Queue clear', t.muted).pl(82));
     root.child(list);
     if (queue)
