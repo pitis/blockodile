@@ -1133,7 +1133,10 @@ export default class Blockodile extends View {
 
     const finished = queue ? visible.filter(archived).sort(byFinish) : [];
     // An open ticket's card stands for its finished steps, and a merged one's row for its own.
-    const past = everything ? finished : finished.filter((r) => !r.inFlow).slice(-3);
+    // A skipped run has no result to show.
+    const past = everything
+      ? finished
+      : finished.filter((r) => !r.inFlow && r.status !== 'skipped').slice(-3);
     const runs = queue
       ? rows.filter((r) => archived(r) && r.kind !== 'workflow').sort(byFinish)
       : [];

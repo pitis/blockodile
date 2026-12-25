@@ -194,6 +194,13 @@ await click('earlier');
 panel.data.items = finished.slice(0,4);
 timelineLabels();
 assert.ok(labels.includes('Show 1 earlier run'));
+// A skipped run is not a result: it waits with the earlier ones, however recent.
+panel.data.items = [...finished, {id:'skip',kind:'findings',title:'Result 6',status:'skipped',finished:'2026-12-06'}];
+assert.deepEqual(timelineLabels().slice(0,4), ['Result 3','Result 4','Result 5','Now']);
+assert.ok(labels.includes('Show 3 earlier runs'));
+await click('earlier');
+assert.deepEqual(timelineLabels().slice(4,7), ['Result 5','Result 6','Now']);
+await click('earlier');
 panel.data.items = initialItems;
 await click('autopilot');
 await click('cancel-global');

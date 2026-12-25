@@ -60,7 +60,7 @@ order. The control above the scrolling list reveals the newest of the earlier ru
 and returns to the top when collapsed. Search beside Check GitHub includes all finished
 runs, even those grouped into a workflow. Links to individual runs open by ID (#127).
 While a ticket's PR is open its card stands for its finished steps, so they aren't among the three.
-A merged ticket keeps one row there until its merge is recorded.
+A merged ticket keeps one row there until its merge is recorded. Skipped runs aren't among the three either.
 
 ## Restart recovery (#64)
 
