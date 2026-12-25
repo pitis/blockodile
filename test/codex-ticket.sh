@@ -240,6 +240,7 @@ case "$(cat "$HOME/check-mode" 2>/dev/null)" in
     item="$HOME/state/items/search.json"
     jq '.key="acme/web#101"' "$item" > "$item.new" && mv "$item.new" "$item" || exit 2 ;;
   test) echo 'test result: FAILED'; echo 'error: test failed'; exit 2 ;;
+  flaky) [ -e "$HOME/flaked" ] || { touch "$HOME/flaked"; echo 'test result: FAILED'; exit 2; } ;;
   guard) echo '# changed during checks' >> "$HOME/prompts/codex-session.md" ;;
 esac
 exit 0
@@ -261,6 +262,7 @@ jq -e '.status=="done" and .fixRounds==1 and .prs==["https://github.com/acme/web
 [ ! -e "$t/review-queued" ] && [ -f "$t/check-ran" ] || exit 1
 grep -Fxq -- '- stopping a live run for someone' "$t/pr-body"
 grep -Fxq -- '- a bad byte  at ' "$t/pr-body"
+if grep -q 'passed on the second' "$t/pr-body"; then exit 1; fi
 git -C "$t/work/web" show codex/ticket-1:search.ts | grep -q "search = 1"
 # A worker cannot pass review just by reporting the same diff a second time.
 echo unchanged > "$t/mode"
@@ -317,7 +319,16 @@ echo test > "$t/check-mode"
 jq '.key="acme/web#7" | del(.deliverySource)' "$t/seed" > "$f"
 engine work
 jq -e '.status=="failed" and .compilerRepairs==0 and .verified==null' "$f"
-[ ! -s "$t/repairs" ] && [ "$(grep -c 'search =' "$t/check-ran")" = 1 ] || exit 1
+[ ! -s "$t/repairs" ] && [ "$(grep -c 'search =' "$t/check-ran")" = 2 ] || exit 1
+# A test that fails only once (a busy Mac) doesn't cost the ticket its pull request, which says so.
+: > "$t/calls"; : > "$t/check-ran"
+echo flaky > "$t/check-mode"
+jq '.key="acme/web#14" | del(.deliverySource)' "$t/seed" > "$f"
+engine work
+jq -e '.status=="done" and .compilerRepairs==0 and .prs!=null' "$f"
+[ ! -s "$t/repairs" ] && [ "$(grep -c 'search =' "$t/check-ran")" = 2 ] || exit 1
+[ "$(grep -c 'shell_tool review' "$t/calls")" = 1 ]
+grep -q 'passed on the second' "$t/pr-body"
 # Compiler-shaped test output is insufficient, even without a known test prefix.
 printf '%s\n' 'error[E0308]: mismatched types' '  --> src/lib.rs:3:4' 'unexpected fixture' > "$t/fixture"
 if python3 -I "$t/hooks/ticket-process.py" diagnostics "$t/fixture"; then exit 1; fi
@@ -346,7 +357,7 @@ echo mixed > "$t/check-mode"
 jq '.key="acme/web#10" | del(.deliverySource)' "$t/seed" > "$f"
 engine work
 jq -e '.status=="failed" and .compilerRepairs==0 and .verified==null' "$f"
-[ ! -s "$t/repairs" ] && [ "$(grep -c 'search =' "$t/check-ran")" = 1 ] || exit 1
+[ ! -s "$t/repairs" ] && [ "$(grep -c 'search =' "$t/check-ran")" = 2 ] || exit 1
 [ "$(grep -c 'shell_tool review' "$t/calls")" = 1 ]
 # A replacement ticket cannot inherit a review while checks are running.
 echo changed-key > "$t/check-mode"

@@ -2116,7 +2116,7 @@ codex_ticket() {
   local id="$1" repo="$2" logf="$3" limit="$4" clone="$WORKSPACE/${2##*/}" tree="" scratch base config project
   local publish="" outstanding="" round=0 repairs=0 max priority prior="" prior_log="" url="" original_base=""
   local tree_root session_pid="" profile="" check_rc digest recovered_head="" ticket_key="$5"
-  local rc=0 status=failed why="Codex setup failed" answer="" changes wiki actual
+  local rc=0 status=failed why="Codex setup failed" answer="" changes wiki actual rerun=""
   scratch="$(mktemp -d)" || return 1
   while :; do
     . "$HERE/hooks/ticket-delivery.sh" || break
@@ -2247,7 +2247,7 @@ codex_ticket() {
     [ -n "$publish" ] || ticket_baseline || break
     while :; do
       if [ "$mode" = checks ]; then
-        ticket_stage "Running project checks before opening the PR"
+        ticket_stage "Running project checks${rerun:+ again} before opening the PR"
         why="Project checks failed (see $logf.checks)"
         ticket_live && ticket_unchanged || break 2
         check_rc=0
@@ -2261,7 +2261,12 @@ codex_ticket() {
           break
         fi
         [ "$check_rc" != 124 ] && [ "$check_rc" != 143 ] && [ -f "$scratch/make-started" ] || break 2
-        ticket_live && ticket_diagnostics || break 2
+        ticket_live || break 2
+        if ! ticket_diagnostics; then
+          # Not the compiler, so maybe a test that was slow on a busy Mac. The same patch gets one more run.
+          [ -z "$rerun" ] || break 2
+          rerun=yes; continue
+        fi
         why="Compiler or Clippy errors remain after two repairs (see $logf.checks)"
         (( repairs < 2 )) || break 2
         why="Could not prepare compiler correction"

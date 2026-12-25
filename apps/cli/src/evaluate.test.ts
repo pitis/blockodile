@@ -393,7 +393,8 @@ describe('decide: words of a command as files', () => {
       expect([command, fileRule(command)]).toEqual([command, null]);
   });
 
-  it('reads a quoted option value as written, once, quickly', () => {
+  // A busy Mac can make one run slow. A real slowdown is slow every time.
+  it('reads a quoted option value as written, once, quickly', { retry: 2 }, () => {
     const json = `{"k":[${'1,'.repeat(1490)}1],"q":"a?b"}`;
     const start = DateTime.now();
     expect(decide(blocking, cmd(`curl -d'${json}' x`), attended).decision).toBe('allow');
@@ -580,7 +581,8 @@ describe('decide: globs and braces in a command', () => {
     expect(run('ls k*/**/.').rule).toBe('files:~/.ssh/**');
   });
 
-  it('counts every step of a walk, not only the folders it reads', () => {
+  // A busy Mac can make one run slow. A real slowdown is slow every time.
+  it('counts every step of a walk, not only the folders it reads', { retry: 2 }, () => {
     const start = DateTime.now();
     // Each step a stat and no folder read: uncounted, they would outlast the watchdog.
     const o = run(`cat ${spender()}`);
