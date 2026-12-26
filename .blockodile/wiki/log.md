@@ -764,3 +764,7 @@ Herdr can defer a [[wiki/architecture/autopilot-settings|guarded session change]
 ## [2026-12-26 21:10] fix | Only a session change waits for runs to finish
 
 Approving another setting during a run works again, and removing the saved session waits like changing it. The approved list holds the session on a line of its own ([[wiki/architecture/autopilot-settings|engine session]], #2).
+
+## [2026-12-27 00:55] fix | Keep Queue times visible during refresh
+
+The [[wiki/architecture/herdr-console|Herdr Queue]] prepares local times before showing new data. A regression test redraws the timeline during that calculation (#139).

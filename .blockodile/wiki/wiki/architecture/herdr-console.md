@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [herdr, cli, autopilot]
 created: 2026-12-17
-updated: 2026-12-26
+updated: 2026-12-27
 sources: [providers/tickets/github.sh, hooks/provider-failure.sh, test/provider-failure.sh, hooks/session-recovery.sh, test/session-recovery.sh, integrations/herdr-app/blockodile/reviews.js, hooks/codex-operation.sh, hooks/operation-tool.py, test/operation-providers.sh, integrations/herdr-app/blockodile/settings-store.mjs, Makefile, apps/cli/src/commands/herdr.ts, apps/cli/src/commands/apply.ts, autopilot.sh, hooks/remove-ticket.sh, hooks/ticket-sync.sh, test/ticket-sync.sh, integrations/herdr-app/blockodile/workflow.js, hooks/herdr-console.sh, apps/terminal-pr/src/terminal_pr.rs, integrations/herdr-app/blockodile/main.js, test/herdr-console.sh]
 ---
 
@@ -67,6 +67,9 @@ with no PR of their own. An open ticket, or one that can't be read, is asked abo
 model call a question, so the one-minute check skips it: Refresh or a tick with Autopilot on asks. The worktree stays.
 
 ## Queue timeline (#127)
+
+Queue adds local run times and the **Now** clock before replacing the visible snapshot.
+Redraws during refresh keep the previous times (#139).
 
 Queue opens with the last three finished runs across all days, oldest first. **Now**
 marks current work and items that need attention. **Next** lists queued runs in start

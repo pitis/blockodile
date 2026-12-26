@@ -359,6 +359,11 @@ export default class Blockodile extends View {
       ticketFlows(project, records, this.flowPulls || []);
       await stepDetails(project);
       project.items.sort(order);
+      await annotate(project).catch((error) => {
+        // Keep a timed Queue on refresh, but allow a first load without local times.
+        if (this.data.clock) throw error;
+        project.clock = '';
+      });
     }
     return project;
   }
@@ -637,9 +642,6 @@ export default class Blockodile extends View {
       } finally {
         this.readiness.fresh = false;
         if (this.page === 'Queue' && !this.localProject) {
-          await annotate(this.data).catch(() => {
-            this.data.clock = '';
-          });
           this.limit = await ticketLimit().catch(() => null);
         }
         this.busy = false;
