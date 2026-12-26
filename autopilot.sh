@@ -109,6 +109,11 @@ SETTINGS_SH=""  # the trusted object's assignments, applied here and in each pro
 # The object as one canonical line (keys sorted), read once: what is hashed is what is applied.
 settings_autopilot() { [ -f "$SETTINGS" ] && jq -cS '.autopilot // empty' "$SETTINGS" 2>/dev/null; }
 settings_sum() { [ -n "$1" ] && printf '%s  %s\n' "$(printf '%s' "$1" | sha256 | cut -d' ' -f1)" "$SETTINGS#autopilot"; }
+# The session on its own too, so approving another setting is told from switching away from open tabs. None set: no line.
+session_sum() {
+  local s; s="$(jq -r '.herdrSession // empty' <<<"$1" 2>/dev/null)"
+  [ -z "$s" ] || printf '%s  %s\n' "$(printf '%s' "$s" | sha256 | cut -d' ' -f1)" "$SETTINGS#herdrSession"
+}
 # Assignments for the keys Autopilot knows, each checked for its kind and quoted by jq, so no value reaches the
 # shell as code (bash arithmetic would run a crafted "number"): words, whole numbers, true/false, an absolute
 # path (~/ is the home), kind=effort pairs, bash arrays for the tool lists. null keeps the default; anything else
@@ -1805,9 +1810,10 @@ tick() {
 # trust-guards by its text, which slows a run down but can't stop one that builds the word: this catches mistakes
 # and most attacks, not a determined run under your account.
 guard_sums() {
+  local auto="${1-$(settings_autopilot)}"
   (cd "$HERE" && shopt -s nullglob globstar && sha256 autopilot.sh hooks/* prompts/* providers/**/*.sh providers/**/*.md)
   [ -f "$AUTOPILOT_CONFIG" ] && sha256 "$AUTOPILOT_CONFIG"
-  settings_sum "${1-$(settings_autopilot)}"
+  settings_sum "$auto"; session_sum "$auto"
   # The policy runs are judged under, and the CLI whose hook they carry: a run could write either.
   [ -f "$HOME/.blockodile/rules.json" ] && sha256 "$HOME/.blockodile/rules.json"
   local cli; cli="$(dirname "$(dirname "$BLOCKODILE_BIN")")"
@@ -1832,8 +1838,7 @@ trust_guards() (
     || { echo "Autopilot's files changed again since you looked: check them again before approving" >&2; return 1; }
   # A start or takeover may have raced the settings save or the approval dialog.
   # Hold the same lock through the manifest rename, using the exact object being trusted.
-  if jq -e '.herdrSession != null' <<<"$proposed" >/dev/null 2>&1 &&
-      ! grep -qxF "$(settings_sum "$proposed")" "$GUARD_MANIFEST" 2>/dev/null; then
+  if [ "$(session_sum "$proposed")" != "$(grep -F "  $SETTINGS#herdrSession" "$GUARD_MANIFEST" 2>/dev/null)" ]; then
     lock "$STATE/disk.lock" || { echo "Retry session approval when idle." >&2; return 1; }
     trap 'rm -rf "$STATE/disk.lock"' EXIT
     for f in "$ITEMS"/*.json; do

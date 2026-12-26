@@ -1044,6 +1044,15 @@ rm "$T/state-set/items/other.json"
 eq "deferred approval leaves the previous guards intact" autopilot "$(S json | jq -r .herdrSession)"
 S trust-guards >/dev/null
 eq "a fresh engine uses the approved session" Work_2.dev-a "$(S json | jq -r .herdrSession)"
+echo '{"id":"other","status":"running"}' > "$T/state-set/items/other.json"
+edit '.autopilot.maxTickets = 2'; S trust-guards >/dev/null; eq "another setting can be approved during a run" "0 " "$? $(S json | jq -r '.guards.changed | join(" ")')"
+# json marked that one failed: no process is behind it.
+echo '{"id":"other","status":"running"}' > "$T/state-set/items/other.json"
+edit 'del(.autopilot.herdrSession)'
+fails_ok "removing the session waits for the run too" S trust-guards
+rm "$T/state-set/items/other.json"; S trust-guards >/dev/null
+eq "and goes back to the default once idle" autopilot "$(S json | jq -r .herdrSession)"
+edit '.autopilot.herdrSession = "Work_2.dev-a"'; S trust-guards >/dev/null
 edit '.autopilot.herdrSession = "bad/name"'; S trust-guards >/dev/null
 has "invalid session refused even when trusted" "FAIL settings.json's autopilot settings can't be read" "$(S doctor 2>&1)"
 rm -f "$T/settings.json"; S trust-guards >/dev/null
