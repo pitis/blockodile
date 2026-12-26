@@ -1061,7 +1061,11 @@ eq "an approval waits its turn" Work_2.dev-a "$(S json | jq -r .herdrSession)"
 rm -r "$T/state-set/disk.lock"; wait "$approval"
 eq "and goes back to the default once idle" autopilot "$(S json | jq -r .herdrSession)"
 edit '.autopilot.herdrSession = "Work_2.dev-a"'; S trust-guards >/dev/null
-edit '.autopilot.herdrSession = "bad/name"'; S trust-guards >/dev/null
+printf '%s\n' '{"autopilot":{"herdrSession":"one"}}' '{"autopilot":{"herdrSession":"two"}}' > "$T/settings.json"
+has "a file with two sets of settings is refused, not half read" "FAIL settings.json's autopilot settings can't be read" "$(S doctor 2>&1)"
+eq "and the approved session stays" Work_2.dev-a "$(S json | jq -r .herdrSession)"
+S trust-guards >/dev/null; hasnt "nor is either name approved" "herdrSession=" "$(cat "$T/state-set/guards.sha256")"
+echo '{"autopilot":{"herdrSession":"bad/name"}}' > "$T/settings.json"; S trust-guards >/dev/null
 has "invalid session refused even when trusted" "FAIL settings.json's autopilot settings can't be read" "$(S doctor 2>&1)"
 rm -f "$T/settings.json"; S trust-guards >/dev/null
 printf '%s\n' '{"version": 1, "keybindings": {"pane.new": "mod+n"},' \

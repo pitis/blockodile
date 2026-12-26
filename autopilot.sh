@@ -107,7 +107,7 @@ SETTINGS_UNTRUSTED=""
 CODEX_HELPER_BY_REPO=""  # Workflow only, no inherited list from config.env
 SETTINGS_SH=""  # the trusted object's assignments, applied here and in each provider (which reads config.env itself)
 # The object as one canonical line (keys sorted), read once: what is hashed is what is applied.
-settings_autopilot() { [ -f "$SETTINGS" ] && jq -cS '.autopilot // empty' "$SETTINGS" 2>/dev/null; }
+settings_autopilot() { [ -f "$SETTINGS" ] && jq -csS 'if length > 1 then error("more than one document") else .[0].autopilot // empty end' "$SETTINGS" 2>/dev/null; }
 settings_sum() { [ -n "$1" ] && printf '%s  %s\n' "$(printf '%s' "$1" | sha256 | cut -d' ' -f1)" "$SETTINGS#autopilot"; }
 # The session on its own too, by name: approving another setting is told from switching away from open tabs, which stay
 # reachable while a change waits. None set, or not a session name: no line.
