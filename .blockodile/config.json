@@ -1,8 +1,8 @@
 {
   "review": {
     "enabled": true,
-    "provider": "codex",
-    "claude": { "command": "/pr-review-toolkit:review-pr" },
+    "provider": "both",
+    "skills": ["pr-review-toolkit:review-pr", "ponytail:ponytail-review"],
     "codex": { "command": "/review" },
     "maxFixRounds": 1,
     "minimumPriority": "P2"
