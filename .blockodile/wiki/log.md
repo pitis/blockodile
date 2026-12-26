@@ -740,3 +740,7 @@ This repository's [[wiki/architecture/project-processes|review settings]] list P
 ## [2026-12-26 02:30] fix | A held run leaves the queue when its ticket is already closed
 
 #55 and #59 were finished by other PRs, but their cards still said "paused", with Resume, and "handoff". The closed-ticket check ran only with Autopilot on, and never looked at a handoff, blocked or failed run. It now runs with the merge check each minute in Herdr ([[wiki/architecture/herdr-console|Herdr console]], #131).
+
+## [2026-12-26 05:20] fix | Tickets start again with both reviewers selected
+
+Since #132 set this repository's reviews to both, every ticket failed at Start with "Publishing needs enabled Codex review on main" (#66 was the first). Both includes Codex, which reviews the patch before it is published; Review now on the pull request still runs all three ([[wiki/architecture/project-processes|review settings]]).
