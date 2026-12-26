@@ -46,7 +46,7 @@ const DENIED: readonly (readonly [RegExp, string])[] = [
   [/\bchflags\b/, 'no chflags'],
   [/\b(curl|wget)\b[^;&\n]*\|\s*(ba|z|da|k)?sh\b/, 'no piping downloads into a shell'],
   [
-    /\b(autopilot\.sh|blockodile)\s+(approve|continue|retry|run|start|next|unpause|reply|agent|trust-guards)\b/,
+    /\b(autopilot\.sh|blockodile)\s+(approve|continue|retry|run|start|next|unpause|reply|agent|trust-guards|update)\b/,
     'no driving Autopilot or Blockodile from a run',
   ],
 ];

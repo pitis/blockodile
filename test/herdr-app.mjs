@@ -1046,6 +1046,29 @@ panel.cli=async ([cmd])=>{if(cmd==='reconcile')return '';panel.request++;panel.d
 panel.reconcile(cx);
 await task;
 assert.equal(panel.data,newer);
+// Changed files that wait for approval: the Queue names them, and Approve opens the engine's dialog.
+let trusts=false; const asked=[];
+const waits={...newer,guards:{changed:['autopilot.sh','/home/dev/.config/blockodile/settings.json#autopilot']}};
+Object.assign(panel,{page:'Queue',review:null,data:waits,error:'',busy:false});
+panel.cli=async ([cmd])=>{
+  if(cmd!=='guards')return JSON.stringify(trusts?{...waits,guards:{changed:[]}}:waits);
+  asked.push(cmd);
+  if(!trusts)throw Error('not approved: User canceled. not trusted: the next run waits for your Approve in the window');
+  return 'guard files trusted';
+};
+labels.length=0; panel.render(cx);
+assert.ok(labels.includes('Nothing starts until you approve 2 changed files'));
+assert.ok(labels.includes('autopilot.sh · settings.json#autopilot'));
+await click('approve-guards'); await task;
+assert.deepEqual([asked.length,panel.error,panel.data.guards.changed.length],[1,'',2],'Cancel leaves it waiting, without an error');
+trusts=true;
+await click('approve-guards'); await task;
+labels.length=0; panel.render(cx);
+assert.deepEqual([panel.error,labels.some(l=>l.startsWith('Nothing starts until'))],['',false]);
+panel.data={...newer,guards:{changed:['autopilot.sh']}};
+labels.length=0; panel.render(cx);
+assert.ok(labels.includes('Nothing starts until you approve 1 changed file'));
+panel.data=newer;
 // The Board tab opens the Board, also after a visit that started in Reviews.
 panel.page='Queue'; panel.review=null;
 panel.returnTo={page:'Reviews',query:'',selected:'one/a#92',ticket:null};

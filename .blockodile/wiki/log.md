@@ -740,3 +740,7 @@ This repository's [[wiki/architecture/project-processes|review settings]] list P
 ## [2026-12-26 02:30] fix | A held run leaves the queue when its ticket is already closed
 
 #55 and #59 were finished by other PRs, but their cards still said "paused", with Resume, and "handoff". The closed-ticket check ran only with Autopilot on, and never looked at a handoff, blocked or failed run. It now runs with the merge check each minute in Herdr ([[wiki/architecture/herdr-console|Herdr console]], #131).
+
+## [2026-12-26 04:20] feature | Installing what you merged asks nothing
+
+`blockodile update` downloads GitHub's `main`, builds it with the version already trusted, installs it and trusts the result. Branches, hand edits and changes by a run still wait, and the Queue now names the files beside an Approve button ([[wiki/decisions/2026-12-26-update-from-main|Installing what you merged asks nothing]], #128).

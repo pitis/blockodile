@@ -119,6 +119,7 @@ it.each([
   ['tail', 'tail'],
   ['usage', 'usage'],
   ['disk', 'disk'],
+  ['update', 'update'],
   ['findings', 'findings'],
   ['wiki', 'wiki'],
   ['automation', 'automation'],

@@ -27,7 +27,12 @@ On a new installation, copy `config.example.env` to `~/.config/blockodile/config
 mode 600, configure your tracker, code host and repositories, then review the config and
 run `blockodile agent install` to trust the initial files and enable scheduled ticks.
 Use `blockodile herdr doctor` and `blockodile herdr clone` to check and prepare the repositories.
-To update an installation, review any changed guards with `blockodile herdr guards`.
+
+To update, run `blockodile update`. It downloads `main` from GitHub into a new folder, builds and installs it, and
+asks for no approval: it is what was merged. It installs nothing while something still waits for your approval, while
+an item runs, or when GitHub can't be reached or the build fails. Reload Herdr afterwards. Your Node stays as it is.
+Installing from a checkout (`make herdr-app`), such as a branch you are trying, still asks you to approve the changed
+files: **Approve** in the Queue, or `blockodile herdr guards`.
 
 ### Herdr on Mac
 
@@ -464,6 +469,7 @@ with `herdr session stop autopilot` while no run is in flight (it ends them), th
 | `takeover <id>` | carry a run's session on yourself: `claude --resume` in `WORKSPACE`, in a tab named after the item (a running or queued one is paused first and stays paused; while you're in it nothing starts the item; an open take-over is brought forward) |
 | `prompt <id>` | print the prompt a run gets |
 | `trust-guards [<sum>]` | accept changed autopilot files or `config.env` after you reviewed them (see Safety); with `json`'s `guards.sum`, only if nothing changed since |
+| `update` | install `main` as GitHub has it now, built by the version you already trust: nothing to approve (`blockodile update`; a run can't) |
 
 ### Removing a ticket from this Mac
 
@@ -603,7 +609,8 @@ a design system rule), more tools to `EXTRA_ALLOWED_TOOLS`, more lanes to the en
 - **Guards.** The hook also refuses edits to autopilot's own files. Autopilot hashes them (engine, hook,
   prompts, providers, `config.env`, `~/.blockodile/rules.json`, and the wrapper, bundle and Node of the CLI the
   policy hook runs) before and after every run; any change switches autopilot off until you
-  review it and approve it: `blockodile herdr guards` or `trust-guards`. Autopilot
+  review it and approve it: `blockodile herdr guards` or `trust-guards`. `blockodile update` is the exception: what
+  it installs from `main` is trusted without asking. Autopilot
   stays off after that until you turn it on. `config.env` is code (bash sources it), so a changed one is not even read
   until you trust it: a run can't loosen the settings of the runs after it. Without the trusted manifest
   (`.state/guards.sha256`, which only `trust-guards` writes) nothing is trusted and nothing runs. The engine stores concurrency limits in `.state/limits.env`, which is parsed for two numbers, capped at 3 and never executed;

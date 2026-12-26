@@ -28,6 +28,7 @@ export const AGENT_COMMANDS: Record<string, string> = {
   findings: 'findings',
   wiki: 'wiki',
   automation: 'automation',
+  update: 'update',
 };
 
 type Io = { write: (s: string) => void };
