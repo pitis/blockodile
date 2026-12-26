@@ -1047,8 +1047,10 @@ eq "a fresh engine uses the approved session" Work_2.dev-a "$(S json | jq -r .he
 echo '{"id":"other","status":"running"}' > "$T/state-set/items/other.json"
 edit '.autopilot.maxTickets = 2'
 eq "an open tab stays reachable while another setting waits" Work_2.dev-a "$(S json | jq -r .herdrSession)"
-S trust-guards >/dev/null; eq "another setting can be approved during a run" "0 " "$? $(S json | jq -r '.guards.changed | join(" ")')"
+for go in run takeover; do has "$go is refused while settings wait, before it can pick a session" "aren't trusted" "$(S "$go" other 2>&1)"; done
 # json marked that one failed: no process is behind it.
+echo '{"id":"other","status":"running"}' > "$T/state-set/items/other.json"
+S trust-guards >/dev/null; eq "another setting can be approved during a run" "0 " "$? $(S json | jq -r '.guards.changed | join(" ")')"
 echo '{"id":"other","status":"running"}' > "$T/state-set/items/other.json"
 edit 'del(.autopilot.herdrSession)'
 fails_ok "removing the session waits for the run too" S trust-guards
