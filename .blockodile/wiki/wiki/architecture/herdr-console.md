@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [herdr, cli, autopilot]
 created: 2026-12-17
-updated: 2026-12-25
+updated: 2026-12-26
 sources: [providers/tickets/github.sh, hooks/provider-failure.sh, test/provider-failure.sh, hooks/session-recovery.sh, test/session-recovery.sh, integrations/herdr-app/blockodile/reviews.js, hooks/codex-operation.sh, hooks/operation-tool.py, test/operation-providers.sh, integrations/herdr-app/blockodile/settings-store.mjs, Makefile, apps/cli/src/commands/herdr.ts, apps/cli/src/commands/apply.ts, autopilot.sh, hooks/remove-ticket.sh, hooks/ticket-sync.sh, test/ticket-sync.sh, integrations/herdr-app/blockodile/workflow.js, hooks/herdr-console.sh, apps/terminal-pr/src/terminal_pr.rs, integrations/herdr-app/blockodile/main.js, test/herdr-console.sh]
 ---
 
@@ -11,6 +11,8 @@ sources: [providers/tickets/github.sh, hooks/provider-failure.sh, test/provider-
 
 `make terminal` installs the [[wiki/architecture/cli|CLI]], engine and shared Rust executable.
 `make herdr-app` also copies the native mod to `~/.config/herdr-app/mods/blockodile`.
+After a merge, `blockodile update` does both from GitHub's `main` with no guard approval
+([[wiki/decisions/2026-12-26-update-from-main|update from main]]).
 Open Blockodile Queue from Search or run. The project comes from the space's Git origin.
 Remove opens the [[wiki/architecture/disk-use|local removal preview]] from Queue, Board details,
 a ticket right-click, or `remove @1` in the terminal. The confirmation distinguishes closing a

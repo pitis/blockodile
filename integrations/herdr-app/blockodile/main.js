@@ -317,7 +317,8 @@ export default class Blockodile extends View {
     const result = await exec(
       home() + '/Library/Application Support/Blockodile/bin/blockodile',
       ['herdr', ...args],
-      { timeout: 50000 },
+      // The approval dialog waits two minutes for an answer.
+      { timeout: args[0] === 'guards' ? 130000 : 50000 },
     );
     if (result.code !== 0)
       throw Error(clean(result.stderr || result.stdout || 'Engine unavailable'));
@@ -565,7 +566,7 @@ export default class Blockodile extends View {
             const after = this.board.find((r) => r.key === action[1]);
             if (!before || !after || statusOf(before) !== statusOf(after))
               throw Error('Ticket changed. Check its current status.');
-          } else if (this.page === 'Queue') {
+          } else if (this.page === 'Queue' && action[0] !== 'guards') {
             // A confirmation can stay open while another client changes the ticket.
             const id = action[1];
             const previous = this.data.items;
@@ -583,7 +584,11 @@ export default class Blockodile extends View {
             )
               throw Error('Queue changed. Select the ticket again.');
           }
-          const output = await this.cli(action);
+          const output = await this.cli(action).catch((e) => {
+            // Cancel in the approval dialog: the files keep waiting, and the line stays.
+            if (action[0] === 'guards' && /not trusted/.test(e.message)) return '';
+            throw e;
+          });
           if (action[0] === 'remove') {
             if (action.length === 2) {
               const plan = JSON.parse(output);
@@ -997,12 +1002,38 @@ export default class Blockodile extends View {
       addSearch();
       root.child(toolbar);
     }
+    const changed = s.guards?.changed || [];
+    if (changed.length && !s.guards.fresh)
+      root.child(
+        line()
+          .child(
+            text(
+              'Nothing starts until you approve ' +
+                changed.length +
+                (changed.length === 1 ? ' changed file' : ' changed files'),
+            )
+              .flex_none()
+              .font_medium(),
+          )
+          .child(
+            text(
+              changed.map((f) => (f[0] === '/' ? f.split('/').pop() : f)).join(' · '),
+              t.muted,
+              12,
+            )
+              .flex_1()
+              .min_w(0)
+              .truncate()
+              .tooltip(clean(changed.join('\n'))),
+          )
+          .child(button('approve-guards', 'Approve', (cx) => this.load(cx, ['guards']), true)),
+      );
     const note =
       this.error ||
       this.reviewWarning ||
-      (s.guards?.fresh || s.guards?.changed?.length
-        ? 'Guard approval required in Blockodile'
-        : s.warn) ||
+      (s.guards?.fresh
+        ? 'First install: review your configuration and run blockodile agent install'
+        : !changed.length && s.warn) ||
       this.message ||
       Object.entries(s.mergeSync || {})
         .filter(([, state]) => state.pending)

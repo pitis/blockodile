@@ -38,6 +38,7 @@ const COMMANDS: Record<string, string> = {
     'A prompt of yours on a schedule: list, add, edit, run, pause, resume, remove, log (starters, check)',
   processes: 'Project rules: [show|init|import|propose|preview|setup] [folder] [request JSON]',
   readiness: 'How ready a repository is for an agent: [<folder>] [--json] [--last]',
+  update: 'Install what is merged on main, with nothing to approve',
   agent: 'Set the agent up: install [--from <folder>], uninstall, doctor, trust',
 };
 

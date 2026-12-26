@@ -56,7 +56,7 @@ The headless Rust helper in `apps/terminal-pr` checks QA and merge requests for 
   `processes [show|init|import|propose|preview|setup] [folder]` (project guidance in `.blockodile/`),
   `readiness [<folder>] [--json] [--last]` (a repository scored from its files, `.blockodile/wiki/wiki/architecture/readiness.md`);
   the agent's `start`, `approve`, `reply`,
-  `continue`, `retry`, `skip`, `cancel`, `pause`, `resume`, `tail`, `usage`, `disk`, `wiki`, `automation` (each the installed engine's own,
+  `continue`, `retry`, `skip`, `cancel`, `pause`, `resume`, `tail`, `usage`, `disk`, `wiki`, `automation`, `update` (each the installed engine's own,
   `start` its `run`) and `agent install [--from <folder>] | uninstall | doctor | trust`. Test overrides: `BLOCKODILE_HOME` (state
   dir) and `BLOCKODILE_ROOT` (prefix for every system path `apply` writes); the installed
   wrapper runs the hook with an allowlisted env, so neither reaches it. **The hook fails
@@ -176,6 +176,7 @@ recurses forever).
 
 `pnpm dev` · `pnpm quality:check` · `make check` (engine, Herdr, Rust and workspace checks).
 `make terminal` installs the CLI, PR helper and engine. `make herdr-app` also installs the native tab.
+After a merge, `blockodile update` installs `main` from GitHub with no guard approval.
 
 ## Traps
 
