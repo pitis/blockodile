@@ -146,6 +146,7 @@ export class Preferences {
       );
     } else if (section === 'providers') {
       this.choices = doc.providers;
+      if (scope === 'local') await this.loadSkills();
       this.effective = {};
       try {
         this.effective = JSON.parse(await this.panel.cli(['providers', this.repo]));
@@ -206,6 +207,18 @@ export class Preferences {
     if (result.code !== 0)
       throw Error(result.stderr || 'Project setup did not finish. Try again to continue.');
     return JSON.parse(result.stdout);
+  }
+  async loadSkills(change) {
+    const request = { section: 'skills', scope: 'local' };
+    this.skills = [];
+    try {
+      this.skills = await store({ ...request, change });
+      if (change)
+        this.message = providers[change.provider] + ' skill · ' + change.action + ' complete';
+    } catch (error) {
+      this.error = error.message;
+      if (change) this.skills = await store(request);
+    }
   }
   async previewCleanup() {
     this.confirmTree = null;
@@ -573,6 +586,35 @@ export class Preferences {
         );
       body.child(session);
     } else if (this.section === 'providers') {
+      if (local) {
+        const skills = card('Blockodile agent skill').child(
+          note(
+            'Each action changes only the file shown. Reviewer and operation choices stay unchanged.',
+          ),
+        );
+        for (const { provider, available, path, status, actions, version } of this.skills) {
+          const row = line()
+            .flex_wrap()
+            .child(text(providers[provider]))
+            .child(note(available ? 'Detected' : 'Executable missing'))
+            .child(note(status, status.startsWith('Conflict') ? t.blocked : t.muted));
+          for (const action of actions)
+            row.child(
+              button('skill-' + provider + '-' + action, action, (cx) =>
+                this.run(cx, () => this.loadSkills({ provider, action, version, path })),
+              ),
+            );
+          skills.child(row).child(note(path));
+        }
+        skills.child(
+          line().child(
+            button('refresh-skills', 'Refresh skills', (cx) =>
+              this.run(cx, () => this.loadSkills()),
+            ),
+          ),
+        );
+        body.child(skills);
+      }
       body.child(
         note('Active choices for ' + this.repo + ' · Changes take effect after approval or merge.'),
       );

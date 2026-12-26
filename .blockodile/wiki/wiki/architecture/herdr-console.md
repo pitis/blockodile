@@ -21,6 +21,13 @@ Readiness opens the saved report and offers a fresh check. Wiki browses the chec
 configured wiki pages (default `.blockodile/wiki`) and links to AutoWiki in Readiness. Settings edits model choices,
 operation providers, local instructions and QA checks. Local changes still require guard approval.
 
+Settings → Providers → This Mac previews the Blockodile skill for Claude Code
+(`~/.claude/skills/blockodile/SKILL.md`, with `CLAUDE_CONFIG_DIR` overriding `~/.claude`)
+and Codex (`~/.agents/skills/blockodile/SKILL.md`).
+The settings helper checks executables independently of reviewer choices. Install, Update and
+Remove act immediately on one file. A checksum identifies unchanged managed content. Custom
+files, edits and symlinks show conflicts. Removal leaves the directory and sibling files intact.
+
 Settings and `blockodile providers owner/repo` share the engine’s provider resolution. Repository
 choices override the Mac’s defaults and retain `review.provider` and legacy ticket model mappings.
 Machine edits follow `BLOCKODILE_SETTINGS` when set. GitHub reviews read the target branch.

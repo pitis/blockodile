@@ -668,6 +668,13 @@ panel.cli = async () =>
 const edits = [];
 globalThis.store = (req) => {
   if (req.change) edits.push(req.change);
+  if (req.section === 'skills') {
+    assert.equal(req.scope, 'local');
+    return {code:0, stdout:JSON.stringify([
+      {provider:'codex',path:'/home/dev/.agents/skills/blockodile/SKILL.md',
+       available:true,status:'Missing',actions:['Install'],version:'missing'},
+    ])};
+  }
   return {
     code: 0,
     stdout: JSON.stringify({
@@ -695,6 +702,8 @@ assert.deepEqual(edits.pop(), { model: 'sonnet', effort: 'high', ticket: 'gpt-6.
 await click('settings-providers');
 await click('provider-implementation-codex');
 await click('provider-review-both');
+await click('skill-codex-Install');
+assert.deepEqual(edits.pop(), {provider:'codex',action:'Install',version:'missing',path:'/home/dev/.agents/skills/blockodile/SKILL.md'});
 await click('provider-fixing-claude');
 assert.ok(!buttons.has('provider-fixing-both'));
 await click('save');
