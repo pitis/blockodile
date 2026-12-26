@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -14,7 +18,75 @@ import { join } from 'node:path';
 import { settings } from '../integrations/herdr-app/blockodile/settings-store.mjs';
 
 const home = mkdtempSync(join(tmpdir(), 'herdr-settings-'));
+const previousConfig = process.env.CLAUDE_CONFIG_DIR;
 try {
+  delete process.env.CLAUDE_CONFIG_DIR;
+  const skills = (change) => settings({ section: 'skills', scope: 'local', change }, home);
+  const claude = join(home, '.claude/skills/blockodile/SKILL.md');
+  const codex = join(home, '.agents/skills/blockodile/SKILL.md');
+  mkdirSync(join(home, '.local/bin'), { recursive: true });
+  for (const name of ['claude', 'codex'])
+    writeFileSync(join(home, '.local/bin', name), '', { mode: 0o700 });
+  const preview = skills();
+  assert.deepEqual(preview.map(s => s.path), [claude, codex]);
+  assert.ok(preview.every(s => s.available && s.actions.join() === 'Install'));
+  assert.ok(!existsSync(join(home, '.claude')) && !existsSync(join(home, '.agents')));
+  const act = ({ provider, version, path }, action) => skills({ provider, version, path, action });
+  process.env.CLAUDE_CONFIG_DIR = join(home, 'custom Claude');
+  const [redirected] = skills();
+  assert.equal(redirected.path, join(home, 'custom Claude/skills/blockodile/SKILL.md'));
+  assert.throws(() => act(preview[0], 'Install'), /changed/);
+  const [customInstall] = act(redirected, 'Install');
+  assert.ok(existsSync(redirected.path) && !existsSync(claude));
+  act(customInstall, 'Remove');
+  assert.ok(!existsSync(redirected.path));
+  delete process.env.CLAUDE_CONFIG_DIR;
+  assert.throws(() => act({ ...preview[0], provider: '../other' }, 'Install'));
+  const [installed] = act(preview[0], 'Install');
+  assert.deepEqual(installed.actions, ['Remove']);
+  const original = readFileSync(claude, 'utf8');
+  assert.match(original, /^---\nname: blockodile\n/);
+  assert.throws(() => act(preview[0], 'Install'), /changed/);
+  assert.equal(readFileSync(claude, 'utf8'), original);
+  assert.ok(!existsSync(codex));
+  const sibling = join(home, '.claude/skills/blockodile/notes');
+  writeFileSync(sibling, 'keep');
+  const old = '---\nname: blockodile\n---\nEarlier instructions\n';
+  writeFileSync(claude, old + '<!-- Blockodile ' + createHash('sha256').update(old).digest('hex') + ' -->\n');
+  assert.deepEqual(skills()[0].actions, ['Update', 'Remove']);
+  const [updated] = act(skills()[0], 'Update');
+  assert.equal(readFileSync(claude, 'utf8'), original);
+  writeFileSync(claude, original + 'my edits');
+  assert.throws(() => act(updated, 'Remove'));
+  assert.deepEqual(skills()[0].actions, []);
+  writeFileSync(claude, original);
+  // Simulate an editor replacing the file after the first read during removal.
+  const read = fs.readFileSync;
+  try {
+    fs.readFileSync = (path, ...args) => {
+      const contents = read(path, ...args);
+      if (path === claude) writeFileSync(claude, 'replacement');
+      return contents;
+    };
+    syncBuiltinESMExports();
+    assert.throws(() => act(updated, 'Remove'), /changed/);
+  } finally {
+    fs.readFileSync = read;
+    syncBuiltinESMExports();
+  }
+  assert.equal(readFileSync(claude, 'utf8'), 'replacement');
+  writeFileSync(claude, original);
+  act(updated, 'Remove');
+  assert.ok(!existsSync(claude));
+  assert.equal(readFileSync(sibling, 'utf8'), 'keep');
+  mkdirSync(join(home, '.agents/skills/blockodile'), { recursive: true });
+  writeFileSync(codex, 'custom');
+  assert.match(skills()[1].status, /Conflict/);
+  assert.throws(() => act(preview[1], 'Install'));
+  assert.equal(readFileSync(codex, 'utf8'), 'custom');
+  symlinkSync(codex, claude);
+  assert.deepEqual(skills()[0].actions, []);
+
   const folder = join(home, 'shop'),
     repo = 'example/shop';
   const request = (section, opts = {}) => settings({ repo, folder, section, ...opts }, home);
@@ -187,5 +259,7 @@ try {
   symlinkSync(config, linked);
   assert.throws(() => request('qa'), /regular/);
 } finally {
+  if (previousConfig === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+  else process.env.CLAUDE_CONFIG_DIR = previousConfig;
   rmSync(home, { recursive: true, force: true });
 }
