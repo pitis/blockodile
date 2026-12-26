@@ -168,6 +168,13 @@ delete globalThis.queueTimes;
 assert.ok(duringRefresh.includes('22:14') && duringRefresh.includes('22:10'));
 timelineLabels();
 assert.ok(labels.includes('22:15') && labels.includes('22:11'));
+// A failed time read leaves the Queue working, only without times.
+globalThis.queueTimes = () => ({code:5, stdout:''});
+panel.load(cx, null, true);
+await task;
+delete globalThis.queueTimes;
+assert.equal(panel.error, '');
+assert.equal(panel.data.clock, '');
 const initialItems = panel.data.items;
 const finished = [2, 5, 1, 4, 3].map(n => ({
   id: 'past-' + n, title: 'Result ' + n, status: n === 1 ? 'skipped' : 'done',

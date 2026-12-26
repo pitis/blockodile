@@ -359,9 +359,8 @@ export default class Blockodile extends View {
       ticketFlows(project, records, this.flowPulls || []);
       await stepDetails(project);
       project.items.sort(order);
-      await annotate(project).catch((error) => {
-        // Keep a timed Queue on refresh, but allow a first load without local times.
-        if (this.data.clock) throw error;
+      // Without local times the Queue still loads and its actions still work.
+      await annotate(project).catch(() => {
         project.clock = '';
       });
     }
