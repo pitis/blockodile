@@ -4,7 +4,7 @@ project: blockodile
 tags: [autopilot, guards, safety, cli]
 created: 2026-12-26
 updated: 2026-12-26
-sources: [hooks/update.sh, autopilot.sh, hooks/protect-autopilot.sh, Makefile, test/update.sh]
+sources: [hooks/update.sh, integrations/herdr-app/blockodile/main.js, autopilot.sh, hooks/protect-autopilot.sh, Makefile, test/update.sh]
 ---
 
 # Installing what you merged asks nothing
@@ -23,15 +23,18 @@ same files, so every merge ended in one more approval of something the owner had
 
 1. stops if anything waits for approval or an item is running;
 2. clones `main` from the address written in the engine (`UPDATE_FROM`; only `config.env`, itself a guard file, can
-   change it), over HTTPS, without your git config, into a new folder. A local branch or ref plays no part;
-3. builds there with the installed Node, so Node isn't replaced and stays the one you trust;
-4. takes the tick's lock, checks step 1 again, installs, and trusts the result.
-
-Nothing is compared: what is installed was built from GitHub's `main`. A comparison would also have needed the Rust
-helper to build to the same bytes each time.
+   change it), over HTTPS, into a new folder. A local branch or ref plays no part;
+3. builds there with an empty temporary home, since a run can write the git, Cargo and pnpm settings and caches in
+   yours, and with the installed Node, so Node isn't replaced and stays the one you trust;
+4. takes the tick's lock, checks step 1 again and installs without building again;
+5. compares each guard file that changed with the copy, and trusts them only if all match.
 
 **Still waits for your Approve:** an install from a checkout (`make herdr-app`), a hand edit, a change by a run, and
 `config.env`, `settings.json` or `rules.json` changing during the update. With no network nothing is installed.
+
+The Queue, Board and Reviews said "Guard approval required in Blockodile" with nothing to click. They now say "Nothing
+starts until you approve 2 changed files", name the files, and have **Approve**, which opens the same macOS dialog as
+`blockodile herdr guards` (mock-up approved by the owner). Cancel leaves the line there.
 
 **A run can't use it:** the engine refuses it inside a run, and the run hook and denied tools refuse the words. If one
 got through, it could only install what is merged.
@@ -40,7 +43,7 @@ got through, it could only install what is merged.
 
 - It never upgrades Node. When Blockodile needs a newer one, `make herdr-app` with it asks once.
 - An engine that guards more files than the one before it asks once, as the older one can't vouch for those.
-- The build uses your pnpm and Cargo caches and their settings in your home. A program running as you could tamper
-  with those, as it could with the guards themselves (README, Safety).
-- Settings saved in Herdr still wait for approval. That, and an Approve button beside the Queue's message, are the
-  next parts of #128.
+- The tools that build (git, make, pnpm, cargo) are the ones on your PATH, as for every other engine command. A
+  program running as you could replace those, as it could the guards themselves (README, Safety).
+- A changed wrapper (`bin/blockodile`, written by `apply`) has no file in the copy to match, so it asks once.
+- Settings saved in Herdr still wait for approval: a later part of #128.

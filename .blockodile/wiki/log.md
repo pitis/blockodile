@@ -743,4 +743,4 @@ This repository's [[wiki/architecture/project-processes|review settings]] list P
 
 ## [2026-12-26 04:20] feature | Installing what you merged asks nothing
 
-`blockodile update` downloads GitHub's `main`, builds it with the version already trusted, installs it and trusts the result. Branches, hand edits and changes by a run still wait ([[wiki/decisions/2026-12-26-update-from-main|Installing what you merged asks nothing]], #128).
+`blockodile update` downloads GitHub's `main`, builds it with the version already trusted, installs it and trusts the result. Branches, hand edits and changes by a run still wait, and the Queue now names the files beside an Approve button ([[wiki/decisions/2026-12-26-update-from-main|Installing what you merged asks nothing]], #128).

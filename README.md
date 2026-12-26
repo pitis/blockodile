@@ -32,7 +32,7 @@ To update, run `blockodile update`. It downloads `main` from GitHub into a new f
 asks for no approval: it is what was merged. It installs nothing while something still waits for your approval, while
 an item runs, or when GitHub can't be reached or the build fails. Reload Herdr afterwards. Your Node stays as it is.
 Installing from a checkout (`make herdr-app`), such as a branch you are trying, still asks you to approve the changed
-files: `blockodile herdr guards`.
+files: **Approve** in the Queue, or `blockodile herdr guards`.
 
 ### Herdr on Mac
 

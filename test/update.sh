@@ -7,8 +7,8 @@ failed=0
 is() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected [$2], got [$3]"; failed=1; fi; }
 has() { case "$3" in *"$2"*) echo "ok   $1" ;; *) echo "FAIL $1: no [$2] in [$3]"; failed=1 ;; esac; }
 
-cli="$t/home/an install"; agent="$cli/lib/agent"
-mkdir -p "$agent" "$cli/bin" "$t/home/.blockodile" "$t/main"
+state="$t/it's state"; cli="$t/home/an install"; agent="$cli/lib/agent"
+mkdir -p "$agent" "$cli/bin" "$t/home/.blockodile" "$t/main/prompts"
 cp -R "$root/autopilot.sh" "$root/hooks" "$root/prompts" "$root/providers" "$agent/"
 echo old > "$cli/lib/blockodile.mjs"; echo n > "$cli/node"; echo w > "$cli/bin/blockodile"; chmod +x "$cli/node"
 echo '{}' > "$t/home/.blockodile/rules.json"
@@ -16,21 +16,24 @@ echo '{}' > "$t/home/.blockodile/rules.json"
 # A stand-in for main: its Makefile installs what it holds, and says how it was called.
 cat > "$t/main/Makefile" <<MAKE
 build-terminal:
-	cp bundle built
+	@test "\$\$HOME" != "$t/home"
+	mkdir -p apps/cli/dist && cp bundle apps/cli/dist/blockodile.mjs
 	@if [ -e "$t/meddle" ]; then echo x >> "$agent/prompts/review.md"; fi
-terminal: build-terminal
-	@test ! -t 0 && test -z "\$\$NODE_OPTIONS"
-	cp built "$cli/lib/blockodile.mjs"
-	cp review.md "$agent/prompts/review.md"
+	@if [ -e "$t/garble" ]; then echo '{' > "$state/items/zz.json"; fi
+install-terminal:
+	@test ! -t 0 && test -z "\$\$NODE_OPTIONS" && test "\$\$HOME" = "$t/home"
+	cp apps/cli/dist/blockodile.mjs "$cli/lib/blockodile.mjs"
+	cp prompts/review.md "$agent/prompts/review.md"
+	@if [ -e "$t/slip" ]; then echo x >> "$agent/prompts/review.md"; fi
 	@if [ -e "$t/loosen" ]; then echo '{"x":1}' > "$t/home/.blockodile/rules.json"; fi
 MAKE
 save() { git -C "$1" add -A && git -C "$1" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm "$2"; }
 git init -q -b main "$t/main"
-echo merged > "$t/main/bundle"; echo merged > "$t/main/review.md"; save "$t/main" merged
+echo merged > "$t/main/bundle"; echo merged > "$t/main/prompts/review.md"; save "$t/main" merged
 
 printf '%s\n' "UPDATE_FROM=file://$t/main" "AUTOPILOT_DIALOG=$root/test/fakes/osascript" > "$t/config.env"
-export AUTOPILOT_CONFIG="$t/config.env" AUTOPILOT_STATE="$t/state" BLOCKODILE_SETTINGS="$t/settings.json" FAKE_LOG="$t/log"
-export BLOCKODILE_BIN="$cli/bin/blockodile" HOME="$t/home" NODE_OPTIONS=--no-warnings
+export AUTOPILOT_CONFIG="$t/config.env" AUTOPILOT_STATE="$state" BLOCKODILE_SETTINGS="$t/settings.json" FAKE_LOG="$t/log"
+mkdir "$t/tmp"; export TMPDIR="$t/tmp" BLOCKODILE_BIN="$cli/bin/blockodile" HOME="$t/home" NODE_OPTIONS=--no-warnings
 unset BLOCKODILE_RUN HERDR_MOD_DIR
 : > "$FAKE_LOG"
 A() { "$agent/autopilot.sh" "$@"; }
@@ -43,8 +46,9 @@ is "it installs main" "merged merged" "$(bundle) $(cat "$agent/prompts/review.md
 is "nothing waits for you" "" "$(waiting)"
 is "and nothing was asked" "" "$(grep 'display dialog' "$FAKE_LOG")"
 has "it names the commit" "$(git -C "$t/main" rev-parse --short HEAD)" "$said"
-[ ! -e "$t/state/PAUSED" ]; is "queued work carries on" 0 "$?"
-is "it leaves no lock" "" "$(ls -d "$t/state/tick.lock" 2>/dev/null)"
+is "queued work carries on" "" "$(ls "$state/PAUSED" 2>/dev/null)"
+is "it leaves no lock" "" "$(ls -d "$state/tick.lock" 2>/dev/null)"
+is "nor its copy of main" "" "$(ls -A "$t/tmp")"
 
 # Your git config is a file a run can write: it can't send the update elsewhere.
 cp -R "$t/main" "$t/other"; echo other > "$t/other/bundle"; save "$t/other" other
@@ -66,14 +70,20 @@ rm "$t/meddle"; A trust-guards >/dev/null
 
 BLOCKODILE_RUN=ABC-1 A update >/dev/null 2>&1; is "a run can't update" "1 merged" "$? $(bundle)"
 sleep 60 & live=$!
-jq -n --argjson p "$live" '{id:"ABC-1",kind:"ticket",status:"running",pid:$p}' > "$t/state/items/ABC-1.json"
+jq -n --argjson p "$live" '{id:"ABC-1",kind:"ticket",status:"running",pid:$p}' > "$state/items/ABC-1.json"
 said="$(A update 2>&1)"; is "nor does it replace files under a run" "1 merged" "$? $(bundle)"
 has "and it says what to wait for" "ABC-1" "$said"
-rm "$t/state/items/ABC-1.json"; kill "$live"
+rm "$state/items/ABC-1.json"; kill "$live"
 
+touch "$t/garble"; said="$(A update 2>&1)"; is "nor when a record can't be read, as it may be running" "1 merged" "$? $(bundle)"
+has "and it names the record" "zz.json" "$said"; rm "$t/garble" "$state/items/zz.json"
 touch "$t/loosen"; said="$(A update 2>&1)"; is "rules changed during the install aren't trusted with it" 1 "$?"
 has "they wait for you" "$t/home/.blockodile/rules.json" "$(waiting)"
 rm "$t/loosen"; A trust-guards >/dev/null
+touch "$t/slip"; said="$(A update 2>&1)"; is "nor is an engine file that isn't as main has it" 1 "$?"
+has "it names that one" "prompts/review.md" "$said"
+is "and only an approval clears it" "$cli/lib/blockodile.mjs prompts/review.md" "$(echo again > "$cli/lib/blockodile.mjs"; waiting)"
+rm "$t/slip"; A trust-guards >/dev/null
 
 mv "$t/main" "$t/gone"; echo kept > "$cli/lib/blockodile.mjs"; A trust-guards >/dev/null
 A update >/dev/null 2>&1; is "GitHub out of reach: nothing is installed" "1 kept" "$? $(bundle)"
