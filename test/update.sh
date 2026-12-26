@@ -21,6 +21,7 @@ build-terminal:
 	@if [ -e "$t/meddle" ]; then echo x >> "$agent/prompts/review.md"; fi
 	@if [ -e "$t/garble" ]; then echo '{' > "$state/items/zz.json"; fi
 	@if [ -e "$t/blank" ]; then : > "$state/items/zz.json"; fi
+	@if [ -e "$t/plant" ]; then mkdir "$t/tmp/.cargo"; fi
 install-terminal:
 	@ls -d "$state/disk.lock" "$state/tick.lock" > "$t/locks"
 	@test ! -t 0 && test -z "\$\$NODE_OPTIONS" && test "\$\$HOME" = "$t/home"
@@ -74,6 +75,14 @@ rm "$t/meddle"; A trust-guards >/dev/null
 mkdir "$t/tmp/.cargo"; touch "$t/tmp/.cargo/config.toml"; said="$(A update 2>&1)"
 is "build settings planted above the copy stop it" "1 merged" "$? $(bundle)"
 has "and it names them" "$t/tmp/.cargo" "$said"; rm -r "$t/tmp/.cargo"
+
+touch "$t/plant"; A update >/dev/null 2>&1; is "nor does one planted during the build" "1 merged" "$? $(bundle)"
+rm -r "$t/plant" "$t/tmp/.cargo"
+
+# Without a temp folder there is no copy to clean up: never the folder you are in.
+mkdir "$t/here"; touch "$t/here/yours"
+(cd "$t/here" && TMPDIR="$t/missing" A update >/dev/null 2>&1); is "no temp folder: it stops" "1 merged" "$? $(bundle)"
+is "and the folder you are in is left alone" yours "$(ls "$t/here" 2>/dev/null)"
 
 BLOCKODILE_RUN=ABC-1 A update >/dev/null 2>&1; is "a run can't update" "1 merged" "$? $(bundle)"
 sleep 60 & live=$!
