@@ -3,7 +3,7 @@
 # Usage: autopilot.sh tick|scan|refresh|json|board [all]|check <tracker> <repo>|ticket-text <key>|move <key> <status>|status|doctor|clone|tail <id>|run <id>|run <ticket link>|next|fix-pr <repo>#<n>|sync <repo>#<n>|wiki <owner/repo>
 #        |cancel <id>|remove <id> [<preview-token> [keep|delete-anyway]]|forget-repo <owner/repo>|pause [<id>]|resume|unpause <id>|continue <id>|reply <id>|retry <id>|skip <id>|approve <id>|prompt <id>
 #        |order <id> up|down [<places>]|automation list|add|edit|run|pause|resume|remove|log|starters|check
-#        |focus <id>|takeover <id>|herdr|trust-guards|install|uninstall|ended|mentions-on|mentions-off
+#        |focus <id>|takeover <id>|herdr|trust-guards|update|install|uninstall|ended|mentions-on|mentions-off
 #        |usage [week|month|all] [--json|--csv]|disk [--json]|disk clean <path>…
 set -uo pipefail
 # A bare PATH (Chrome's native host, a released window) finds macOS's bash 3.2: run again under Homebrew's. Up to the
@@ -79,6 +79,8 @@ TALK=terminal
 # What shows an approval's dialog (confirm_approval): set outright, so only config.env changes it (the tests' stand-in),
 # not a variable or PATH a run passes on.
 AUTOPILOT_DIALOG=/usr/bin/osascript
+# Where `update` reads main from: set outright, for the same reason.
+UPDATE_FROM=https://github.com/pitis/blockodile
 HERDR_SESSION=autopilot
 if [ -n "$INSTALLED" ]; then STATE="${AUTOPILOT_STATE:-$HOME/.local/state/blockodile}"; else STATE="${AUTOPILOT_STATE:-$HERE/.state}"; fi
 export AUTOPILOT_STATE="$STATE"  # for the run hook: a run may not write the state, wherever it lives
@@ -209,7 +211,7 @@ DENIED_TOOLS=(
   "Bash(*autopilot.sh approve*)" "Bash(*autopilot.sh continue*)" "Bash(*autopilot.sh retry*)" "Bash(*autopilot.sh run *)"
   "Bash(*autopilot.sh next*)" "Bash(*autopilot.sh unpause*)" "Bash(*autopilot.sh _work*)" "Bash(*autopilot.sh _continue*)"
   "Bash(*blockodile approve*)" "Bash(*blockodile continue*)" "Bash(*blockodile retry*)" "Bash(*blockodile run *)"
-  "Bash(*blockodile start*)" "Bash(*blockodile next*)" "Bash(*blockodile unpause*)" "Bash(*blockodile agent*)"
+  "Bash(*autopilot.sh update*)" "Bash(*blockodile update*)" "Bash(*blockodile start*)" "Bash(*blockodile next*)" "Bash(*blockodile unpause*)" "Bash(*blockodile agent*)"
   "Bash(*blockodile reply*)"
 )
 # An automation is the owner's, its schedule and what it runs: every command that changes one. Listing them is fine.
@@ -5368,6 +5370,8 @@ main() {
         put "$id" --arg t "$(now)" '.status="skipped" | .note="Mentions switched off" | .finished=$t'
       done
       echo "mentions off: @mentions of you are left alone" ;;
+    update) { [ -z "${BLOCKODILE_RUN:-}" ] && ! from_a_run; } || { echo "a run can't update Blockodile" >&2; exit 1; }
+      . "$HERE/hooks/update.sh" && update_blockodile ;;
     trust-guards) if [ "${2:-}" = --ask ]; then ask_trust_guards; else trust_guards "${2:-}" && echo "guard files trusted"; fi ;;
     install) install ;;
     uninstall) launchctl unload "$PLIST" 2>/dev/null; rm -f "$PLIST"; echo "uninstalled" ;;

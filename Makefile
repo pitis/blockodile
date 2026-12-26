@@ -26,13 +26,16 @@ check-terminal:
 check-workspace:
 	pnpm quality:check
 
-.PHONY: terminal herdr-app
-terminal:
+.PHONY: build-terminal terminal herdr-app
+build-terminal:
+	pnpm install --frozen-lockfile
 	pnpm turbo run build --filter=@blockodile/cli
 	$(call cargo_cache,restore release)
 	cd apps/terminal-pr && CARGO_TARGET_DIR=target cargo build --locked --release
 	$(call cargo_cache,save release)
 	cp apps/terminal-pr/target/release/terminal-pr apps/cli/dist/terminal-pr
+
+terminal: build-terminal
 	node apps/cli/dist/blockodile.mjs apply
 
 HERDR_MOD_DIR ?= $(HOME)/.config/herdr-app/mods/blockodile

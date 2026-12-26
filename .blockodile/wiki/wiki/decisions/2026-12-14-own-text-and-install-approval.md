@@ -3,7 +3,7 @@ type: decision
 project: blockodile
 tags: [autopilot, guards, screening, safety, cli]
 created: 2026-12-14
-updated: 2026-12-14
+updated: 2026-12-26
 sources:
   [
     autopilot.sh,
@@ -20,6 +20,8 @@ sources:
 # Your own ticket text isn't screened, and an install you run asks right then
 
 **Date:** 2026-12-14. **Status:** PR #34 (ticket #28), a draft at the time of writing.
+**Partly superseded on 2026-12-26:** installing what is merged asks nothing
+([[wiki/decisions/2026-12-26-update-from-main|update from main]]). An install from a checkout still asks.
 
 ## Why
 

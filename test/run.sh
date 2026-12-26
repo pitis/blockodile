@@ -1593,6 +1593,7 @@ eq "a run approving an item is refused" 2 "$(hook Bash "autopilot.sh approve ABC
 eq "or continuing one, by its path" 2 "$(hook Bash "$ROOT/autopilot.sh continue ABC-1")"
 eq "no console commands from a run" 2 "$(hook Bash "blockodile herdr start ABC-1")"
 eq "or through blockodile" 2 "$(hook Bash "blockodile approve ABC-1")"
+eq "nor update Blockodile" 2 "$(hook Bash "blockodile update")"
 eq "blockodile status is fine" 0 "$(hook Bash "blockodile status --json")"
 eq "so is bash running it" 2 "$(hook Bash "cd $ROOT && bash autopilot.sh approve ABC-1")"
 eq "or a run typed by hand" 2 "$(hook Bash "./autopilot.sh _work ABC-1")"
@@ -3100,6 +3101,7 @@ echo "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$T/inst/bin/blocko
 eq "protect-autopilot refuses a write to the installed CLI" 2 "$?"
 has "installed, it asks the CLI beside it" "($(cd "$T/inst" && pwd -P)/bin/blockodile)" "$(inst env -u BLOCKODILE_BIN "$T/inst/lib/agent/autopilot.sh" doctor 2>&1)"
 mine="$T/home/$([ "$(uname)" = Darwin ] && echo "Library/Application Support/Blockodile" || echo .local/share/blockodile)/bin/blockodile"
+bash "$ROOT/test/update.sh" && ok "update from main" || bad "update from main"
 has "a repo copy asks your own install's" "($mine)" "$(inst env -u BLOCKODILE_BIN "$T/repo-copy/autopilot.sh" doctor 2>&1)"
 # The app bundle's bin/blockodile is brew's plain wrapper (the PATH's node, the caller's environment): never the hook a run carries.
 mkdir -p "$T/app/lib/agent" "$T/app/bin"; touch "$T/app/lib/blockodile.mjs"
