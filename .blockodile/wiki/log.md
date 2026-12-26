@@ -732,3 +732,7 @@ The [[wiki/architecture/herdr-console|Herdr Queue]] shows the last three finishe
 ## [2026-12-25 06:10] fix | A busy Mac no longer costs a finished ticket its pull request
 
 #127 was built and reviewed, then failed: one of the CLI's speed tests took 1,650 ms of its 1,500 ms while the engine, Herdr and workspace checks ran together. A ticket now runs failed checks once more on the same patch, and its draft PR says so ([[wiki/architecture/autopilot-settings|Codex ticket delivery]]). The two speed tests with that limit retry before they fail.
+
+## [2026-12-26 02:00] config | Run Codex and both Claude reviews from Review now
+
+This repository's [[wiki/architecture/project-processes|review settings]] list PR Review Toolkit and Ponytail as Claude skills alongside Codex `/review` (#126).
