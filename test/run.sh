@@ -1045,12 +1045,20 @@ eq "deferred approval leaves the previous guards intact" autopilot "$(S json | j
 S trust-guards >/dev/null
 eq "a fresh engine uses the approved session" Work_2.dev-a "$(S json | jq -r .herdrSession)"
 echo '{"id":"other","status":"running"}' > "$T/state-set/items/other.json"
-edit '.autopilot.maxTickets = 2'; S trust-guards >/dev/null; eq "another setting can be approved during a run" "0 " "$? $(S json | jq -r '.guards.changed | join(" ")')"
+edit '.autopilot.maxTickets = 2'
+eq "an open tab stays reachable while another setting waits" Work_2.dev-a "$(S json | jq -r .herdrSession)"
+S trust-guards >/dev/null; eq "another setting can be approved during a run" "0 " "$? $(S json | jq -r '.guards.changed | join(" ")')"
 # json marked that one failed: no process is behind it.
 echo '{"id":"other","status":"running"}' > "$T/state-set/items/other.json"
 edit 'del(.autopilot.herdrSession)'
 fails_ok "removing the session waits for the run too" S trust-guards
-rm "$T/state-set/items/other.json"; S trust-guards >/dev/null
+eq "the approved session stays until then" Work_2.dev-a "$(S json | jq -r .herdrSession)"
+rm "$T/state-set/items/other.json"
+# Whatever holds the lock may be starting a run or approving another session.
+mkdir "$T/state-set/disk.lock"; echo $$ > "$T/state-set/disk.lock/pid"
+S trust-guards >/dev/null & approval=$!; sleep 2
+eq "an approval waits its turn" Work_2.dev-a "$(S json | jq -r .herdrSession)"
+rm -r "$T/state-set/disk.lock"; wait "$approval"
 eq "and goes back to the default once idle" autopilot "$(S json | jq -r .herdrSession)"
 edit '.autopilot.herdrSession = "Work_2.dev-a"'; S trust-guards >/dev/null
 edit '.autopilot.herdrSession = "bad/name"'; S trust-guards >/dev/null

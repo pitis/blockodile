@@ -109,11 +109,13 @@ SETTINGS_SH=""  # the trusted object's assignments, applied here and in each pro
 # The object as one canonical line (keys sorted), read once: what is hashed is what is applied.
 settings_autopilot() { [ -f "$SETTINGS" ] && jq -cS '.autopilot // empty' "$SETTINGS" 2>/dev/null; }
 settings_sum() { [ -n "$1" ] && printf '%s  %s\n' "$(printf '%s' "$1" | sha256 | cut -d' ' -f1)" "$SETTINGS#autopilot"; }
-# The session on its own too, so approving another setting is told from switching away from open tabs. None set: no line.
+# The session on its own too, by name: approving another setting is told from switching away from open tabs, which stay
+# reachable while a change waits. None set, or not a session name: no line.
 session_sum() {
-  local s; s="$(jq -r '.herdrSession // empty' <<<"$1" 2>/dev/null)"
-  [ -z "$s" ] || printf '%s  %s\n' "$(printf '%s' "$s" | sha256 | cut -d' ' -f1)" "$SETTINGS#herdrSession"
+  local s; s="$(jq -r '.herdrSession | strings | select(test("\\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\z"))' <<<"$1" 2>/dev/null)"
+  [ -z "$s" ] || printf '%s  %s\n' "$(printf '%s' "$s" | sha256 | cut -d' ' -f1)" "$SETTINGS#herdrSession=$s"
 }
+session_trusted() { grep -F "  $SETTINGS#herdrSession=" "$GUARD_MANIFEST" 2>/dev/null; }
 # Assignments for the keys Autopilot knows, each checked for its kind and quoted by jq, so no value reaches the
 # shell as code (bash arithmetic would run a crafted "number"): words, whole numbers, true/false, an absolute
 # path (~/ is the home), kind=effort pairs, bash arrays for the tool lists. null keeps the default; anything else
@@ -185,6 +187,7 @@ if [ -z "$CONFIG_UNTRUSTED" ]; then
   elif ! grep -qF "  $SETTINGS#autopilot" "$GUARD_MANIFEST" 2>/dev/null; then SETTINGS_UNTRUSTED=""
   elif [ -z "$SETTINGS_UNTRUSTED" ]; then SETTINGS_UNTRUSTED="are gone"; fi
 fi
+if [ -n "$CONFIG_UNTRUSTED$SETTINGS_UNTRUSTED" ] && s="$(session_trusted)"; then HERDR_SESSION="${s##*=}"; fi
 # A command that loaded settings before approval must not start a tab in the old session.
 LOADED_SETTINGS="${auto:-}"
 settings_still_current() {
@@ -1830,17 +1833,17 @@ sum_of() { sha256 <<<"$1" | cut -d' ' -f1; }
 # $1, from the window's Approve: the sum of what the owner saw (json's guards.sum). It trusts every guard file at
 # once, so anything changed since they looked isn't theirs to approve.
 trust_guards() (
-  # One read: a file edited between a check and a second read would be trusted unseen.
   local sums proposed f
+  # Held until the list is written: a start, a take-over or another approval in between would make the check below
+  # stale. `update` comes here holding it.
+  [ "$(cat "$STATE/disk.lock/pid" 2>/dev/null)" = "$$" ] || disk_lock ||
+    { echo "a run or a cleanup is starting: try again in a moment" >&2; return 1; }
+  # One read: a file edited between a check and a second read would be trusted unseen.
   proposed="$(settings_autopilot)"
   sums="$(guard_sums "$proposed")" || return 1
   [ -z "${1:-}" ] || [ "$1" = "$(sum_of "$sums")" ] \
     || { echo "Autopilot's files changed again since you looked: check them again before approving" >&2; return 1; }
-  # A start or takeover may have raced the settings save or the approval dialog.
-  # Hold the same lock through the manifest rename, using the exact object being trusted.
-  if [ "$(session_sum "$proposed")" != "$(grep -F "  $SETTINGS#herdrSession" "$GUARD_MANIFEST" 2>/dev/null)" ]; then
-    lock "$STATE/disk.lock" || { echo "Retry session approval when idle." >&2; return 1; }
-    trap 'rm -rf "$STATE/disk.lock"' EXIT
+  if [ "$(session_sum "$proposed")" != "$(session_trusted)" ]; then
     for f in "$ITEMS"/*.json; do
       [ -e "$f" ] || continue
       jq -es 'length == 1 and (.[0] | (.status | type) == "string" and .status != "running" and (.pid | not))' "$f" >/dev/null ||
