@@ -15,9 +15,12 @@ with tempfile.TemporaryDirectory() as tmp:
     private = Path(tmp).resolve()
     work = private / "home"
     work.mkdir()
+    # Beside home, not in it: Cargo reads the .cargo of every folder above the one it builds.
+    temp = private / "tmp"
+    temp.mkdir()
     # Resolve the profile away from project config. The launcher and the
     # sandboxed process get no inherited tokens, agent sockets or shell startup.
-    rules = {":minimal": "read", str(tree): "write", str(work): "write"}
+    rules = {":minimal": "read", str(tree): "write", str(work): "write", str(temp): "write"}
     paths = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
     roots = [Path("/System/Library"), Path("/Library/Developer"), Path("/Applications/Xcode.app"), Path("/opt/homebrew/Cellar"), Path("/opt/homebrew/opt"), Path("/opt/homebrew/bin"),
              Path("/usr/local/bin"), home / ".cargo/bin", home / ".rustup"]
@@ -42,7 +45,7 @@ exec /usr/bin/mktemp -p "$TMPDIR" "$@"
     paths.insert(0, str(shims))
     corepack = home / ".cache/node/corepack"
     roots.append(corepack / "v1")
-    env = dict(HOME=str(work), TMPDIR=str(work) + "/", PATH=os.pathsep.join(paths),
+    env = dict(HOME=str(work), TMPDIR=str(temp) + "/", PATH=os.pathsep.join(paths),
                LANG="en_US.UTF-8", RUST_TEST_THREADS="1", RUSTUP_HOME=str(home / ".rustup"),
                CARGO_NET_OFFLINE="true", COREPACK_HOME=str(corepack), COREPACK_ENABLE_NETWORK="0",
                TURBO_TELEMETRY_DISABLED="1", GIT_TERMINAL_PROMPT="0",

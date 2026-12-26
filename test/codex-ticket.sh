@@ -83,6 +83,8 @@ cat > "$t/bin/codex" <<'SH'
 set -eu
 if [ "$1" = sandbox ]; then
   [[ "$*" == *"permissions.checks.network.enabled=false"* && -z "${GH_TOKEN:-}" ]]
+  # Home holds Cargo's settings, which count for every folder under it: `blockodile update` refuses to build there.
+  case "$TMPDIR" in "$HOME"/*) echo "temporary files are inside home"; exit 2 ;; esac
   # The fake toolchain simulates host-side races from a private test home.
   export HOME="$(dirname "$(dirname "$0")")"
   export PATH="$HOME/bin:$PATH"

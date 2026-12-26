@@ -748,3 +748,7 @@ This repository's [[wiki/architecture/project-processes|review settings]] list P
 ## [2026-12-26 05:20] fix | Tickets start again with both reviewers selected
 
 Since #132 set this repository's reviews to both, every ticket failed at Start with "Publishing needs enabled Codex review on main" (#66 was the first). Both includes Codex, which reviews the patch before it is published; Review now on the pull request still runs all three ([[wiki/architecture/project-processes|review settings]]).
+
+## [2026-12-26 06:50] fix | A ticket's checks pass again with the update tests in them
+
+#1 was built and reviewed, then failed its project checks twice on the tests of `blockodile update` (#134), not on its own code. The ticket sandbox kept temporary files inside its private home, which holds a `.cargo` folder, and an update refuses to build under one. Temporary files now have a folder of their own beside that home. A change to the tests or the sandbox needs a full `make check` run through `hooks/ticket-check.py`, as a ticket runs it: `make check` alone doesn't show this.
