@@ -54,7 +54,7 @@ Passive checks do not dispatch jobs or retire worktrees.
 
 The same check asks whether a held run's own ticket is closed (`prune_tickets`, #131), so one finished by another PR
 leaves Queue with Autopilot off too. It covers queued, flagged and paused runs, and handoff, blocked and failed ones
-with no PR of their own. An open ticket is asked about once an hour. Jira read through Claude Code's connection costs a
+with no PR of their own. An open ticket, or one that can't be read, is asked about once an hour. Jira read through Claude Code's connection costs a
 model call a question, so the one-minute check skips it: Refresh or a tick with Autopilot on asks. The worktree stays.
 
 ## Queue timeline (#127)

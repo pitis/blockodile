@@ -38,8 +38,8 @@ recovery_plan() {
   elif [ "$kind" = ticket ] && session_of "$id" >/dev/null; then
     action=resume; reason="Open the saved session to check edits and any existing PR."
   fi
-  local token
-  token="$(sum_of "$(jq -cS 'del(.recovery)' <<<"$record")|$action|${head:-}|${pr:-}")" || return 1
+  local token  # not of .openSeen: when its ticket was last asked about says nothing of the run
+  token="$(sum_of "$(jq -cS 'del(.recovery,.openSeen)' <<<"$record")|$action|${head:-}|${pr:-}")" || return 1
   jq -cn --arg a "$action" --arg r "$reason" --arg t "$token" '{action:$a,reason:$r,token:$t}'
 }
 

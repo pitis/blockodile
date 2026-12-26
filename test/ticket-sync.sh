@@ -125,9 +125,13 @@ as_were() { are "paused|as it was" 201; are "handoff|as it was" 202 207; are "bl
 : > "$FAKE_LOG"
 FAKE_ISSUE_STATE=CLOSED ./autopilot.sh reconcile; as_were
 ! grep -q 'issue view 20' "$FAKE_LOG" || { echo "asked again within the hour"; exit 1; }
-for n in 201 202 203 204; do jq 'del(.openSeen)' "$items/pitis-blockodile-$n.json" > "$tmp/x" && mv "$tmp/x" "$items/pitis-blockodile-$n.json"; done
-FAKE_ISSUE_STATE=CLOSED FAKE_GH_FAIL="issue view" ./autopilot.sh reconcile; as_were
-FAKE_ISSUE_STATE=CLOSED ./autopilot.sh reconcile
+ask_again() { local n; for n in 201 202 203 204; do jq 'del(.openSeen)' "$items/pitis-blockodile-$n.json" > "$tmp/x" && mv "$tmp/x" "$items/pitis-blockodile-$n.json"; done; }
+ask_again; FAKE_ISSUE_STATE=CLOSED FAKE_GH_FAIL="issue view" ./autopilot.sh reconcile; as_were
+# One that can never be read (its repository is gone) doesn't keep the rest from being asked.
+ask_again
+for _ in 1 2; do FAKE_ISSUE_STATE=CLOSED FAKE_GH_FAIL="issue view 201" ./autopilot.sh reconcile; done
+are "paused|as it was" 201; are "skipped|Ticket closed" 202 203 204
+ask_again; FAKE_ISSUE_STATE=CLOSED ./autopilot.sh reconcile
 are "skipped|Ticket closed" 201 202 203 204; are "failed|as it was" 205; are "handoff|as it was" 207
 kill "$shell"
 # Jira through Claude Code's connection costs a run a question: the check each minute doesn't ask, a fuller one does.

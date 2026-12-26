@@ -711,7 +711,8 @@ prune_tickets() {
   for id in $(ids_where "$HELD_JQ"' and (.openSeen // "") < "'"$hour"'"'); do
     # Queued before its project's tickets came from elsewhere: no tracker has it now.
     key="$(get "$id" .key)" tracker="$(tracker_of "$key")"
-    if [ -n "$key" ] && [ -z "$tracker" ]; then
+    [ -n "$key" ] || continue
+    if [ -z "$tracker" ]; then
       [[ "$(get "$id" .status)" =~ ^(queued|flagged|paused)$ ]] || continue  # one that ran keeps what it came to
       put "$id" --arg t "$(now)" --arg n "Its project's tickets come from elsewhere now" 'if (.pid // null) == null
         and (.status | IN("queued", "flagged", "paused")) then .status="skipped" | .note=$n | .finished=$t else . end'
@@ -721,7 +722,9 @@ prune_tickets() {
     case "$(ticket_done "$id")" in
       true) drop_closed "$id" held ;;
       false) put "$id" --arg t "$(now)" '.openSeen=$t' ;;
-      *) break ;;  # the tracker isn't answering: the rest wait for the next check rather than hold the tick
+      # The tracker isn't answering: the rest wait for the next check rather than hold the tick. This one waits its hour
+      # too, or a ticket that can never be read (its repository is gone) would keep them all from being asked.
+      *) put "$id" --arg t "$(now)" '.openSeen=$t'; break ;;
     esac
   done
 }
@@ -2430,8 +2433,7 @@ work() {
   # as there, so the window's snapshot says why it waits.
   local policy why; policy="$(policy_status)"; policy_tell "$policy"; why="$(policy_why "$policy")"
   if [ -n "$why" ]; then wait_on "$id" "$why"; return; fi
-  # And its ticket: closed since it was queued, it's done (prune_closed runs only in a tick, and with
-  # starting by itself off there is none).
+  # And its ticket: closed since it was queued, it's done (prune_tickets asks only once an hour).
   if [ "$(get "$id" .kind)" = ticket ] && [ "$(ticket_done "$id")" = true ]; then
     drop_closed "$id"; notify "$id not run" "Its ticket is closed" "$(get "$id" .url)"; continue_after; return
   fi

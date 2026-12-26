@@ -122,7 +122,7 @@ linked PRs have merged in that repository. A failed update retries on the next c
 This check also runs on paused ticks and never starts queued work.
 
 A held run whose ticket was closed some other way leaves the queue by itself, marked "Ticket closed", with Autopilot
-off too. Its worktree stays. Jira without a token is asked only on Refresh, or while Autopilot is on.
+off too. A handoff, blocked or failed run with a pull request of its own follows that instead. The worktree stays. Jira without a token is asked only on Refresh, or while Autopilot is on.
 
 On Board, open a failed card to inspect its exact run in Queue. Use **Ticket details** for
 the discussion and workflow. **Back to ticket** returns from Reviews, Wiki or Settings.
