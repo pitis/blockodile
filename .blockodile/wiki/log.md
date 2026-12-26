@@ -744,3 +744,7 @@ This repository's [[wiki/architecture/project-processes|review settings]] list P
 ## [2026-12-26 04:20] feature | Installing what you merged asks nothing
 
 `blockodile update` downloads GitHub's `main`, builds it with the version already trusted, installs it and trusts the result. Branches, hand edits and changes by a run still wait, and the Queue now names the files beside an Approve button ([[wiki/decisions/2026-12-26-update-from-main|Installing what you merged asks nothing]], #128).
+
+## [2026-12-26 05:20] fix | Tickets start again with both reviewers selected
+
+Since #132 set this repository's reviews to both, every ticket failed at Start with "Publishing needs enabled Codex review on main" (#66 was the first). Both includes Codex, which reviews the patch before it is published; Review now on the pull request still runs all three ([[wiki/architecture/project-processes|review settings]]).

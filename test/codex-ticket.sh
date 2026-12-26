@@ -51,7 +51,7 @@ SH
 git init -q -b main "$t/work/web"
 echo 'const search = false;' > "$t/work/web/search.ts"
 mkdir "$t/work/web/.blockodile"
-echo '{"review":{"provider":"codex","maxFixRounds":2},"wiki":{"enabled":false}}' > "$t/work/web/.blockodile/config.json"
+echo '{"review":{"provider":"both","maxFixRounds":2},"wiki":{"enabled":false}}' > "$t/work/web/.blockodile/config.json"
 python3 - "$t/work/web" <<'PY'
 from pathlib import Path
 import sys

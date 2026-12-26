@@ -208,7 +208,7 @@ to apply the choice. The checkout label shows what is on disk. A PR cannot pick 
 }
 ```
 
-GitHub projects without `review.provider` inherit this Mac’s review choice, initially Claude. This repository selects Codex for reviews. Sign in to
+GitHub projects without `review.provider` inherit this Mac’s review choice, initially Claude. This repository selects both. A ticket that opens its own pull request needs Codex among its reviewers (`codex` or `both`): Codex reviews the patch before it is published. Sign in to
 each selected CLI on the machine running Blockodile. Use **Review now** on a PR or
 `blockodile findings owner/repo#123`. Automatic reviews and GitHub review requests use the same choice.
 

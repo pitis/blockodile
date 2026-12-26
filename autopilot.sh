@@ -2152,7 +2152,7 @@ codex_ticket() {
       if jq -e 'has("verified") or has("publication")' "$(item "$id")" >/dev/null; then
         why="Cannot resume publication. Verify the ticket, repository, reviewer, worktree and main."
         project="$(git -C "$clone" show "$base:.blockodile/config.json" | project_config)" &&
-          jq -e '.review.provider=="codex" and .review.enabled!=false' <<<"$project" >/dev/null &&
+          jq -e '(.review.provider | IN("codex","both")) and .review.enabled!=false' <<<"$project" >/dev/null &&
           put "$id" --argjson p "$project" '.project=$p' || break
       fi
       if jq -e 'has("publication")' "$(item "$id")" >/dev/null; then
@@ -2218,8 +2218,8 @@ codex_ticket() {
     priority="$(review_priority "$id")"
     cp "$scratch/input" "$scratch/original" || break
     if [ -n "$publish" ]; then
-      why="Publishing needs enabled Codex review on main"
-      jq -e '.review.provider=="codex" and .review.enabled!=false' <<<"$project" >/dev/null || break
+      why="Publishing needs Codex among the enabled reviews on main"
+      jq -e '(.review.provider | IN("codex","both")) and .review.enabled!=false' <<<"$project" >/dev/null || break
       if ! command -v pnpm >/dev/null && [ -f "$tree/.nvmrc" ]; then
         local node_major node_bin
         node_major="$(cat "$tree/.nvmrc")"
