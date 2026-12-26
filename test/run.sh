@@ -1033,6 +1033,43 @@ echo "# settings.json"
 S() { AUTOPILOT_CONFIG="$T/none.env" AUTOPILOT_STATE="$T/state-set" "$A" "$@"; }
 edit() { jq "$1" "$T/settings.json" > "$T/settings.new" && mv "$T/settings.new" "$T/settings.json"; }
 rm -f "$T/settings.json"; S trust-guards >/dev/null  # config.env trusted: only the new section is not
+eq "default Herdr session" autopilot "$(S json | jq -r .herdrSession)"
+echo '{"autopilot":{"herdrSession":"Work_2.dev-a"}}' > "$T/settings.json"
+eq "an unapproved session is ignored" autopilot "$(S json | jq -r .herdrSession)"
+echo '{"id":"other","status":"running"}' > "$T/state-set/items/other.json"
+fails_ok "a run started before approval keeps the session change pending" S trust-guards
+echo '{"id":"other","status":"paused","pid":123}' > "$T/state-set/items/other.json"
+fails_ok "a taken-over tab also defers approval" S trust-guards
+rm "$T/state-set/items/other.json"
+eq "deferred approval leaves the previous guards intact" autopilot "$(S json | jq -r .herdrSession)"
+S trust-guards >/dev/null
+eq "a fresh engine uses the approved session" Work_2.dev-a "$(S json | jq -r .herdrSession)"
+echo '{"id":"other","status":"running"}' > "$T/state-set/items/other.json"
+edit '.autopilot.maxTickets = 2'
+eq "an open tab stays reachable while another setting waits" Work_2.dev-a "$(S json | jq -r .herdrSession)"
+for go in run takeover; do has "$go is refused while settings wait, before it can pick a session" "aren't trusted" "$(S "$go" other 2>&1)"; done
+# json marked that one failed: no process is behind it.
+echo '{"id":"other","status":"running"}' > "$T/state-set/items/other.json"
+S trust-guards >/dev/null; eq "another setting can be approved during a run" "0 " "$? $(S json | jq -r '.guards.changed | join(" ")')"
+echo '{"id":"other","status":"running"}' > "$T/state-set/items/other.json"
+edit 'del(.autopilot.herdrSession)'
+fails_ok "removing the session waits for the run too" S trust-guards
+eq "the approved session stays until then" Work_2.dev-a "$(S json | jq -r .herdrSession)"
+rm "$T/state-set/items/other.json"
+# Whatever holds the lock may be starting a run or approving another session.
+mkdir "$T/state-set/disk.lock"; echo $$ > "$T/state-set/disk.lock/pid"
+S trust-guards >/dev/null & approval=$!; sleep 2
+eq "an approval waits its turn" Work_2.dev-a "$(S json | jq -r .herdrSession)"
+rm -r "$T/state-set/disk.lock"; wait "$approval"
+eq "and goes back to the default once idle" autopilot "$(S json | jq -r .herdrSession)"
+edit '.autopilot.herdrSession = "Work_2.dev-a"'; S trust-guards >/dev/null
+printf '%s\n' '{"autopilot":{"herdrSession":"one"}}' '{"autopilot":{"herdrSession":"two"}}' > "$T/settings.json"
+has "a file with two sets of settings is refused, not half read" "FAIL settings.json's autopilot settings can't be read" "$(S doctor 2>&1)"
+eq "and the approved session stays" Work_2.dev-a "$(S json | jq -r .herdrSession)"
+S trust-guards >/dev/null; hasnt "nor is either name approved" "herdrSession=" "$(cat "$T/state-set/guards.sha256")"
+echo '{"autopilot":{"herdrSession":"bad/name"}}' > "$T/settings.json"; S trust-guards >/dev/null
+has "invalid session refused even when trusted" "FAIL settings.json's autopilot settings can't be read" "$(S doctor 2>&1)"
+rm -f "$T/settings.json"; S trust-guards >/dev/null
 printf '%s\n' '{"version": 1, "keybindings": {"pane.new": "mod+n"},' \
   '"autopilot": {"maxTickets": 2, "tickets": "jiraa", "extraAllowedTools": ["Bash(npm test*)"]}}' > "$T/settings.json"
 fails_ok "an autopilot section not yet trusted stops commands" S scan

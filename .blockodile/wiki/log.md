@@ -756,3 +756,11 @@ Since #132 set this repository's reviews to both, every ticket failed at Start w
 ## [2026-12-26 07:00] feature | Manage the Blockodile skill per provider (#1)
 
 [[wiki/architecture/herdr-console|Herdr Settings]] previews each destination and manages the Claude and Codex skills separately from review choices.
+
+## [2026-12-26 12:00] feature | Choose the engine session on this Mac
+
+Herdr can defer a [[wiki/architecture/autopilot-settings|guarded session change]] until all projects are idle and verify the approved name after restart (#2).
+
+## [2026-12-26 21:10] fix | Only a session change waits for runs to finish
+
+Approving another setting during a run works again, and removing the saved session waits like changing it. The approved list holds the session on a line of its own ([[wiki/architecture/autopilot-settings|engine session]], #2).

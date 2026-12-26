@@ -163,6 +163,8 @@ export default class Blockodile extends View {
     });
     cx.timer.every(60000, (cx) => this.reconcile(cx));
     cx.timer.every(10000, (cx) => {
+      if (this.page === 'Settings' && this.preferences.deferred && !this.busy)
+        this.preferences.run(cx, () => this.preferences.save());
       if (
         this.scope &&
         this.page === 'Queue' &&
@@ -548,6 +550,8 @@ export default class Blockodile extends View {
             return;
           }
           this.data = await this.snapshot(scope.repo);
+          const guards = this.data.guards;
+          if (guards && !guards.fresh && !guards.changed.length) this.startupGuards = guards.sum;
           this.scope = scope;
           scope.repo = this.data.repos;
           this.preferences.folders.set(scope.repo, scope.folder);
