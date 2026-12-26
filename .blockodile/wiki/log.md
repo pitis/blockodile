@@ -732,3 +732,7 @@ The [[wiki/architecture/herdr-console|Herdr Queue]] shows the last three finishe
 ## [2026-12-25 06:10] fix | A busy Mac no longer costs a finished ticket its pull request
 
 #127 was built and reviewed, then failed: one of the CLI's speed tests took 1,650 ms of its 1,500 ms while the engine, Herdr and workspace checks ran together. A ticket now runs failed checks once more on the same patch, and its draft PR says so ([[wiki/architecture/autopilot-settings|Codex ticket delivery]]). The two speed tests with that limit retry before they fail.
+
+## [2026-12-26 02:30] fix | A held run leaves the queue when its ticket is already closed
+
+#55 and #59 were finished by other PRs, but their cards still said "paused", with Resume, and "handoff". The closed-ticket check ran only with Autopilot on, and never looked at a handoff, blocked or failed run. It now runs with the merge check each minute in Herdr ([[wiki/architecture/herdr-console|Herdr console]], #131).

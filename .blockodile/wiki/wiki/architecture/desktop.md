@@ -239,8 +239,8 @@ green and mint, a deliberate difference the owner reversed. On screen **unverifi
   Continue finds merged, gets it too. Retry and a finished run clear it, so a retried ticket shows.
 - **A ticket closed while its run waits is dropped, never run again**: each tracker's `done`
   asks the ticket's state alone (a closed GitHub issue, Jira's Done status category, a completed or
-  cancelled Linear issue). `prune_closed` skips a queued, flagged or paused ticket whose ticket is
-  done, unless a session you took over holds it (its pid, your shell); `work` does too right before
+  cancelled Linear issue). `prune_tickets` skips a held ticket whose ticket is done, with Autopilot off too
+  ([[wiki/architecture/herdr-console|Herdr console]]), unless a session you took over holds it (its pid, your shell); `work` does too right before
   a run, which matters with starting by itself off (no tick then), and then tells you and lets
   queued work take the slot. The item gets `ticketClosed`: its row says "Skipped: its ticket is
   closed" and it counts as over (`Item::is_over`), out of the sidebar like one whose PR ended;

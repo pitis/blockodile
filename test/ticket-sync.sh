@@ -112,4 +112,31 @@ FAKE_GH_STATE=MERGED ./autopilot.sh reconcile
 FAKE_GH_STATE=MERGED ./autopilot.sh reconcile
 jq -e '.status=="flagged" and .note=="Needs approval" and .prEnded==null' "$items/pitis-blockodile-81.json" >/dev/null
 ./autopilot.sh json | jq -e '.mergeSync["pitis/blockodile#81"]==null' >/dev/null
+# Closed by someone else's PR while Autopilot is off: a held run leaves the queue, whatever it came to (#131). One with
+# a PR of its own follows that PR, and one with a live session stays.
+held() { jq -n --arg n "$1" --arg s "$2" --argjson more "${3:-{\}}" '{kind:"ticket",key:("pitis/blockodile#"+$n),id:("pitis-blockodile-"+$n),status:$s,note:"as it was"} + $more' > "$items/pitis-blockodile-$1.json"; }
+are() { local want="$1" n; shift; for n; do [ "$(jq -r '.status+"|"+.note' "$items/pitis-blockodile-$n.json")" = "$want" ] || { echo "#$n: $(cat "$items/pitis-blockodile-$n.json"), not $want"; exit 1; }; done; }
+sleep 120 & shell=$!
+held 201 paused; held 202 handoff; held 203 blocked; held 204 failed
+held 205 failed '{"prs":["https://github.com/pitis/blockodile/pull/206"]}'
+held 207 handoff "{\"pid\":$shell}"
+as_were() { are "paused|as it was" 201; are "handoff|as it was" 202 207; are "blocked|as it was" 203; are "failed|as it was" 204 205; }
+./autopilot.sh reconcile; as_were
+: > "$FAKE_LOG"
+FAKE_ISSUE_STATE=CLOSED ./autopilot.sh reconcile; as_were
+! grep -q 'issue view 20' "$FAKE_LOG" || { echo "asked again within the hour"; exit 1; }
+for n in 201 202 203 204; do jq 'del(.openSeen)' "$items/pitis-blockodile-$n.json" > "$tmp/x" && mv "$tmp/x" "$items/pitis-blockodile-$n.json"; done
+FAKE_ISSUE_STATE=CLOSED FAKE_GH_FAIL="issue view" ./autopilot.sh reconcile; as_were
+FAKE_ISSUE_STATE=CLOSED ./autopilot.sh reconcile
+are "skipped|Ticket closed" 201 202 203 204; are "failed|as it was" 205; are "handoff|as it was" 207
+kill "$shell"
+# Jira through Claude Code's connection costs a run a question: the check each minute doesn't ask, a fuller one does.
+# A run that stopped keeps its state when its project's tickets move to another tracker.
+echo 'TRACKER_BY_REPO="pitis/lib=jira:DEV pitis/gone=jira:OLD"' >> "$tmp/config"; ./autopilot.sh trust-guards >/dev/null
+held 208 blocked '{"key":"DEV-1"}'; held 209 blocked '{"key":"pitis/gone#1"}'
+: > "$FAKE_LOG"; ./autopilot.sh reconcile
+! grep -q '^mcp ' "$FAKE_LOG" || { echo "asked Jira through the connection"; exit 1; }
+./autopilot.sh ended || :
+grep -q '^mcp ' "$FAKE_LOG" || { echo "ended didn't ask Jira"; cat "$FAKE_LOG"; exit 1; }
+are "blocked|as it was" 208 209
 echo "ticket reconciliation passed"
