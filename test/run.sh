@@ -3959,7 +3959,7 @@ eq "what was kept is shown by disk, with why" "1 uncommitted change" \
 rm "$W/T-1-app/late.txt"
 # No run starts while disk clean checks and removes a worktree.
 sleep 60 & sp=$!; mkdir "$T/dstate/disk.lock"; echo "$sp" > "$T/dstate/disk.lock/pid"
-has "a start waits for disk clean" "not started: disk clean is removing a worktree" "$(AUTOPILOT_IN_HERDR=1 D run T-1 2>&1)"
+has "a start waits for disk clean" "not started: a cleanup or an update is running" "$(AUTOPILOT_IN_HERDR=1 D run T-1 2>&1)"
 kill "$sp"; wait "$sp" 2>/dev/null; rm -rf "$T/dstate/disk.lock"
 # The logs' pattern unquoted, as a shell expands it: their files.
 out="$(D disk clean "$W/T-1-app" "$T"/dstate/logs/T-1-*.jsonl 2>&1)"; rc=$?

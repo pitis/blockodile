@@ -1653,7 +1653,7 @@ lane_of() { case "$1" in review|fix|mention|findings) echo '(.kind=="review" or 
 # disk clean (#56) checks and removes a worktree under disk.lock: no run starts meanwhile. A queued one starts next tick.
 start() {
   valid_id "$1"
-  lock "$STATE/disk.lock" || { echo "$1 not started: disk clean is removing a worktree"; return 1; }
+  lock "$STATE/disk.lock" || { echo "$1 not started: a cleanup or an update is running, try again in a moment"; return 1; }
   start_now "$1"; local rc=$?
   rm -rf "$STATE/disk.lock"; return "$rc"
 }
@@ -4978,7 +4978,7 @@ session_of() {
 # As start: never while disk clean removes a worktree (#56).
 take_over() {
   valid_id "$1"
-  lock "$STATE/disk.lock" || { echo "disk clean is removing a worktree: try again in a moment" >&2; return 1; }
+  lock "$STATE/disk.lock" || { echo "a cleanup or an update is running: try again in a moment" >&2; return 1; }
   take_over_now "$@"; local rc=$?
   rm -rf "$STATE/disk.lock"; return "$rc"
 }

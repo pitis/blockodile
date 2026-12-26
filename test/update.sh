@@ -20,7 +20,9 @@ build-terminal:
 	mkdir -p apps/cli/dist && cp bundle apps/cli/dist/blockodile.mjs
 	@if [ -e "$t/meddle" ]; then echo x >> "$agent/prompts/review.md"; fi
 	@if [ -e "$t/garble" ]; then echo '{' > "$state/items/zz.json"; fi
+	@if [ -e "$t/blank" ]; then : > "$state/items/zz.json"; fi
 install-terminal:
+	@ls -d "$state/disk.lock" "$state/tick.lock" > "$t/locks"
 	@test ! -t 0 && test -z "\$\$NODE_OPTIONS" && test "\$\$HOME" = "$t/home"
 	cp apps/cli/dist/blockodile.mjs "$cli/lib/blockodile.mjs"
 	cp prompts/review.md "$agent/prompts/review.md"
@@ -47,7 +49,8 @@ is "nothing waits for you" "" "$(waiting)"
 is "and nothing was asked" "" "$(grep 'display dialog' "$FAKE_LOG")"
 has "it names the commit" "$(git -C "$t/main" rev-parse --short HEAD)" "$said"
 is "queued work carries on" "" "$(ls "$state/PAUSED" 2>/dev/null)"
-is "it leaves no lock" "" "$(ls -d "$state/tick.lock" 2>/dev/null)"
+is "nothing can start while files are replaced: both locks are held" 2 "$(wc -l < "$t/locks" | tr -d " ")"
+is "it leaves no lock" "" "$(ls -d "$state"/*.lock 2>/dev/null)"
 is "nor its copy of main" "" "$(ls -A "$t/tmp")"
 
 # Your git config is a file a run can write: it can't send the update elsewhere.
@@ -68,6 +71,10 @@ touch "$t/meddle"; A update >/dev/null 2>&1; is "an edit during the build stops 
 is "and still waits" "merged prompts/review.md" "$(bundle) $(waiting)"
 rm "$t/meddle"; A trust-guards >/dev/null
 
+mkdir "$t/tmp/.cargo"; touch "$t/tmp/.cargo/config.toml"; said="$(A update 2>&1)"
+is "build settings planted above the copy stop it" "1 merged" "$? $(bundle)"
+has "and it names them" "$t/tmp/.cargo" "$said"; rm -r "$t/tmp/.cargo"
+
 BLOCKODILE_RUN=ABC-1 A update >/dev/null 2>&1; is "a run can't update" "1 merged" "$? $(bundle)"
 sleep 60 & live=$!
 jq -n --argjson p "$live" '{id:"ABC-1",kind:"ticket",status:"running",pid:$p}' > "$state/items/ABC-1.json"
@@ -77,6 +84,7 @@ rm "$state/items/ABC-1.json"; kill "$live"
 
 touch "$t/garble"; said="$(A update 2>&1)"; is "nor when a record can't be read, as it may be running" "1 merged" "$? $(bundle)"
 has "and it names the record" "zz.json" "$said"; rm "$t/garble" "$state/items/zz.json"
+touch "$t/blank"; said="$(A update 2>&1)"; is "nor when one is empty" "1 merged" "$? $(bundle)"; rm "$t/blank" "$state/items/zz.json"
 touch "$t/loosen"; said="$(A update 2>&1)"; is "rules changed during the install aren't trusted with it" 1 "$?"
 has "they wait for you" "$t/home/.blockodile/rules.json" "$(waiting)"
 rm "$t/loosen"; A trust-guards >/dev/null
@@ -88,7 +96,9 @@ rm "$t/slip"; A trust-guards >/dev/null
 mv "$t/main" "$t/gone"; echo kept > "$cli/lib/blockodile.mjs"; A trust-guards >/dev/null
 A update >/dev/null 2>&1; is "GitHub out of reach: nothing is installed" "1 kept" "$? $(bundle)"
 is "nor waits" "" "$(waiting)"
-mv "$t/gone" "$t/main"; printf 'build-terminal:\n\tfalse\n' > "$t/main/Makefile"; save "$t/main" broken
+mv "$t/gone" "$t/main"; git -C "$t/main" tag main; git -C "$t/main" branch -m main trunk
+A update >/dev/null 2>&1; is "a tag named main isn't main" "1 kept" "$? $(bundle)"
+git -C "$t/main" branch -m trunk main; git -C "$t/main" tag -d main >/dev/null; printf 'build-terminal:\n\tfalse\n' > "$t/main/Makefile"; save "$t/main" broken
 A update >/dev/null 2>&1; is "nor when the build fails" "1 kept" "$? $(bundle)"
 "$root/autopilot.sh" update >/dev/null 2>&1; is "a copy run from its repo has nothing to update" 1 "$?"
 exit "$failed"

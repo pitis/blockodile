@@ -25,8 +25,8 @@ same files, so every merge ended in one more approval of something the owner had
 2. clones `main` from the address written in the engine (`UPDATE_FROM`; only `config.env`, itself a guard file, can
    change it), over HTTPS, into a new folder. A local branch or ref plays no part;
 3. builds there with an empty temporary home, since a run can write the git, Cargo and pnpm settings and caches in
-   yours, and with the installed Node, so Node isn't replaced and stays the one you trust;
-4. takes the tick's lock, checks step 1 again and installs without building again;
+   yours, never with Cargo or Node settings in a folder above the copy, and with the installed Node, so Node isn't replaced and stays the one you trust;
+4. takes the locks a tick and a start you click take, checks step 1 again and installs without building again;
 5. compares each guard file that changed with the copy, and trusts them only if all match.
 
 **Still waits for your Approve:** an install from a checkout (`make herdr-app`), a hand edit, a change by a run, and
@@ -43,7 +43,8 @@ got through, it could only install what is merged.
 
 - It never upgrades Node. When Blockodile needs a newer one, `make herdr-app` with it asks once.
 - An engine that guards more files than the one before it asks once, as the older one can't vouch for those.
-- The tools that build (git, make, pnpm, cargo) are the ones on your PATH, as for every other engine command. A
+- The tools that build (git, make, pnpm, cargo and the Rust compiler in `~/.rustup`) are the ones on this Mac, as for
+  every other engine command. A
   program running as you could replace those, as it could the guards themselves (README, Safety).
 - A changed wrapper (`bin/blockodile`, written by `apply`) has no file in the copy to match, so it asks once.
 - Settings saved in Herdr still wait for approval: a later part of #128.
