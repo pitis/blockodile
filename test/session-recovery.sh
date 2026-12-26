@@ -13,7 +13,7 @@ items="$tmp/state/items"
 tree="$tmp/ws/.worktrees/build-web.abc"
 mkdir -p "$items" "$FAKE_HERDR" "$tree"
 touch "$FAKE_HERDR/up" "$tmp/state/PAUSED"
-printf 'CODE_HOST=github\nREPOS=acme/web\nWORKSPACE="%s/ws"\n' "$tmp" > "$tmp/config"
+printf 'CODE_HOST=github\nTICKETS=github\nREPOS=acme/web\nWORKSPACE="%s/ws"\n' "$tmp" > "$tmp/config"
 A="$PWD/autopilot.sh"
 "$A" trust-guards
 git init -q "$tree"

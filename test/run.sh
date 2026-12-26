@@ -1437,7 +1437,7 @@ eq "a tracker that can't say keeps it" "queued" "$(jq -r .status "$T/state/items
 eq "and the others wait for the next check, not hold the tick on it" 1 "$(grep -c '/rest/api/3/issue/ABC-[12]?fields=status' "$FAKE_LOG")"
 rm "$T/state/items/ABC-2.json"
 sleep 30 & shell=$!
-item1 --argjson p "$shell" '.status = "paused" | .pid = $p'
+item1 --argjson p "$shell" '.status = "paused" | .pid = $p | del(.openSeen)'
 FAKE_JIRA_CATEGORY=done "$A" scan >/dev/null 2>&1
 eq "a session you took over is left alone while its shell lives" "paused" "$(jq -r .status "$T/state/items/ABC-1.json")"
 kill "$shell"; wait "$shell" 2>/dev/null

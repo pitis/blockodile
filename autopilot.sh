@@ -691,36 +691,48 @@ enqueue_heads() {
 # A ticket item's ticket on its tracker (`done`, its state alone): true, false, or nothing when it can't say,
 # which keeps the item.
 ticket_done() { provider tickets done "$(get "$1" .key)" 2>/dev/null; }
-# Dropped, never run again (#201), marked so the window counts it over. $2 `held`: only while it still waits
-# and nobody took it over (the tick's, which may race a start or a take-over that just took it).
+# A ticket's run with nobody in it that waits, or that stopped with no PR of its own (with one, mark_ended follows the PR).
+HELD_JQ='(.kind=="ticket" and .pid==null and ((.status | IN("queued", "flagged", "paused"))
+  or ((.status | IN("handoff", "blocked", "failed")) and ((.prs // []) | length)==0)))'
+# Dropped, never run again (#201), marked so the window counts it over. $2 `held`: only while it still is
+# (the check's, which may race a start or a take-over that just took it).
 drop_closed() {
-  put "$1" --arg t "$(now)" --arg only "${2:-}" 'if $only == "" or ((.pid // null) == null and (.status | IN("queued", "flagged", "paused")))
+  put "$1" --arg t "$(now)" --arg only "${2:-}" 'if $only == "" or '"$HELD_JQ"'
     then .status="skipped" | .note="Ticket closed" | .ticketClosed=true | .finished=$t | del(.pid, .resumeMsg) else . end'
   [ "$(get "$1" .ticketClosed)" = true ] && [ "$(get "$1" .status)" = skipped ] && log "$1 dropped: ticket closed"
 }
 
-# Waiting reviews and fix rounds whose PR was merged or closed in the meantime are dropped, and waiting tickets
-# whose ticket was closed; never one whose session you took over (its pid is your shell). A ticket found open isn't
-# asked again for an hour: through Claude Code's connection each question is a run of its own, and a start asks again.
-merge_cache=""
-prune_closed() {
-  local id state hour key
+# Held runs whose ticket was closed are dropped; never one whose session you took over (its pid is your shell). A ticket
+# found open isn't asked again for an hour: through Claude Code's connection each question is a run of its own, and a
+# start asks again. From mark_ended, so with Autopilot off too (#131): its check each minute (`passive`) spends no such run.
+prune_tickets() {
+  local id hour key tracker
   hour="$(date -u -v-1H +%FT%TZ 2>/dev/null || date -u -d '1 hour ago' +%FT%TZ)"
-  for id in $(ids_where '.kind=="ticket" and .pid == null and (.status=="queued" or .status=="flagged" or .status=="paused")
-      and (.openSeen // "") < "'"$hour"'"'); do
+  for id in $(ids_where "$HELD_JQ"' and (.openSeen // "") < "'"$hour"'"'); do
     # Queued before its project's tickets came from elsewhere: no tracker has it now.
-    key="$(get "$id" .key)"
-    if [ -n "$key" ] && [ -z "$(tracker_of "$key")" ]; then
+    key="$(get "$id" .key)" tracker="$(tracker_of "$key")"
+    [ -n "$key" ] || continue
+    if [ -z "$tracker" ]; then
+      [[ "$(get "$id" .status)" =~ ^(queued|flagged|paused)$ ]] || continue  # one that ran keeps what it came to
       put "$id" --arg t "$(now)" --arg n "Its project's tickets come from elsewhere now" 'if (.pid // null) == null
         and (.status | IN("queued", "flagged", "paused")) then .status="skipped" | .note=$n | .finished=$t else . end'
       log "$id dropped: no tracker has it now"; continue
     fi
+    [ "${1:-}" != passive ] || [ "${tracker%% *}" != jira ] || [ -n "${JIRA_TOKEN:-}" ] || continue
     case "$(ticket_done "$id")" in
       true) drop_closed "$id" held ;;
       false) put "$id" --arg t "$(now)" '.openSeen=$t' ;;
-      *) break ;;  # the tracker isn't answering: the rest wait for the next check rather than hold the tick
+      # The tracker isn't answering: the rest wait for the next check rather than hold the tick. This one waits its hour
+      # too, or a ticket that can never be read (its repository is gone) would keep them all from being asked.
+      *) put "$id" --arg t "$(now)" '.openSeen=$t'; break ;;
     esac
   done
+}
+
+# Waiting reviews and fix rounds whose PR was merged or closed in the meantime are dropped.
+merge_cache=""
+prune_closed() {
+  local id state
   for id in $(ids_where "$(lane_of review)"' and (.status=="queued" or .status=="flagged" or .status=="paused")'); do
     [[ "$(get "$id" .url)" == */pull/* ]] || continue  # an issue's mention: no PR state to read
     state="$(provider code pr-state "$(get "$id" .repo)" "$(get "$id" .number)")" || continue
@@ -967,6 +979,7 @@ mark_ended() {
         | del(.noteAt,.questions,.resumeMsg,.manual)
       else . end' || failed+=("$id")
   done
+  prune_tickets "${1:-}"  # after the merges, so a run whose PR was merged says that
   [ "${1:-}" = passive ] || clean_merged_worktrees
   # The window's rows say a PR is "ready for you" on this: one that couldn't be looked up is said, not only logged.
   [ "${#failed[@]}" -eq 0 ] || { echo "couldn't look up the PR of ${failed[*]} (autopilot.log says why)" >&2; return 1; }
@@ -2420,8 +2433,7 @@ work() {
   # as there, so the window's snapshot says why it waits.
   local policy why; policy="$(policy_status)"; policy_tell "$policy"; why="$(policy_why "$policy")"
   if [ -n "$why" ]; then wait_on "$id" "$why"; return; fi
-  # And its ticket: closed since it was queued, it's done (prune_closed runs only in a tick, and with
-  # starting by itself off there is none).
+  # And its ticket: closed since it was queued, it's done (prune_tickets asks only once an hour).
   if [ "$(get "$id" .kind)" = ticket ] && [ "$(ticket_done "$id")" = true ]; then
     drop_closed "$id"; notify "$id not run" "Its ticket is closed" "$(get "$id" .url)"; continue_after; return
   fi

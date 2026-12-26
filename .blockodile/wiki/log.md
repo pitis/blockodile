@@ -736,3 +736,7 @@ The [[wiki/architecture/herdr-console|Herdr Queue]] shows the last three finishe
 ## [2026-12-26 02:00] config | Run Codex and both Claude reviews from Review now
 
 This repository's [[wiki/architecture/project-processes|review settings]] list PR Review Toolkit and Ponytail as Claude skills alongside Codex `/review` (#126).
+
+## [2026-12-26 02:30] fix | A held run leaves the queue when its ticket is already closed
+
+#55 and #59 were finished by other PRs, but their cards still said "paused", with Resume, and "handoff". The closed-ticket check ran only with Autopilot on, and never looked at a handoff, blocked or failed run. It now runs with the merge check each minute in Herdr ([[wiki/architecture/herdr-console|Herdr console]], #131).
