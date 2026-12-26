@@ -1033,6 +1033,20 @@ echo "# settings.json"
 S() { AUTOPILOT_CONFIG="$T/none.env" AUTOPILOT_STATE="$T/state-set" "$A" "$@"; }
 edit() { jq "$1" "$T/settings.json" > "$T/settings.new" && mv "$T/settings.new" "$T/settings.json"; }
 rm -f "$T/settings.json"; S trust-guards >/dev/null  # config.env trusted: only the new section is not
+eq "default Herdr session" autopilot "$(S json | jq -r .herdrSession)"
+echo '{"autopilot":{"herdrSession":"Work_2.dev-a"}}' > "$T/settings.json"
+eq "an unapproved session is ignored" autopilot "$(S json | jq -r .herdrSession)"
+echo '{"id":"other","status":"running"}' > "$T/state-set/items/other.json"
+fails_ok "a run started before approval keeps the session change pending" S trust-guards
+echo '{"id":"other","status":"paused","pid":123}' > "$T/state-set/items/other.json"
+fails_ok "a taken-over tab also defers approval" S trust-guards
+rm "$T/state-set/items/other.json"
+eq "deferred approval leaves the previous guards intact" autopilot "$(S json | jq -r .herdrSession)"
+S trust-guards >/dev/null
+eq "a fresh engine uses the approved session" Work_2.dev-a "$(S json | jq -r .herdrSession)"
+edit '.autopilot.herdrSession = "bad/name"'; S trust-guards >/dev/null
+has "invalid session refused even when trusted" "FAIL settings.json's autopilot settings can't be read" "$(S doctor 2>&1)"
+rm -f "$T/settings.json"; S trust-guards >/dev/null
 printf '%s\n' '{"version": 1, "keybindings": {"pane.new": "mod+n"},' \
   '"autopilot": {"maxTickets": 2, "tickets": "jiraa", "extraAllowedTools": ["Bash(npm test*)"]}}' > "$T/settings.json"
 fails_ok "an autopilot section not yet trusted stops commands" S scan

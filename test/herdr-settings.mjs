@@ -42,6 +42,14 @@ try {
   assert.throws(() => save('models', models.version, { model: 'opus', ticket: '' }), /changed/);
   const local = (section, opts = {}) => request(section, { scope: 'local', ...opts });
   const update = (section, change) => local(section, { version: local(section).version, change });
+  for (const name of ['', '-flag', 'two words', '../x', 'x\n', 'x'.repeat(65), 42])
+    assert.throws(() => update('session', { name }), /session name/);
+  assert.throws(() => request('session', { scope: 'project' }));
+  const before = local('session');
+  update('session', { name: 'Work_2.dev-a' });
+  assert.equal(local('session').name, 'Work_2.dev-a');
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).autopilot.runModel, 'sonnet');
+  assert.throws(() => local('session', { version: before.version, change: { name: 'old' } }), /changed/);
   assert.throws(() => update('models', { model: 'opus', ticket: '', effort: 'unknown' }), /effort/);
   update('models', { model: 'opus', ticket: 'codex', effort: 'high' });
   assert.equal(local('models').effort, 'high');

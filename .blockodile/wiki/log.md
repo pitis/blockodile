@@ -752,3 +752,7 @@ Since #132 set this repository's reviews to both, every ticket failed at Start w
 ## [2026-12-26 06:50] fix | A ticket's checks pass again with the update tests in them
 
 #1 was built and reviewed, then failed its project checks twice on the tests of `blockodile update` (#134), not on its own code. The ticket sandbox kept temporary files inside its private home, which holds a `.cargo` folder, and an update refuses to build under one. Temporary files now have a folder of their own beside that home. A change to the tests or the sandbox needs a full `make check` run through `hooks/ticket-check.py`, as a ticket runs it: `make check` alone doesn't show this.
+
+## [2026-12-26 12:00] feature | Choose the engine session on this Mac
+
+Herdr can defer a [[wiki/architecture/autopilot-settings|guarded session change]] until all projects are idle and verify the approved name after restart (#2).

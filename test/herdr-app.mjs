@@ -716,6 +716,34 @@ panel.preferences.pages.set_value('src');
 await click('save');
 assert.deepEqual(edits.pop().required, {review:true,screenshots:['apps/web','src/*.vue'],wiki:['src']});
 await click('scope-local');
+const previousCli = panel.cli;
+let active = true;
+panel.cli = async () => JSON.stringify({
+  repos: 'one/a two/b', herdrSession: 'existing',
+  items: active ? [{repo:'two/b',status:'running',id:'other'}] : [],
+});
+await click('settings-session');
+assert.equal(panel.preferences.session.value(), 'existing');
+panel.preferences.session.set_value('new-session');
+await click('save');
+assert.equal(edits.length, 0);
+assert.equal(panel.preferences.deferred, true);
+active = false;
+cx.timer[10000](cx);
+await task;
+assert.deepEqual(edits.pop(), {name:'new-session'});
+assert.equal(panel.preferences.deferred, false);
+panel.data.herdrSession = 'new-session';
+panel.data.guards = {changed:[], fresh:false, sum:'approved'};
+labels.length = 0;
+panel.render(cx);
+assert.ok(labels.some(label => label.includes('Approved · Restart')));
+assert.ok(!labels.some(label => label.includes('Verified by the engine')));
+panel.startupGuards = 'approved';
+labels.length = 0;
+panel.render(cx);
+assert.ok(labels.some(label => label.includes('Verified by the engine')));
+panel.cli = previousCli;
 const cleanupCalls=[];
 const savedQueue=panel.cli;
 panel.cli=async(args)=>{

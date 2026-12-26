@@ -3,10 +3,14 @@ type: architecture
 project: blockodile
 tags: [autopilot, settings, guards, security]
 created: 2026-11-01
-updated: 2026-12-17
+updated: 2026-12-26
 sources:
   [
     autopilot.sh,
+    integrations/herdr-app/blockodile/settings.js,
+    integrations/herdr-app/blockodile/settings-store.mjs,
+    integrations/herdr-app/blockodile/main.js,
+    integrations/herdr-app/blockodile/project.js,
     providers/common.sh,
     hooks/protect-autopilot.sh,
     hooks/ticket-session.py,
@@ -21,6 +25,16 @@ sources:
 ---
 
 # Autopilot's settings in settings.json
+
+Herdr → Settings → This Mac edits `autopilot.herdrSession`, overriding `HERDR_SESSION`
+(default `autopilot`). Use 1–64 ASCII letters, digits, dots, underscores or dashes, starting
+with a letter or digit. Save when idle checks all projects for running items and recorded
+processes. Keep the page open while it waits. Cancel to keep editing. Previous sessions
+and their tabs stay in Herdr. Review changes asks for trust before the engine applies
+the name. Approval checks activity again under the lock shared with starts and takeovers.
+If a run began meanwhile, retry approval once idle. Restart the Blockodile tab and reopen
+This Mac. Verification requires a matching engine session and the same trusted guard sum
+at tab startup and on the fresh queue snapshot.
 
 The owner's choice (2026-11-01): Autopilot reads its own settings from the window's
 `~/.config/blockodile/settings.json` (`BLOCKODILE_SETTINGS`), the `"autopilot"` object, on top of

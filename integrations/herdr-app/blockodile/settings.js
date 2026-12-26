@@ -4,6 +4,7 @@ import { exec, home, spaces } from 'herdr';
 
 const sections = {
   setup: 'Project setup',
+  session: 'This Mac',
   models: 'Models',
   providers: 'Providers',
   review: 'Reviews',
@@ -83,6 +84,7 @@ export class Preferences {
     };
   }
   draft() {
+    if (this.section === 'session') return { name: this.session.value() };
     if (this.section === 'providers') return { providers: this.choices };
     if (this.section === 'models')
       return { model: this.model.value().trim(), effort: this.effort, ticket: this.ticket };
@@ -117,7 +119,8 @@ export class Preferences {
     folder = this.folders.get(repo),
     scope = this.scope,
   ) {
-    if (section === 'cleanup') scope = 'local';
+    if (section === 'cleanup' || section === 'session') scope = 'local';
+    this.deferred = false;
     this.scope = scope;
     this.menu = null;
     this.release();
@@ -135,7 +138,13 @@ export class Preferences {
     }
     this.location = this.field(this.folder, 'Absolute checkout path');
     const doc = await store(this.request());
-    if (section === 'providers') {
+    if (section === 'session') {
+      this.panel.data = await this.panel.snapshot();
+      this.session = this.field(
+        typeof doc.name === 'string' ? doc.name : (this.panel.data.herdrSession ?? ''),
+        'autopilot',
+      );
+    } else if (section === 'providers') {
       this.choices = doc.providers;
       this.effective = {};
       try {
@@ -234,7 +243,22 @@ export class Preferences {
         'The checkout path changed. Restore it before saving or discard and load the other checkout.',
       );
     const change = this.draft();
+    if (this.section === 'session') {
+      this.deferred = false;
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(change.name))
+        throw Error(
+          'Invalid Herdr session name. Start with a letter or digit and use up to 64 characters.',
+        );
+      this.panel.data = await this.panel.snapshot();
+      if (!this.panel.data.herdrSession)
+        throw Error('Engine session unavailable. Refresh before saving.');
+      if (this.panel.data.activeRuns) {
+        this.deferred = true;
+        return;
+      }
+    }
     const result = await store({ ...this.request(), version: this.doc.version, change });
+    if (this.section === 'session') this.doc.name = change.name;
     this.doc.version = result.version;
     this.saved = JSON.stringify(change);
     this.message =
@@ -340,7 +364,13 @@ export class Preferences {
         ),
       );
     tabs.child(div().flex_1());
-    if (dirty)
+    if (this.deferred)
+      tabs.child(
+        button('cancel-defer', 'Cancel deferred save', () => {
+          this.deferred = false;
+        }),
+      );
+    else if (dirty)
       tabs
         .child(note('Unsaved changes', t.blocked))
         .child(
@@ -348,7 +378,14 @@ export class Preferences {
             this.run(cx, () => this.open(this.repo, this.section, this.folder)),
           ),
         )
-        .child(button('save', 'Save changes', (cx) => this.run(cx, () => this.save()), true));
+        .child(
+          button(
+            'save',
+            this.section === 'session' ? 'Save when idle' : 'Save changes',
+            (cx) => this.run(cx, () => this.save()),
+            true,
+          ),
+        );
     box.child(tabs);
     if (this.section === 'setup') {
       const plan = this.plan;
@@ -420,7 +457,7 @@ export class Preferences {
       return box.child(body);
     }
     const local = this.section === 'models' || this.scope === 'local';
-    if (this.section !== 'models' && this.section !== 'cleanup') {
+    if (!['models', 'cleanup', 'session'].includes(this.section)) {
       const scope = line().flex_wrap().child(note('Save to'));
       for (const [key, label] of Object.entries({ local: 'This Mac', project: 'Repository' }))
         scope.child(
@@ -495,7 +532,47 @@ export class Preferences {
         .border_1()
         .border_color(t.border)
         .child(text(title, t.foreground, 14).font_semibold());
-    if (this.section === 'providers') {
+    if (this.section === 'session') {
+      const { herdrSession, activeRuns, guards } = this.panel.data;
+      const session = card('Herdr engine session · All projects')
+        .child(text('Current engine session · ' + (herdrSession || 'Unavailable')))
+        .child(
+          note(
+            'Default · autopilot. Use 1–64 letters, digits, dots, underscores or dashes. Start with a letter or digit.',
+          ),
+        )
+        .child(
+          note(
+            activeRuns +
+              ' active across all projects. Switching during a run can leave its tab unreachable.',
+          ),
+        )
+        .child(note('Old sessions and tabs stay in Herdr. New runs use the approved session.'));
+      if (this.deferred)
+        session.child(
+          note(
+            'Waiting to save “' +
+              this.session.value() +
+              '”. Keep this page open until all runs finish.',
+            t.blocked,
+          ),
+        );
+      else session.child(line().child(input(this.session)));
+      session.child(
+        note(
+          'Use Review changes to trust the settings when idle. Restart the Blockodile tab and reopen This Mac to verify.',
+        ),
+      );
+      if (this.doc.name)
+        session.child(
+          guards?.sum && !guards.changed.length && !guards.fresh && herdrSession === this.doc.name
+            ? this.panel.startupGuards === guards.sum
+              ? note('Verified by the engine · ' + herdrSession, t.ansi2)
+              : note('Approved · Restart the Blockodile tab to verify ' + herdrSession)
+            : note('Saved session awaiting verification · ' + this.doc.name, t.blocked),
+        );
+      body.child(session);
+    } else if (this.section === 'providers') {
       body.child(
         note('Active choices for ' + this.repo + ' · Changes take effect after approval or merge.'),
       );

@@ -137,6 +137,7 @@ settings_shell() {
       then . else error("not owner/repo=tracker pairs") end;
     def skills: if type == "string" and all(splits(" +"); . == "" or test("\\A[A-Za-z0-9._-]+/[A-Za-z0-9._-]+=[A-Za-z0-9][A-Za-z0-9:._-]{0,99}(,[A-Za-z0-9][A-Za-z0-9:._-]{0,99})*\\z"))
       then . else error("not owner/repo=skill,skill pairs") end;
+    def session: if type == "string" and test("\\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\z") then . else error("invalid Herdr session") end;
     def priority: if . == "P0" or . == "P1" or . == "P2" then . else error("not P0, P1 or P2") end;
     . as $a
     | {tickets: ["TICKETS", "word"], trackerByRepo: ["TRACKER_BY_REPO", "trackers"], codeHost: ["CODE_HOST", "word"], workspace: ["WORKSPACE", "path"],
@@ -148,7 +149,7 @@ settings_shell() {
        runModelByKind: ["RUN_MODEL_BY_KIND", "models"], runEffort: ["RUN_EFFORT", "word"], runEffortByKind: ["RUN_EFFORT_BY_KIND", "efforts"], runMinutes: ["RUN_MINUTES", "count0"], runMinutesByRepo: ["RUN_MINUTES_BY_REPO", "word"], wikiDirByRepo: ["WIKI_DIR_BY_REPO", "wikidirs"],
        prScreenshots: ["PR_SCREENSHOTS", "flag"], providerFallback: ["PROVIDER_FALLBACK", "flag"], reviewRules: ["REVIEW_RULES", "word"], reviewRulesByRepo: ["REVIEW_RULES_BY_REPO", "word"],
        reviewRounds: ["REVIEW_ROUNDS", "count0"], reviewPriority: ["REVIEW_PRIORITY", "priority"], reviewSkillsByRepo: ["REVIEW_SKILLS_BY_REPO", "skills"],
-       permissionMode: ["PERMISSION_MODE", "word"],
+       permissionMode: ["PERMISSION_MODE", "word"], herdrSession: ["HERDR_SESSION", "session"],
        contextWindowTokens: ["CONTEXT_WINDOW_TOKENS", "count0"], screenWithClaude: ["SCREEN_WITH_CLAUDE", "flag"],
        extraAllowedTools: ["EXTRA_ALLOWED_TOOLS", "list"], extraDeniedTools: ["EXTRA_DENIED_TOOLS", "list"],
        jiraJql: ["JIRA_JQL", "word"], jiraBoard: ["JIRA_BOARD", "word"], jiraStartStatus: ["JIRA_START_STATUS", "word"],
@@ -163,6 +164,7 @@ settings_shell() {
     | if $kind == "list" then "\($var)=(\(list))"
       else (if $kind == "count0" then count(0) elif $kind == "count60" then count(60) elif $kind == "flag" then flag
             elif $kind == "path" then path elif $kind == "efforts" then efforts elif $kind == "models" then models elif $kind == "providers" then providers elif $kind == "helpers" then helpers elif $kind == "ticketmodels" then ticketmodels elif $kind == "trackers" then trackers elif $kind == "wikidirs" then wikidirs
+            elif $kind == "session" then session
             elif $kind == "skills" then skills elif $kind == "priority" then priority else word end) as $v | "\($var)=\($v | @sh)" end' <<<"$1"
 }
 # Only take local workflows from the exact settings snapshot covered by the guard.
@@ -178,6 +180,12 @@ if [ -z "$CONFIG_UNTRUSTED" ]; then
   elif ! grep -qF "  $SETTINGS#autopilot" "$GUARD_MANIFEST" 2>/dev/null; then SETTINGS_UNTRUSTED=""
   elif [ -z "$SETTINGS_UNTRUSTED" ]; then SETTINGS_UNTRUSTED="are gone"; fi
 fi
+# A command that loaded settings before approval must not start a tab in the old session.
+LOADED_SETTINGS="${auto:-}"
+settings_still_current() {
+  [ "$LOADED_SETTINGS" = "$(settings_autopilot)" ] ||
+    { echo "Settings changed. Retry with the current session." >&2; return 1; }
+}
 # The menu bar app's limits: parsed as numbers, never sourced, and no higher than the menu offers (3), since a
 # run can reach this file. Higher limits belong in config.env.
 for v in MAX_TICKETS MAX_REVIEWS; do
@@ -1654,7 +1662,7 @@ lane_of() { case "$1" in review|fix|mention|findings) echo '(.kind=="review" or 
 start() {
   valid_id "$1"
   lock "$STATE/disk.lock" || { echo "$1 not started: a cleanup or an update is running, try again in a moment"; return 1; }
-  start_now "$1"; local rc=$?
+  settings_still_current && start_now "$1"; local rc=$?
   rm -rf "$STATE/disk.lock"; return "$rc"
 }
 # Hard cap per kind, also for manual starts: over the cap the item stays queued until a slot frees.
@@ -1799,7 +1807,7 @@ tick() {
 guard_sums() {
   (cd "$HERE" && shopt -s nullglob globstar && sha256 autopilot.sh hooks/* prompts/* providers/**/*.sh providers/**/*.md)
   [ -f "$AUTOPILOT_CONFIG" ] && sha256 "$AUTOPILOT_CONFIG"
-  settings_sum "$(settings_autopilot)"
+  settings_sum "${1-$(settings_autopilot)}"
   # The policy runs are judged under, and the CLI whose hook they carry: a run could write either.
   [ -f "$HOME/.blockodile/rules.json" ] && sha256 "$HOME/.blockodile/rules.json"
   local cli; cli="$(dirname "$(dirname "$BLOCKODILE_BIN")")"
@@ -1815,16 +1823,30 @@ stamp() { if [ "$(uname)" = Darwin ]; then stat -f '%z %Fc %i' "$1"; else stat -
 sum_of() { sha256 <<<"$1" | cut -d' ' -f1; }
 # $1, from the window's Approve: the sum of what the owner saw (json's guards.sum). It trusts every guard file at
 # once, so anything changed since they looked isn't theirs to approve.
-trust_guards() {
+trust_guards() (
   # One read: a file edited between a check and a second read would be trusted unseen.
-  local sums; sums="$(guard_sums)" || return 1
+  local sums proposed f
+  proposed="$(settings_autopilot)"
+  sums="$(guard_sums "$proposed")" || return 1
   [ -z "${1:-}" ] || [ "$1" = "$(sum_of "$sums")" ] \
     || { echo "Autopilot's files changed again since you looked: check them again before approving" >&2; return 1; }
+  # A start or takeover may have raced the settings save or the approval dialog.
+  # Hold the same lock through the manifest rename, using the exact object being trusted.
+  if jq -e '.herdrSession != null' <<<"$proposed" >/dev/null 2>&1 &&
+      ! grep -qxF "$(settings_sum "$proposed")" "$GUARD_MANIFEST" 2>/dev/null; then
+    lock "$STATE/disk.lock" || { echo "Retry session approval when idle." >&2; return 1; }
+    trap 'rm -rf "$STATE/disk.lock"' EXIT
+    for f in "$ITEMS"/*.json; do
+      [ -e "$f" ] || continue
+      jq -es 'length == 1 and (.[0] | (.status | type) == "string" and .status != "running" and (.pid | not))' "$f" >/dev/null ||
+        { echo "Session change pending. Retry approval when all runs finish." >&2; return 1; }
+    done
+  fi
   [ -e "$GUARD_MANIFEST" ] && command -v chflags >/dev/null && chflags nouchg "$GUARD_MANIFEST"
   printf '%s\n' "$sums" > "$GUARD_MANIFEST.new" && mv "$GUARD_MANIFEST.new" "$GUARD_MANIFEST" || return 1
   command -v chflags >/dev/null && chflags uchg "$GUARD_MANIFEST"
   log "guards trusted ($(wc -l < "$GUARD_MANIFEST" | tr -d ' ') files)"
-}
+)
 # `blockodile apply` in a terminal, once it changed a guard file: the changed files in the approval's dialog, trusted
 # with the sum it showed only on its Approve. A run reaching this only shows you a dialog. Nothing changed or nothing
 # trusted yet (`blockodile agent install` trusts them): no dialog. No screen: the next run waits for the window's Approve.
@@ -4887,10 +4909,12 @@ json() {
   # The tracker, repos and by-project settings as sourced, for the window's Show GitHub issues and a project's
   # Settings page: bash reads config.env, the window doesn't.
   jq -n --argjson sync "$sync" --argjson items "$items" --argjson live "$live" --arg paused "$([ -f "$STATE/PAUSED" ] && echo 1)" --arg mon "$([ -f "$STATE/MENTIONS_ON" ] && echo 1)" \
+    --arg herdrSession "$HERDR_SESSION" \
     --arg next "$next" --arg last "$(cat "$STATE/last-tick" 2>/dev/null)" --argjson mine "${mine:-[]}" \
     --arg at "$at" --arg failed "$failed" --arg fresh "$fresh" --arg changes "$changes" --arg sum "$(sum_of "$sums")" --arg dropped "$dropped" \
     --arg tracker "$TICKETS" --arg trackerBy "$TRACKER_BY_REPO" --arg repos "$REPOS" --arg minutesBy "$RUN_MINUTES_BY_REPO" --arg wikiBy "$WIKI_DIR_BY_REPO" --arg rulesBy "$REVIEW_RULES_BY_REPO" --arg skillsBy "$REVIEW_SKILLS_BY_REPO" --arg wait "$wait" --arg warn "$warn" \
     '{mergeSync:$sync,paused:($paused=="1"), mentions:($mon=="1"), nextTick:$next, lastTick:$last, mine:$mine, mineAt:$at, mineFailed:$failed, tracker:$tracker, trackerByRepo:$trackerBy, repos:$repos,
+      herdrSession:$herdrSession,
       runMinutesByRepo:$minutesBy, wikiDirByRepo:$wikiBy, reviewRulesByRepo:$rulesBy, reviewSkillsByRepo:$skillsBy, warn:(if $warn == "" then null else $warn end),
       guards:{fresh:($fresh=="1"), changed:($changes | split("\n") | map(select(. != ""))), sum:$sum, dropped:($dropped=="1")},
       items:[$items[] | . + ($live[.id] // {doing:null}) | if .status == "queued" and $wait != "" then .wait = $wait else . end]}'
@@ -4979,7 +5003,7 @@ session_of() {
 take_over() {
   valid_id "$1"
   lock "$STATE/disk.lock" || { echo "a cleanup or an update is running: try again in a moment" >&2; return 1; }
-  take_over_now "$@"; local rc=$?
+  settings_still_current && take_over_now "$@"; local rc=$?
   rm -rf "$STATE/disk.lock"; return "$rc"
 }
 take_over_now() {

@@ -64,6 +64,7 @@ export function scoped(data, repo) {
   const matches = (row) => belongs(row, name);
   return {
     ...data,
+    activeRuns: data.items.filter((r) => r.status === 'running' || r.pid).length,
     repos: name,
     mergeSync:
       data.mergeSync &&

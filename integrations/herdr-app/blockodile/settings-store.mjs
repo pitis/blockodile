@@ -272,6 +272,15 @@ export function settings(req, home = homedir()) {
     const doc = read(path);
     const auto = (doc.value.autopilot ??= {});
     ensure(object(auto), 'Invalid engine settings.');
+    if (section === 'session') {
+      if (!change) return { version: doc.version, name: auto.herdrSession };
+      ensure(
+        typeof change.name === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(change.name),
+        'Invalid Herdr session name.',
+      );
+      auto.herdrSession = change.name;
+      return write(path, doc, version);
+    }
     if (section !== 'models') {
       ensure(['review', 'qa', 'cleanup'].includes(section), 'Unknown section.');
       const key = repo.toLowerCase();
