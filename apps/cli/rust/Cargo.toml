@@ -1,0 +1,18 @@
+[package]
+name = "blockodile"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+libc = "=0.2.192"
+# JavaScript's own regular expressions: the policy's rules are written for them.
+regress = { version = "=0.12.0", features = ["utf16"] }
+sha1 = "=0.11.0"
+sha2 = "=0.11.3"
+serde_json = { version = "=1.0.157", features = ["float_roundtrip", "preserve_order"] }
+url = "=2.5.9"
+
+[lints.clippy]
+expect_used = "deny"
+unwrap_used = "deny"

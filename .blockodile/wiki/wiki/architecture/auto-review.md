@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [autopilot, review, findings, fix-round, pull-request, desktop]
 created: 2026-12-15
-updated: 2026-12-22
+updated: 2026-12-27
 sources:
   [
     autopilot.sh,
@@ -19,7 +19,7 @@ sources:
     apps/desktop/src/pr_view.rs,
     apps/desktop/src/project_settings.rs,
     apps/desktop/src/skills.rs,
-    packages/core/src/secrets.test.ts,
+    apps/cli/test/secrets.test.ts,
     test/fakes/gh,
   ]
 ---
@@ -172,8 +172,8 @@ are used up, Review again in the window starts more.", "N left." **"Being fixed"
 the fix item's status, never kept in the file**: a round that died or was held would have left
 it standing. It is posted as you from the run's words: one line of 500 characters each (paths
 too), and `@name` is broken so nobody is notified. What has a secret's shape is replaced by
-`[REDACTED]` (`JQ_REDACT`, the shapes of `packages/core/src/secrets.ts`:
-`packages/core/src/secrets.test.ts` runs the scanner's own samples through it), in the summary
+`[REDACTED]` (`JQ_REDACT`, the shapes of `apps/cli/rust/src/secrets.rs`:
+`apps/cli/test/secrets.test.ts` runs the scanner's own samples through it), in the summary
 and in the findings as they are kept, so the window's Post on the PR can't carry one either.
 
 It is posted only when what it says changed since the last post that went through (the file's

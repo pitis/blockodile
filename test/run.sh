@@ -1603,13 +1603,13 @@ R trust-guards >/dev/null; rm -f "$T/state2/PAUSED"
 echo '{"commands":{"block":[]}}' > "$T/rhome/.blockodile/rules.json"
 R retry ABC-1 >/dev/null 2>&1; R _work ABC-1 >/dev/null 2>&1
 has "a changed rules.json pauses autopilot" "rules.json" "$(jq -r .note "$T/state2/items/ABC-1.json")"
-# And the CLI their hook calls: its wrapper, its bundle and its node (by size, change time and inode).
+# And the CLI their hook calls: its launcher, its program and its PR helper (by size, change time and inode).
 mkdir -p "$T/cli/bin" "$T/cli/lib"; cp "$ROOT/test/fakes/blockodile" "$T/cli/bin/blockodile"
-echo b > "$T/cli/lib/blockodile.mjs"; echo n > "$T/cli/node"
+echo b > "$T/cli/lib/blockodile"; echo n > "$T/cli/lib/terminal-pr"
 C() { BLOCKODILE_BIN="$T/cli/bin/blockodile" AUTOPILOT_STATE="$T/state2" "$T/copy/autopilot.sh" "$@"; }
 C trust-guards >/dev/null
-for f in bin/blockodile lib/blockodile.mjs node; do
-  if [ "$f" = node ]; then printf 'm\n' > "$T/cli/node"; else echo '# changed' >> "$T/cli/$f"; fi
+for f in bin/blockodile lib/blockodile lib/terminal-pr; do
+  if [ "$f" = lib/terminal-pr ]; then printf 'm\n' > "$T/cli/$f"; else echo '# changed' >> "$T/cli/$f"; fi
   has "a changed $f is a guard change" "$T/cli/$f" "$(C json | jq -r '.guards.changed | join(" ")')"
   C trust-guards >/dev/null
 done
@@ -3178,10 +3178,8 @@ PATH="$T/lc:$PATH" HOME="$T/fresh" "$A" install >/dev/null 2>&1
   || bad "install makes the LaunchAgents folder a new account lacks"
 
 echo "# installed"
-# blockodile apply puts the engine in lib/agent, beside the CLI's bundle: your config and state live in your home.
-mkdir -p "$T/inst/lib/agent" "$T/home" "$T/repo-copy"; touch "$T/inst/lib/blockodile.mjs"
-# apply's own Node copy, beside the CLI: what tells an install from an app bundle, which carries the same layout.
-printf '#!/bin/sh\n' > "$T/inst/node"; chmod +x "$T/inst/node"
+# blockodile apply puts the engine in lib/agent, beside the CLI: your config and state live in your home.
+mkdir -p "$T/inst/lib/agent" "$T/home" "$T/repo-copy"; touch "$T/inst/lib/blockodile"
 cp -R "$ROOT/autopilot.sh" "$ROOT/hooks" "$ROOT/prompts" "$ROOT/providers" "$T/inst/lib/agent/"
 cp -R "$ROOT/autopilot.sh" "$ROOT/hooks" "$ROOT/prompts" "$ROOT/providers" "$T/repo-copy/"
 inst() { env -u AUTOPILOT_CONFIG -u AUTOPILOT_STATE HOME="$T/home" "$@"; }
@@ -3193,11 +3191,6 @@ has "installed, it asks the CLI beside it" "($(cd "$T/inst" && pwd -P)/bin/block
 mine="$T/home/$([ "$(uname)" = Darwin ] && echo "Library/Application Support/Blockodile" || echo .local/share/blockodile)/bin/blockodile"
 bash "$ROOT/test/update.sh" && ok "update from main" || bad "update from main"
 has "a repo copy asks your own install's" "($mine)" "$(inst env -u BLOCKODILE_BIN "$T/repo-copy/autopilot.sh" doctor 2>&1)"
-# The app bundle's bin/blockodile is brew's plain wrapper (the PATH's node, the caller's environment): never the hook a run carries.
-mkdir -p "$T/app/lib/agent" "$T/app/bin"; touch "$T/app/lib/blockodile.mjs"
-printf '#!/bin/sh\n' > "$T/app/bin/blockodile"; chmod +x "$T/app/bin/blockodile"
-cp -R "$ROOT/autopilot.sh" "$ROOT/hooks" "$ROOT/prompts" "$ROOT/providers" "$T/app/lib/agent/"
-has "an app bundle's engine asks your own install's too" "($mine)" "$(inst env -u BLOCKODILE_BIN "$T/app/lib/agent/autopilot.sh" doctor 2>&1)"
 [ -d "$T/home/.local/state/blockodile/items" ] && ok "the installed engine keeps its state in your home" || bad "the installed engine keeps its state in your home"
 [ ! -e "$T/inst/lib/agent/.state" ] && ok "never in the install folder" || bad "never in the install folder"
 has "its config is yours too" "$T/home/.config/blockodile/config.env" "$(inst "$T/inst/lib/agent/autopilot.sh" doctor 2>&1)"

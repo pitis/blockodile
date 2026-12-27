@@ -1,6 +1,7 @@
 {
-  "name": "Blockodile TypeScript workspace",
+  "name": "Blockodile workspace",
   "image": "node:24-bookworm",
+  "features": { "ghcr.io/devcontainers/features/rust:1": { "version": "1.97.1" } },
   "remoteUser": "node",
   "remoteEnv": {
     "PATH": "/home/node/.local/bin:${containerEnv:PATH}"

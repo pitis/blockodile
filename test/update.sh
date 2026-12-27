@@ -10,14 +10,14 @@ has() { case "$3" in *"$2"*) echo "ok   $1" ;; *) echo "FAIL $1: no [$2] in [$3]
 state="$t/it's state"; cli="$t/home/an install"; agent="$cli/lib/agent"
 mkdir -p "$agent" "$cli/bin" "$t/home/.blockodile" "$t/main/prompts"
 cp -R "$root/autopilot.sh" "$root/hooks" "$root/prompts" "$root/providers" "$agent/"
-echo old > "$cli/lib/blockodile.mjs"; echo n > "$cli/node"; echo w > "$cli/bin/blockodile"; chmod +x "$cli/node"
+echo old > "$cli/lib/blockodile"; echo w > "$cli/bin/blockodile"
 echo '{}' > "$t/home/.blockodile/rules.json"
 
 # A stand-in for main: its Makefile installs what it holds, and says how it was called.
 cat > "$t/main/Makefile" <<MAKE
 build-terminal:
 	@test "\$\$HOME" != "$t/home"
-	mkdir -p apps/cli/dist && cp bundle apps/cli/dist/blockodile.mjs
+	mkdir -p apps/cli/dist && cp bundle apps/cli/dist/blockodile
 	@if [ -e "$t/meddle" ]; then echo x >> "$agent/prompts/review.md"; fi
 	@if [ -e "$t/garble" ]; then echo '{' > "$state/items/zz.json"; fi
 	@if [ -e "$t/blank" ]; then : > "$state/items/zz.json"; fi
@@ -25,7 +25,7 @@ build-terminal:
 install-terminal:
 	@ls -d "$state/disk.lock" "$state/tick.lock" > "$t/locks"
 	@test ! -t 0 && test -z "\$\$NODE_OPTIONS" && test "\$\$HOME" = "$t/home"
-	cp apps/cli/dist/blockodile.mjs "$cli/lib/blockodile.mjs"
+	cp apps/cli/dist/blockodile "$cli/lib/blockodile"
 	cp prompts/review.md "$agent/prompts/review.md"
 	@if [ -e "$t/slip" ]; then echo x >> "$agent/prompts/review.md"; fi
 	@if [ -e "$t/loosen" ]; then echo '{"x":1}' > "$t/home/.blockodile/rules.json"; fi
@@ -41,7 +41,7 @@ unset BLOCKODILE_RUN HERDR_MOD_DIR
 : > "$FAKE_LOG"
 A() { "$agent/autopilot.sh" "$@"; }
 waiting() { A json | jq -r '.guards.changed | join(" ")'; }
-bundle() { cat "$cli/lib/blockodile.mjs"; }
+bundle() { cat "$cli/lib/blockodile"; }
 A trust-guards >/dev/null
 
 said="$(A update 2>&1)"; is "an update of what you merged succeeds" 0 "$?"
@@ -99,10 +99,10 @@ has "they wait for you" "$t/home/.blockodile/rules.json" "$(waiting)"
 rm "$t/loosen"; A trust-guards >/dev/null
 touch "$t/slip"; said="$(A update 2>&1)"; is "nor is an engine file that isn't as main has it" 1 "$?"
 has "it names that one" "prompts/review.md" "$said"
-is "and only an approval clears it" "$cli/lib/blockodile.mjs prompts/review.md" "$(echo again > "$cli/lib/blockodile.mjs"; waiting)"
+is "and only an approval clears it" "$cli/lib/blockodile prompts/review.md" "$(echo again > "$cli/lib/blockodile"; waiting)"
 rm "$t/slip"; A trust-guards >/dev/null
 
-mv "$t/main" "$t/gone"; echo kept > "$cli/lib/blockodile.mjs"; A trust-guards >/dev/null
+mv "$t/main" "$t/gone"; echo kept > "$cli/lib/blockodile"; A trust-guards >/dev/null
 A update >/dev/null 2>&1; is "GitHub out of reach: nothing is installed" "1 kept" "$? $(bundle)"
 is "nor waits" "" "$(waiting)"
 mv "$t/gone" "$t/main"; git -C "$t/main" tag main; git -C "$t/main" branch -m main trunk

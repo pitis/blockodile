@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [extension, chrome, native-messaging, popup, heroui-vue]
 created: 2026-12-03
-updated: 2026-12-19
+updated: 2026-12-27
 sources:
   [
     apps/extension/wxt.config.ts,
@@ -11,9 +11,9 @@ sources:
     apps/extension/entrypoints/popup/App.vue,
     apps/extension/lib/panel.ts,
     apps/extension/assets/style.css,
-    apps/cli/src/main.ts,
-    apps/cli/src/native-host.ts,
-    apps/cli/src/commands/apply.ts,
+    apps/cli/rust/src/cli.rs,
+    apps/cli/rust/src/host.rs,
+    apps/cli/rust/src/apply.rs,
     packages/core/src/extension.ts,
     docs/superpowers/plans/2026-12-03-browser-extension.md,
   ]
@@ -57,8 +57,8 @@ Widening either disables the installed extension until the person approves it ag
 ## How the popup reaches Autopilot
 
 Native messaging, **one message per process**. Each `sendNativeMessage` makes Chrome start
-`blockodile` with the caller's origin as `argv[0]` (`main.ts`): another origin is refused. The host
-(`native-host.ts`) reads one framed message (a 4-byte little-endian length, then JSON, at most
+`blockodile` with the caller's origin as `argv[0]` (`cli.rs`): another origin is refused. The host
+(`host.rs`) reads one framed message (a 4-byte little-endian length, then JSON, at most
 64 KiB), writes one reply and exits. It answers three requests (core's `hostRequestSchema`, strict):
 
 - `state`: the engine's `json`, slimmed (`slimState`).
@@ -138,7 +138,7 @@ with the real engine, nothing installed, and opened `chrome-extension://<id>/pop
 - **Branded Google Chrome ignores `--load-extension`.** Use Playwright's Chromium (`channel:
   'chromium'`, headless works) with `--disable-extensions-except` and `--load-extension`.
 - **Its native-messaging folder is the profile's**: `<user-data-dir>/NativeMessagingHosts/`. A host
-  manifest there, pointing at a wrapper that runs `apps/cli/dist/blockodile.mjs` with
+  manifest there, pointing at a wrapper that runs `apps/cli/dist/blockodile` with
   `BLOCKODILE_ROOT`, `BLOCKODILE_HOME`, `AUTOPILOT_STATE` and `AUTOPILOT_CONFIG` in scratch,
   works without writing anything under `~/Library`.
 - **The running item needs a live pid**: `autopilot.sh json` marks a running item whose pid is gone

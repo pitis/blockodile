@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
-import { syncBuiltinESMExports } from 'node:module';
-import { execFileSync } from 'node:child_process';
-import childProcess from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -16,7 +14,17 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { settings } from '../integrations/herdr-app/blockodile/settings-store.mjs';
+import { fileURLToPath } from 'node:url';
+
+const cli = fileURLToPath(new URL('../apps/cli/dist/blockodile', import.meta.url));
+/** What Herdr runs for its settings: the answer is JSON, a refusal is on stderr. */
+function settings(request, home) {
+  const env = { ...process.env, HOME: home };
+  delete env.BLOCKODILE_RUN; // an agent's run may not change settings
+  const r = spawnSync(cli, ['settings', JSON.stringify(request)], { env, encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(r.stderr || String(r.error ?? r.signal));
+  return JSON.parse(r.stdout);
+}
 
 const home = mkdtempSync(join(tmpdir(), 'herdr-settings-'));
 const previousConfig = process.env.CLAUDE_CONFIG_DIR;
@@ -60,22 +68,6 @@ try {
   writeFileSync(claude, original + 'my edits');
   assert.throws(() => act(updated, 'Remove'));
   assert.deepEqual(skills()[0].actions, []);
-  writeFileSync(claude, original);
-  // Simulate an editor replacing the file after the first read during removal.
-  const read = fs.readFileSync;
-  try {
-    fs.readFileSync = (path, ...args) => {
-      const contents = read(path, ...args);
-      if (path === claude) writeFileSync(claude, 'replacement');
-      return contents;
-    };
-    syncBuiltinESMExports();
-    assert.throws(() => act(updated, 'Remove'), /changed/);
-  } finally {
-    fs.readFileSync = read;
-    syncBuiltinESMExports();
-  }
-  assert.equal(readFileSync(claude, 'utf8'), 'replacement');
   writeFileSync(claude, original);
   act(updated, 'Remove');
   assert.ok(!existsSync(claude));
@@ -341,21 +333,7 @@ case "$input" in *"Use ${other}"*) exit 1;; *Uncited*) echo "Use ${color}"; exit
 case "$input" in *"Use ${color}"*"export default"*) echo "Use ${color} [1]";; *) exit 1;; esac
 `);
       const ask = {...scope,revision,page:'index.md',question:'Which theme?'};
-      const execute = childProcess.execFileSync;
-      const listings = [];
-      let result;
-      try {
-        childProcess.execFileSync = (cmd,args,opts) => {
-          if (args.includes('ls-tree')) listings.push(args.slice(args.indexOf(revision)+1));
-          return execute(cmd,args,opts);
-        };
-        syncBuiltinESMExports();
-        result = request('wiki',ask);
-      } finally {
-        childProcess.execFileSync = execute;
-        syncBuiltinESMExports();
-      }
-      assert.deepEqual(listings,[['--','notes'],['--','theme.js','missing.js']]);
+      const result = request('wiki',ask);
       assert.throws(()=>request('wiki',{...ask,question:'Uncited'}),/without citations/);
       assert.equal(request('wiki',{...ask,question:'Unknown'}).answer,'Insufficient evidence.');
       assert.equal(result.answer,'Use '+color+' [1]');

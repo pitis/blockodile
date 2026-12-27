@@ -40,7 +40,7 @@ if report acme/web-api#8 2>/dev/null; then exit 1; fi
 mkdir -p "$t/lib/agent" "$t/bin"
 cp "$root/autopilot.sh" "$t/lib/agent/"
 cp -R "$root/hooks" "$root/prompts" "$root/providers" "$t/lib/agent/"
-touch "$t/lib/blockodile.mjs" "$t/lib/terminal-pr" "$t/bin/blockodile"
+touch "$t/lib/blockodile" "$t/lib/terminal-pr" "$t/bin/blockodile"
 chmod +x "$t/lib/terminal-pr" "$t/bin/blockodile"
 export BLOCKODILE_BIN="$t/bin/blockodile"
 printf 'CODE_HOST=github\nREPOS=acme/web\nWORKSPACE="%s/work"\n' "$t" > "$AUTOPILOT_CONFIG"

@@ -2,30 +2,20 @@
   "name": "@blockodile/cli",
   "private": true,
   "type": "module",
-  "bin": {
-    "blockodile": "dist/blockodile.mjs"
-  },
-  "files": [
-    "dist"
-  ],
   "engines": {
     "node": ">=24"
   },
   "scripts": {
-    "build": "tsdown",
+    "build": "make -C ../.. build-cli",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint .",
-    "test": "vitest run --testTimeout=30000"
+    "test": "(cd rust && CARGO_TARGET_DIR=target cargo build --release --locked --bins --examples) && vitest run --testTimeout=30000"
   },
   "devDependencies": {
-    "@types/node": "^26.6.12",
-    "tsdown": "^0.23.10",
-    "vitest": "^5.1.2",
-    "luxon": "^3.7.2",
+    "@blockodile/core": "workspace:*",
     "@types/luxon": "^3.7.6",
-    "zod": "^4.6.7"
-  },
-  "dependencies": {
-    "@blockodile/core": "workspace:*"
+    "@types/node": "^26.6.12",
+    "luxon": "^3.7.2",
+    "vitest": "^5.1.2"
   }
 }

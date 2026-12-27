@@ -3,15 +3,15 @@ type: architecture
 project: blockodile
 tags: [cli, hooks, globs, traps]
 created: 2026-12-13
-updated: 2026-12-21
-sources: [apps/cli/src/evaluate.ts, apps/cli/src/evaluate.test.ts, apps/cli/src/shell.ts]
+updated: 2026-12-27
+sources: [apps/cli/rust/src/glob.rs, apps/cli/rust/src/evaluate.rs, apps/cli/test/evaluate.test.ts, apps/cli/rust/src/shell.rs]
 ---
 
 # How the hook reads a bracket class
 
 The hook judges every word of a command as a possible file pattern
 ([[wiki/architecture/cli|CLI and agent hooks]]). A word with a bracket class (`[…]`) names
-different files in different readers, so `widenClasses` in `evaluate.ts` reads it every way a
+different files in different readers, so `widen_classes` in `glob.rs` reads it every way a
 reader may, each class the matchers could take differently turned into `?` (a superset), and each
 reading is judged like any glob (#18, #23). Each line below was checked in zsh 5.9, bash 5.3,
 /bin/bash 3.2, macOS `find` and git 2.54.
@@ -87,7 +87,7 @@ reading is judged like any glob (#18, #23). Each line below was checked in zsh 5
 - **`find -path` and a git pathspec let `?`, `*` and a class stand for a `/`** (`.ssh?id_rsa`
   and `.ssh[/]id_rsa` name `.ssh/id_rsa` there; the 56 above). The hook reads a word as a shell
   expands it. A command that walks a folder above a protected one is the shortcut at `judge` in
-  `evaluate.ts`.
+  `evaluate.rs`.
 - **A quoted pattern that is a class holding a `/`, then `*`** (`find . -name '[^/]*'`,
   `git ls-files '[a-z/]*'`) is `?*` in the wide reading, which names every file of the folder: a
   block where the folder holds a protected dotfile. Since #25 a grep, rg or jq program is no

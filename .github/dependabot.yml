@@ -17,3 +17,10 @@ updates:
     groups:
       terminal-pr:
         update-types: [minor, patch]
+  - package-ecosystem: cargo
+    directory: /apps/cli/rust
+    schedule:
+      interval: weekly
+    groups:
+      cli:
+        update-types: [minor, patch]

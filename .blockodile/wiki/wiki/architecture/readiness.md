@@ -6,9 +6,9 @@ created: 2026-12-15
 updated: 2026-12-27
 sources:
   [
-    apps/cli/src/readiness.ts,
+    apps/cli/rust/src/readiness.rs,
     apps/cli/test/integration/repository.test.ts,
-    apps/cli/src/commands/readiness.ts,
+    apps/cli/rust/src/report.rs,
     apps/cli/test/fixtures/readiness-report.json,
     apps/desktop/src/readiness.rs,
     apps/desktop/src/project_page.rs,
@@ -183,7 +183,7 @@ Board; the kept report is read when the page opens, until one is held.
 - **The CLI's JSON and the window's structs meet in one file**,
   `apps/cli/test/fixtures/readiness-report.json`, a real `--json` of a small monorepo: the CLI's
   test holds its output to it and the window's parser test reads it. When the report changes:
-  `UPDATE_FIXTURE=1 pnpm vitest run src/commands/readiness.test.ts`, then `pnpm format`.
+  `UPDATE_FIXTURE=1 pnpm vitest run test/readiness-command.test.ts` in `apps/cli`, then `pnpm format`.
 
 ## Not built
 
@@ -199,7 +199,7 @@ non-ignored files. A stray manifest can change which apps the checker sees.
 
 GitHub runs no checks since 2026-12-27: its macOS machines were often never free, which left pull requests red
 with nothing run. `make check` before a push is the gate. No Gitleaks scan or coverage minimum in core runs any more
-(`pnpm --filter @blockodile/core test:coverage` by hand). Without CI this repository scores Level 3, not 4. The dev container sets up the TypeScript workspace only.
+(`pnpm --filter @blockodile/core test:coverage` by hand). Without CI this repository scores Level 3, not 4. The dev container has Node and Rust.
 The desktop and full engine suite still need macOS.
 
 ## Unverified

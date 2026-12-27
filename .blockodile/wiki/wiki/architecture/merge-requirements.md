@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [herdr, qa, merge, pull-request, review]
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-27
 sources:
   [
     apps/terminal-pr/src/requirements.rs,
@@ -11,7 +11,7 @@ sources:
     autopilot.sh,
     integrations/herdr-app/blockodile/reviews.js,
     integrations/herdr-app/blockodile/settings.js,
-    integrations/herdr-app/blockodile/settings-store.mjs,
+    apps/cli/rust/src/settings.rs,
     test/herdr-console.sh,
   ]
 ---

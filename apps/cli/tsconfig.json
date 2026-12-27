@@ -1,12 +1,12 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    // tsdown bundles; tsc only typechecks. The workspace packages are extensionless TS source.
+    // Vitest runs the tests; tsc only typechecks. The workspace packages are extensionless TS source.
     "noEmit": true,
     "module": "esnext",
-    "lib": ["ES2023", "DOM"], // the shared fetcher names fetch's DOM types
+    "lib": ["ES2023"],
     "moduleResolution": "bundler",
     "types": ["node"]
   },
-  "include": ["src", "test", "tsdown.config.ts", "vitest.config.ts"]
+  "include": ["test", "vitest.config.ts"]
 }

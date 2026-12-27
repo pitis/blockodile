@@ -44,7 +44,7 @@ flags, so the page re-renders only when one flips. Phones get a portrait frame w
 the shell.
 
 The window is an HTML and CSS likeness with made-up content; the commands, file paths, rule names
-and the hook's messages are the CLI's own (`apps/cli`, `packages/core`).
+and the hook's messages are the CLI's own (`apps/cli/rust`).
 
 ## Calls to action
 

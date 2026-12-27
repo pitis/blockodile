@@ -3,15 +3,15 @@ type: architecture
 project: blockodile
 tags: [autopilot, wiki, prompts, cli]
 created: 2026-12-15
-updated: 2026-12-17
+updated: 2026-12-27
 sources:
   [
     autopilot.sh,
     prompts/wiki.md,
     prompts/ticket.md,
     config.example.env,
-    apps/cli/src/commands/agent.ts,
-    apps/cli/src/main.ts,
+    apps/cli/rust/src/engine.rs,
+    apps/cli/rust/src/cli.rs,
     test/run.sh,
     "#49",
   ]

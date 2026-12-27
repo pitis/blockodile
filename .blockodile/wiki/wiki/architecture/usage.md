@@ -3,8 +3,8 @@ type: architecture
 project: blockodile
 tags: [desktop, cli, autopilot, usage, cost]
 created: 2026-12-14
-updated: 2026-12-14
-sources: [autopilot.sh, apps/desktop/src/usage.rs, apps/cli/src/commands/agent.ts]
+updated: 2026-12-27
+sources: [autopilot.sh, apps/desktop/src/usage.rs, apps/cli/rust/src/engine.rs]
 ---
 
 # Usage: runs, PRs and cost per project
