@@ -20,7 +20,8 @@ takeover from deleting files. Tracker tickets and PRs stay on their respective p
 Readiness opens the saved report and offers a fresh check. Wiki browses the checkout’s
 configured wiki pages (default `.blockodile/wiki`) and links to AutoWiki in Readiness.
 The selected page compares its frontmatter source paths against the checked-out HEAD since
-its `generatedCommit` (falling back to the index’s record). A changed source makes it stale.
+its `generatedCommit` (falling back to the index’s record), or since the page's own last commit
+when that is newer. A changed source makes it stale.
 Unrelated commits leave it current. Missing or divergent history and no usable sources give
 unknown. Reopen or refresh after switching branches. AutoWiki queues a PR after confirmation.
 Reviews groups Markdown changes under that Wiki root in a Wiki tab, with links to the PR

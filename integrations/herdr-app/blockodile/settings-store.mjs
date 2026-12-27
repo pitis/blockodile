@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const ensure = (ok, message) => {
@@ -164,7 +164,11 @@ function wikiSources(meta) {
       : list
           .split('\n')
           .filter((s) => /^\s*-\s+/.test(s))
-          .map((s) => s.trim().slice(1));
+          .map((s) => s.trim().slice(1).trim())
+          // Without the comment after it.
+          .map(
+            (s) => /^(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')/.exec(s)?.[0] ?? s.replace(/\s+#.*$/, ''),
+          );
   return values
     .map((s) =>
       s
@@ -176,16 +180,16 @@ function wikiSources(meta) {
     .filter(
       (s) =>
         s &&
-        !/^[#/]|[:*?[\]\\\p{Cc}]/u.test(s) &&
+        !/^[#/]|[:*?\\\p{Cc}]/u.test(s) &&
         !s.split('/').some((p) => !p || p === '.' || p === '..'),
     );
 }
 
-function wikiFreshness(folder, body, index) {
+function wikiFreshness(folder, file, body, index) {
   const meta = frontmatter(body);
   const recorded = (s) => /^generatedCommit:[ \t]*(.*)$/m.exec(s)?.[1].trim();
   const raw = recorded(meta) ?? recorded(frontmatter(index));
-  const commit = /^(['"]?)([a-f0-9]{40})\1$/.exec(raw)?.[2] || null;
+  let commit = /^(['"]?)([a-f0-9]{40})\1$/.exec(raw)?.[2] || null;
   const unknown = { state: 'unknown', commit, changes: [] };
   const sources = [...new Set(wikiSources(meta))];
   if (!commit || !sources.length || sources.length > 500) return unknown;
@@ -199,6 +203,20 @@ function wikiFreshness(folder, body, index) {
   try {
     const head = git('rev-parse', '--verify', 'HEAD').trim();
     git('merge-base', '--is-ancestor', commit, head);
+    // A page changed after the wiki was generated, as a ticket does with its sources, counts from that change.
+    const page = relative(folder, file);
+    const updated = git(
+      '--literal-pathspecs',
+      'rev-list',
+      '-1',
+      `${commit}..${head}`,
+      '--',
+      page,
+    ).trim();
+    if (updated) {
+      git('merge-base', '--is-ancestor', commit, updated);
+      commit = updated;
+    }
     const changes = git(
       '--literal-pathspecs',
       'diff',
@@ -251,7 +269,7 @@ function wiki(folder, root, requested, listOnly) {
     page !== 'index.md' && pages.includes('index.md') && lstatSync(index).size <= 512 * 1024
       ? readFileSync(index, 'utf8')
       : '';
-  return { pages, page, body, freshness: wikiFreshness(folder, body, record) };
+  return { pages, page, body, freshness: wikiFreshness(folder, file, body, record) };
 }
 
 const skillBody = `---

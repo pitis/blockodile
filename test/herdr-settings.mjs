@@ -230,6 +230,29 @@ try {
   index(baseline);
   writeFileSync(join(folder,'docs/notes/page.md'),'---\nsources: ["#12", https://github.com/example/shop/pull/12]\n---\n');
   assert.equal(freshness().state,'unknown');
+  // A bracketed path is a file's name, and a comment after an entry is not.
+  git('checkout','-qb','routes',baseline);
+  mkdirSync(join(folder,'app/[slug]'),{recursive:true});
+  writeFileSync(join(folder,'app/[slug]/page.tsx'),'initial');
+  git('add','app');
+  git('commit','-qm','route');
+  const routes = git('rev-parse','HEAD');
+  index(routes);
+  writeFileSync(join(folder,'app/[slug]/page.tsx'),'changed');
+  git('commit','-qam','route changed');
+  for(const sources of ['["app/[slug]/page.tsx", source.js]','[app/[slug]/page.tsx, source.js]',
+    '\n  - app/[slug]/page.tsx # the route\n  - source.js','\n  - "app/[slug]/page.tsx" # the route\n  - source.js']) {
+    writeFileSync(pageFile,`---\nsources: ${sources}\n---\n`);
+    assert.deepEqual(freshness(),{state:'stale',commit:routes,changes:['app/[slug]/page.tsx']},sources);
+  }
+  // A page updated with its sources, after the wiki was generated, is current from that commit on.
+  git('add','docs/notes/page.md');
+  git('commit','-qm','page updated');
+  const pageCommit = git('rev-parse','HEAD');
+  assert.deepEqual(freshness(),{state:'current',commit:pageCommit,changes:[]});
+  writeFileSync(join(folder,'source.js'),'changed again');
+  git('commit','-qam','source again');
+  assert.deepEqual(freshness(),{state:'stale',commit:pageCommit,changes:['source.js']});
   symlinkSync(home,join(folder,'linked'));
   assert.throws(()=>request('wiki',{wikiDirByRepo:'example/shop=linked/shop'}),/directory/);
   assert.throws(()=>request('wiki',{wikiDirByRepo:'example/shop=../outside'}),/folder/);
