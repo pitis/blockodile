@@ -776,3 +776,7 @@ Approving another setting during a run works again, and removing the saved sessi
 ## [2026-12-27 04:45] fix | A ticket's checks no longer start Xcode for every git call
 
 #63 failed twice on a test that passes outside the ticket sandbox: its code gives git 3 seconds, and each `/usr/bin/git` in the sandbox started `xcodebuild` first. That test took 149 s there and now takes 1 s ([[wiki/architecture/autopilot-settings|engine settings]]).
+
+## [2026-12-27 04:15] chore | GitHub runs no checks
+
+The owner had both workflows removed: GitHub's macOS machines were often never free, so pull requests waited 20 minutes and ended red with nothing run. `make check` before a push is the gate. The Gitleaks scan and core's coverage minimum went with them ([[wiki/architecture/readiness|readiness]]).
