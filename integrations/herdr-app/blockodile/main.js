@@ -1491,6 +1491,10 @@ export default class Blockodile extends View {
                 this.prepareBuild(cx, ['retry', key], !!(interrupted || r.failure?.resume));
               }),
             );
+          if (status === 'failed' && local)
+            actions.child(
+              button('remove-' + key, 'Remove', (cx) => this.previewRemoval(cx, local)),
+            );
           if (r.flow?.number || running || ['flagged', 'failed'].includes(status))
             content.child(actions);
         }
@@ -1574,7 +1578,7 @@ export default class Blockodile extends View {
           if (queue) {
             if (pos)
               actions.child(button('act-Pause', 'Pause', (cx) => this.load(cx, ['pause', key])));
-            if (local)
+            if (local && !(card && status === 'failed'))
               actions.child(button('act-Remove', 'Remove', (cx) => this.previewRemoval(cx, local)));
           }
         }

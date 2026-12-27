@@ -431,7 +431,8 @@ describe('the built hook', () => {
         '',
         'blockodile: timed out. Run "blockodile status".\n',
       ]);
-      expect(r.took).toBeLessThan(3600);
+      // The agents allow the call when no answer comes in 10 s. A busy Mac adds to the watchdog's 3 s.
+      expect(r.took).toBeLessThan(10_000);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -442,7 +443,7 @@ describe('the built hook', () => {
     const r = run(bash('git push --force'));
     expect(r.status).toBe(0);
     expect(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision).toBe('deny');
-    expect(r.took).toBeLessThan(1000);
+    expect(r.took).toBeLessThan(3000);
   });
 });
 

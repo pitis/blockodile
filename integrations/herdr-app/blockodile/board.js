@@ -163,9 +163,9 @@ export function kanban(panel, rows, visible, ui) {
         .rounded(8)
         .cursor_pointer()
         .hover((st) => st.bg(t.hover));
-      const local = panel.localTicket(r.key);
-      if (local) body.on_mouse_down('right', (_, cx) => panel.previewRemoval(cx, local));
-      if (!virtual)
+      if (!virtual) {
+        const local = panel.localTicket(r.key);
+        if (local) body.on_mouse_down('right', (_, cx) => panel.previewRemoval(cx, local));
         body
           .id('row-' + indices.get(r))
           .tab_index(indices.get(r) + 1)
@@ -174,7 +174,7 @@ export function kanban(panel, rows, visible, ui) {
           })
           .on_mouse_down('left', (e) => begin(r, e))
           .on_click((_, cx) => select(r.key, cx));
-      else body.h_full().overflow_hidden();
+      } else body.h_full().overflow_hidden();
       const heading = line().child(
         text(virtual && selected ? r.key : String(r.key).replace(/^[^/]+\//, ''), t.muted, 12)
           .font_medium()
@@ -335,7 +335,12 @@ export function kanban(panel, rows, visible, ui) {
               ),
           )
             .track_scroll(handle)
-            .on_item_click(activate),
+            .on_item_click(activate)
+            .on_item_secondary_click((key, _, cx) => {
+              if (!key.startsWith('ticket:')) return;
+              const local = panel.localTicket(key.slice(7));
+              if (local) panel.previewRemoval(cx, local);
+            }),
         )
         .child(Scrollbar.vertical(id).absolute().inset_0());
       lane.child(stack);

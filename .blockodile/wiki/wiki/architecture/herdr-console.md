@@ -14,6 +14,7 @@ sources: [providers/tickets/github.sh, hooks/provider-failure.sh, test/provider-
 After a merge, `blockodile update` does both from GitHub's `main` with no guard approval
 ([[wiki/decisions/2026-12-26-update-from-main|update from main]]).
 Open Blockodile Queue from Search or run. The project comes from the space's Git origin.
+A failed ticket's Queue card shows Remove next to Retry.
 Remove opens the [[wiki/architecture/disk-use|local removal preview]] from Queue, Board details,
 a ticket right-click, or `remove @1` in the terminal. The confirmation distinguishes closing a
 takeover from deleting files. Tracker tickets and PRs stay on their respective pages.
@@ -54,6 +55,10 @@ Blockodile in its own session. The saved workspace ID and label must match. Exis
 are reused and only new panes receive commands. Agent runs stay in Autopilot.
 
 Board keeps the ticket, search and column handles when a workflow opens another view.
+Columns with more than ten cards use Herdr's virtual list. Herdr rejects event handlers
+inside its row renderer, so `board.js` handles clicks and right-clicks on the list using
+the ticket key. A row with a local run used to register its own right-click handler,
+which could leave the column blank (#140, `test/herdr-app.mjs`).
 **Add to queue** on the Board sends `add <link>`: the ticket waits in Queue. With Autopilot on it starts when its
 turn comes. With Autopilot off, **Start** in Queue runs it. From there it needs no click until its pull request is
 open (#128). Start, Resume, Continue, Pause, Retry and Run QA act on the click. Low disk space still asks, as does a Retry that throws away saved work.

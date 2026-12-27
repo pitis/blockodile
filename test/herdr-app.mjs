@@ -6,6 +6,23 @@ const labels = [];
 const mouse = new Map();
 const buttons = new Map();
 const scrolls = [];
+const lists = new Map();
+let renderingItem = false;
+globalThis.virtualList = (id, count, height, key, render) => {
+  const show = (start) => {
+    const end = Math.min(count, start + 6);
+    renderingItem = true;
+    try {
+      assert.equal(render({ start, end }).length, end - start);
+      return Array.from({ length: end - start }, (_, i) => key(start + i));
+    } finally {
+      renderingItem = false;
+    }
+  };
+  lists.set(id, show);
+  show(0);
+  return element().id(id);
+};
 globalThis.queueScroll = { scroll_to_item: index => scrolls.push(index), release() {} };
 function element() {
   let id;
@@ -14,6 +31,8 @@ function element() {
     {
       get: (_, method) =>
         function (value, handler) {
+          if (renderingItem) assert.doesNotMatch(String(method), /^on_/);
+          if (method === 'on_item_secondary_click') mouse.set('secondary:' + id, value);
           if (String(method).includes('mouse')) mouse.set(method + ':' + id, handler ?? value);
           if (method === 'on_size_change') mouse.set('size:'+id,value);
           if (method === 'child' && typeof value === 'string') labels.push(value);
@@ -44,7 +63,7 @@ globalThis.element = element;
 const mocks = {
   'gpui-base':
     'export const ScrollHandle={new:()=>globalThis.queueScroll};' +
-    'export const TextView={markdown:(id,s)=>h_flex().child(s)},VirtualListScrollHandle={new:()=>({offset:()=>({y:304}),release(){},scroll_to_item(){}})}, Scrollbar={vertical:globalThis.element}, v_virtual_list=(id,count,height,key,render)=>{render({start:0,end:Math.min(count,6)});return h_flex().id(id);}, h_flex = globalThis.element, v_flex = h_flex, InputState={new:(opts)=>globalThis.makeField(opts)}, Input={new:h_flex}, Textarea=Input, TextareaState=InputState, Popup=Input;',
+    'export const TextView={markdown:(id,s)=>h_flex().child(s)},VirtualListScrollHandle={new:()=>({offset:()=>({y:304}),release(){},scroll_to_item(){}})}, Scrollbar={vertical:globalThis.element}, v_virtual_list=globalThis.virtualList, h_flex = globalThis.element, v_flex = h_flex, InputState={new:(opts)=>globalThis.makeField(opts)}, Input={new:h_flex}, Textarea=Input, TextareaState=InputState, Popup=Input;',
   'gpui-kit': 'export class View {} export const div = globalThis.element, svg=div;',
   herdr:
     'export const checking=()=>false, theme=()=>({background:"#151515"}), exec=async(cmd,args)=>cmd.endsWith("/git")?globalThis.git(args):args[0]==="readiness"?globalThis.readiness(args):args[0]==="processes"?globalThis.setup(args):cmd.endsWith("/python3")?globalThis.lab(args):cmd.endsWith("/node")?globalThis.store(JSON.parse(args[1])):args[2]==="checks"?({code:0,stdout:globalThis.required||"[]"}):({code:0,stdout:JSON.stringify({pid:52,path:"/home/dev/.local/state/blockodile/herdr-qa/result-test"})}), readTextFile=async path=>globalThis.qaResult, run=(...a)=>globalThis.commands.push(a),settings=()=>({}),spaces=()=>globalThis.spaces,focused=()=>({pane:1}), home=()=>"/home/dev", panes=()=>globalThis.panes, props=()=>null, window=null;',
@@ -677,6 +696,34 @@ assert.ok(labels.includes('Still available'));
 assert.ok(labels.some((label) => label.includes('Could not read thread')));
 await click('ticket-close');
 assert.equal(panel.selected, null);
+// Herdr rejects event handlers during layout, including on completed local tickets.
+const done = Array.from({ length: 43 }, (_, i) => ({
+  key: 'one/a#' + (101 + i), title: 'Finished ' + i, status: 'Done', done: true,
+}));
+panel.setBoard(done);
+const localDone = { kind: 'ticket', id: 'finished', key: done.at(-1).key, status: 'done' };
+panel.data.items.push(localDone);
+panel.render(cx);
+const showDone = lists.get('stack-Done-all');
+labels.length = 0;
+let lastKey;
+for (let start = 0; start < done.length; start += 6) lastKey = showDone(start).at(-1);
+assert.deepEqual(labels.filter(x => x.startsWith('Finished ')), done.map(row => row.title));
+mouse.get('item:stack-Done-all')(lastKey, cx);
+await task;
+assert.equal(panel.selected, localDone.key);
+panel.render(cx);
+const originalPreviewRemoval = panel.previewRemoval;
+const previews = [];
+panel.previewRemoval = (_, ticket) => previews.push(ticket);
+const secondaryClick = mouse.get('secondary:stack-Done-all');
+secondaryClick(lists.get('stack-Done-all')(0)[0], {}, cx);
+assert.deepEqual(previews, []);
+secondaryClick(lastKey, {}, cx);
+assert.deepEqual(previews, [localDone]);
+panel.previewRemoval = originalPreviewRemoval;
+panel.data.items.pop();
+await click('ticket-close');
 const savedBoard = panel.board;
 
 let resolveBoard,
