@@ -1167,6 +1167,7 @@ source_text() {
     chat|plan|process-edit) cat "$STATE/requests/$1" ;;
     ticket) provider tickets show "$(get "$1" .key)" | jq -r '.text // empty' ;;
     fix) case "$(get "$1" .followup)" in
+        qa) get "$1" .qaFailures ;;
         ci) echo "GitHub Actions failed at head $(get "$1" .sha)." ;;
         conflict) echo "The PR has merge conflicts with its base at head $(get "$1" .sha)." ;;
         sync) echo "You asked to merge it, and its head $(get "$1" .sha) is $(get "$1" .behind) commits behind $(get "$1" .base) at $(get "$1" .baseTip)." ;;
@@ -1564,7 +1565,7 @@ render_prompt() {
   # A ticket of a project's own tracker is that project's.
   [ "$kind" = ticket ] && [ -n "$(get "$id" .repo)" ] && repos="$(get "$id" .repo)"
   # A fix round on red CI or a conflict, or on a review's own findings (#16).
-  case "$(get "$id" .followup)" in ci|conflict|sync) kind="$(get "$id" .followup)" ;; findings) kind=fix-findings ;; esac
+  case "$(get "$id" .followup)" in ci|conflict|sync) kind="$(get "$id" .followup)" ;; findings|qa) kind=fix-findings ;; esac
   [ -f "$STATE/PAUSED" ] && moved=off
   [ -n "$CODE_HOST" ] && [ -f "$HERE/providers/code/$CODE_HOST.md" ] && guide="$(cat "$HERE/providers/code/$CODE_HOST.md")"
   local destinations="${3-}"
@@ -2445,8 +2446,9 @@ codex_ticket() {
   [ "$(get "$id" .status)" = "$status" ] || return
   if [ "$status" = done ] && [ -n "$url" ]; then
     provider tickets review "$ticket_key" >/dev/null || log "$id: review column update failed"
-    # Board transition only. The ticket already used its review before publishing.
+    # Register the patch review without dispatching a second reviewer.
     put "$id" 'del(.deliverySource,.verified,.publication,.reviewDigest,.useProvider,.tried)'
+    screen_hook patch_reviewed "$id" "$repo" "${url##*/}"
   fi
   log "$id Codex $status: $why"
   ledger "$id" "$status"
@@ -2670,7 +2672,7 @@ work() {
   # A Review now run only reads: its findings go to the window, which posts one only when you say so.
   [ "$kind" = findings ] && denied+=("Bash(gh pr review*)" "Bash(gh pr comment*)" "Bash(gh pr merge*)" "Bash(gh issue comment*)" "Bash(gh auth token*)")
   # A round on a review's findings (#16) never approves its own PR.
-  [ "$(get "$id" .followup)" = findings ] && denied+=("Bash(gh pr review*)")
+  [[ "$(get "$id" .followup)" =~ ^(findings|qa)$ ]] && denied+=("Bash(gh pr review*)")
   # Nor approved, merged, closed or edited, and your token isn't read: it posts as you.
   [ "$kind" = mention ] && denied+=("Bash(gh pr review*)" "Bash(gh pr merge*)" "Bash(gh issue close*)" "Bash(gh issue edit*)" "Bash(gh auth token*)")
   local limit; limit="$(run_limit "$id")"
@@ -4045,6 +4047,7 @@ finalize() {
     fi
   fi
   [ "$(get "$id" .kind):$(get "$id" .followup)" = fix:findings ] && fixes_done "$id" "$result" "$status"
+  [ "$(get "$id" .kind):$(get "$id" .followup):$status" != fix:qa:done ] || auto_review "$(get "$id" .repo)" "$(get "$id" .number)" "$(get "$id" .manual)"
   [ "$(get "$id" .kind):$(get "$id" .followup):$status" = fix:sync:done ] && review_synced "$(get "$id" .repo)" "$(get "$id" .number)"
   # The run's time on its thread, to after everything posted for it (its note), kept past its record's next run.
   # shortcut: a line a run, never pruned; drop old lines if the file grows to matter.
@@ -4448,11 +4451,22 @@ save_findings() {
   skipped="$(jq -r '[.skipped[] | "/" + .] | join(", ")' <<<"$new")"
   [ -z "$skipped" ] || { put "$id" --arg s "$skipped" '.note = ((.note // "") + " · skills not run: " + $s)'; log "$id: skills not run: $skipped"; }
   [ "$(get "$id" .auto)" != true ] || review_next "$id"
+  if jq -e 'all(.findings[]; .state!="open")' "$f" >/dev/null; then
+    screen_hook screen_qa "$(get "$id" .repo)" "$(get "$id" .number)" "$f"
+  fi
+  return 0
 }
 
 # One of Autopilot's own PRs, from its pr-head: opened by you, on a branch Autopilot made (BRANCH_PREFIX, as its CI
 # rounds go by), in the repository itself. Only such a PR is reviewed by itself or gets a round's pushes (#16).
-own_pr() { jq -e --arg p "$BRANCH_PREFIX" '$p != "" and .mine == true and .fork == false and ((.branch // "") | startswith($p))' <<<"$1" >/dev/null 2>&1; }
+own_pr() {
+  jq -e '.mine == true and .fork == false' <<<"$1" >/dev/null || return 1
+  screen_hook managed_branch "$(jq -r '.branch // ""' <<<"$1")" "$(jq -r '.url // ""' <<<"$1")"
+}
+
+screen_hook() {
+  . "$HERE/hooks/screen-qa.sh" && "$@"
+}
 
 # A review of one of Autopilot's own PRs, by itself (#16), queued at the PR's head now: the whole diff the first time
 # (and on the window's Review again), then only what came since the last review. Never a draft or a PR that is over,
@@ -4620,7 +4634,7 @@ review_next() {
   local id="$1" repo n f fix
   repo="$(get "$id" .repo)"; n="$(get "$id" .number)"; f="$(findings_file "$repo" "$n")"; fix="fix-$(id_for "$repo")-$n"
   # Checked again where the round that pushes is written: never onto a branch Autopilot didn't make.
-  [ -n "$BRANCH_PREFIX" ] && [[ "$(get "$id" .branch)" == "$BRANCH_PREFIX"* ]] \
+  screen_hook managed_branch "$(get "$id" .branch)" "$(get "$id" .url)" \
     || { log "$id: $(get "$id" .branch) isn't a branch Autopilot made: no fix round, no summary"; return 0; }
   if jq -e --argjson max "$(review_rounds "$id")" '([.findings[] | select((.by | IN("claude","codex","both")) and .state == "open" and (.why // "") == "")] | length) > 0
       and ((.rounds | numbers | floor) // 0) < $max' "$f" >/dev/null 2>&1; then
@@ -4745,7 +4759,7 @@ summary_post() {
   local f body cid sum fix st="" t0 id token prior
   f="$(findings_file "$1" "$2")"; id="findings-$(id_for "$1")-$2"; fix="fix-$(id_for "$1")-$2"
   # Only on a branch Autopilot made, whatever the item's `auto` says (a resumed review skips work's own check).
-  [ -n "$BRANCH_PREFIX" ] && [[ "$(get "$id" .branch)" == "$BRANCH_PREFIX"* ]] || return 0
+  screen_hook managed_branch "$(get "$id" .branch)" "$(get "$id" .url)" || return 0
   [ -f "$f" ] && findings_ready "$f" "$id" || return 0
   # Nothing to say before a first review ended, one way or the other.
   jq -e '(.at // "") != "" or .failed != null' "$f" >/dev/null 2>&1 || return 0
@@ -5150,7 +5164,13 @@ review_evidence() {
     'select(.url==$url) | {head:(.head // ""), open:([.findings[]? | select(.state=="open")] | length), file:$file}' "$file" 2>/dev/null)"
   runs="$({ cat "$STATE"/items/*-"$2".json 2>/dev/null || :; } | jq -cs --arg r "$1" --argjson n "$2" \
     '[.[] | select((.kind | IN("review","findings")) and .repo==$r and .number==$n) | {sha:(.sha // ""), base:(.baseSha // ""), status, note:(.note // "")}]')" || return 1
-  jq -nc --argjson report "${report:-null}" --argjson runs "$runs" '($report // {head:"",open:0,file:""}) + {runs:$runs}'
+  local url="https://github.com/$1/pull/$2" ticket screen=null
+  ticket="$(screen_hook linked_ticket "$url")" || return 1
+  if [ -n "$ticket" ]; then
+    screen="$(jq -ce --arg u "$url" '.screenQA[$u] // {} | {head:(.head // ""),state:(.state // "")}' "$(item "$ticket")")" || return 1
+  fi
+  jq -nc --argjson report "${report:-null}" --argjson runs "$runs" --argjson screen "$screen" \
+    '($report // {head:"",open:0,file:""}) + {runs:$runs} + if $screen then {screen:$screen} else {} end'
 }
 
 local_workflow() {

@@ -792,3 +792,7 @@ The [[wiki/architecture/herdr-console|Herdr Board]] handles right-clicks on the 
 ## [2026-12-27 06:55] fix | Remove a failed ticket from its card, and a watchdog test that failed on a busy Mac
 
 A failed ticket's card in the [[wiki/architecture/herdr-console|Herdr Queue]] shows **Remove** next to **Retry**. Before, it took a click on the card or a right-click to find it. The hook's watchdog test allowed 3.6 s in all, and a busy Mac took 3.7 s: ticket #140 ran all its checks twice and then failed to push. It now allows 10 s, when the agents stop waiting for the hook and let the call through.
+
+## [2026-12-27 08:00] feature | Check ticket acceptance points after review
+
+[[wiki/architecture/qa|On-screen QA]] follows the reviewed commit through Queue and merge. The engine and terminal suites are optional (#149).

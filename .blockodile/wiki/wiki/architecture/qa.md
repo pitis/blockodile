@@ -3,9 +3,15 @@ type: architecture
 project: blockodile
 tags: [desktop, qa, merge, pull-request]
 created: 2026-12-15
-updated: 2026-12-15
+updated: 2026-12-27
 sources:
   [
+    hooks/screen-qa.sh,
+    hooks/screen-qa.py,
+    hooks/screen-view.js,
+    hooks/screen-fixtures.js,
+    integrations/herdr-app/blockodile/workflow.js,
+    apps/terminal-pr/src/requirements.rs,
     apps/desktop/src/qa.rs,
     apps/desktop/src/pr_view.rs,
     apps/desktop/src/pr.rs,
@@ -17,6 +23,20 @@ sources:
 ---
 
 # QA on a ticket's pull request
+
+## Herdr
+
+After a clean review (including a checked ticket patch), the engine runs Codex against
+the ticket and pinned diff. The native driver stages a unique copy of the mod with its
+starting page set before mounting. A separate sandboxed host uses synthetic data.
+Capture and cleanup check pane ownership. The QA comment links to the screenshot
+commit on `blockodile-qa/pr-<number>` and later runs edit the marked comment by ID.
+Live Herdr capture is **unverified**. Each ticket keeps `screenQA` by PR URL and head.
+Queue reads it and the installed helper requires it again at merge. Failed observations
+can start one QA fix per PR, counted in its findings file. Missing observations block merge.
+The suites in `.blockodile/qa.json` remain available by hand. See `.blockodile/processes/qa.md`.
+
+## Historical desktop flow
 
 From #73. Run QA, its results and a human Merge sit on the ticket's
 [[wiki/architecture/desktop-changes|Changes tab]]. How a project writes its checks is in
