@@ -128,6 +128,13 @@ if grep -Eq '"(AGENTS.md|.cursorrules|CLAUDE.md)"=' "$t/profile"; then exit 1; f
 for link in hidden-link outside-link untracked-link loop; do grep -q "\"$link\"=\"deny\"" "$t/profile"; done
 rm "$t/work/web/local.txt"
 engine() { "$BASH" "$t/autopilot.sh" "$@"; }
+# A project for Xcode keeps the Xcode this Mac has selected: the Command Line Tools can't build it.
+if [ -f /Library/Developer/CommandLineTools/usr/bin/git ]; then
+  git init -q "$t/app"; mkdir "$t/app/App.xcodeproj"; echo x > "$t/app/App.xcodeproj/project.pbxproj"
+  python3 "$t/hooks/ticket-check.py" "$t/app" /usr/bin/env | grep -q '^DEVELOPER_DIR=/Library/Developer/CommandLineTools$'
+  git -C "$t/app" add App.xcodeproj
+  if python3 "$t/hooks/ticket-check.py" "$t/app" /usr/bin/env | grep '^DEVELOPER_DIR='; then exit 1; fi
+fi
 f="$t/state/items/search.json"
 run_fake() {
   echo "$1" > "$t/mode"; : > "$t/calls"
@@ -216,6 +223,9 @@ printf 'SKIPPED IN SANDBOX: a bad byte \377 at /Users/someone/project\n'
 echo "@web/cli:test: SKIPPED IN SANDBOX: stopping a live run for @someone"
 # Node stops at startup when its output is a log the sandbox can't see, so it gets a pipe.
 [ -p /dev/stdout ] && [ -p /dev/stderr ] || { echo "output goes straight to a file"; exit 2; }
+# Xcode's git starts xcodebuild on every call in the sandbox.
+clt=/Library/Developer/CommandLineTools
+[ ! -f "$clt/usr/bin/git" ] || [ "${DEVELOPER_DIR:-}" = "$clt" ] || { echo "git goes through Xcode"; exit 2; }
 # Temporary files stay in the sandbox's private folder. A given path is kept.
 case "$(mktemp -d)" in "$TMPDIR"*) ;; *) echo "mktemp left the private folder"; exit 2 ;; esac
 case "$(mktemp -t name.XXXXXX)" in "$TMPDIR"*) ;; *) echo "mktemp -t left the private folder"; exit 2 ;; esac

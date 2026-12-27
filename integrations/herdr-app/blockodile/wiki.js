@@ -34,7 +34,7 @@ export class Wiki {
       return box
         .child(text(panel.error || 'Wiki unavailable. Retry from the index.', t.blocked))
         .child(button('wiki-home', 'Open index', (cx) => select(undefined, cx)));
-    const { pages, page, body } = this.doc;
+    const { pages, page, body, freshness } = this.doc;
     if (!page)
       return box
         .child(text('No Markdown pages in this wiki yet. Open AutoWiki to generate them.', t.muted))
@@ -106,23 +106,38 @@ export class Wiki {
       .overflow_y_scrollbar()
       .gap(12)
       .px(14)
-      .child(text(page, t.muted, 12))
-      .child(
-        TextView.markdown('wiki-' + page, content)
-          .raw_html(false)
-          .selectable(true)
-          .scrollable(false)
-          .on_link_click((url, cx) => {
-            const link = /^wiki:(\d+)$/.exec(url);
-            if (link && pages[link[1]]) select(pages[link[1]], cx);
-            else if (/^https?:\/\//i.test(url)) cx.open_url(url);
-          }),
+      .child(text(page, t.muted, 12));
+    if (freshness) {
+      const { state, commit, changes } = freshness;
+      const status = { current: 'Current', stale: 'Stale', unknown: 'Unknown' }[state];
+      article.child(
+        text(
+          status + (commit ? ' · Documented at ' + commit.slice(0, 12) : ' · No documented commit'),
+          state === 'stale' ? t.blocked : t.muted,
+          12,
+        ).tooltip(commit || 'No generatedCommit in page or index'),
       );
+      if (changes.length) {
+        article.child(text('Source changes through HEAD', t.muted, 12));
+        for (const path of changes) article.child(text(path, t.foreground, 12));
+      }
+    }
+    article.child(
+      TextView.markdown('wiki-' + page, content)
+        .raw_html(false)
+        .selectable(true)
+        .scrollable(false)
+        .on_link_click((url, cx) => {
+          const link = /^wiki:(\d+)$/.exec(url);
+          if (link && pages[link[1]]) select(pages[link[1]], cx);
+          else if (/^https?:\/\//i.test(url)) cx.open_url(url);
+        }),
+    );
     return box.child(line().flex_1().min_h(0).child(list).child(article));
   }
 
   auto(button, panel) {
-    return button('wiki-auto', 'AutoWiki', (cx) => {
+    return button('wiki-auto', 'Refresh with AutoWiki…', (cx) => {
       panel.page = 'Readiness';
       panel.readiness.wikiOpen = true;
       panel.load(cx);

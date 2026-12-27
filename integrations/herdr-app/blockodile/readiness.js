@@ -151,7 +151,7 @@ export class Readiness {
               note(
                 'Start a wiki agent for ' +
                   this.repo +
-                  '? It can use model allowance and open a PR even with Autopilot off.',
+                  '? It can use model allowance and open a PR even with Autopilot off. Review the Wiki diff in Reviews before merging.',
                 t.blocked,
               ),
             )
