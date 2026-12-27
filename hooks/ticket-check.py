@@ -52,8 +52,10 @@ exec /usr/bin/mktemp -p "$TMPDIR" "$@"
                # Browserslist looks for settings in every parent folder and fails on one it can't read.
                BROWSERSLIST_ROOT_PATH=str(tree))
     # With Xcode selected, /usr/bin/git and its like start xcodebuild on every call here, as they can't write their
-    # cache: over 1.6 s each. The Command Line Tools need no such lookup.
-    if Path("/Library/Developer/CommandLineTools/usr/bin/git").is_file():
+    # cache: over 1.6 s each. The Command Line Tools need no such lookup, but can't build a project for Xcode.
+    xcode = subprocess.run(["git", "-C", str(tree), "ls-files", "*.xcodeproj/*", "*.xcworkspace/*", "*Package.swift"],
+                           capture_output=True).stdout
+    if not xcode and Path("/Library/Developer/CommandLineTools/usr/bin/git").is_file():
         env["DEVELOPER_DIR"] = "/Library/Developer/CommandLineTools"
     # Cargo needs writable indices and a private lock, never credentials.toml.
     if sys.argv[2] == "make":

@@ -128,6 +128,13 @@ if grep -Eq '"(AGENTS.md|.cursorrules|CLAUDE.md)"=' "$t/profile"; then exit 1; f
 for link in hidden-link outside-link untracked-link loop; do grep -q "\"$link\"=\"deny\"" "$t/profile"; done
 rm "$t/work/web/local.txt"
 engine() { "$BASH" "$t/autopilot.sh" "$@"; }
+# A project for Xcode keeps the Xcode this Mac has selected: the Command Line Tools can't build it.
+if [ -f /Library/Developer/CommandLineTools/usr/bin/git ]; then
+  git init -q "$t/app"; mkdir "$t/app/App.xcodeproj"; echo x > "$t/app/App.xcodeproj/project.pbxproj"
+  python3 "$t/hooks/ticket-check.py" "$t/app" /usr/bin/env | grep -q '^DEVELOPER_DIR=/Library/Developer/CommandLineTools$'
+  git -C "$t/app" add App.xcodeproj
+  if python3 "$t/hooks/ticket-check.py" "$t/app" /usr/bin/env | grep '^DEVELOPER_DIR='; then exit 1; fi
+fi
 f="$t/state/items/search.json"
 run_fake() {
   echo "$1" > "$t/mode"; : > "$t/calls"
