@@ -66,7 +66,7 @@ const mocks = {
     'export const TextView={markdown:(id,s)=>h_flex().child(s)},VirtualListScrollHandle={new:()=>({offset:()=>({y:304}),release(){},scroll_to_item(){}})}, Scrollbar={vertical:globalThis.element}, v_virtual_list=globalThis.virtualList, h_flex = globalThis.element, v_flex = h_flex, InputState={new:(opts)=>globalThis.makeField(opts)}, Input={new:h_flex}, Textarea=Input, TextareaState=InputState, Popup=Input;',
   'gpui-kit': 'export class View {} export const div = globalThis.element, svg=div;',
   herdr:
-    'export const checking=()=>false, theme=()=>({background:"#151515"}), exec=async(cmd,args)=>cmd.endsWith("/git")?globalThis.git(args):args[0]==="readiness"?globalThis.readiness(args):args[0]==="processes"?globalThis.setup(args):cmd.endsWith("/python3")?globalThis.lab(args):cmd.endsWith("/node")?globalThis.store(JSON.parse(args[1])):args[2]==="checks"?({code:0,stdout:globalThis.required||"[]"}):({code:0,stdout:JSON.stringify({pid:52,path:"/home/dev/.local/state/blockodile/herdr-qa/result-test"})}), readTextFile=async path=>globalThis.qaResult, run=(...a)=>globalThis.commands.push(a),settings=()=>({}),spaces=()=>globalThis.spaces,focused=()=>({pane:1}), home=()=>"/home/dev", panes=()=>globalThis.panes, props=()=>null, window=null;',
+    'export const checking=()=>false, theme=()=>({background:"#151515"}), exec=async(cmd,args)=>args[2]==="stamps"&&globalThis.queueTimes?globalThis.queueTimes():cmd.endsWith("/git")?globalThis.git(args):args[0]==="readiness"?globalThis.readiness(args):args[0]==="processes"?globalThis.setup(args):cmd.endsWith("/python3")?globalThis.lab(args):cmd.endsWith("/node")?globalThis.store(JSON.parse(args[1])):args[2]==="checks"?({code:0,stdout:globalThis.required||"[]"}):({code:0,stdout:JSON.stringify({pid:52,path:"/home/dev/.local/state/blockodile/herdr-qa/result-test"})}), readTextFile=async path=>globalThis.qaResult, run=(...a)=>globalThis.commands.push(a),settings=()=>({}),spaces=()=>globalThis.spaces,focused=()=>({pane:1}), home=()=>"/home/dev", panes=()=>globalThis.panes, props=()=>null, window=null;',
 };
 const hooks = registerHooks({
   resolve(name, context, next) {
@@ -172,6 +172,28 @@ async function click(id) {
   buttons.get(id)(null, cx);
   await task;
 }
+// Redraw while jq is still preparing the replacement Queue's local times.
+panel.data.clock = '22:14';
+panel.data.items.at(-1).time = '22:10';
+let duringRefresh;
+globalThis.queueTimes = () => {
+  timelineLabels();
+  duringRefresh = [...labels];
+  return {code:0, stdout:JSON.stringify({clock:'22:15', times:[null,null,null,{time:'22:11'}]})};
+};
+panel.load(cx, null, true);
+await task;
+delete globalThis.queueTimes;
+assert.ok(duringRefresh.includes('22:14') && duringRefresh.includes('22:10'));
+timelineLabels();
+assert.ok(labels.includes('22:15') && labels.includes('22:11'));
+// A failed time read leaves the Queue working, only without times.
+globalThis.queueTimes = () => ({code:5, stdout:''});
+panel.load(cx, null, true);
+await task;
+delete globalThis.queueTimes;
+assert.equal(panel.error, '');
+assert.equal(panel.data.clock, '');
 const initialItems = panel.data.items;
 const finished = [2, 5, 1, 4, 3].map(n => ({
   id: 'past-' + n, title: 'Result ' + n, status: n === 1 ? 'skipped' : 'done',
