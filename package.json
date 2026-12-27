@@ -20,14 +20,14 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "eslint": "^10.17.0",
-    "eslint-plugin-vue": "^10.13.0",
-    "globals": "^17.15.0",
+    "eslint-plugin-vue": "^10.14.0",
+    "globals": "^17.15.1",
     "husky": "^9.1.7",
     "prettier": "^3.10.3",
     "prettier-plugin-organize-imports": "^4.3.0",
-    "turbo": "^2.11.16",
+    "turbo": "^2.11.17",
     "typescript": "~6.0.0",
-    "typescript-eslint": "^8.76.0",
+    "typescript-eslint": "^8.77.0",
     "vue-eslint-parser": "^10.5.1"
   }
 }
