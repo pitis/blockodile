@@ -768,3 +768,7 @@ Approving another setting during a run works again, and removing the saved sessi
 ## [2026-12-27 03:20] fix | A started ticket ends in a pull request
 
 8 of 22 ticket runs on the owner's Mac had ended with no pull request. The worker never saw a failed test, and leftover findings threw the work away. Both now lead to a pull request. The Board only adds to the Queue, and Start is there, with no Confirm ([[wiki/architecture/herdr-console|Herdr console]], #128).
+
+## [2026-12-27 04:15] chore | GitHub runs no checks
+
+The owner had both workflows removed: GitHub's macOS machines were often never free, so pull requests waited 20 minutes and ended red with nothing run. `make check` before a push is the gate. The Gitleaks scan and core's coverage minimum went with them ([[wiki/architecture/readiness|readiness]]).

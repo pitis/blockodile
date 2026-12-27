@@ -3,12 +3,11 @@ type: architecture
 project: blockodile
 tags: [cli, desktop, readiness, projects]
 created: 2026-12-15
-updated: 2026-12-19
+updated: 2026-12-27
 sources:
   [
     apps/cli/src/readiness.ts,
     apps/cli/test/integration/repository.test.ts,
-    .github/workflows/check.yml,
     apps/cli/src/commands/readiness.ts,
     apps/cli/test/fixtures/readiness-report.json,
     apps/desktop/src/readiness.rs,
@@ -195,12 +194,12 @@ Board; the kept report is read when the page opens, until one is held.
 ## Checking Blockodile itself
 
 The CLI integration test scores the checkout with an isolated home and run history. It requires
-Level 4 or higher and reads the saved JSON back with `--last`. The score includes untracked,
+Level 3 or higher and reads the saved JSON back with `--last`. The score includes untracked,
 non-ignored files. A stray manifest can change which apps the checker sees.
 
-GitHub Actions runs `make check` on macOS, checks desktop formatting with the pinned Rust toolchain,
-scans incoming commits with Gitleaks and requires 90% line and branch coverage in core. A diagnostic
-CLI rerun leaves a failing check red. The dev container sets up the TypeScript workspace only.
+GitHub runs no checks since 2026-12-27: its macOS machines were often never free, which left pull requests red
+with nothing run. `make check` before a push is the gate. No Gitleaks scan or coverage minimum in core runs any more
+(`pnpm --filter @blockodile/core test:coverage` by hand). Without CI this repository scores Level 3, not 4. The dev container sets up the TypeScript workspace only.
 The desktop and full engine suite still need macOS.
 
 ## Unverified

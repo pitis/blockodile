@@ -10,7 +10,7 @@ useFakeCli();
 const sandboxed = !!process.env.CODEX_SANDBOX_NETWORK_DISABLED;
 if (sandboxed) console.log('SKIPPED IN SANDBOX: the readiness score of this repository');
 
-it.skipIf(sandboxed)('scores this checkout at Level 4 or higher and saves the report for later reads', async () => {
+it.skipIf(sandboxed)('scores this checkout at Level 3 or higher and saves the report for later reads', async () => {
   vi.stubEnv('AUTOPILOT_STATE', join(paths().dir, 'state'));
   const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
   try {
@@ -20,7 +20,7 @@ it.skipIf(sandboxed)('scores this checkout at Level 4 or higher and saves the re
     stdout.mockClear();
     expect(await main([...args, '--last'])).toBe(0);
     expect(JSON.parse(stdout.mock.calls.join(''))).toEqual(report);
-    expect(report.level, JSON.stringify(report.next)).toBeGreaterThanOrEqual(4);
+    expect(report.level, JSON.stringify(report.next)).toBeGreaterThanOrEqual(3);
   } finally {
     stdout.mockRestore();
     vi.unstubAllEnvs();
