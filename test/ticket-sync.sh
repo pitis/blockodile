@@ -143,4 +143,32 @@ held 208 blocked '{"key":"DEV-1"}'; held 209 blocked '{"key":"pitis/gone#1"}'
 ./autopilot.sh ended || :
 grep -q '^mcp ' "$FAKE_LOG" || { echo "ended didn't ask Jira"; cat "$FAKE_LOG"; exit 1; }
 are "blocked|as it was" 208 209
+# Recovery includes records archived by Remove, but never consumes a retry or a manual move.
+mkdir -p "$tmp/state/removed"
+for n in 301 302 303 304 305 306; do
+  fixture "$n" '[]'
+  jq -n --arg id "pitis-blockodile-$n" --arg key "pitis/blockodile#$n" \
+    '{kind:"ticket",$id,$key,status:"failed",started:"yesterday"}' > "$items/pitis-blockodile-$n.json"
+done
+fixture 303 '[[403,"OPEN"]]'
+fixture 304 '[[404,"MERGED"]]'
+jq '.data.repository.issue.state="OPEN"' "$tmp/links/304" > "$tmp/open304" && mv "$tmp/open304" "$tmp/links/304"
+mv "$items/pitis-blockodile-302.json" "$tmp/state/removed/"
+./autopilot.sh retry pitis-blockodile-306
+jq -n '{items:[301,302,303,304,305,306]|map({id:("card"+tostring),status:(if .==305 then "Blocked" else "In Progress" end),
+  content:{type:"Issue",repository:"pitis/blockodile",number:.,url:("https://github.com/pitis/blockodile/issues/"+tostring)}})}' > "$tmp/cards"
+FAKE_GH_FAIL=TicketClosers ./autopilot.sh reconcile || :
+./autopilot.sh json | jq -e '.mergeSync["pitis/blockodile#302"].pending | contains("next check")' >/dev/null
+: > "$FAKE_LOG"; ./autopilot.sh reconcile || :
+grep -q 'item-edit --id card301 .*option-id o1' "$FAKE_LOG"
+grep -q 'item-edit --id card302 .*option-id o1' "$FAKE_LOG"
+! grep -Eq 'item-edit --id card30[3456] ' "$FAKE_LOG" || exit 1
+# An active retry whose start update failed gets another attempt, and keeps its receipt.
+held 306 running '{"startPending":true,"cardSettled":true}'
+jq '(.items[]|select(.id=="card306")).status="Todo"' "$tmp/cards" > "$tmp/ready" && mv "$tmp/ready" "$tmp/cards"
+FAKE_GH_FAIL=item-edit ./autopilot.sh ended || :
+jq -e '.startPending and (.cardPending|contains("In Progress"))' "$items/pitis-blockodile-306.json" >/dev/null
+: > "$FAKE_LOG"; ./autopilot.sh ended || :
+grep -q 'item-edit --id card306 .*option-id o2' "$FAKE_LOG"
+jq -e '.cardStart.ids==["card306"] and (.cardSettled or .cardPending or .startPending|not)' "$items/pitis-blockodile-306.json" >/dev/null
 echo "ticket reconciliation passed"

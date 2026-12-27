@@ -27,7 +27,7 @@ set_state() {
   sid="$(jq -r --arg s "${2,,}" '[.issue.team.states.nodes[] | select((.name | ascii_downcase) == $s)][0].id // empty' <<<"$data")"
   [ -n "$sid" ] || die "$1's team has no state \"$2\""
   gql 'mutation($id: String!, $s: String!) { issueUpdate(id: $id, input: {stateId: $s}) { success } }' \
-    "$(jq -nc --arg id "$(jq -r .issue.id <<<"$data")" --arg s "$sid" '{id: $id, s: $s}')" >/dev/null
+    "$(jq -nc --arg id "$(jq -r .issue.id <<<"$data")" --arg s "$sid" '{id: $id, s: $s}')" | jq -e '.issueUpdate.success==true' >/dev/null
 }
 
 case "${1:-}" in
@@ -45,7 +45,20 @@ case "${1:-}" in
     safe_key "$2"
     gql 'query($id: String!) { issue(id: $id) { state { type } } }' "$(issue_vars "$2")" \
       | jq -r '.issue.state.type == "completed" or .issue.state.type == "canceled"' ;;
-  start) safe_key "$2"; set_state "$2" "${LINEAR_START_STATUS:-In Progress}" ;;
+  start|restore)
+    safe_key "$2"
+    want="${LINEAR_START_STATUS:-In Progress}"
+    if [ "$1" = restore ] || [ "${3:-}" = yes ]; then
+      data="$(gql 'query($id: String!) { issue(id: $id) { state { name type } } }' "$(issue_vars "$2")")" || exit 1
+      current="$(jq -er '.issue.state.name | strings | select(length>0)' <<<"$data")" || exit 1
+      if [ "$1" = restore ]; then
+        [ "$current" = "$3" ] || exit 0
+        set_state "$2" "$4"; exit $?
+      fi
+      [ "$current" != "$want" ] || exit 0
+      set_state "$2" "$want" || exit 1
+      jq -c '.issue.state | if (.type|IN("unstarted","backlog")) then .name else "Todo" end' <<<"$data"
+    else set_state "$2" "$want"; fi ;;
   review) safe_key "$2"; set_state "$2" "${LINEAR_REVIEW_STATUS:-In Review}" ;;
   merged)  # Its PRs are merged: to the state named $3, only from the start or review state (anything else, a person
            # moved it on or back). Prints "moved from <state>" or "skipped: <why>".

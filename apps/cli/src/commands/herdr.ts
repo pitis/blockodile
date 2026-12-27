@@ -46,6 +46,7 @@ type Snapshot = {
   guards: { changed: string[]; fresh: boolean };
   warn?: string;
   mineFailed?: string;
+  mergeSync?: Record<string, { pending?: string }>;
 };
 const clean = (value: unknown) => String(value ?? '').replace(/[\p{Cc}\p{Cf}]/gu, ' ');
 const prPattern = /^([\w.-]+)\/([\w.-]+)#([1-9]\d{0,8})$/;
@@ -268,6 +269,12 @@ async function view(page: string) {
           ? 'Approval needed · guards'
           : s.warn || (page === 'Reviews' && s.mineFailed ? 'Last PR refresh failed' : '');
       if (guard) console.log(clip(clean(guard)));
+      if (page === 'Queue') {
+        const pending = Object.entries(s.mergeSync ?? {})
+          .filter(([, state]) => state.pending)
+          .map(([key, state]) => key + ' · ' + state.pending);
+        if (pending.length) console.log(clip(clean(pending.join(', '))));
+      }
       if (page === 'Board' && !board) board = read('board', 'all');
       const all = rows(page, s, board)
         .map((row) => ({ ...row, text: row.label.filter(Boolean).map(clean).join('   ') }))

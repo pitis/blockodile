@@ -1096,10 +1096,7 @@ export default class Blockodile extends View {
       else if (plan.status === 'running')
         preview.child(text('The running job will stop and its tab will close.', t.blocked));
       preview.child(
-        text(
-          'The tracker ticket stays on Board. Open pull requests stay open. Branches are kept.',
-          t.muted,
-        ),
+        text(clean(plan.warning || 'Open pull requests stay open. Branches are kept.'), t.muted),
       );
       const risk = plan.trees.some((tree) => tree.mode === 'risk');
       for (const tree of plan.trees) {

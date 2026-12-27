@@ -108,7 +108,20 @@ case "${1:-}" in
   done)  # true when its status is in the Done category (#201): its status alone.
     safe_key "$2"
     issue "$2" status | jq -r '.fields.status.statusCategory.key // empty | . == "done"' ;;
-  start) safe_key "$2"; transition "$2" "${JIRA_START_STATUS:-In Progress}" ;;
+  start|restore)
+    safe_key "$2"
+    want="${JIRA_START_STATUS:-In Progress}"
+    if [ "$1" = restore ] || [ "${3:-}" = yes ]; then
+      data="$(issue "$2" status,issuetype)" || exit 1
+      current="$(jq -er '.fields.status.name | strings | select(length>0)' <<<"$data")" || exit 1
+      if [ "$1" = restore ]; then
+        [ "$current" = "$3" ] || exit 0
+        transition "$2" "$4"; exit $?
+      fi
+      [ "$current" != "$want" ] || exit 0
+      transition "$2" "$want" || exit 1
+      jq -c '.fields.status | if .statusCategory.key=="new" then .name else "To Do" end' <<<"$data"
+    else transition "$2" "$want"; fi ;;
   review) safe_key "$2"; transition "$2" "${JIRA_REVIEW_STATUS:-In Review}" ;;
   merged)  # Its PRs are merged: to the status named $3, only from the start or review status (anything else, a person
            # moved it on or back), and never an epic, whose key a PR can carry. Prints "moved from <status>" or "skipped: <why>".
