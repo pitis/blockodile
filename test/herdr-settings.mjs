@@ -280,6 +280,16 @@ try {
   index(git('rev-parse','HEAD'));
   git('merge','-q','--no-ff','-m','merge the branch','older');
   assert.deepEqual(freshness(),{state:'current',commit:git('rev-parse','HEAD'),changes:[]});
+  // Any file name Git takes, so only a link or a ticket number is left out.
+  writeFileSync(join(folder,'docs/names/guide:a?b*.md'),'initial');
+  git('add','docs/names');
+  git('commit','-qm','odd name');
+  const odd = git('rev-parse','HEAD');
+  index(odd);
+  writeFileSync(join(folder,'docs/names/guide:a?b*.md'),'changed');
+  git('commit','-qam','odd name changed');
+  writeFileSync(pageFile,'---\nsources: ["docs/names/guide:a?b*.md", source.js, "https://example.org/a"]\n---\n');
+  assert.deepEqual(freshness(),{state:'stale',commit:odd,changes:['docs/names/guide:a?b*.md']});
   // A comment after the commit, and an index that can't be read: the page still opens, by its own record.
   const last = git('rev-parse','HEAD');
   writeFileSync(pageFile,`---\ngeneratedCommit: ${last} # by AutoWiki\nsources: [source.js]\n---\n`);

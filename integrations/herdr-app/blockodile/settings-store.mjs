@@ -189,7 +189,7 @@ function wikiSources(meta) {
     .filter(
       (s) =>
         s &&
-        !/^[#/]|[:*?\\\p{Cc}]/u.test(s) &&
+        !/^[#/]|^[a-z][\w+.-]*:\/\/|[\\\p{Cc}]/iu.test(s) &&
         !s.split('/').some((p) => !p || p === '.' || p === '..'),
     );
 }
