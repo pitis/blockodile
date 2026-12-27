@@ -450,6 +450,15 @@ reap() {
   done
 }
 
+queue_card() {
+  [ -n "${GITHUB_PROJECT:-}" ] && [ "$(tracker_of "$2")" = github ] || return 0
+  if [ -n "${BLOCKODILE_RUN:-}" ] || from_a_run || [ -n "$(guard_changes)" ]; then
+    put "$1" '.addCard=true | .cardPending="Board addition pending. Retrying at the next check."'
+  else
+    . "$HERE/hooks/ticket-sync.sh" && ensure_queued_card "$1"
+  fi
+}
+
 # Each source's tickets, in turn; one that fails is logged, and the others are still read.
 enqueue_tickets() {
   local src lines rank=0 t key id failed=0
@@ -465,7 +474,8 @@ enqueue_tickets() {
       # Only an explicit start by link may create another run for a removed ticket.
       [ ! -f "$(item "$id")" ] && [ ! -f "$STATE/removed/$id.json" ] || continue
       jq -c --arg id "$id" --arg t "$(now)" --argjson r "$rank" '{id: $id, kind: "ticket", key, title, url, type: (.type // ""),
-        rank: $r, status: "queued", queued: $t} + (if .repo then {repo} else {} end)' <<<"$t" > "$(item "$id")"
+        rank: $r, status: "queued", queued: $t, cardSettled:true} + (if .repo then {repo} else {} end)' <<<"$t" > "$(item "$id")"
+      if [ "${src%% *}" = github ] && jq -e '.status=="Open"' <<<"$t" >/dev/null; then queue_card "$id" "$key"; fi
       log "queued $id"
     done <<<"$lines"
   done 3<<<"$(ticket_sources)"
@@ -520,7 +530,7 @@ link_item() {
   id="$(id_for "$key")"; f="$(item "$id")"
   [ -f "$f" ] && { echo "$id"; return 0; }
   t="$(provider tickets show "$key" | jq -c --arg id "$id" --arg k "$key" --arg t "$(now)" --arg repo "$repo" \
-    '{id: $id, kind: "ticket", key: $k, title, url, type: (.type // ""), rank: 0, status: "queued", queued: $t}
+    '{id: $id, kind: "ticket", key: $k, title, url, type: (.type // ""), rank: 0, status: "queued", queued: $t, cardSettled:true}
       + (if $repo == "" then {} else {repo: $repo} end)')" && [ -n "$t" ] \
     || { log "couldn't read $key for a link"; echo "couldn't read $key from $name (see $STATE/autopilot.log)" >&2; return 1; }
   # As put writes: never an empty or cut record, and never over one a tick wrote meanwhile (ln doesn't replace).
@@ -528,6 +538,7 @@ link_item() {
     && { ln "$tmp" "$f" 2>/dev/null || [ -f "$f" ]; } \
     || { rm -f "$tmp"; echo "couldn't write $f" >&2; return 1; }
   rm -f "$tmp"; log "queued $id from a link"
+  [ "$name" != github ] || queue_card "$id" "$key"
   echo "$id"
 }
 
@@ -932,8 +943,9 @@ take_replies() {
 # also settles a held run. Don't consume a retry or a worker's live session.
 mark_ended() {
   local sync='{}' linked keys
-  if [ -n "${GITHUB_PROJECT:-}" ] && [ -z "${BLOCKODILE_RUN:-}" ] && ! from_a_run && [ -z "$(guard_changes)" ]; then
-    . "$HERE/hooks/ticket-sync.sh" && sync_cards
+  if [ -z "${BLOCKODILE_RUN:-}" ] && ! from_a_run && [ -z "$(guard_changes)" ]; then
+    . "$HERE/hooks/ticket-sync.sh" && retry_cards "${1:-}"
+    [ -z "${GITHUB_PROJECT:-}" ] || sync_cards
     sync="$(cat "$STATE/merge-sync.json" 2>/dev/null || echo '{}')"
   fi
   local id before links url th state result key failed=()
@@ -2733,7 +2745,7 @@ work() {
       fi
     fi
     [ -z "$ticket_model" ] || guards_hold "$id" before || { wait_on "$id" "Guard files changed"; return; }
-    [ "$kind" = ticket ] && { provider tickets start "$(get "$id" .key)" >/dev/null || log "$id: couldn't move the ticket to started"; }
+    [ "$kind" = ticket ] && { . "$HERE/hooks/ticket-sync.sh" && start_card "$id"; }
   fi
   logf="$LOGS/$id-$(date +%Y%m%d-%H%M%S).jsonl"
   : > "$logf"  # a run's turns append, and another run of it can start within the same second
@@ -4990,6 +5002,10 @@ json() {
   local warn; warn="$(cat "$STATE/once/policy-warn" 2>/dev/null)"
   local sync
   sync="$(cat "$STATE/merge-sync.json" 2>/dev/null || echo '{}')"
+  local pending
+  pending="$(jq -s 'map(select(.cardPending) | {key,value:{pending:.cardPending}}) | from_entries' \
+    "$STATE"/removed/*.json "$ITEMS"/*.json 2>/dev/null)"
+  [ -z "$pending" ] || sync="$(jq -c --argjson pending "$pending" '. * $pending' <<<"$sync")"
   local pair; for pair in $WIKI_DIR_BY_REPO; do
     [ -z "$REPOS" ] || in_list "${pair%%=*}" "$REPOS" || warn="${warn:+$warn. }wikiDirByRepo names ${pair%%=*}, which isn't in REPOS"
   done
@@ -5055,6 +5071,7 @@ stop_run() {
 cancel() {
   valid_id "$1"; local was; was="$(get "$1" .status)"
   put "$1" '.status="cancelled"'; stop_run "$1"
+  finish_card "$1"
   # A run stopped here never reaches its own end (finalize): what ends with a run is done now.
   [ "$was" != running ] || { auto_changed "$1"; auto_ended "$1"; }
   log "cancelled $1"; echo "cancelled $1"; continue_after
@@ -5273,6 +5290,12 @@ local_workflow() {
   jq -ce --arg repo "${1,,}" '.[$repo] // {} | objects' <<<"$LOCAL_WORKFLOWS"
 }
 
+finish_card() {
+  [ "$(get "$1" .kind)" = ticket ] && [[ "$(get "$1" .status)" =~ ^(failed|cancelled)$ ]] &&
+    [ -z "${BLOCKODILE_RUN:-}" ] && ! from_a_run && [ -z "$(guard_changes)" ] || return 0
+  . "$HERE/hooks/ticket-sync.sh" && return_card "$(item "$1")"
+}
+
 main() {
   # Untrusted, nothing that starts or shapes a run goes; reading state and stopping runs (deleting a removed project's
   # tickets too: the window writes the settings that wait, then deletes them) still do, so a run
@@ -5302,7 +5325,7 @@ main() {
   fi
   case "${1:-}" in tick|next|run|resume|unpause|continue|_continue) via_herdr "$@" ;; esac
   case "${1:-}" in
-    _work) work "$2"; if [ "${3:-}" = --linger ]; then sleep "$WINDOW_LINGER"; fi ;;
+    _work) work "$2"; finish_card "$2"; if [ "${3:-}" = --linger ]; then sleep "$WINDOW_LINGER"; fi ;;
     _continue) continue_queue ;;
     plan|chat|process-edit) queue_request "$1" "${2:-}" ;;
     providers)
@@ -5520,7 +5543,7 @@ main() {
         . "$HERE/hooks/provider-failure.sh" || exit 1
       fi
       put "$2" --arg with "$with" --arg t "$(now)" "if \$with==\"\" then (if .verified or .publication then . else del(.useProvider,.tried) end) else $SWITCH_JQ end | "'if .reviewResume then .reviewRequested //= .queued | .queued=$t else . end | if .kind=="ticket" and .prEnded!=null then del(.prs) else . end  # its old PR is over, and would end the new run too
-      | .status="queued" | del(.note, .session, .resumeMsg, .prEnded, .ticketClosed, .manual, .questions, .failure)' && echo "$2 queued" ;;
+      | .status="queued" | del(.cardPending, .note, .session, .resumeMsg, .prEnded, .ticketClosed, .manual, .questions, .failure)' && echo "$2 queued" ;;
     skip) valid_id "$2"; put "$2" '.status="skipped"' && echo "$2 skipped" ;;
     order) order_item "${2:-}" "${3:-}" "${4:-1}" ;;
     # On from now: what came while off is left alone (the next read only notes the time).

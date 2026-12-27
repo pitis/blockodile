@@ -18,6 +18,15 @@ A failed ticket's Queue card shows Remove next to Retry.
 Remove opens the [[wiki/architecture/disk-use|local removal preview]] from Queue, Board details,
 a ticket right-click, or `remove @1` in the terminal. The confirmation distinguishes closing a
 takeover from deleting files. Tracker tickets and PRs stay on their respective pages.
+Queueing a missing GitHub issue adds it to the Projects boards carrying its repository,
+or to the sole configured board. If several boards are possible and none has the repository,
+Queue asks you to choose. Checks retry outstanding additions and active runs' start moves.
+On failure, cancellation or removal, the engine
+checks recorded PRs and GitHub closing links or tracker keys in PR titles. An open or merged
+PR protects the card. Only cards still in the run's start column return to the configured
+GitHub ready column or the Jira or Linear ready state recorded at start. Older runs with
+a start time use the configured start column and default ready state. Queue shows pending
+updates until a check succeeds, including for records under `removed/` (#150).
 Readiness opens the saved report and offers a fresh check. Wiki browses the checkout’s
 configured wiki pages (default `.blockodile/wiki`) and links to AutoWiki in Readiness.
 The selected page compares its frontmatter source paths against the checked-out HEAD since

@@ -42,7 +42,7 @@ case "$method $url" in
       *"team { states"*) cat "$F/linear-states.json" ;;
       *"identifier title url description"*) cat "${FAKE_LINEAR_ISSUE:-$F/linear-issue.json}" ;;
       *"{ state { type } }"*) echo "{\"data\": {\"issue\": {\"state\": {\"type\": \"${FAKE_LINEAR_TYPE:-started}\"}}}}" ;;
-      *"{ state { name } }"*) echo "{\"data\": {\"issue\": {\"state\": {\"name\": \"${FAKE_LINEAR_STATE:-In Review}\"}}}}" ;;
+      *"{ state { name"*) echo "{\"data\": {\"issue\": {\"state\": {\"name\": \"${FAKE_LINEAR_STATE:-In Review}\",\"type\":\"${FAKE_LINEAR_TYPE:-started}\"}}}}" ;;
       *issueUpdate*) echo '{"data": {"issueUpdate": {"success": true}}}' ;;
       *"organization { urlKey }"*) echo '{"data": {"organization": {"urlKey": "acme"}}}' ;;
       *commentCreate*) echo '{"data": {"commentCreate": {"success": true, "comment": {"createdAt": "2026-11-14T10:00:00.000Z"}}}}' ;;

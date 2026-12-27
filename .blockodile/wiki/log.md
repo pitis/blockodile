@@ -796,3 +796,7 @@ A failed ticket's card in the [[wiki/architecture/herdr-console|Herdr Queue]] sh
 ## [2026-12-27 06:57] feature | Run tickets from registered project checkouts
 
 The engine uses a unique project checkout for Git and new [[wiki/architecture/disk-use|worktrees]]. Doctor identifies repositories still using the fallback workspace (#123).
+
+## [2026-12-27 09:00] feature | Return stopped tickets to their ready column
+
+The [[wiki/architecture/herdr-console|Queue]] retries board updates after failed, cancelled and removed runs and previews the destination before removal (#150).

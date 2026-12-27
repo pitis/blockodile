@@ -336,10 +336,12 @@ items[1].kind = 'ticket';
 items[1].key = 'ticket';
 const originalCli = panel.cli;
 panel.cli = async (args) => args[0] === 'remove' && args.length === 2
-  ? JSON.stringify({id:'first',status:'queued',token:'preview',takeover:true,trees:[{repo:'one/a',path:'/tree',changes:2,unpushed:1,mode:'risk'}]})
+  ? JSON.stringify({id:'first',status:'queued',token:'preview',warning:'The card returns to Todo.',takeover:true,trees:[{repo:'one/a',path:'/tree',changes:2,unpushed:1,mode:'risk'}]})
   : originalCli(args);
 await click('refresh');
 await click('act-Remove');
+panel.render(cx);
+assert.ok(labels.includes('The card returns to Todo.'));
 await click('delete-anyway');
 assert.notEqual(calls.at(-1)[0], 'remove');
 await click('confirm-delete');
