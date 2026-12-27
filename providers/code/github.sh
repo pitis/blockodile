@@ -31,6 +31,14 @@ case "${1:-}" in
       if length==0 or any(.[];type!="array") then error("missing reviews") else
       any(.[][]; .user.login==$me and .commit_id==$h and ((.body // "")|endswith($marker))) end | tostring' -r ;;
   submit-review) safe_repo "$2" "$3"; gh api "repos/$2/pulls/$3/reviews" --method POST --input - ;;
+  ticket-titles)
+    safe_key "$2"
+    args=()
+    for r in $REPOS; do args+=(--repo "$r"); done
+    for filter in --state=open --merged; do
+      gh search prs "${args[@]}" "$filter" --match title --limit 100 --json title -- "$2" |
+        jq -c 'if type!="array" or length>=100 then error("incomplete PR search") else .[] end' || exit 1
+    done ;;
   ticket-closers)
     safe_repo "$2" "$3"
     api graphql -f o="${2%%/*}" -f r="${2#*/}" -F n="$3" -f query='query TicketClosers($o:String!,$r:String!,$n:Int!) {

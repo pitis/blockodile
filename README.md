@@ -72,7 +72,7 @@ From a shell, prefix commands with `blockodile herdr` and use full item IDs, lin
 GitHub QA runs the PR's code locally. Ready, QA and merge require interactive confirmation of
 the exact head and macOS approval. These three commands use the owner's standard configuration
 and state paths and refuse alternate paths. Other tab actions inherit the selected config,
-state and settings. A stale PR needs `sync` and another review before merging.
+state and settings. A stale PR needs `sync` before merging.
 
 ## Chrome extension
 
@@ -192,7 +192,7 @@ A PR that a ticket's run opened is reviewed by itself, and again whenever its br
 
 Reviews shows the review state and findings. Request another review with the CLI (`findings <owner/repo>#<n>`: the whole diff once more, and its findings may be fixed again).
 
-Merge in Reviews reads the PR's head and its base branch's current tip again at the click. Behind it, on your own branch in the repository itself, the merge waits and `sync <owner/repo>#<n>` queues a round that merges the base in (`prompts/sync.md`), even with Autopilot paused; the new head gets the project's review, and merging it is a new click. A fork's, someone else's, a busy PR or a worktree with uncommitted changes is refused, saying why.
+Merge in Reviews reads the PR's head and its base branch's current tip again at the click. Behind it, or in conflict with it, your own PR shows Sync instead (`sync <owner/repo>#<n>` in the CLI): a round merges the base in, runs the checks and pushes (`prompts/sync.md`), even with Autopilot paused. The new head is reviewed again only when the round changed more than the merge itself and the wiki's log, and merging it is a new click. A fork's, someone else's, a busy PR or a worktree with uncommitted changes is refused, saying why.
 
 If main moved while a ticket's run worked: with Autopilot on, the run merges it and tests again before going on. Started with ▶ Start while Autopilot is off, it stops once its work is pushed and tells you (`behind`).
 

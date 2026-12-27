@@ -24,7 +24,7 @@ split_key() { safe_key "$1"; repo="${1%#*}"; num="${1##*#}"; [[ "$num" =~ ^[0-9]
 CARDS_QUERY='query BoardCards($owner: String!, $number: Int!, $endCursor: String) { repositoryOwner(login: $owner) {
   ... on ProjectV2Owner { projectV2(number: $number) { items(first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes { id
     status: fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } }
-    prs: fieldValueByName(name: "Linked pull requests") { ... on ProjectV2ItemFieldPullRequestValue { pullRequests(first: 10) { nodes { url } } } }
+    prs: fieldValueByName(name: "Linked pull requests") { ... on ProjectV2ItemFieldPullRequestValue { pullRequests(first: 10) { pageInfo { hasNextPage } nodes { url state } } } }
     fieldValues(first: 50) { nodes { ... on ProjectV2ItemFieldIterationValue { startDate duration } } }
     content { __typename ... on PullRequest { repository { nameWithOwner } } ... on Issue { number title url repository { nameWithOwner }
       labels(first: 10) { nodes { name } } assignees(first: 10) { nodes { login } } } } } } } } } }'
@@ -35,6 +35,7 @@ project_items() {
   [ -z "$f" ] || [ ! -s "$f" ] || { cat "$f"; return; }
   out="$(gh api graphql --paginate -f owner="${1%/*}" -F number="${1#*/}" -f query="$CARDS_QUERY")" || return 1
   out="$(jq -cs 'if length == 0 or any(.[]; .data.repositoryOwner.projectV2 == null) then error("no such project") else . end | {items: [.[].data.repositoryOwner.projectV2.items.nodes[] | {id, status: .status.name,
+      protected: (.prs.pullRequests.pageInfo.hasNextPage or any(.prs.pullRequests.nodes[]?; .state!="CLOSED")),
       "linked pull requests": [.prs.pullRequests.nodes[]?.url], labels: [.content.labels.nodes[]?.name], assignees: [.content.assignees.nodes[]?.login],
       content: (.content // {} | {type: .__typename, number, title, url, repository: .repository.nameWithOwner})}
     + ([.fieldValues.nodes[] | select(.startDate)] | to_entries | map({key: "iteration \(.key)", value}) | from_entries)]}' <<<"$out")" || return 1
@@ -105,7 +106,7 @@ print_tickets() {
 # Moves the card at URL $2 on board $1 to the status option named $3: 0 moved, 2 no such card on this board, 1 failed.
 # Sets repo_on_a_board (set_status's) when the board has other cards from $repo.
 move_card() {
-  local owner="${1%/*}" number="${1#*/}" items pid field item
+  local items item
   items="$(project_items "$1")" || return 1
   item="$(jq -r --arg u "$2" '[.items[] | select(.content.url == $u)][0].id // empty' <<<"$items")" || return 1
   if [ -z "$item" ]; then
@@ -116,12 +117,61 @@ move_card() {
     jq -e --arg id "$item" --arg a "${GITHUB_START_STATUS:-In Progress}" --arg b "${GITHUB_REVIEW_STATUS:-In Review}" '
       any(.items[]; .id==$id and ((.status // "" | ascii_downcase) | IN(($a|ascii_downcase),($b|ascii_downcase))))' <<<"$items" >/dev/null || return 2
   fi
+  if [ -n "${restore_ids:-}" ]; then
+    jq -e --arg id "$item" --argjson ids "$restore_ids" --arg s "$expected" '
+      ($ids==null or ($ids|index($id)!=null)) and any(.items[]; .id==$id and
+        (.status // "" | ascii_downcase)==($s|ascii_downcase))' <<<"$items" >/dev/null || return 2
+  fi
+  if [ "${record_start:-}" = yes ]; then
+    jq -e --arg id "$item" --arg s "${3,,}" --argjson done "$started_ids" '
+      ($done|index($id)!=null) or any(.items[]; .id==$id and (.status // "" | ascii_downcase)==$s)' <<<"$items" >/dev/null && return 0
+  fi
+  edit_card "$1" "$item" "$3" || return 1
+  if [ "${record_start:-}" = yes ]; then
+    jq -nc --arg id "$item" '$id'
+  fi
+}
+
+edit_card() {
+  local owner="${1%/*}" number="${1#*/}" item="$2" pid field
   pid="$(gh project view "$number" --owner "$owner" --format json --jq .id)" || return 1
   field="$(gh project field-list "$number" --owner "$owner" --format json \
     | jq -c --arg s "${3,,}" '[.fields[] | select(.name == "Status")][0] | {id, option: ([.options[] | select((.name | ascii_downcase) == $s)][0].id)}')" || return 1
   [ "$(jq -r .option <<<"$field")" != null ] || { echo "$(basename "$0"): no status \"$3\" in $1" >&2; return 1; }
   gh project item-edit --id "$item" --project-id "$pid" --field-id "$(jq -r .id <<<"$field")" \
     --single-select-option-id "$(jq -r .option <<<"$field")" >/dev/null || return 1
+}
+
+# Read all projects before writing. A pending board needs either an addition (null)
+# or the ready status on the specific card we just added. Never edit a replacement.
+ensure_card() {
+  local p items url="https://github.com/$repo/issues/$num" id card plan="$1" found="" boards=()
+  read -ra boards <<<"${GITHUB_PROJECT:-}"
+  for p in "${boards[@]}"; do
+    items="$(project_items "$p")" || return 1
+    card="$(jq -c --arg u "${url,,}" '[.items[] | select((.content.url // ""|ascii_downcase)==$u)][0]' <<<"$items")" || return 1
+    if [ "$card" != null ]; then
+      found=1
+      plan="$(jq -c --arg p "$p" --argjson c "$card" '
+        if .[$p]!=null and .[$p]==$c.id and ($c.status // "")=="" then . else del(.[$p]) end' <<<"$plan")"
+    elif [ "$1" = null ] && { [ "${#boards[@]}" = 1 ] ||
+      jq -e --arg r "${repo,,}" 'any(.items[]; (.content.repository // "" | ascii_downcase)==$r)' <<<"$items" >/dev/null; }; then
+      plan="$(jq -c --arg p "$p" '.[$p]=null' <<<"$plan")"
+    fi
+  done
+  [ -n "$found" ] || [ "$plan" != null ] || return 3
+  for p in "${boards[@]}"; do
+    jq -e --arg p "$p" 'has($p)' <<<"$plan" >/dev/null || continue
+    id="$(jq -r --arg p "$p" '.[$p] // empty' <<<"$plan")"
+    if [ -z "$id" ]; then
+      id="$(gh project item-add "${p#*/}" --owner "${p%/*}" --url "$url" --format json --jq .id)" && [ -n "$id" ] || continue
+      plan="$(jq -c --arg p "$p" --arg id "$id" '.[$p]=$id' <<<"$plan")"
+    fi
+    edit_card "$p" "$id" "${GITHUB_PROJECT_STATUS:-Todo}" || continue
+    plan="$(jq -c --arg p "$p" 'del(.[$p])' <<<"$plan")"
+  done
+  if jq -e 'length>0' <<<"$plan" >/dev/null; then echo "$plan"; return 1; fi
+  return 0
 }
 
 # Moves the issue's card to the status option named $2, on each board in GITHUB_PROJECT that has it. One board's failure
@@ -133,7 +183,7 @@ set_status() {
     case "$rc" in 0) found=1 ;; 2) ;; *) failed+=" $p" ;; esac
   done
   [ -z "$failed" ] || die "couldn't move $1 to \"$2\" on:$failed"
-  [ -n "$found" ] && return 0
+  [ -n "$found${restore_ids:-}" ] && return 0
   [ -z "$repo_on_a_board" ] || die "no card for $1 in $GITHUB_PROJECT"
   return 3
 }
@@ -191,7 +241,20 @@ case "${1:-}" in
   done)  # true when the issue is closed (#201): its state alone.
     split_key "$2"
     gh issue view "$num" --repo "$repo" --json state | jq -r '.state == "CLOSED"' ;;
-  start) mark "$2" "${GITHUB_START_STATUS:-In Progress}" "${GITHUB_START_LABEL:-}" ;;
+  ensure) split_key "$2"; ensure_card "${3:-null}" ;;
+  start) record_start="${3:-}" started_ids="${4:-[]}" mark "$2" "${GITHUB_START_STATUS:-In Progress}" "${GITHUB_START_LABEL:-}" ;;
+  restore)
+    split_key "$2"
+    [ -n "${GITHUB_PROJECT:-}" ] || exit 0
+    expected="$3" restore_ids="$5"
+    PROJECT_ITEMS_CACHE="$(mktemp -d)" || exit 1
+    trap 'rm -rf "$PROJECT_ITEMS_CACHE"' EXIT
+    # A PR linked only on one of the boards protects the ticket everywhere.
+    for p in $GITHUB_PROJECT; do
+      items="$(project_items "$p")" || exit 1
+      jq -e --arg u "https://github.com/$repo/issues/$num" 'any(.items[]; .content.url==$u and .protected)' <<<"$items" >/dev/null && exit 0
+    done
+    set_status "$2" "$4" ;;
   review) mark "$2" "${GITHUB_REVIEW_STATUS:-In Review}" "${GITHUB_REVIEW_LABEL:-}" ;;
   merged)  # Its PRs are merged: its card to the status named $3 on each board that has it, only when one of them has it in
            # the start or review status (anything else, a person moved it on or back). An issue on no board has no status

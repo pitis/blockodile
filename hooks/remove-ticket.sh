@@ -42,6 +42,8 @@ removal_tree() {
 
 removal_plan() {
   local id="$1" root path clone name row trees='[]' tabs takeover=false
+  local expected target=""
+  card_target "$(item "$id")" || target=""
   tabs="$(run_tabs "$id")" || tabs=""
   if [ "$(get "$id" .status)" != running ] && { alive "$id" || [ -n "$tabs" ]; }; then takeover=true; fi
   while IFS= read -r root; do
@@ -58,9 +60,10 @@ removal_plan() {
       trees="$(jq -c --argjson row "$row" '.+[$row]' <<<"$trees")" || return 1
     done
   done < <(worktree_roots | sort -u)
-  jq -ce --arg id "$id" --arg tabs "$tabs" --argjson takeover "$takeover" --argjson trees "$trees" '
+  jq -ce --arg id "$id" --arg tabs "$tabs" --argjson takeover "$takeover" --argjson trees "$trees" \
+    --arg target "$target" --arg expected "${expected:-}" '
     select(.kind=="ticket" and .id==$id) |
-    {id,key,status,queued,started,pid,prs,$tabs,$takeover,$trees}' "$(item "$id")"
+    {id,key,status,queued,started,pid,prs,$tabs,$takeover,$trees,$target,$expected}' "$(item "$id")"
 }
 
 remove_ticket() (
@@ -68,6 +71,7 @@ remove_ticket() (
   valid_id "$id"
   [ -z "${BLOCKODILE_RUN:-}" ] && ! from_a_run || { echo "a run can't remove a ticket" >&2; return 1; }
   [ -z "$(guard_changes)" ] || { echo "Review changed guards first" >&2; return 1; }
+  . "$HERE/hooks/ticket-sync.sh" || return 1
   f="$(item "$id")"
   [ -f "$f" ] && [ ! -L "$f" ] && [ "$(get "$id" .kind)" = ticket ] || { echo "Unknown local ticket" >&2; return 1; }
   lock "$STATE/tick.lock" || { echo "Tracker check in progress. Try again." >&2; return 1; }
@@ -79,7 +83,10 @@ remove_ticket() (
     digest="$(sha256 <<<"$plan" | cut -d' ' -f1)" && [ -n "$identity" ] && [ -n "$digest" ] || return 1
   token="$identity.$digest"
   if [ "$#" = 1 ]; then
-    jq --arg token "$token" '.+{$token,warning:"Stop this run and close its tab. Open PRs stay open. Tracker tickets and branches stay."}' <<<"$plan"
+    jq --arg token "$token" '.+{$token,warning:(
+      (if .target=="" then "The card stays where it is."
+       else "The card returns to \(.target) only if it is still in \(.expected) and has no open or merged pull request." end)
+      + " Open pull requests stay open. Branches are kept.")}' <<<"$plan"
     return
   fi
   # A busy worker can edit between clicks. Never discard changes on stale consent.
@@ -129,6 +136,10 @@ remove_ticket() (
   done < <(jq -c '.trees[]' <<<"$plan")
   rm -rf "$STATE/disk.lock" "$STATE/tick.lock"
   trap - EXIT
+  if jq -e '.addCard' "$STATE/removed/$id.json" >/dev/null; then
+    put_file "$STATE/removed/$id.json" 'del(.addCard,.addPlan,.cardPending)'
+  fi
+  return_card "$STATE/removed/$id.json"
   [ -z "$stopped" ] || continue_after
   log "removed local ticket $id, kept $kept worktrees"
   echo "Removed $id from Queue. Kept $kept worktrees. Open PRs stay open."

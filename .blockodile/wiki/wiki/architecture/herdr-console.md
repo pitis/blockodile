@@ -18,6 +18,15 @@ A failed ticket's Queue card shows Remove next to Retry.
 Remove opens the [[wiki/architecture/disk-use|local removal preview]] from Queue, Board details,
 a ticket right-click, or `remove @1` in the terminal. The confirmation distinguishes closing a
 takeover from deleting files. Tracker tickets and PRs stay on their respective pages.
+Queueing a missing GitHub issue adds it to the Projects boards carrying its repository,
+or to the sole configured board. If several boards are possible and none has the repository,
+Queue asks you to choose. Checks retry outstanding additions and active runs' start moves.
+On failure, cancellation or removal, the engine
+checks recorded PRs and GitHub closing links or tracker keys in PR titles. An open or merged
+PR protects the card. Only cards still in the run's start column return to the configured
+GitHub ready column or the Jira or Linear ready state recorded at start. Older runs with
+a start time use the configured start column and default ready state. Queue shows pending
+updates until a check succeeds, including for records under `removed/` (#150).
 Readiness opens the saved report and offers a fresh check. Wiki browses the checkout’s
 configured wiki pages (default `.blockodile/wiki`) and links to AutoWiki in Readiness.
 The selected page compares its frontmatter source paths against the checked-out HEAD since
@@ -78,7 +87,7 @@ A ticket run ends without a pull request only when it has nothing safe to publis
 - A failed project check runs once more, then its output goes to the worker (`ticket_failures`), at most twice.
 - Findings left after the fix round, or an unclear verdict, make a draft that lists them. A clean one is ready,
   and says when the code was corrected after its one review.
-- `main` moving on during a run leaves the branch behind, which Merge syncs. Only a rewritten `main` stops it.
+- `main` moving on during a run leaves the branch behind, which Sync in Reviews catches up. Only a rewritten `main` stops it.
 - Your own title isn't screened, unless someone else renamed it or that can't be read.
 A failed card opens the exact Queue ID. Ticket details join review evidence by PR URL and
 check both revisions for QA. The provider commands and base guidance come from the review run.
@@ -152,7 +161,9 @@ the user's editor. Approval still uses the engine's macOS dialog.
 
 The headless PR entry point checks the configured clone's origin and the GitHub head.
 It calls [[wiki/architecture/qa|QA]] and the same [[wiki/architecture/sync-before-merge|merge preflight]]
-for both clients. A behind branch needs a separate sync command and a fresh human confirmation.
+for both clients. Reviews shows Sync instead of Merge on your own PR that is behind its base or in conflict with it
+([[wiki/architecture/sync-before-merge|the sync]]), or a link to the round already on its branch. Merging after it
+is a fresh human confirmation.
 
 Tabs inherit the resolved config, settings and state paths. Workspace reuse is scoped to
 those paths and the Herdr session. The report command uses the engine's findings key and

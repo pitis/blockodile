@@ -285,8 +285,8 @@ export default class Blockodile extends View {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        if (action === 'findings') {
-          this.message = clean(await this.cli([action, prKey(pr)])) || 'Review requested';
+        if (action === 'findings' || action === 'sync') {
+          this.message = clean(await this.cli([action, prKey(pr)])) || 'Requested';
         } else {
           const result = await launch(this, pr, action);
           if (action === 'qa') {
@@ -1097,10 +1097,7 @@ export default class Blockodile extends View {
       else if (plan.status === 'running')
         preview.child(text('The running job will stop and its tab will close.', t.blocked));
       preview.child(
-        text(
-          'The tracker ticket stays on Board. Open pull requests stay open. Branches are kept.',
-          t.muted,
-        ),
+        text(clean(plan.warning || 'Open pull requests stay open. Branches are kept.'), t.muted),
       );
       const risk = plan.trees.some((tree) => tree.mode === 'risk');
       for (const tree of plan.trees) {

@@ -89,6 +89,8 @@ eq "and says nothing when Jira answers an error" "" \
   "$(FAKE_CURL_FAIL=/rest/api/3/issue/ABC-1 FAKE_CURL_FAIL_BODY='{"errorMessages":["gone"]}' p tickets jira done ABC-1 2>/dev/null)"
 has "show flattens the description" $'Add a CSV export\nto the contacts page.\nname and email columns' "$text"
 has "show adds comments" $'--- comment by Ana:\nUTF-8 please' "$text"
+: > "$FAKE_LOG"; FAKE_JIRA_STATUS='In Progress' p tickets jira restore ABC-1 'In Progress' 'To Do'
+has "Jira returns a started ticket" '/issue/ABC-1/transitions {"transition":{"id":"11"}}' "$(calls)"
 : > "$FAKE_LOG"; p tickets jira start ABC-1
 has "start moves to In Progress" 'POST https://acme.atlassian.net/rest/api/3/issue/ABC-1/transitions {"transition":{"id":"21"}}' "$(calls)"
 : > "$FAKE_LOG"; p tickets jira review ABC-1
@@ -269,6 +271,11 @@ eq "linear: a completed or cancelled issue is done" "false|true|true" \
   "$(p tickets linear done ENG-3)|$(FAKE_LINEAR_TYPE=completed p tickets linear done ENG-3)|$(FAKE_LINEAR_TYPE=canceled p tickets linear done ENG-3)"
 has "show has the description" "Steps to reproduce" "$text"
 has "show has comments" "comment by Bo" "$text"
+: > "$FAKE_LOG"; FAKE_LINEAR_STATE='In Progress' p tickets linear restore ENG-3 'In Progress' Todo
+has "Linear returns a started ticket" 's-todo' "$(calls)"
+eq "Linear remembers a backlog state" '"Triage"' "$(FAKE_LINEAR_STATE=Triage FAKE_LINEAR_TYPE=backlog p tickets linear start ENG-3 yes)"
+: > "$FAKE_LOG"; p tickets linear restore ENG-3 'In Progress' Todo
+hasnt "Linear leaves a manually moved ticket" 'issueUpdate' "$(calls)"
 : > "$FAKE_LOG"; p tickets linear start ENG-3
 has "start sets the In Progress state" '"variables":{"id":"uuid-3","s":"s-prog"}' "$(calls)"
 : > "$FAKE_LOG"
@@ -397,6 +404,22 @@ TICKETS_SCOPE='acme/web --x' fails_ok "a repository is only a repository" p tick
 
 echo "# tickets: github projects"
 cfg 'GITHUB_PROJECT=acme/3'
+: > "$FAKE_LOG"; p tickets github ensure 'acme/web#149'
+has "queueing adds a missing issue to its project's board" 'project item-add 3 --owner acme --url https://github.com/acme/web/issues/149' "$(calls)"
+has "the added issue starts in Todo" 'item-edit --id added' "$(calls)"
+: > "$FAKE_LOG"; p tickets github ensure 'acme/new#1'
+has "a sole project accepts the repository's first card" 'project item-add 3' "$(calls)"
+cfg 'GITHUB_PROJECT="acme/3 acme/7"'
+fails_ok "ambiguous projects need a board choice" p tickets github ensure 'acme/new#1'
+plan="$(FAKE_GH_FAIL='item-edit' p tickets github ensure 'acme/web#149')"
+eq "unfinished edits are recorded per project" '["acme/3","acme/7"]' "$(jq -c 'keys' <<<"$plan")"
+jq '.items += [{id:"added",content:{url:"https://github.com/acme/web/issues/149",repository:"acme/web",type:"Issue"}}]' "$ROOT/test/fixtures/gh-project-items.json" > "$T/added"
+jq '.items[-1].status="Blocked"' "$T/added" > "$T/manual"
+: > "$FAKE_LOG"; FAKE_PROJECT_ITEMS_3="$T/added" FAKE_PROJECT_ITEMS_7="$T/manual" p tickets github ensure 'acme/web#149' "$plan"
+has "retries the outstanding edit" 'item-edit --id added --project-id PVT_3' "$(calls)"
+hasnt "keeps the manually moved card" 'item-edit --id added --project-id PVT_7' "$(calls)"
+hasnt "does not add twice" 'item-add' "$(calls)"
+cfg 'GITHUB_PROJECT=acme/3'
 eq "list: Todo issues assigned to me only" "acme/web#4" "$(p tickets github list | jq -r .key)"
 : > "$FAKE_LOG"; p tickets github start 'acme/web#4'
 has "start moves the card" "gh project item-edit --id PVTI_1 --project-id PVT_3 --field-id F_status --single-select-option-id o2" "$(calls)"
@@ -410,6 +433,9 @@ eq "never one a person moved on or back" "skipped: Todo" "$(p tickets github mer
 eq "nor an issue with no card" "skipped: no card on acme/3" "$(p tickets github merged 'acme/web#99' Merged)"
 hasnt "neither is moved" "item-edit" "$(calls)"
 jq '.items[0].status = "in progress"' "$ROOT/test/fixtures/gh-project-items.json" > "$T/in-progress.json"
+: > "$FAKE_LOG"; FAKE_PROJECT_ITEMS="$T/in-progress.json" p tickets github restore 'acme/web#4' 'In Progress' Todo '["PVTI_1"]'
+has "return accepts the board's capitalization" 'item-edit --id PVTI_1' "$(calls)"
+eq "start doesn't claim an existing status with different case" "" "$(FAKE_PROJECT_ITEMS="$T/in-progress.json" p tickets github start 'acme/web#4' yes)"
 eq "and one in progress, whatever its case" "moved from in progress" "$(FAKE_PROJECT_ITEMS="$T/in-progress.json" p tickets github merged 'acme/web#4' Merged)"
 cfg 'REPOS=acme/web'
 eq "with no Projects board an issue has no status to move" "skipped: no Projects board" "$(p tickets github merged 'acme/web#4' Merged)"
@@ -2919,8 +2945,8 @@ eq "and nothing is queued" "1|no" "$rc|$([ -e "$S" ] && echo yes || echo no)"
 rm "$T/ws/.worktrees/web-9/half-done.txt"
 rm "$AUTOPILOT_STATE/projects.json"
 : > "$FAKE_LOG"
-eq "behind with Autopilot paused: the merge waits and a sync is queued, as you asked" \
-  "acme/web#9 is 3 commits behind main: the merge waits, and a sync is queued|fix|sync|queued|true|main|base77|sha12|3|autopilot/acme-web-5-export" \
+eq "behind with Autopilot paused: a sync is queued, as you asked" \
+  "acme/web#9 is 3 commits behind main: a sync is queued|fix|sync|queued|true|main|base77|sha12|3|autopilot/acme-web-5-export" \
   "$(FAKE_GH_BEHIND=3 FAKE_GH_BASE_TIP=base77 "$A" sync acme/web#9 2>&1)|$(jq -r '[.kind, .followup, .status, .manual, .base, .baseTip, .sha, .behind, .branch] | map(tostring) | join("|")' "$S")"
 has "and it starts though Autopilot is off" "autopilot.sh _continue" "$(calls)"
 eq "a second click while it waits starts nothing more" "acme/web#9 is busy: its round fix-acme-web-9 is queued|1|1" \
@@ -2943,7 +2969,7 @@ FAKE_MARKER="AUTOPILOT: FAILED the tests fail after the merge" "$A" _work fix-ac
 eq "a sync whose checks fail ends failed, and the merge stays paused" "failed" "$(jq -r .status "$S")"
 rm -f "$F/findings-acme-web-9.json"
 : > "$FAKE_LOG"
-eq "a stacked PR is compared with its own base" "acme/web#9 is 1 commits behind feat/x: the merge waits, and a sync is queued" \
+eq "a stacked PR is compared with its own base" "acme/web#9 is 1 commits behind feat/x: a sync is queued" \
   "$(FAKE_GH_BASE=feat/x FAKE_GH_BEHIND=1 "$A" sync acme/web#9 2>&1)"
 has "its current tip" "api repos/acme/web/compare/feat%2Fx...sha12" "$(calls)"
 rm -f "$S"

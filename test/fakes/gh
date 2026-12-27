@@ -59,8 +59,8 @@ case "$1 $2" in
   "api user") echo '{"login": "me"}' | out ;;
   "api search/issues"*) out < "${FAKE_GH_SEARCH:-$F/gh-mention-search.json}" ;;
   # The project's rules file on a branch: FAKE_GH_RULES its text; without it there is none, which is a 404.
-  # pr-behind's compare: FAKE_GH_BEHIND commits behind the base's tip FAKE_GH_BASE_TIP.
-  "api repos/"*/compare/*) echo "{\"behind_by\": ${FAKE_GH_BEHIND:-0}, \"ahead_by\": 1, \"base_commit\": {\"sha\": \"${FAKE_GH_BASE_TIP:-base99}\"}}" | out ;;
+  # pr-behind's compare: FAKE_GH_BEHIND commits behind the base's tip FAKE_GH_BASE_TIP, FAKE_GH_AHEAD it doesn't have.
+  "api repos/"*/compare/*) echo "{\"behind_by\": ${FAKE_GH_BEHIND:-0}, \"ahead_by\": ${FAKE_GH_AHEAD:-1}, \"base_commit\": {\"sha\": \"${FAKE_GH_BASE_TIP:-base99}\"}}" | out ;;
   "api repos/"*/contents/.blockodile/processes/review.md*) [ -n "${FAKE_GH_PROCESS:-}" ] && echo "$FAKE_GH_PROCESS" || http_error 404 "Not Found" ;;
   "api repos/"*/contents/.blockodile/config.json*) [ -n "${FAKE_GH_CONFIG:-}" ] && echo "$FAKE_GH_CONFIG" || http_error 404 "Not Found" ;;
   "api repos/"*/contents/.blockodile/instructions.md*) http_error 404 "Not Found" ;;
@@ -70,6 +70,7 @@ case "$1 $2" in
   "api repos/"*/comments*) case "$*" in *" -f body="*) echo "{\"created_at\": \"${FAKE_GH_COMMENT_AT:-2026-11-14T10:00:00Z}\", \"id\": ${FAKE_GH_COMMENT_ID:-501}}" | out ;;
       *) case "$2" in */pulls/*) echo '[]' | out ;; *) out < "${FAKE_GH_COMMENTS:-$F/gh-mention-comments.json}" ;; esac ;; esac ;;
   "project view") echo "{\"id\": \"PVT_$3\"}" | out ;;
+  "project item-add") echo '{"id":"added"}' | out ;;
   "project field-list") cat "$F/gh-project-fields.json" ;;
   *) echo "fake gh: unexpected $*" >&2; exit 1 ;;
 esac

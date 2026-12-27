@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [desktop, autopilot, pull-request, merge, github]
 created: 2026-12-15
-updated: 2026-12-15
+updated: 2026-12-27
 status: current
 sources:
   [
@@ -64,8 +64,18 @@ on the PR when it starts, fetch the real tips, the existing clean worktree or a 
 or `git merge origin/<base>`, never a rebase, both sides kept, the checks, a normal push (refused
 twice by a moving branch: BLOCKED), a comment with the new head, or with what failed (FAILED) or
 which side should win (BLOCKED, after `git merge --abort`). Its text is Autopilot's own line, so
-it isn't screened. When it ends done, `review_synced` queues the project's review of the new head:
-the review by itself on one of Autopilot's own PRs, else a Review now (`queue_findings`).
+it isn't screened. When it ends done, `review_synced` decides about the review:
+
+- The new head only brought the base in (`only_merged`): no new review. It has two parents, the PR's old head and a
+  commit GitHub says the base has, and its files are the ones `git merge-tree` gives for them, the wiki's `log.md` aside. A review
+  of the old head then stands for the new one, and [[wiki/architecture/qa|on-screen QA]] runs on it.
+- Anything else, a conflict in the code or a repair commit: the review by itself on one of Autopilot's own PRs, else a
+  Review now (`queue_findings`).
+
+## In Herdr
+
+Reviews reads how far an open PR is behind its base when you open it (GitHub's compare). On your own PR, behind or
+in conflict, Sync replaces Merge and starts in one click. A round already on the branch shows Open in Queue instead.
 
 ## Limits
 
