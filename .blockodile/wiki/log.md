@@ -784,3 +784,7 @@ The owner had both workflows removed: GitHub's macOS machines were often never f
 ## [2026-12-27 06:20] fix | Show long Board columns with local tickets
 
 The [[wiki/architecture/herdr-console|Herdr Board]] handles right-clicks on the virtual list so tickets with local runs can render. The regression test covers 43 Done cards and both clicks on the last card (#140).
+
+## [2026-12-27 06:55] fix | Remove a failed ticket from its card, and a watchdog test that failed on a busy Mac
+
+A failed ticket's card in the [[wiki/architecture/herdr-console|Herdr Queue]] shows **Remove** next to **Retry**. Before, it took a click on the card or a right-click to find it. The hook's watchdog test allowed 3.6 s in all, and a busy Mac took 3.7 s: ticket #140 ran all its checks twice and then failed to push. It now allows 10 s, when the agents stop waiting for the hook and let the call through.

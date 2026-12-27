@@ -14,6 +14,7 @@ sources: [providers/tickets/github.sh, hooks/provider-failure.sh, test/provider-
 After a merge, `blockodile update` does both from GitHub's `main` with no guard approval
 ([[wiki/decisions/2026-12-26-update-from-main|update from main]]).
 Open Blockodile Queue from Search or run. The project comes from the space's Git origin.
+A failed ticket's Queue card shows Remove next to Retry.
 Remove opens the [[wiki/architecture/disk-use|local removal preview]] from Queue, Board details,
 a ticket right-click, or `remove @1` in the terminal. The confirmation distinguishes closing a
 takeover from deleting files. Tracker tickets and PRs stay on their respective pages.
