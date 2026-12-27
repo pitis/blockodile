@@ -2,6 +2,7 @@ import { h_flex, Textarea, TextareaState, TextView, v_flex } from 'gpui-base';
 import { div } from 'gpui-kit';
 import { run } from 'herdr';
 import { requirementRows } from './reviews.js';
+import { withoutImages } from './settings.js';
 import { delivery, evidence, linksFor } from './workflow.js';
 
 // Jira and Linear share the engine's escaped ticket-text format.
@@ -200,7 +201,7 @@ export function withTicket(board, panel, visible, { line, button, text, t, spinn
   const content = (id, value, empty) => {
     if (!value?.trim()) return note(empty);
     // Keep HTML literal and remote images unloaded. Only follow web links on click.
-    return TextView.markdown('ticket-' + row.key + '-' + id, value.replace(/!\[/g, '\\!['))
+    return TextView.markdown('ticket-' + row.key + '-' + id, withoutImages(value))
       .raw_html(false)
       .selectable(true)
       .scrollable(false)

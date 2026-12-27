@@ -1,6 +1,6 @@
 import { Input, InputState, TextView, v_flex } from 'gpui-base';
 import { div } from 'gpui-kit';
-import { store } from './settings.js';
+import { store, withoutImages } from './settings.js';
 
 const label = (path) => path.split('/').pop().slice(0, -3).replace(/[-_]/g, ' ');
 
@@ -134,14 +134,13 @@ export class Wiki {
       );
     }
     if (!matches.length) list.child(text('No matching pages', t.muted));
-    const content = body
+    const linked = body
       .replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')
       .replace(/\[\[([^|\]\n]+)(?:\|([^\]\n]+))?\]\]/g, (_, target, title) => {
         const path = target.split('#')[0].replace(/\.md$/, '') + '.md';
         const i = pages.indexOf(path);
         return i < 0 ? title || target : '[' + (title || label(path)) + '](wiki:' + i + ')';
-      })
-      .replace(/!\[/g, '\\![');
+      });
     const article = v_flex()
       .id('article-' + page + (response ? '-answer' : ''))
       .flex_1()
@@ -157,7 +156,7 @@ export class Wiki {
       article.child(text(response.question + ' · ' + provider, t.accent));
       // Its sources are the links below. One the answer writes itself opens nothing.
       article.child(
-        TextView.markdown('wiki-answer-' + response.question, answer.replace(/!\[/g, '\\!['))
+        TextView.markdown('wiki-answer-' + response.question, withoutImages(answer))
           .raw_html(false)
           .selectable(true)
           .scrollable(false)
@@ -193,7 +192,7 @@ export class Wiki {
       }
     }
     article.child(
-      TextView.markdown('wiki-' + page, content)
+      TextView.markdown('wiki-' + page, withoutImages(linked))
         .raw_html(false)
         .selectable(true)
         .scrollable(false)

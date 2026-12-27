@@ -39,6 +39,8 @@ const list = (value) =>
     .split(',')
     .map((x) => x.trim())
     .filter(Boolean);
+// Text from others never loads a picture. A backslash before the bracket could be undone by one already in the text.
+export const withoutImages = (markdown) => markdown.replace(/!\[/g, '!\u200b[');
 export async function store(request) {
   if (!spaces().some((s) => s.active && s.machine === null))
     throw Error('Open a local Herdr space to access Blockodile.');
