@@ -820,3 +820,8 @@ Ask Wiki in [[wiki/architecture/herdr-console|Herdr]] passes `USER` to the Chat 
 ## [2026-12-27 14:50] fix | Text from others never loads a picture
 
 Ticket text, Wiki pages and Wiki answers in [[wiki/architecture/herdr-console|Herdr]] share one filter. A backslash in the text could undo the old one.
+
+## [2026-12-27 16:00] feature | The hook in Rust, compared with the TypeScript one
+
+`apps/cli/rust` answers `blockodile hook` in 4 ms instead of 77 ms. Nothing installs it yet
+([[wiki/architecture/cli-rust|the Rust version]], #85).

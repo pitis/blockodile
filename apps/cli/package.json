@@ -15,7 +15,8 @@
     "build": "tsdown",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint .",
-    "test": "vitest run --testTimeout=30000"
+    "test": "vitest run --testTimeout=30000",
+    "test:rust": "cargo build --manifest-path rust/Cargo.toml --release --locked --bins --examples && vitest run --config vitest.parity.config.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

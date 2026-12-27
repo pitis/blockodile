@@ -19,8 +19,9 @@ playwright-report/
 config.env
 .state/
 
-# PR helper (Cargo)
+# PR helper and the Rust CLI (Cargo)
 apps/terminal-pr/target/
+apps/cli/rust/target/
 
 # A repo copy keeps its automations beside itself
 /automations/

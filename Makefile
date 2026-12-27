@@ -10,7 +10,7 @@ update:
 	scripts/update.sh
 
 check:
-	$(MAKE) -j3 check-engine check-terminal check-workspace
+	$(MAKE) -j3 check-engine check-terminal check-workspace check-rust-cli
 
 check-engine:
 	test/run.sh
@@ -25,6 +25,11 @@ check-terminal:
 
 check-workspace:
 	pnpm quality:check
+
+# After the workspace's: the comparison runs the TypeScript CLI on the core those build.
+check-rust-cli: check-workspace
+	cd apps/cli/rust && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked
+	pnpm --filter @blockodile/cli test:rust
 
 .PHONY: build-terminal install-terminal install-herdr-app terminal herdr-app
 build-terminal:
