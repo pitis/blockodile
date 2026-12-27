@@ -181,7 +181,8 @@ try {
   writeFileSync(join(wiki, 'guides/start.md'), '# Start');
   symlinkSync(file, join(wiki, 'private.md'));
   symlinkSync(home, join(wiki, 'outside'));
-  assert.deepEqual(request('wiki'), {pages:['guides/start.md','index.md'],page:'index.md',body:'# Index'});
+  assert.deepEqual(request('wiki'), {pages:['guides/start.md','index.md'],page:'index.md',body:'# Index',
+    freshness:{state:'unknown',commit:null,changes:[]}});
   assert.equal(request('wiki', {page:'guides/start.md'}).body, '# Start');
   for(const page of ['../other.md','private.md','outside/test.md'])
     assert.throws(()=>request('wiki',{page}),/unavailable/);
@@ -190,6 +191,45 @@ try {
   mkdirSync(join(folder,'docs/notes'),{recursive:true});
   writeFileSync(join(folder,'docs/notes/index.md'),'# Custom');
   assert.equal(request('wiki',override).body,'# Custom');
+  assert.deepEqual(request('wiki',{...override,listOnly:true}),{pages:['index.md']});
+  const git = (...args) => execFileSync('/usr/bin/git', ['-C',folder,'-c','user.name=Test',
+    '-c','user.email=test@example.org','-c','commit.gpgsign=false',...args],{encoding:'utf8'}).trim();
+  writeFileSync(join(folder,'source.js'),'initial');
+  writeFileSync(join(folder,'a,b.js'),'initial');
+  git('add','source.js','a,b.js');
+  git('commit','-qm','initial');
+  const baseline = git('rev-parse','HEAD');
+  const index = commit => writeFileSync(join(folder,'docs/notes/index.md'),
+    `---\ngeneratedCommit: "${commit}"\n---\n# Index`);
+  index(baseline);
+  writeFileSync(join(folder,'docs/notes/page.md'),'---\nsources:\n  - source.js\n  - "#12"\n---\n');
+  const freshness = () => request('wiki',{...override,page:'page.md'}).freshness;
+  git('checkout','-qb','unrelated',baseline);
+  writeFileSync(join(folder,'source.jsx'),'other');
+  git('add','source.jsx');
+  git('commit','-qm','unrelated');
+  assert.deepEqual(freshness(),{state:'current',commit:baseline,changes:[]});
+  writeFileSync(join(folder,'a,b.js'),'changed');
+  git('commit','-qam','quoted source');
+  const pageFile = join(folder,'docs/notes/page.md');
+  const originalPage = readFileSync(pageFile);
+  writeFileSync(pageFile,'---\nsources: ["a,b.js", source.js]\n---\n');
+  assert.deepEqual(freshness(),{state:'stale',commit:baseline,changes:['a,b.js']});
+  writeFileSync(pageFile,originalPage);
+  git('checkout','-qb','changed',baseline);
+  writeFileSync(join(folder,'source.js'),'changed');
+  git('commit','-qam','source');
+  assert.deepEqual(freshness(),{state:'stale',commit:baseline,changes:['source.js']});
+  const changed = git('rev-parse','HEAD');
+  git('checkout','-q','unrelated');
+  assert.equal(freshness().state,'current');
+  index(changed);
+  assert.equal(freshness().state,'unknown');
+  index('f'.repeat(40));
+  assert.equal(freshness().state,'unknown');
+  index(baseline);
+  writeFileSync(join(folder,'docs/notes/page.md'),'---\nsources: ["#12", https://github.com/example/shop/pull/12]\n---\n');
+  assert.equal(freshness().state,'unknown');
   symlinkSync(home,join(folder,'linked'));
   assert.throws(()=>request('wiki',{wikiDirByRepo:'example/shop=linked/shop'}),/directory/);
   assert.throws(()=>request('wiki',{wikiDirByRepo:'example/shop=../outside'}),/folder/);

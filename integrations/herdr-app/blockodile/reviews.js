@@ -250,7 +250,26 @@ export function diffLines(patch) {
 }
 
 const pageSize = 180;
-function diff(panel, { t, text, line, button, click }) {
+export function wikiPages({ pr, files }, wikiDirByRepo) {
+  const prefix = pr.repo + '=';
+  const dir =
+    (wikiDirByRepo || '')
+      .split(/\s+/)
+      .filter((pair) => pair.startsWith(prefix))
+      .at(-1)
+      ?.slice(prefix.length) || '.blockodile/wiki';
+  const root = dir + '/';
+  const page = (path) => path?.startsWith(root) && path.endsWith('.md') && path.slice(root.length);
+  const pages = new Map();
+  files.forEach((file, i) => {
+    const current = page(file.filename);
+    const path = current || page(file.previous_filename);
+    if (path) pages.set(i, { path, removed: !current || file.status === 'removed' });
+  });
+  return pages;
+}
+
+function diff(panel, { t, text, line, button, click }, pages) {
   const files = panel.review.files;
   const file = files[panel.fileIndex];
   if (!file) return text('No changed files available', t.muted);
@@ -263,6 +282,7 @@ function diff(panel, { t, text, line, button, click }) {
     .gap(3)
     .overflow_y_scrollbar();
   files.forEach((f, i) => {
+    if (panel.section === 'Wiki' && !pages.has(i)) return;
     const parts = f.filename.split('/');
     const name = parts.pop();
     paths.child(
@@ -293,6 +313,29 @@ function diff(panel, { t, text, line, button, click }) {
   const header = line().child(
     text(file.filename, t.foreground, 12).flex_1().truncate().tooltip(file.filename),
   );
+  const page = pages.get(panel.fileIndex);
+  if (page) {
+    const { pr } = panel.review;
+    const { removed } = page;
+    const revision = removed ? pr.baseRefOid : pr.headRefOid;
+    const path = (removed && file.previous_filename ? file.previous_filename : file.filename)
+      .split('/')
+      .map(encodeURIComponent)
+      .join('/');
+    header.child(
+      button('wiki-revision', removed ? 'Base page' : 'PR page', (cx) =>
+        cx.open_url('https://github.com/' + pr.repo + '/blob/' + revision + '/' + path),
+      ),
+    );
+    if (panel.review.localPages?.has(page.path))
+      header.child(
+        button('wiki-local', 'Local Wiki', (cx) => {
+          if (panel.busy || panel.pending) return;
+          panel.wiki.page = page.path;
+          panel.visit(cx, 'Wiki');
+        }),
+      );
+  }
   if (!file.patch)
     body
       .child(header)
@@ -682,8 +725,10 @@ export function reviews(panel, visible, ui) {
     main.child(actions);
   }
   const tabs = line().flex_wrap();
+  const pages = panel.review.pages;
   for (const [name, count] of [
     ['Diff', files.length],
+    ...(pages.size ? [['Wiki', pages.size]] : []),
     ['Comments', comments.length],
     ['Findings', report?.findings?.length || 0],
   ]) {
@@ -693,11 +738,20 @@ export function reviews(panel, visible, ui) {
         name + '  ' + count,
         () => {
           panel.section = name;
+          if (name === 'Wiki' && !pages.has(panel.fileIndex)) {
+            panel.fileIndex = pages.keys().next().value;
+            panel.offset = 0;
+            panel.highlight = null;
+          }
         },
         name === panel.section,
       ),
     );
   }
-  main.child(tabs).child(panel.section === 'Diff' ? diff(panel, ui) : discussion(panel, ui));
+  main
+    .child(tabs)
+    .child(
+      ['Diff', 'Wiki'].includes(panel.section) ? diff(panel, ui, pages) : discussion(panel, ui),
+    );
   return finish();
 }

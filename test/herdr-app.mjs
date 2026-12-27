@@ -348,6 +348,41 @@ assert.equal(panel.section, 'Comments');
 await click('section-Findings');
 assert.equal(panel.section, 'Findings');
 await click('section-Diff');
+buttons.clear(); panel.render(cx);
+assert.ok(!buttons.has('section-Wiki'));
+panel.data.wikiDirByRepo='one/a=old one/a=docs/notes';
+const wikiGh = panel.gh;
+const wikiFiles = ['docs/notes-other/page.md','docs/notes/page.md','docs/notes/new.md','docs/notes/gone.md'].map(filename =>
+  ({filename,patch:'@@ -1 +1 @@\n-old\n+new',status:'modified',additions:1,deletions:1}));
+wikiFiles[2].status='added';
+wikiFiles[3].status='removed';
+panel.gh = async args => args.at(-1).includes('/files?') ? [wikiFiles] : wikiGh(args);
+globalThis.store = req => {
+  assert.equal(req.listOnly,true);
+  assert.equal(req.wikiDirByRepo,panel.data.wikiDirByRepo);
+  return {code:0,stdout:JSON.stringify({pages:['page.md']})};
+};
+await click('row-0');
+await click('section-Wiki');
+buttons.clear(); panel.render(cx);
+assert.ok(buttons.has('file-1') && !buttons.has('file-0'));
+assert.equal(panel.fileIndex,1);
+assert.ok(buttons.has('wiki-local'));
+let openedPage;
+cx.open_url = url => { openedPage = url; };
+await click('wiki-revision');
+assert.equal(openedPage, 'https://github.com/one/a/blob/' + pr.headRefOid + '/docs/notes/page.md');
+for (const i of [2,3]) {
+  await click('file-'+i);
+  buttons.clear(); panel.render(cx);
+  assert.ok(!buttons.has('wiki-local'));
+  await click('wiki-revision');
+  assert.equal(openedPage,'https://github.com/one/a/blob/'+(i===2?pr.headRefOid:pr.baseRefOid)+'/'+wikiFiles[i].filename);
+}
+panel.gh = wikiGh;
+delete globalThis.store;
+delete cx.open_url;
+await click('section-Diff');
 // Merge isn't offered while the project requires more, and says what is missing.
 const wikiRule = (state) => JSON.stringify([{name:'Wiki',state,why:'src/a.rs changed',fix:'Update the Wiki',evidence:''}]);
 globalThis.required = wikiRule('failed');
@@ -893,6 +928,7 @@ const readinessStore = globalThis.store;
 globalThis.store = ({section,page='index.md'})=>{
   assert.equal(section,'wiki');
   return {code:0,stdout:JSON.stringify({pages:['index.md','wiki/setup.md'],page,
+    freshness:{state:'stale',commit:'a'.repeat(40),changes:['src/guide.js']},
     body:page==='index.md'?'[[wiki/setup|Guide]]':'# Set up'})};
 };
 panel.busy = true;
@@ -904,6 +940,7 @@ panel.background = false;
 await click('Wiki');
 panel.render(cx);
 assert.ok(labels.includes('[Guide](wiki:1)'));
+assert.ok(labels.includes('src/guide.js') && labels.some(label=>label.includes('Stale')));
 const loadedWiki=panel.wiki.doc;
 panel.wiki.doc=undefined;
 panel.render(cx);

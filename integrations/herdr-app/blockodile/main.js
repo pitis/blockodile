@@ -20,8 +20,9 @@ import {
   prList,
   requirements,
   reviews,
+  wikiPages,
 } from './reviews.js';
-import { Preferences, providers } from './settings.js';
+import { Preferences, providers, store } from './settings.js';
 import { openTicket, refreshEvidence } from './ticket.js';
 import {
   annotate,
@@ -191,6 +192,18 @@ export default class Blockodile extends View {
     cx.spawn(async (cx) => {
       try {
         const result = await details(this, pr);
+        const wikiDirByRepo = this.data.wikiDirByRepo;
+        result.pages = wikiPages(result, wikiDirByRepo);
+        if (result.pages.size && this.request === request) {
+          const local = await store({
+            section: 'wiki',
+            repo: pr.repo,
+            folder: this.scope.folder,
+            wikiDirByRepo,
+            listOnly: true,
+          }).catch(() => null);
+          result.localPages = new Set(local?.pages || []);
+        }
         if (this.request === request) {
           this.review = result;
           if (

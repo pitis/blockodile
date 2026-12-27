@@ -18,7 +18,15 @@ Remove opens the [[wiki/architecture/disk-use|local removal preview]] from Queue
 a ticket right-click, or `remove @1` in the terminal. The confirmation distinguishes closing a
 takeover from deleting files. Tracker tickets and PRs stay on their respective pages.
 Readiness opens the saved report and offers a fresh check. Wiki browses the checkout’s
-configured wiki pages (default `.blockodile/wiki`) and links to AutoWiki in Readiness. Settings edits model choices,
+configured wiki pages (default `.blockodile/wiki`) and links to AutoWiki in Readiness.
+The selected page compares its frontmatter source paths against the checked-out HEAD since
+its `generatedCommit` (falling back to the index’s record). A changed source makes it stale.
+Unrelated commits leave it current. Missing or divergent history and no usable sources give
+unknown. Reopen or refresh after switching branches. AutoWiki queues a PR after confirmation.
+Reviews groups Markdown changes under that Wiki root in a Wiki tab, with links to the PR
+revision (base for removals) and the local page when available.
+
+Settings edits model choices,
 operation providers, local instructions and QA checks. Local changes still require guard approval.
 
 Settings → Providers → This Mac previews the Blockodile skill for Claude Code

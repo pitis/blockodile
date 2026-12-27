@@ -139,8 +139,92 @@ function pairs(value = '') {
   ensure(typeof value === 'string', 'Invalid per-project model settings.');
   return value.split(/\s+/).filter(Boolean);
 }
+function frontmatter(body) {
+  return /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(body.replaceAll('\r\n', '\n'))?.[1] || '';
+}
+
+function flowSources(list) {
+  const values = [];
+  const item = /\s*("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^,'"\s][^,]*?)\s*(?:,|$)/y;
+  const body = list.slice(1, -1).trimEnd();
+  while (item.lastIndex < body.length) {
+    const match = item.exec(body);
+    if (!match) return [];
+    values.push(match[1]);
+  }
+  return values;
+}
+
+// AutoWiki writes a flow list. Also accept indented Markdown frontmatter lists.
+function wikiSources(meta) {
+  const list = /^sources:[ \t]*(.*(?:\n[ \t]+.*)*)/m.exec(meta)?.[1].trim() || '';
+  const values =
+    list.startsWith('[') && list.endsWith(']')
+      ? flowSources(list)
+      : list
+          .split('\n')
+          .filter((s) => /^\s*-\s+/.test(s))
+          .map((s) => s.trim().slice(1));
+  return values
+    .map((s) =>
+      s
+        .trim()
+        .replace(/^(['"])(.*)\1$/, '$2')
+        .replace(/^\.\//, '')
+        .replace(/\/$/, ''),
+    )
+    .filter(
+      (s) =>
+        s &&
+        !/^[#/]|[:*?[\]\\\p{Cc}]/u.test(s) &&
+        !s.split('/').some((p) => !p || p === '.' || p === '..'),
+    );
+}
+
+function wikiFreshness(folder, body, index) {
+  const meta = frontmatter(body);
+  const recorded = (s) => /^generatedCommit:[ \t]*(.*)$/m.exec(s)?.[1].trim();
+  const raw = recorded(meta) ?? recorded(frontmatter(index));
+  const commit = /^(['"]?)([a-f0-9]{40})\1$/.exec(raw)?.[2] || null;
+  const unknown = { state: 'unknown', commit, changes: [] };
+  const sources = [...new Set(wikiSources(meta))];
+  if (!commit || !sources.length || sources.length > 500) return unknown;
+  const git = (...args) =>
+    execFileSync('/usr/bin/git', ['-C', folder, ...args], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      env: { ...process.env, GIT_NO_LAZY_FETCH: '1' },
+      timeout: 3000,
+    });
+  try {
+    const head = git('rev-parse', '--verify', 'HEAD').trim();
+    git('merge-base', '--is-ancestor', commit, head);
+    const changes = git(
+      '--literal-pathspecs',
+      'diff',
+      '--no-ext-diff',
+      '--no-renames',
+      '--name-only',
+      '-z',
+      commit,
+      head,
+      '--',
+      ...sources,
+    )
+      .split('\0')
+      .filter(Boolean);
+    if (changes.length) return { state: 'stale', commit, changes };
+    // ls-tree already matches literal paths and rejects literal pathspec magic on older Git.
+    if (!git('ls-tree', '-z', commit, '--', ...sources)) return unknown;
+    return { state: 'current', commit, changes };
+  } catch {
+    // Shallow checkout, missing objects or a baseline from a different branch.
+    return unknown;
+  }
+}
+
 // Only return a page enumerated inside this checkout. Skip links, including directories.
-function wiki(root, requested) {
+function wiki(folder, root, requested, listOnly) {
   const pages = [];
   let remaining = 5000;
   function collect(dir, prefix, depth) {
@@ -155,12 +239,19 @@ function wiki(root, requested) {
   }
   collect(root, '', 0);
   pages.sort();
+  if (listOnly) return { pages };
   const page = requested || (pages.includes('index.md') ? 'index.md' : pages[0]);
   if (!page) return { pages };
   ensure(pages.includes(page), 'Page unavailable. Open the wiki index to refresh.');
   const file = join(root, page);
   ensure(lstatSync(file).size <= 512 * 1024, 'Wiki page exceeds 512 KB.');
-  return { pages, page, body: readFileSync(file, 'utf8') };
+  const body = readFileSync(file, 'utf8');
+  const index = join(root, 'index.md');
+  const record =
+    page !== 'index.md' && pages.includes('index.md') && lstatSync(index).size <= 512 * 1024
+      ? readFileSync(index, 'utf8')
+      : '';
+  return { pages, page, body, freshness: wikiFreshness(folder, body, record) };
 }
 
 const skillBody = `---
@@ -300,14 +391,15 @@ export function settings(req, home = homedir()) {
       dir === '.blockodile/wiki' || parts.every((x) => /^[\w-][\w.-]*$/.test(x)),
       'Invalid wiki folder.',
     );
-    let root = dirname(checkout(req.folder, repo));
+    const folder = dirname(checkout(req.folder, repo));
+    let root = folder;
     for (const part of parts) {
       root = join(root, part);
       const stat = lstatSync(root, { throwIfNoEntry: false });
       if (!stat) return { pages: [] };
       ensure(stat.isDirectory(), 'Expected a regular wiki directory.');
     }
-    return wiki(root, req.page);
+    return wiki(folder, root, req.page, req.listOnly);
   }
   if (section === 'readiness') {
     const saved = read(join(home, '.local/state/blockodile/projects.json')).value;
