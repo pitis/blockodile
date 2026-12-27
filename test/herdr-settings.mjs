@@ -253,6 +253,32 @@ try {
   writeFileSync(join(folder,'source.js'),'changed again');
   git('commit','-qam','source again');
   assert.deepEqual(freshness(),{state:'stale',commit:pageCommit,changes:['source.js']});
+  // Quotes as YAML reads them, and a comment after the list or beside an apostrophe.
+  mkdirSync(join(folder,'docs/names'),{recursive:true});
+  writeFileSync(join(folder,"docs/names/owner's.md"),'initial');
+  git('add','docs/names');
+  git('commit','-qm','names');
+  const names = git('rev-parse','HEAD');
+  index(names);
+  writeFileSync(join(folder,"docs/names/owner's.md"),'changed');
+  git('commit','-qam','names changed');
+  for(const sources of ["['docs/names/owner''s.md', source.js]",'["docs/names/owner\\u0027s.md", source.js]',
+    "[docs/names/owner's.md, source.js] # it's [both]","# all\n  - docs/names/owner's.md # it's one\n  - source.js"]) {
+    writeFileSync(pageFile,`---\nsources: ${sources}\n---\n`);
+    assert.deepEqual(freshness(),{state:'stale',commit:names,changes:["docs/names/owner's.md"]},sources);
+  }
+  // A page changed on a branch from before the wiki was generated, merged after it, counts from the merge.
+  git('add','docs/notes/page.md');
+  git('commit','-qm','page again');
+  git('checkout','-qb','older');
+  writeFileSync(pageFile,'---\nsources: [source.js]\n---\n');
+  git('commit','-qam','page on a branch');
+  git('checkout','-q','routes');
+  writeFileSync(join(folder,'source.js'),'before generation');
+  git('commit','-qam','source before generation');
+  index(git('rev-parse','HEAD'));
+  git('merge','-q','--no-ff','-m','merge the branch','older');
+  assert.deepEqual(freshness(),{state:'current',commit:git('rev-parse','HEAD'),changes:[]});
   symlinkSync(home,join(folder,'linked'));
   assert.throws(()=>request('wiki',{wikiDirByRepo:'example/shop=linked/shop'}),/directory/);
   assert.throws(()=>request('wiki',{wikiDirByRepo:'example/shop=../outside'}),/folder/);

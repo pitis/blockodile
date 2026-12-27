@@ -155,28 +155,37 @@ function flowSources(list) {
   return values;
 }
 
+// A quote opens a string only at the start of a value, and # a comment only after a space.
+function uncomment(line) {
+  return /^(?:(?<![^\s[,])(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')|(?!(?<!\S)#).)*/.exec(line)[0];
+}
+
+function unquote(s) {
+  if (/^'.*'$/.test(s)) return s.slice(1, -1).replaceAll("''", "'");
+  if (!/^".*"$/.test(s)) return s;
+  try {
+    return JSON.parse(s);
+  } catch {
+    return s.slice(1, -1);
+  }
+}
+
 // AutoWiki writes a flow list. Also accept indented Markdown frontmatter lists.
 function wikiSources(meta) {
-  const list = /^sources:[ \t]*(.*(?:\n[ \t]+.*)*)/m.exec(meta)?.[1].trim() || '';
+  const list = (/^sources:[ \t]*(.*(?:\n[ \t]+.*)*)/m.exec(meta)?.[1] || '')
+    .split('\n')
+    .map(uncomment)
+    .join('\n')
+    .trim();
   const values =
     list.startsWith('[') && list.endsWith(']')
       ? flowSources(list)
       : list
           .split('\n')
           .filter((s) => /^\s*-\s+/.test(s))
-          .map((s) => s.trim().slice(1).trim())
-          // Without the comment after it.
-          .map(
-            (s) => /^(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')/.exec(s)?.[0] ?? s.replace(/\s+#.*$/, ''),
-          );
+          .map((s) => s.trim().slice(1));
   return values
-    .map((s) =>
-      s
-        .trim()
-        .replace(/^(['"])(.*)\1$/, '$2')
-        .replace(/^\.\//, '')
-        .replace(/\/$/, ''),
-    )
+    .map((s) => unquote(s.trim()).replace(/^\.\//, '').replace(/\/$/, ''))
     .filter(
       (s) =>
         s &&
@@ -205,18 +214,10 @@ function wikiFreshness(folder, file, body, index) {
     git('merge-base', '--is-ancestor', commit, head);
     // A page changed after the wiki was generated, as a ticket does with its sources, counts from that change.
     const page = relative(folder, file);
-    const updated = git(
-      '--literal-pathspecs',
-      'rev-list',
-      '-1',
-      `${commit}..${head}`,
-      '--',
-      page,
-    ).trim();
-    if (updated) {
-      git('merge-base', '--is-ancestor', commit, updated);
-      commit = updated;
-    }
+    const range = `${commit}..${head}`;
+    commit =
+      git('--literal-pathspecs', 'rev-list', '-1', '--ancestry-path', range, '--', page).trim() ||
+      commit;
     const changes = git(
       '--literal-pathspecs',
       'diff',
