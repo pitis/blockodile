@@ -804,3 +804,7 @@ The engine uses a unique project checkout for Git and new [[wiki/architecture/di
 ## [2026-12-27 09:00] feature | Return stopped tickets to their ready column
 
 The [[wiki/architecture/herdr-console|Queue]] retries board updates after failed, cancelled and removed runs and previews the destination before removal (#150).
+
+## [2026-12-27 14:10] feature | Sync a PR from Reviews
+
+Your own PR behind its base or in conflict shows Sync in Reviews. A sync that only brought the base in isn't reviewed again ([[wiki/architecture/sync-before-merge|sync before merge]]).

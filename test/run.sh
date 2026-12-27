@@ -2945,8 +2945,8 @@ eq "and nothing is queued" "1|no" "$rc|$([ -e "$S" ] && echo yes || echo no)"
 rm "$T/ws/.worktrees/web-9/half-done.txt"
 rm "$AUTOPILOT_STATE/projects.json"
 : > "$FAKE_LOG"
-eq "behind with Autopilot paused: the merge waits and a sync is queued, as you asked" \
-  "acme/web#9 is 3 commits behind main: the merge waits, and a sync is queued|fix|sync|queued|true|main|base77|sha12|3|autopilot/acme-web-5-export" \
+eq "behind with Autopilot paused: a sync is queued, as you asked" \
+  "acme/web#9 is 3 commits behind main: a sync is queued|fix|sync|queued|true|main|base77|sha12|3|autopilot/acme-web-5-export" \
   "$(FAKE_GH_BEHIND=3 FAKE_GH_BASE_TIP=base77 "$A" sync acme/web#9 2>&1)|$(jq -r '[.kind, .followup, .status, .manual, .base, .baseTip, .sha, .behind, .branch] | map(tostring) | join("|")' "$S")"
 has "and it starts though Autopilot is off" "autopilot.sh _continue" "$(calls)"
 eq "a second click while it waits starts nothing more" "acme/web#9 is busy: its round fix-acme-web-9 is queued|1|1" \
@@ -2969,7 +2969,7 @@ FAKE_MARKER="AUTOPILOT: FAILED the tests fail after the merge" "$A" _work fix-ac
 eq "a sync whose checks fail ends failed, and the merge stays paused" "failed" "$(jq -r .status "$S")"
 rm -f "$F/findings-acme-web-9.json"
 : > "$FAKE_LOG"
-eq "a stacked PR is compared with its own base" "acme/web#9 is 1 commits behind feat/x: the merge waits, and a sync is queued" \
+eq "a stacked PR is compared with its own base" "acme/web#9 is 1 commits behind feat/x: a sync is queued" \
   "$(FAKE_GH_BASE=feat/x FAKE_GH_BEHIND=1 "$A" sync acme/web#9 2>&1)"
 has "its current tip" "api repos/acme/web/compare/feat%2Fx...sha12" "$(calls)"
 rm -f "$S"

@@ -487,6 +487,42 @@ buttons.clear();
 panel.render(cx);
 assert.ok(labels.includes('Unit tests'));
 assert.ok(!buttons.has('act-Merge PR'));
+// Behind its base or in conflict, your PR offers Sync in one click, and Merge only comes back after it.
+const ghBefore = panel.gh, cliBefore = panel.cli, itemsBefore = panel.data.items;
+let compared = { behind_by: 2 };
+// The tab lists its own copy of each PR.
+const change = (fields) => Object.assign(panel.pulls.find((p) => p.number === 92), Object.assign(pr, fields));
+change({ author: { login: 'me' }, mergeable: 'CONFLICTING', baseRefName: 'main' });
+panel.gh = async (args) =>
+  args[1] === 'user' ? { login: 'me' } : args[1].includes('/compare/') ? compared : ghBefore(args);
+const actionsShown = async () => {
+  await click('row-0');
+  buttons.clear(); labels.length = 0; panel.render(cx);
+  return ['Sync', 'Merge PR'].filter((name) => buttons.has('act-' + name)).join();
+};
+panel.qaRuns.clear();
+assert.equal(await actionsShown(), 'Sync');
+assert.ok(labels.includes('Merge conflicts'));
+change({ mergeable: 'MERGEABLE' });
+assert.equal(await actionsShown(), 'Sync');
+assert.ok(labels.includes('Behind main'));
+let synced;
+panel.cli = async (args) => { synced = args; return 'queued'; };
+await click('act-Sync');
+assert.deepEqual(synced, ['sync', 'one/a#92']);
+assert.equal(panel.message, 'queued');
+// A round already on its branch is the one to open, and someone else's PR isn't yours to sync.
+panel.data.items = [{ id: 'fix-one-a-92', kind: 'fix', followup: 'sync', repo: 'one/a', number: 92, status: 'running' }];
+assert.equal(await actionsShown(), '');
+assert.ok(buttons.has('open-round'));
+panel.data.items = itemsBefore;
+change({ author: { login: 'you' } });
+assert.equal(await actionsShown(), '');
+assert.ok(labels.includes('Behind main'));
+compared = { behind_by: 0 };
+assert.equal(await actionsShown(), 'Merge PR');
+panel.gh = ghBefore;
+panel.cli = cliBefore;
 panel.review.pr.isDraft = true;
 buttons.clear();
 panel.render(cx);

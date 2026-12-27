@@ -1182,7 +1182,7 @@ source_text() {
         qa) get "$1" .qaFailures ;;
         ci) echo "GitHub Actions failed at head $(get "$1" .sha)." ;;
         conflict) echo "The PR has merge conflicts with its base at head $(get "$1" .sha)." ;;
-        sync) echo "You asked to merge it, and its head $(get "$1" .sha) is $(get "$1" .behind) commits behind $(get "$1" .base) at $(get "$1" .baseTip)." ;;
+        sync) echo "Its head $(get "$1" .sha) is $(get "$1" .behind) commits behind $(get "$1" .base) at $(get "$1" .baseTip)." ;;
         # A review's own findings (#16): the open ones nobody answered yet, as save_findings checked them.
         findings) jq -r 'def flat: gsub("[\n\r\t]+"; " "); .findings[] | select((.by | IN("claude","codex","both")) and .state == "open" and (.why // "") == "")
             | "#\(.id) \(.priority // "P2") \(.path | flat):\(.line)\n\(.text | flat)\n"' "$(findings_file "$(get "$1" .repo)" "$(get "$1" .number)")" 2>/dev/null ;;
@@ -4609,15 +4609,47 @@ auto_review() {
     <<<"$pr" > "$tmp" && mv "$tmp" "$(item "$id")" || { rm -f "$tmp"; log "couldn't write $id"; return 0; }
   log "$id queued: a review by itself @ ${sha:0:8}${again:+ (its one more try)}"
 }
-# A sync (#71) pushed a new head: the project's configured review runs on it. One of Autopilot's own PRs gets its
-# review by itself; any other PR of yours a Review now, as you asked for the sync.
+# A sync's new head that only brought the base in: a merge of the PR's old head and a commit of the base, with the
+# files Git's own merge gives. The wiki's log aside, where every change adds its entry. Merged again in an empty
+# repository reading the clone's objects, so nothing a run wrote in the clone's config runs here.
+only_merged() (
+  local repo="$1" new="$3" fix clone tip objects scratch merge tree conflicts changed
+  fix="fix-$(id_for "$repo")-$2"; clone="$(repo_base "$repo")"
+  [ "$(get "$fix" .followup)" = sync ] && [[ "$new" =~ ^[0-9a-f]{40}$ ]] && valid_checkout "$clone" "$repo" || return 1
+  tip="$(git -C "$clone" rev-parse --verify "refs/remotes/origin/$(get "$fix" .base)" 2>/dev/null)" \
+    && objects="$(git -C "$clone" rev-parse --path-format=absolute --git-path objects)" \
+    && scratch="$(mktemp -d)" || return 1
+  trap 'rm -rf "$scratch"' EXIT
+  git init -q --bare "$scratch" && cd "$scratch" || return 1
+  export GIT_ALTERNATE_OBJECT_DIRECTORIES="$objects"
+  read -ra merge < <(git rev-list --parents -n 1 "$new" 2>/dev/null)
+  [ "${#merge[@]}" = 3 ] && [ "${merge[1]}" = "$(get "$fix" .sha)" ] && git merge-base --is-ancestor "${merge[2]}" "$tip" || return 1
+  # 1 is a merge with conflicts: its tree still comes first, then the files.
+  tree="$(git merge-tree --write-tree --name-only --no-messages "${merge[1]}" "${merge[2]}")" || [ "$?" = 1 ] || return 1
+  conflicts="$(sed 1d <<<"$tree")"; tree="${tree%%$'\n'*}"
+  changed="$(git diff-tree -r --name-only "$tree" "$new")" || return 1
+  ! grep -vxF -e '' -e "$(wiki_dir "$repo")/log.md" <<<"$conflicts"$'\n'"$changed" >/dev/null
+)
+
+# A sync (#71) pushed a new head: the project's configured review runs on it, unless it only brought the base in: then
+# the review its old head had stands. One of Autopilot's own PRs gets its review by itself; any other PR of yours a
+# Review now, as you asked for the sync.
 review_synced() {
-  local repo="$1" n="$2" id sha
+  local repo="$1" n="$2" id sha old f
   id="findings-$(id_for "$repo")-$n"
+  sha="$(provider code pr-head "$repo" "$n" 2>>"$STATE/autopilot.log" | jq -er '.sha // empty')" || sha=unknown
   if review_waits "$id"; then
-    sha="$(provider code pr-head "$repo" "$n" 2>>"$STATE/autopilot.log" | jq -er '.sha // empty')" || sha=unknown
     [ "$sha" = "$(get "$id" .sha)" ] || put "$id" --arg sha "$sha" '.syncReview=$sha'
     return
+  fi
+  if only_merged "$repo" "$n" "$sha"; then
+    [ ! -f "$(item "$id")" ] || put "$id" 'del(.syncReview)'
+    old="$(get "fix-$(id_for "$repo")-$n" .sha)"; f="$(findings_file "$repo" "$n")"
+    log "$id: ${sha:0:8} only merged the base in: not reviewed again"
+    if jq -e --arg h "$old" '.head == $h' "$f" >/dev/null 2>&1 && put_file "$f" -c --arg h "$sha" '.head = $h'; then
+      screen_hook screen_qa "$repo" "$n" "$f"
+    fi
+    return 0
   fi
   auto_review "$repo" "$n" true
   review_waits "$id" || queue_findings "$repo" "$n" 2>>"$STATE/autopilot.log" \
@@ -4677,11 +4709,11 @@ branch_worktree() {
   printf '%s\n' "$found"
 }
 
-# Sync (#71): the window found a PR you asked to merge behind its base as GitHub has that branch now. The merge waits;
-# a round on the PR's branch merges the base in (prompts/sync.md, the conflict round's workflow), checks, pushes
-# without force and says so on the PR; the new head gets the project's review, and the merge is yours again, a new
-# click. Only on your own PR's branch in the repository itself, never over a round under way or held, never into a
-# worktree with changes in it. Yours, so it starts with Autopilot off. Prints what it did; fails saying why not.
+# Sync (#71): your PR is behind its base as GitHub has that branch now, and you clicked Sync in Reviews. A round on
+# the PR's branch merges the base in (prompts/sync.md, the conflict round's workflow), checks, pushes without force
+# and says so on the PR; a new head with more than the merge gets the project's review, and the merge is yours. Only on
+# your own PR's branch in the repository itself, never over a round under way or held, never into a worktree with
+# changes in it. Yours, so it starts with Autopilot off. Prints what it did; fails saying why not.
 sync_pr() {
   local repo="$1" n="$2" id pr cmp behind wt status base
   [ "$CODE_HOST" = github ] || { echo "sync: GitHub's PRs only so far" >&2; return 1; }
@@ -4710,7 +4742,7 @@ sync_pr() {
       followup: "sync", askedBy: "", outsiders: "", upTo: $u, status: "queued", queued: $t, manual: true}' <<<"$pr")" || return 1
   log "$id queued: a sync of $(jq -r '.sha[:8]' <<<"$pr") with $base, $behind behind"
   detach "$BASH" "$SELF" _continue
-  echo "$repo#$n is $behind commits behind $base: the merge waits, and a sync is queued"
+  echo "$repo#$n is $behind commits behind $base: a sync is queued"
 }
 
 # A review is under way, waits to start, or is held for you: nothing queues another over it.
@@ -5414,7 +5446,7 @@ main() {
       queue_findings "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" || exit 1
       if [ -f "$STATE/PAUSED" ]; then echo "queued a review of $2 (Autopilot is off: it starts as you asked)"
       else echo "queued a review of $2"; fi ;;
-    # Sync (#71): the window's merge found the PR behind its base; asked by you, so it starts with Autopilot off too.
+    # Sync (#71): Reviews' button on a PR behind its base; asked by you, so it starts with Autopilot off too.
     sync) { [ -z "${BLOCKODILE_RUN:-}" ] && ! from_a_run; } || { echo "a run can't start a sync" >&2; exit 1; }
       [[ "${2:-}" =~ ^([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)#([0-9]{1,9})$ ]] || { echo "usage: sync <owner/repo>#<number>" >&2; exit 1; }
       sync_pr "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" || exit 1 ;;
