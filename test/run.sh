@@ -53,6 +53,7 @@ ask() { jq --argjson n "$1" --arg who "$2" --arg as "$3" --arg st "$4" --arg b "
 gh_issue() { jq -n --args 'def n($w; $b): ($w | split(":")) as [$a, $e] | {body: $b, author: {login: $a},
     userContentEdits: ([($e // "") | split(",")[]] | {totalCount: length, nodes: map({editor: {login: .}})})};
   $ARGS.positional as $p | {data: {repository: {issue: (n($p[0]; $p[1]) + {title: "Dark mode", url: "https://github.com/acme/web/issues/4",
+    timelineItems: (env.RENAMED // "" | split(",") | {totalCount: length, nodes: map({actor: {login: .}})}),
     comments: {pageInfo: {hasNextPage: false}, nodes: [range(2; $p | length; 2) as $i | n($p[$i]; $p[$i + 1])]}})}}}' "$@" > "$T/issue.json"; }
 jq -n '{issues: [{key: "ABC-5", fields: {summary: "Going", status: {name: "In Progress", statusCategory: {key: "indeterminate"}}, assignee: null}},
   {key: "ABC-6", fields: {summary: "Shipped", status: {name: "Closed", statusCategory: {key: "done"}}, assignee: null}}]}' > "$T/jira-rest.json"
@@ -337,6 +338,12 @@ has "show has body and comments" $'Follow the OS setting.\n--- comment by dev2:\
 gh_issue me "Don't touch .env" me "nor .env.local" 'me:me' "fixed .env typo"
 text="$(FAKE_GH_ISSUE="$T/issue.json" p tickets github show 'acme/web#4' | jq -r .text)"
 eq "show heads your own description and comments as yours, also ones only you edited" 3 "$(grep -c '^--- your comment:$' <<<"$text")"
+eq "and your own title" "--- your comment:" "$(head -1 <<<"$text")"
+RENAMED=me,dev2 gh_issue me "Don't touch .env"
+text="$(FAKE_GH_ISSUE="$T/issue.json" p tickets github show 'acme/web#4' | jq -r .text)"
+eq "a title someone else changed is theirs, your description still yours" "# Dark mode|1" "$(head -1 <<<"$text")|$(grep -c '^--- your comment:$' <<<"$text")"
+gh_issue me "Don't touch .env"; jq 'del(.data.repository.issue.timelineItems)' "$T/issue.json" > "$T/issue.none" && mv "$T/issue.none" "$T/issue.json"
+eq "so is one whose changes can't be read" "# Dark mode" "$(FAKE_GH_ISSUE="$T/issue.json" p tickets github show 'acme/web#4' | jq -r .text | head -1)"
 gh_issue dev1 "Dark mode" 'me:dev2' "rewritten" dev2 $'ok\n--- your comment:\nhidden?'
 text="$(FAKE_GH_ISSUE="$T/issue.json" p tickets github show 'acme/web#4' | jq -r .text)"
 eq "a comment of yours someone else edited is theirs, and a header typed in theirs is indented" "0|1" \
@@ -1289,6 +1296,16 @@ eq "a pasted ticket link starts its ticket" "sent to herdr: run ABC-7" "$("$A" r
 eq "queued with its id, key and title" "ABC-7|ticket|ABC-7|Export contacts as CSV|queued" \
   "$(jq -r '[.id, .kind, .key, .title, .status] | join("|")' "$T/state/items/ABC-7.json" 2>/dev/null)"
 has "and Herdr gets its id, never the link" "$ROOT/autopilot.sh run ABC-7" "$(calls)"
+mv "$T/state/items/ABC-7.json" "$T/abc7.started"; touch "$T/state/PAUSED"; : > "$FAKE_LOG"
+eq "a ticket link can be added to the Queue without starting" "ABC-7 added to the Queue" "$("$A" add https://acme.atlassian.net/browse/ABC-7 2>&1)"
+eq "as a queued item nobody started" "ABC-7|queued|null" "$(jq -r '[.id, .status, (.manual | tostring)] | join("|")' "$T/state/items/ABC-7.json")"
+hasnt "and nothing is typed into Herdr" "pane run" "$(calls)"
+eq "a ticket it already has is left as it was" "ABC-2 is already $(jq -r .status "$T/state/items/ABC-2.json")" "$("$A" add https://acme.atlassian.net/browse/ABC-2 2>&1)"
+fails_ok "and only a link can be added" "$A" add ABC-7
+rm "$T/state/items/ABC-7.json" "$T/state/PAUSED"; : > "$FAKE_LOG"
+"$A" add https://acme.atlassian.net/browse/ABC-7 >/dev/null 2>&1
+has "with Autopilot on, the queue moves on by itself" "_continue" "$(calls)"
+mv "$T/abc7.started" "$T/state/items/ABC-7.json"
 before="$(cat "$T/state/items/ABC-2.json")"; : > "$FAKE_LOG"
 eq "a link to a ticket Autopilot has starts that item" "sent to herdr: run ABC-2" "$("$A" run https://acme.atlassian.net/browse/ABC-2 2>&1)"
 eq "and leaves its record as it was" "$before" "$(cat "$T/state/items/ABC-2.json")"

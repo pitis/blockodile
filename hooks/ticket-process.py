@@ -106,6 +106,31 @@ def diagnostics(path):
     return 0
 
 
+def failures(path):
+    # What a failed test says, with a few lines around it. The full log can be thousands of lines from parallel jobs.
+    failed = re.compile(r'\bFAIL(?:ED|URE)?\b|^\s*(?:not ok\b|failures:)|AssertionError|\bpanicked at\b'
+                        r'|(?:^|\s)error(?:\[\w+\])?:|^make(?:\[\d+\])?: \*\*\*|ELIFECYCLE')
+    noise = re.compile(r"^\s*ok\b|couldn't create cache file|sysmon request failed|DVTFilePathFSEvents")
+    with open(path, 'rb') as stream:
+        lines = [re.sub(r'[\x00-\x08\x0b-\x1f\x7f]', ' ', re.sub(r'\x1b\[[0-9;]*m', '', raw.decode('utf8', 'replace')).rstrip('\r\n'))
+                 for raw in stream]
+    lines = [line[:500] for line in lines if not noise.search(line)]
+    keep = set()
+    for i, line in enumerate(lines):
+        if failed.search(line) and not re.search(r'[✓✔]', line):
+            keep.update(range(max(0, i - 12), min(len(lines), i + 13)))
+    size = 0
+    for i in sorted(keep):
+        line = re.sub(r'(?i)(?:bearer\s+|[\w-]*(?:token|password|secret|api_key)\s*[:=]\s*).*', '[REDACTED]', lines[i])
+        size += len(line.encode()) + 1
+        if size > 16000:
+            break
+        print(line)
+    return 0 if keep else 1
+
+
+if sys.argv[1] == 'failures':
+    sys.exit(failures(sys.argv[2]))
 if sys.argv[1] == 'diagnostics':
     sys.exit(diagnostics(sys.argv[2]))
 

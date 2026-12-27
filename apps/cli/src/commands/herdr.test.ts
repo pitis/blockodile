@@ -22,9 +22,10 @@ it('uses the displayed target verbatim, rejects missing rows and keeps multiword
   const targets = rows('Board', snapshot, [{ key: 'ABC-4', title: 'ignored ; command', url }]).map(
     (r) => r.target,
   );
-  expect(lineArgs('start @1', targets)).toEqual(['start', url]);
+  expect(lineArgs('add @1', targets)).toEqual(['add', url]);
+  expect(() => lineArgs('start @1', targets)).toThrow('Use add');
   expect(lineArgs('move @1 In Review', targets)).toEqual(['move', 'ABC-4', 'In Review']);
-  expect(() => lineArgs('start @2', targets)).toThrow();
+  expect(() => lineArgs('add @2', targets)).toThrow();
   expect(() => lineArgs('start @1', ['bad\nvalue'])).toThrow();
 });
 

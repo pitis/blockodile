@@ -55,7 +55,7 @@ leaves workers running.
 
 | Tab | Example commands |
 | --- | --- |
-| Board | `ticket-text @1`, `move @1 In Review`, `start @1` |
+| Board | `ticket-text @1`, `move @1 In Review`, `add @1` |
 | Queue | `show @1`, `focus @1`, `pause @1`, `retry @1`, `start @1`, `order @1 up`, `reply @1` |
 | Reviews | `diff @1`, `findings @1`, `report @1`, `fix-pr @1`, `sync @1`, `ready @1`, `qa @1`, `merge @1` |
 

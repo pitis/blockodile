@@ -200,7 +200,8 @@ tail -1 "$t/calls" | grep -q -- '--model gpt-6.3-astra -c model_reasoning_effort
 cat > "$t/bin/gh" <<'SH'
 #!/usr/bin/env bash
 [[ "$*" != "pr list "* ]] || exit 0
-[[ "$*" == "pr create --repo acme/web --base main --head codex/ticket-"*" --draft "* ]] || exit 1
+[[ "$*" == "pr create --repo acme/web --base main --head codex/ticket-"* ]] || exit 1
+echo "$*" > "$HOME/pr-args"
 [ ! -e "$HOME/no-pr" ] || exit 1
 cp "${!#}" "$HOME/pr-body"
 echo https://github.com/acme/web/pull/42
@@ -236,12 +237,19 @@ case "$(cat "$HOME/check-mode" 2>/dev/null)" in
   mixed)
     echo 'error[E0308]: mismatched types token=private-value'
     echo '  --> src/lib.rs:3:4'
-    echo 'not ok 1 - expected diagnostic fixture'
+    echo 'not ok 1 - expected 1 to be 5'
     exit 2 ;;
   changed-key)
     item="$HOME/state/items/search.json"
     jq '.key="acme/web#101"' "$item" > "$item.new" && mv "$item.new" "$item" || exit 2 ;;
-  test) echo 'test result: FAILED'; echo 'error: test failed'; exit 2 ;;
+  test)
+    grep -q 'search = 5' search.ts && exit 0
+    echo 'ok   a passing check'
+    echo 'AssertionError: expected 1 to be 5 token=private-value'
+    echo 'FAIL search'
+    exit 2 ;;
+  main-moves)
+    git -C "$HOME/work/web" -c user.email=t@example.com -c user.name=T commit -q --allow-empty -m 'someone else merged' ;;
   flaky*)
     # Real checks leave ignored build output behind.
     echo built >> hidden.cjs
@@ -274,12 +282,15 @@ jq -e '.status=="done" and .fixRounds==1 and .prs==["https://github.com/acme/web
 grep -Fxq -- '- stopping a live run for someone' "$t/pr-body"
 grep -Fxq -- '- a bad byte  at ' "$t/pr-body"
 if grep -q 'passed on the second' "$t/pr-body"; then exit 1; fi
+# Reviewed, fixed and checked: the PR is ready, with no draft for the owner to lift.
+if grep -q -- '--draft' "$t/pr-args"; then exit 1; fi
 git -C "$t/work/web" show codex/ticket-1:search.ts | grep -q "search = 1"
-# A worker cannot pass review just by reporting the same diff a second time.
+# A worker that leaves a finding as it is still gives a PR: a draft that lists it.
 echo unchanged > "$t/mode"
 jq '.key="acme/web#13" | del(.deliverySource)' "$t/seed" > "$f"
 engine work
-jq -e '.status=="failed" and (.note|contains("did not change")) and .prs==null' "$f"
+jq -e '.status=="done" and (.note|contains("open review findings")) and .prs!=null' "$f"
+grep -q -- '--draft' "$t/pr-args" && grep -Fxq -- '- use a string' "$t/pr-body"
 echo deliver > "$t/mode"
 # A handed-off review is already the ticket's one review.
 : > "$t/calls"
@@ -292,8 +303,9 @@ git -C "$t/work/web" show codex/ticket-2:search.ts | grep -q "search = 1"
 echo '{"type":"result","result":"[P1] unresolved problem"}' > "$prior_log"
 jq '.key="acme/web#3" | .deliverySource.rounds=1 | .fixRounds=1' "$t/seed" > "$f"
 engine work
-jq -e '.status=="handoff" and .fixRounds==1 and .prs==null' "$f" || { cat "$f"; exit 1; }
-if git -C "$t/work/web" show-ref --verify --quiet refs/heads/codex/ticket-3; then exit 1; fi
+# Out of fix rounds, its work is not thrown away: a draft names what is left.
+jq -e '.status=="done" and .fixRounds==1 and .prs!=null' "$f" || { cat "$f"; exit 1; }
+grep -q -- '--draft' "$t/pr-args" && grep -Fxq -- '- unresolved problem' "$t/pr-body"
 if grep -q -- '--disable shell_tool review' "$t/calls" || [ -e "$t/review-queued" ]; then exit 1; fi
 touch "$t/no-pr"
 jq '.key="acme/web#4" | del(.deliverySource)' "$t/seed" > "$f"
@@ -329,8 +341,22 @@ jq -e '.status=="failed" and .fixRounds==1 and .compilerRepairs==2 and .verified
 echo test > "$t/check-mode"
 jq '.key="acme/web#7" | del(.deliverySource)' "$t/seed" > "$f"
 engine work
-jq -e '.status=="failed" and .compilerRepairs==0 and .verified==null' "$f"
-[ ! -s "$t/repairs" ] && [ "$(grep -c 'search =' "$t/check-ran")" = 2 ] || exit 1
+# A failed test runs once more, then goes to the worker, whose correction is checked and published.
+jq -e '.status=="done" and .compilerRepairs==1 and .prs!=null' "$f" || { cat "$f"; exit 1; }
+[ "$(grep -c '^repair' "$t/repairs")" = 1 ] && [ "$(grep -c 'search =' "$t/check-ran")" = 3 ] || exit 1
+git -C "$t/work/web" show codex/ticket-7:search.ts | grep -q 'search = 5'
+# One it can't correct stops after two repairs, never published.
+: > "$t/repairs"; : > "$t/check-ran"; echo stubborn > "$t/mode"
+jq '.key="acme/web#16" | del(.deliverySource)' "$t/seed" > "$f"
+engine work
+jq -e '.status=="failed" and .compilerRepairs==2 and .prs==null and (.note|contains("failed after two repairs"))' "$f"
+[ "$(grep -c '^repair' "$t/repairs")" = 2 ]
+echo deliver > "$t/mode"; : > "$t/repairs"
+# main moving on during a run leaves the branch behind it, not the ticket without a PR.
+echo main-moves > "$t/check-mode"
+jq '.key="acme/web#17" | del(.deliverySource)' "$t/seed" > "$f"
+engine work
+jq -e '.status=="done" and .prs!=null' "$f" || { cat "$f"; exit 1; }
 # A test that fails only once (a busy Mac) doesn't cost the ticket its pull request, which says so.
 : > "$t/calls"; : > "$t/check-ran"
 echo flaky > "$t/check-mode"
@@ -376,9 +402,8 @@ python3 -I "$t/hooks/ticket-process.py" 20 python3 -I "$t/ended.py"
 echo mixed > "$t/check-mode"
 jq '.key="acme/web#10" | del(.deliverySource)' "$t/seed" > "$f"
 engine work
-jq -e '.status=="failed" and .compilerRepairs==0 and .verified==null' "$f"
-[ ! -s "$t/repairs" ] && [ "$(grep -c 'search =' "$t/check-ran")" = 2 ] || exit 1
-[ "$(grep -c 'shell_tool review' "$t/calls")" = 1 ]
+jq -e '.status=="failed" and .compilerRepairs==2 and .verified==null' "$f"
+[ "$(grep -c 'shell_tool review' "$t/calls")" = 1 ]; : > "$t/repairs"
 # A replacement ticket cannot inherit a review while checks are running.
 echo changed-key > "$t/check-mode"
 jq '.key="acme/web#11" | del(.deliverySource)' "$t/seed" > "$f"
