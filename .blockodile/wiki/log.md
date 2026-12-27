@@ -800,3 +800,7 @@ The engine uses a unique project checkout for Git and new [[wiki/architecture/di
 ## [2026-12-27 08:00] feature | Check ticket acceptance points after review
 
 [[wiki/architecture/qa|On-screen QA]] follows the reviewed commit through Queue and merge. The engine and terminal suites are optional (#149).
+
+## [2026-12-27 09:00] feature | Ask the project Wiki
+
+[[wiki/architecture/herdr-console|Herdr]] answers read-only questions with links to the selected commit and documented PRs (#62).

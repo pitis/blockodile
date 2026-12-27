@@ -25,6 +25,15 @@ its `generatedCommit` (falling back to the index’s record), or since the page'
 when that is newer. A changed source makes it stale.
 Unrelated commits leave it current. Missing or divergent history and no usable sources give
 unknown. Reopen or refresh after switching branches. AutoWiki queues a PR after confirmation.
+
+Ask Wiki uses the project's Chat provider. It pins the checkout's HEAD shown beside the question
+and ignores uncommitted edits. Reload after switching branches. The settings helper reads Git
+blobs for the selected page, matching pages and source files from their frontmatter. It checks
+the prompt with the local policy hook, then sends bounded excerpts to a tool-free Claude or
+read-only Codex session. Questions do not queue AutoWiki. Numbered links open committed pages
+and code on GitHub, or PRs explicitly referenced in the Wiki. PR contents are not fetched.
+Missing sources and PR references are flagged (#62).
+
 Reviews groups Markdown changes under that Wiki root in a Wiki tab, with links to the PR
 revision (base for removals) and the local page when available.
 

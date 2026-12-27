@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { execFileSync } from 'node:child_process';
+import childProcess from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -301,6 +302,70 @@ try {
   symlinkSync(home,join(folder,'linked'));
   assert.throws(()=>request('wiki',{wikiDirByRepo:'example/shop=linked/shop'}),/directory/);
   assert.throws(()=>request('wiki',{wikiDirByRepo:'example/shop=../outside'}),/folder/);
+  // Same page name and question, contradictory decisions. Only committed evidence may cross stdin.
+  const bin = join(home,'Library/Application Support/Blockodile/bin');
+  mkdirSync(bin,{recursive:true});
+  writeFileSync(join(bin,'blockodile'), `#!/bin/sh
+case "$1" in
+providers) case "$2" in
+example/blue) echo '{"chat":{"provider":"codex","model":"test-model"}}';;
+example/red) echo '{"chat":{"provider":"claude"}}';;
+*) exit 1;; esac;;
+hook) cat >/dev/null;;
+*) exit 1;; esac
+`,{mode:0o700});
+  const oldPath = process.env.PATH;
+  process.env.PATH = join(home,'.local/bin')+':/usr/bin:/bin';
+  try {
+    for (const [color,other,provider] of [['blue','red','codex'],['red','blue','claude']]) {
+      const root = join(home,color);
+      mkdirSync(join(root,'notes'),{recursive:true});
+      const run = (...args) => execFileSync('/usr/bin/git',['-C',root,'-c','user.name=Test',
+        '-c','user.email=test@example.org','-c','commit.gpgsign=false',...args],{encoding:'utf8'}).trim();
+      run('init','-q');
+      run('remote','add','origin','https://github.com/example/'+color);
+      writeFileSync(join(root,'notes/index.md'),'---\nsources: [theme.js, missing.js]\n---\nStatus: PR #42 (ticket #9)\nUse '+color);
+      writeFileSync(join(root,'theme.js'),'export default "'+color+'"');
+      run('add','notes','theme.js');
+      run('commit','-qm','decision');
+      const revision = run('rev-parse','HEAD');
+      writeFileSync(join(root,'notes/index.md'),'Use '+other);
+      const scope = {folder:root,repo:'example/'+color,wikiDirByRepo:'example/'+color+'=notes'};
+      assert.equal(request('wiki',scope).revision,revision);
+      writeFileSync(join(home,'.local/bin',provider),`#!/bin/sh
+case " $* " in *" --sandbox read-only "*" --model test-model "*|*" --tools  "*) ;; *) exit 1;; esac
+input=$(cat)
+case "$input" in *"Use ${other}"*) exit 1;; *Uncited*) echo "Use ${color}"; exit;; *Unknown*) echo "Insufficient evidence."; exit;; esac
+case "$input" in *"Use ${color}"*"export default"*) echo "Use ${color} [1]";; *) exit 1;; esac
+`);
+      const ask = {...scope,revision,page:'index.md',question:'Which theme?'};
+      const execute = childProcess.execFileSync;
+      const listings = [];
+      let result;
+      try {
+        childProcess.execFileSync = (cmd,args,opts) => {
+          if (args.includes('ls-tree')) listings.push(args.slice(args.indexOf(revision)+1));
+          return execute(cmd,args,opts);
+        };
+        syncBuiltinESMExports();
+        result = request('wiki',ask);
+      } finally {
+        childProcess.execFileSync = execute;
+        syncBuiltinESMExports();
+      }
+      assert.deepEqual(listings,[['--','notes'],['--','theme.js','missing.js']]);
+      assert.throws(()=>request('wiki',{...ask,question:'Uncited'}),/without citations/);
+      assert.equal(request('wiki',{...ask,question:'Unknown'}).answer,'Insufficient evidence.');
+      assert.equal(result.answer,'Use '+color+' [1]');
+      assert.equal(result.provider,provider);
+      const base = 'https://github.com/'+scope.repo;
+      assert.deepEqual(result.links.map(l=>l.url),[base+'/blob/'+revision+'/notes/index.md#L1',
+        base+'/pull/42',base+'/blob/'+revision+'/theme.js#L1']);
+      assert.match(result.missing,/missing.js/);
+      assert.throws(()=>request('wiki',{...ask,revision:baseline}),/revision/);
+      assert.equal(readFileSync(join(root,'notes/index.md'),'utf8'),'Use '+other);
+    }
+  } finally { process.env.PATH = oldPath; }
   const config = join(dir, 'config.json');
   writeFileSync(config, '{"review":{"enabled":false},"pullRequest":{"requireHumanMerge":true}}');
   assert.throws(() => request('readiness', { repo: 'example/other' }), /checkout/);

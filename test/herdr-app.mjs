@@ -1012,7 +1012,7 @@ assert.equal(checks.at(-1).at(-1), '--last');
 const readinessStore = globalThis.store;
 globalThis.store = ({section,page='index.md'})=>{
   assert.equal(section,'wiki');
-  return {code:0,stdout:JSON.stringify({pages:['index.md','wiki/setup.md'],page,
+  return {code:0,stdout:JSON.stringify({pages:['index.md','wiki/setup.md'],page,revision:'b'.repeat(40),
     freshness:{state:'stale',commit:'a'.repeat(40),changes:['src/guide.js']},
     body:page==='index.md'?'[[wiki/setup|Guide]]':'# Set up'})};
 };
@@ -1027,6 +1027,24 @@ panel.render(cx);
 assert.ok(labels.includes('[Guide](wiki:1)'));
 assert.ok(labels.includes('src/guide.js') && labels.some(label=>label.includes('Stale')));
 const loadedWiki=panel.wiki.doc;
+const browseWiki=globalThis.store;
+globalThis.store = req => {
+  assert.equal(req.revision,loadedWiki.revision);
+  assert.equal(req.repo,'one/a');
+  assert.equal(req.page,'index.md');
+  assert.equal(req.question,'Why?');
+  return {code:0,stdout:JSON.stringify({provider:'claude',answer:'See [1]',missing:'No code',
+    links:[{label:'PR #1',url:'https://github.com/one/a/pull/1'}]})};
+};
+panel.wiki.question.set_value('Why?');
+await click('wiki-ask');
+panel.render(cx);
+assert.ok(labels.includes('See [1]') && labels.includes('No code'));
+cx.open_url=url=>{openedPage=url;};
+await click('wiki-source-0');
+assert.equal(openedPage,'https://github.com/one/a/pull/1');
+delete cx.open_url;
+globalThis.store=browseWiki;
 panel.wiki.doc=undefined;
 panel.render(cx);
 assert.ok(buttons.has('wiki-home'));
@@ -1034,6 +1052,7 @@ panel.wiki.doc=loadedWiki;
 mouse.get('link')('wiki:1',cx);
 await task;
 assert.equal(panel.wiki.doc.page,'wiki/setup.md');
+assert.equal(panel.wiki.response,undefined);
 panel.wiki.search.set_value('setup');
 buttons.clear();
 panel.render(cx);
