@@ -104,6 +104,20 @@ export function requirementRows(required, { t, text, line }) {
   });
 }
 
+// How far a PR is behind its base branch as GitHub has it now, and whether it is yours to sync.
+async function baseGap(panel, pr) {
+  if (pr.state !== 'OPEN' || pr.isDraft !== false || pr.isCrossRepository !== false) return {};
+  const range = encodeURIComponent(pr.baseRefName) + '...' + pr.headRefOid;
+  const [user, compared] = await Promise.all([
+    panel.gh(['api', 'user']),
+    panel.gh(['api', 'repos/' + pr.repo + '/compare/' + range, '--jq', '{behind_by}']),
+  ]);
+  return {
+    behind: compared.behind_by,
+    mine: Boolean(user.login) && user.login === pr.author?.login,
+  };
+}
+
 export async function details(panel, pr) {
   if (!valid(pr)) throw Error('Invalid pull request');
   const errors = [];
@@ -121,7 +135,7 @@ export async function details(panel, pr) {
       return [];
     }
   };
-  const [files, inline, reviews, discussion, report, rules] = await Promise.all([
+  const [files, inline, reviews, discussion, report, rules, gap] = await Promise.all([
     fetch('pulls', 'files'),
     fetch('pulls', 'comments'),
     fetch('pulls', 'reviews'),
@@ -131,6 +145,10 @@ export async function details(panel, pr) {
       .then(JSON.parse)
       .catch(() => null),
     requirements(pr),
+    baseGap(panel, pr).catch((e) => {
+      errors.push('base branch: ' + e.message);
+      return {};
+    }),
   ]);
   const live = await current(panel, pr);
   const comments = [...inline, ...reviews, ...discussion]
@@ -140,7 +158,7 @@ export async function details(panel, pr) {
     );
   if (files.length !== live.changedFiles) errors.push('Incomplete file list');
   const qa = await savedQA(live);
-  return { pr: live, files, comments, report, qa, rules, warning: errors.join(' · ') };
+  return { pr: live, files, comments, report, qa, rules, gap, warning: errors.join(' · ') };
 }
 
 function eligible(pr, action) {
@@ -700,6 +718,22 @@ export function reviews(panel, visible, ui) {
           add(retry ? 'Retry review' : 'Review PR', 'findings');
         }
       }
+      // Merge refuses a branch behind its base, so what is offered instead is the sync, or the round already on it.
+      const gap = panel.review.gap || {};
+      const conflicts = pr.mergeable === 'CONFLICTING';
+      if (gap.mine && (gap.behind || conflicts)) {
+        const round = panel.data?.items?.find(
+          (row) =>
+            row.kind === 'fix' &&
+            key(row) === key(pr) &&
+            ['running', 'queued', 'paused', 'blocked', 'flagged'].includes(row.status),
+        );
+        actions.child(
+          round
+            ? button('open-round', 'Open in Queue', (cx) => panel.visit(cx, 'Queue', round))
+            : button('act-Sync', 'Sync', (cx) => panel.deliver(cx, pr, 'sync'), true),
+        );
+      }
       for (const [name, action] of [
         ['Mark ready', 'ready'],
         ['Run QA', 'qa'],
@@ -708,12 +742,13 @@ export function reviews(panel, visible, ui) {
         if (
           eligible(pr, action) &&
           !qa?.pid &&
-          !(action === 'merge' && (warning || qa?.in_progress || failed || waiting))
+          !(action === 'merge' && (gap.behind || warning || qa?.in_progress || failed || waiting))
         )
           add(name, action);
       }
       if (pr.isCrossRepository) actions.child(text('Fork · read only', t.muted));
-      else if (pr.mergeable === 'CONFLICTING') actions.child(text('Merge conflicts', t.blocked));
+      else if (conflicts) actions.child(text('Merge conflicts', t.blocked));
+      else if (gap.behind) actions.child(text('Behind ' + pr.baseRefName, t.muted));
     }
     main.child(actions);
   }
