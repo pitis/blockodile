@@ -130,7 +130,8 @@ This repository uses a fixed WXT test port and selects Webpack for the offline N
 because the default tools probe or open local sockets. Normal builds keep Turbopack. New files enter the diff with intent to add.
 The sandbox also hides other processes, the shared temporary folder, Git metadata and the folders above the worktree.
 `hooks/ticket-check.py` puts a `mktemp` that stays in the temporary home first on `PATH`, and passes output on through a pipe: Node aborts when its output is a
-file the sandbox can't see. A test that needs what the
+file the sandbox can't see. It also points `DEVELOPER_DIR` at the Command Line Tools when they are installed and the project has no Xcode or Swift package files: with Xcode
+selected, each `/usr/bin/git` started `xcodebuild` and took over 1.6 s. A test that needs what the
 sandbox hides skips itself when `CODEX_SANDBOX_NETWORK_DISABLED` is set (Codex sets it for any command without network) and prints `SKIPPED IN SANDBOX: <what>`.
 The PR lists those lines under "Not run in the ticket sandbox": run `make check` outside it before merging.
 
