@@ -14,11 +14,21 @@ sources: [providers/tickets/github.sh, hooks/provider-failure.sh, test/provider-
 After a merge, `blockodile update` does both from GitHub's `main` with no guard approval
 ([[wiki/decisions/2026-12-26-update-from-main|update from main]]).
 Open Blockodile Queue from Search or run. The project comes from the space's Git origin.
+A failed ticket's Queue card shows Remove next to Retry.
 Remove opens the [[wiki/architecture/disk-use|local removal preview]] from Queue, Board details,
 a ticket right-click, or `remove @1` in the terminal. The confirmation distinguishes closing a
 takeover from deleting files. Tracker tickets and PRs stay on their respective pages.
 Readiness opens the saved report and offers a fresh check. Wiki browses the checkout’s
-configured wiki pages (default `.blockodile/wiki`) and links to AutoWiki in Readiness. Settings edits model choices,
+configured wiki pages (default `.blockodile/wiki`) and links to AutoWiki in Readiness.
+The selected page compares its frontmatter source paths against the checked-out HEAD since
+its `generatedCommit` (falling back to the index’s record), or since the page's own last commit
+when that is newer. A changed source makes it stale.
+Unrelated commits leave it current. Missing or divergent history and no usable sources give
+unknown. Reopen or refresh after switching branches. AutoWiki queues a PR after confirmation.
+Reviews groups Markdown changes under that Wiki root in a Wiki tab, with links to the PR
+revision (base for removals) and the local page when available.
+
+Settings edits model choices,
 operation providers, local instructions and QA checks. Local changes still require guard approval.
 
 Settings → Providers → This Mac previews the Blockodile skill for Claude Code
@@ -45,6 +55,22 @@ Blockodile in its own session. The saved workspace ID and label must match. Exis
 are reused and only new panes receive commands. Agent runs stay in Autopilot.
 
 Board keeps the ticket, search and column handles when a workflow opens another view.
+Columns with more than ten cards use Herdr's virtual list. Herdr rejects event handlers
+inside its row renderer, so `board.js` handles clicks and right-clicks on the list using
+the ticket key. A row with a local run used to register its own right-click handler,
+which could leave the column blank (#140, `test/herdr-app.mjs`).
+**Add to queue** on the Board sends `add <link>`: the ticket waits in Queue. With Autopilot on it starts when its
+turn comes. With Autopilot off, **Start** in Queue runs it. From there it needs no click until its pull request is
+open (#128). Start, Resume, Continue, Pause, Retry and Run QA act on the click. Low disk space still asks, as does a Retry that throws away saved work.
+Approve goes straight to its macOS dialog, and an approved or retried item starts by itself.
+
+A ticket run ends without a pull request only when it has nothing safe to publish:
+
+- A failed project check runs once more, then its output goes to the worker (`ticket_failures`), at most twice.
+- Findings left after the fix round, or an unclear verdict, make a draft that lists them. A clean one is ready,
+  and says when the code was corrected after its one review.
+- `main` moving on during a run leaves the branch behind, which Merge syncs. Only a rewritten `main` stops it.
+- Your own title isn't screened, unless someone else renamed it or that can't be read.
 A failed card opens the exact Queue ID. Ticket details join review evidence by PR URL and
 check both revisions for QA. The provider commands and base guidance come from the review run.
 The merge action stays in Reviews with [[wiki/architecture/sync-before-merge|human confirmation]].

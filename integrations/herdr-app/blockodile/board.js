@@ -117,11 +117,8 @@ export function kanban(panel, rows, visible, ui) {
       }
       cx.notify();
     };
-    const canStart = (r) => !jobs.has(r.key) && !r.done && String(r.url).startsWith('https://');
-    const question = (action, r) =>
-      action[0] === 'move'
-        ? 'Move ' + r.key + ' to ' + action[2] + ' in the tracker?'
-        : 'Start ' + r.key + '? It can run with Autopilot off.';
+    const canAdd = (r) => !jobs.has(r.key) && !r.done && String(r.url).startsWith('https://');
+    const question = (action, r) => 'Move ' + r.key + ' to ' + action[2] + ' in the tracker?';
     const details = (r) => {
       const detail = v_flex().px(10).pb(10).gap(8);
       if (panel.pending) {
@@ -138,12 +135,12 @@ export function kanban(panel, rows, visible, ui) {
             .truncate()
             .tooltip(String(r.url || r.key)),
         );
-        if (canStart(r))
+        if (canAdd(r))
           detail.child(
             button(
-              'act-Start ticket',
-              'Start ticket',
-              (cx) => panel.prepareBuild(cx, ['start', r.url]),
+              'act-Add to queue',
+              'Add to queue',
+              (cx) => panel.load(cx, ['add', r.url]),
               true,
             ),
           );
@@ -166,9 +163,9 @@ export function kanban(panel, rows, visible, ui) {
         .rounded(8)
         .cursor_pointer()
         .hover((st) => st.bg(t.hover));
-      const local = panel.localTicket(r.key);
-      if (local) body.on_mouse_down('right', (_, cx) => panel.previewRemoval(cx, local));
-      if (!virtual)
+      if (!virtual) {
+        const local = panel.localTicket(r.key);
+        if (local) body.on_mouse_down('right', (_, cx) => panel.previewRemoval(cx, local));
         body
           .id('row-' + indices.get(r))
           .tab_index(indices.get(r) + 1)
@@ -177,7 +174,7 @@ export function kanban(panel, rows, visible, ui) {
           })
           .on_mouse_down('left', (e) => begin(r, e))
           .on_click((_, cx) => select(r.key, cx));
-      else body.h_full().overflow_hidden();
+      } else body.h_full().overflow_hidden();
       const heading = line().child(
         text(virtual && selected ? r.key : String(r.key).replace(/^[^/]+\//, ''), t.muted, 12)
           .font_medium()
@@ -257,7 +254,7 @@ export function kanban(panel, rows, visible, ui) {
           control('question', question(pending, selected), 68);
           control('cancel', 'Cancel', 36);
           control('confirm', 'Confirm', 40);
-        } else if (canStart(selected)) control('start', 'Start ticket', 40);
+        } else if (canAdd(selected)) control('add', 'Add to queue', 40);
       }
       const sizes = extras.length ? Array(cards.length).fill(height) : height;
       if (extras.length) sizes.splice(index + 1, 0, ...extras.map((x) => x.size));
@@ -304,7 +301,7 @@ export function kanban(panel, rows, visible, ui) {
           panel.pending !== pending
         )
           return;
-        if (extra.kind === 'start') panel.prepareBuild(cx, ['start', selected.url]);
+        if (extra.kind === 'add') panel.load(cx, ['add', selected.url]);
         if (extra.kind === 'cancel') reset();
         if (extra.kind === 'confirm') panel.load(cx, pending);
         cx.notify();
@@ -338,7 +335,12 @@ export function kanban(panel, rows, visible, ui) {
               ),
           )
             .track_scroll(handle)
-            .on_item_click(activate),
+            .on_item_click(activate)
+            .on_item_secondary_click((key, _, cx) => {
+              if (!key.startsWith('ticket:')) return;
+              const local = panel.localTicket(key.slice(7));
+              if (local) panel.previewRemoval(cx, local);
+            }),
         )
         .child(Scrollbar.vertical(id).absolute().inset_0());
       lane.child(stack);

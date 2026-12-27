@@ -768,3 +768,27 @@ Approving another setting during a run works again, and removing the saved sessi
 ## [2026-12-27 00:55] fix | Keep Queue times visible during refresh
 
 The [[wiki/architecture/herdr-console|Herdr Queue]] prepares local times before showing new data. A regression test redraws the timeline during that calculation (#139).
+
+## [2026-12-27 03:20] fix | A started ticket ends in a pull request
+
+8 of 22 ticket runs on the owner's Mac had ended with no pull request. The worker never saw a failed test, and leftover findings threw the work away. Both now lead to a pull request. The Board only adds to the Queue, and Start is there, with no Confirm ([[wiki/architecture/herdr-console|Herdr console]], #128).
+
+## [2026-12-27 12:00] feat | Wiki freshness and proposed pages in Reviews
+
+[[wiki/architecture/herdr-console|Herdr]] shows changes to a page’s sources since generation and groups proposed Wiki diffs for review before merge (#63).
+
+## [2026-12-27 04:45] fix | A ticket's checks no longer start Xcode for every git call
+
+#63 failed twice on a test that passes outside the ticket sandbox: its code gives git 3 seconds, and each `/usr/bin/git` in the sandbox started `xcodebuild` first. That test took 149 s there and now takes 1 s ([[wiki/architecture/autopilot-settings|engine settings]]).
+
+## [2026-12-27 04:15] chore | GitHub runs no checks
+
+The owner had both workflows removed: GitHub's macOS machines were often never free, so pull requests waited 20 minutes and ended red with nothing run. `make check` before a push is the gate. The Gitleaks scan and core's coverage minimum went with them ([[wiki/architecture/readiness|readiness]]).
+
+## [2026-12-27 06:20] fix | Show long Board columns with local tickets
+
+The [[wiki/architecture/herdr-console|Herdr Board]] handles right-clicks on the virtual list so tickets with local runs can render. The regression test covers 43 Done cards and both clicks on the last card (#140).
+
+## [2026-12-27 06:55] fix | Remove a failed ticket from its card, and a watchdog test that failed on a busy Mac
+
+A failed ticket's card in the [[wiki/architecture/herdr-console|Herdr Queue]] shows **Remove** next to **Retry**. Before, it took a click on the card or a right-click to find it. The hook's watchdog test allowed 3.6 s in all, and a busy Mac took 3.7 s: ticket #140 ran all its checks twice and then failed to push. It now allows 10 s, when the agents stop waiting for the hook and let the call through.

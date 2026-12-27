@@ -110,10 +110,12 @@ input="$(cat)"
 if [[ "$input" == "The text on stdin"* ]]; then echo "VERDICT: OK" > "$2"
 elif [[ "$input" == "Review this proposed patch"* ]]; then echo "Review complete" > "$2"
 elif [[ "$input" == "Review this entire"* ]]; then
-  if [ -e "$HOME/block-review" ]; then echo "[P1] unresolved problem" > "$2"
+  if [ -e "$HOME/unclear" ]; then echo "Something looks odd" > "$2"
+  elif [ -e "$HOME/block-review" ]; then echo "[P1] unresolved problem" > "$2"
   elif [[ "$input" == *"+const search = true;"* ]]; then echo "[P2] use a string" > "$2"
   else echo "No issues" > "$2"; fi
-elif [[ "$input" == "Classify the following"* ]]; then echo '{"status":"clean"}' > "$2"
+elif [[ "$input" == "Classify the following"* ]]; then
+  if [ -e "$HOME/unclear" ]; then echo '{"status":"unsure"}' > "$2"; else echo '{"status":"clean"}' > "$2"; fi
 else exit 9; fi
 SH
 printf '#!/bin/sh\ntouch "$HOME/bad"\nexit 1\n' > "$t/bin/claude"
@@ -126,6 +128,13 @@ if grep -Eq '"(AGENTS.md|.cursorrules|CLAUDE.md)"=' "$t/profile"; then exit 1; f
 for link in hidden-link outside-link untracked-link loop; do grep -q "\"$link\"=\"deny\"" "$t/profile"; done
 rm "$t/work/web/local.txt"
 engine() { "$BASH" "$t/autopilot.sh" "$@"; }
+# A project for Xcode keeps the Xcode this Mac has selected: the Command Line Tools can't build it.
+if [ -f /Library/Developer/CommandLineTools/usr/bin/git ]; then
+  git init -q "$t/app"; mkdir "$t/app/App.xcodeproj"; echo x > "$t/app/App.xcodeproj/project.pbxproj"
+  python3 "$t/hooks/ticket-check.py" "$t/app" /usr/bin/env | grep -q '^DEVELOPER_DIR=/Library/Developer/CommandLineTools$'
+  git -C "$t/app" add App.xcodeproj
+  if python3 "$t/hooks/ticket-check.py" "$t/app" /usr/bin/env | grep '^DEVELOPER_DIR='; then exit 1; fi
+fi
 f="$t/state/items/search.json"
 run_fake() {
   echo "$1" > "$t/mode"; : > "$t/calls"
@@ -200,7 +209,8 @@ tail -1 "$t/calls" | grep -q -- '--model gpt-6.3-astra -c model_reasoning_effort
 cat > "$t/bin/gh" <<'SH'
 #!/usr/bin/env bash
 [[ "$*" != "pr list "* ]] || exit 0
-[[ "$*" == "pr create --repo acme/web --base main --head codex/ticket-"*" --draft "* ]] || exit 1
+[[ "$*" == "pr create --repo acme/web --base main --head codex/ticket-"* ]] || exit 1
+echo "$*" > "$HOME/pr-args"
 [ ! -e "$HOME/no-pr" ] || exit 1
 cp "${!#}" "$HOME/pr-body"
 echo https://github.com/acme/web/pull/42
@@ -213,6 +223,9 @@ printf 'SKIPPED IN SANDBOX: a bad byte \377 at /Users/someone/project\n'
 echo "@web/cli:test: SKIPPED IN SANDBOX: stopping a live run for @someone"
 # Node stops at startup when its output is a log the sandbox can't see, so it gets a pipe.
 [ -p /dev/stdout ] && [ -p /dev/stderr ] || { echo "output goes straight to a file"; exit 2; }
+# Xcode's git starts xcodebuild on every call in the sandbox.
+clt=/Library/Developer/CommandLineTools
+[ ! -f "$clt/usr/bin/git" ] || [ "${DEVELOPER_DIR:-}" = "$clt" ] || { echo "git goes through Xcode"; exit 2; }
 # Temporary files stay in the sandbox's private folder. A given path is kept.
 case "$(mktemp -d)" in "$TMPDIR"*) ;; *) echo "mktemp left the private folder"; exit 2 ;; esac
 case "$(mktemp -t name.XXXXXX)" in "$TMPDIR"*) ;; *) echo "mktemp -t left the private folder"; exit 2 ;; esac
@@ -236,12 +249,21 @@ case "$(cat "$HOME/check-mode" 2>/dev/null)" in
   mixed)
     echo 'error[E0308]: mismatched types token=private-value'
     echo '  --> src/lib.rs:3:4'
-    echo 'not ok 1 - expected diagnostic fixture'
+    echo 'not ok 1 - expected 1 to be 5'
     exit 2 ;;
   changed-key)
     item="$HOME/state/items/search.json"
     jq '.key="acme/web#101"' "$item" > "$item.new" && mv "$item.new" "$item" || exit 2 ;;
-  test) echo 'test result: FAILED'; echo 'error: test failed'; exit 2 ;;
+  test)
+    grep -q 'search = 5' search.ts && exit 0
+    echo 'ok   a passing check'
+    printf '%s\n' "-----BEGIN ""PRIVATE KEY-----" key-line key-line "-----END ""PRIVATE KEY-----"
+    printf 'error: long-line %02500d\n' 0
+    echo 'AssertionError: expected 1 to be 5 token=private-value'
+    echo 'FAIL search'
+    exit 2 ;;
+  main-moves)
+    git -C "$HOME/work/web" -c user.email=t@example.com -c user.name=T commit -q --allow-empty -m 'someone else merged' ;;
   flaky*)
     # Real checks leave ignored build output behind.
     echo built >> hidden.cjs
@@ -274,12 +296,36 @@ jq -e '.status=="done" and .fixRounds==1 and .prs==["https://github.com/acme/web
 grep -Fxq -- '- stopping a live run for someone' "$t/pr-body"
 grep -Fxq -- '- a bad byte  at ' "$t/pr-body"
 if grep -q 'passed on the second' "$t/pr-body"; then exit 1; fi
+# Reviewed, fixed and checked: the PR is ready, with no draft for the owner to lift.
+if grep -q -- '--draft' "$t/pr-args"; then exit 1; fi
+grep -q 'it was not reviewed again' "$t/pr-body"
 git -C "$t/work/web" show codex/ticket-1:search.ts | grep -q "search = 1"
-# A worker cannot pass review just by reporting the same diff a second time.
+# A worker that leaves a finding as it is still gives a PR: a draft that lists it.
+# An unclear verdict gets the fix round too, but no review clears it: a draft that says so.
+touch "$t/unclear"
+jq '.key="acme/web#18" | del(.deliverySource)' "$t/seed" > "$f"
+engine work
+jq -e '.status=="done" and .fixRounds==1 and (.note|contains("open review findings"))' "$f" || { cat "$f"; exit 1; }
+grep -q -- '--draft' "$t/pr-args" && grep -q 'gave no clear verdict' "$t/pr-body"
+rm "$t/unclear"
+# main rewritten while the branch is pushed: no PR against a history it isn't from.
+main="$(git -C "$t/work/web" rev-parse main)"
+cat > "$t/work/web/.git/hooks/post-receive" <<'SH'
+#!/bin/sh
+git update-ref refs/heads/main "$(git commit-tree "$(git mktree </dev/null)" -m rewritten)"
+SH
+chmod +x "$t/work/web/.git/hooks/post-receive"
+jq '.key="acme/web#19" | del(.deliverySource)' "$t/seed" > "$f"
+engine work
+git -C "$t/work/web" show-ref --verify --quiet refs/heads/codex/ticket-19
+[ "$(git -C "$t/work/web" rev-parse main)" != "$main" ]
+jq -e '.status=="failed" and .prs==null' "$f" || { cat "$f"; exit 1; }
+rm "$t/work/web/.git/hooks/post-receive"; git -C "$t/work/web" update-ref refs/heads/main "$main"
 echo unchanged > "$t/mode"
 jq '.key="acme/web#13" | del(.deliverySource)' "$t/seed" > "$f"
 engine work
-jq -e '.status=="failed" and (.note|contains("did not change")) and .prs==null' "$f"
+jq -e '.status=="done" and (.note|contains("open review findings")) and .prs!=null' "$f"
+grep -q -- '--draft' "$t/pr-args" && grep -Fxq -- '- use a string' "$t/pr-body"
 echo deliver > "$t/mode"
 # A handed-off review is already the ticket's one review.
 : > "$t/calls"
@@ -292,8 +338,9 @@ git -C "$t/work/web" show codex/ticket-2:search.ts | grep -q "search = 1"
 echo '{"type":"result","result":"[P1] unresolved problem"}' > "$prior_log"
 jq '.key="acme/web#3" | .deliverySource.rounds=1 | .fixRounds=1' "$t/seed" > "$f"
 engine work
-jq -e '.status=="handoff" and .fixRounds==1 and .prs==null' "$f" || { cat "$f"; exit 1; }
-if git -C "$t/work/web" show-ref --verify --quiet refs/heads/codex/ticket-3; then exit 1; fi
+# Out of fix rounds, its work is not thrown away: a draft names what is left.
+jq -e '.status=="done" and .fixRounds==1 and .prs!=null' "$f" || { cat "$f"; exit 1; }
+grep -q -- '--draft' "$t/pr-args" && grep -Fxq -- '- unresolved problem' "$t/pr-body"
 if grep -q -- '--disable shell_tool review' "$t/calls" || [ -e "$t/review-queued" ]; then exit 1; fi
 touch "$t/no-pr"
 jq '.key="acme/web#4" | del(.deliverySource)' "$t/seed" > "$f"
@@ -329,8 +376,22 @@ jq -e '.status=="failed" and .fixRounds==1 and .compilerRepairs==2 and .verified
 echo test > "$t/check-mode"
 jq '.key="acme/web#7" | del(.deliverySource)' "$t/seed" > "$f"
 engine work
-jq -e '.status=="failed" and .compilerRepairs==0 and .verified==null' "$f"
-[ ! -s "$t/repairs" ] && [ "$(grep -c 'search =' "$t/check-ran")" = 2 ] || exit 1
+# A failed test runs once more, then goes to the worker, whose correction is checked and published.
+jq -e '.status=="done" and .compilerRepairs==1 and .prs!=null' "$f" || { cat "$f"; exit 1; }
+[ "$(grep -c '^repair' "$t/repairs")" = 1 ] && [ "$(grep -c 'search =' "$t/check-ran")" = 3 ] || exit 1
+git -C "$t/work/web" show codex/ticket-7:search.ts | grep -q 'search = 5'
+# One it can't correct stops after two repairs, never published.
+: > "$t/repairs"; : > "$t/check-ran"; echo stubborn > "$t/mode"
+jq '.key="acme/web#16" | del(.deliverySource)' "$t/seed" > "$f"
+engine work
+jq -e '.status=="failed" and .compilerRepairs==2 and .prs==null and (.note|contains("failed after two repairs"))' "$f"
+[ "$(grep -c '^repair' "$t/repairs")" = 2 ]
+echo deliver > "$t/mode"; : > "$t/repairs"
+# main moving on during a run leaves the branch behind it, not the ticket without a PR.
+echo main-moves > "$t/check-mode"
+jq '.key="acme/web#17" | del(.deliverySource)' "$t/seed" > "$f"
+engine work
+jq -e '.status=="done" and .prs!=null' "$f" || { cat "$f"; exit 1; }
 # A test that fails only once (a busy Mac) doesn't cost the ticket its pull request, which says so.
 : > "$t/calls"; : > "$t/check-ran"
 echo flaky > "$t/check-mode"
@@ -376,9 +437,8 @@ python3 -I "$t/hooks/ticket-process.py" 20 python3 -I "$t/ended.py"
 echo mixed > "$t/check-mode"
 jq '.key="acme/web#10" | del(.deliverySource)' "$t/seed" > "$f"
 engine work
-jq -e '.status=="failed" and .compilerRepairs==0 and .verified==null' "$f"
-[ ! -s "$t/repairs" ] && [ "$(grep -c 'search =' "$t/check-ran")" = 2 ] || exit 1
-[ "$(grep -c 'shell_tool review' "$t/calls")" = 1 ]
+jq -e '.status=="failed" and .compilerRepairs==2 and .verified==null' "$f"
+[ "$(grep -c 'shell_tool review' "$t/calls")" = 1 ]; : > "$t/repairs"
 # A replacement ticket cannot inherit a review while checks are running.
 echo changed-key > "$t/check-mode"
 jq '.key="acme/web#11" | del(.deliverySource)' "$t/seed" > "$f"

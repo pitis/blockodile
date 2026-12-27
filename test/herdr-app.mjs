@@ -6,6 +6,23 @@ const labels = [];
 const mouse = new Map();
 const buttons = new Map();
 const scrolls = [];
+const lists = new Map();
+let renderingItem = false;
+globalThis.virtualList = (id, count, height, key, render) => {
+  const show = (start) => {
+    const end = Math.min(count, start + 6);
+    renderingItem = true;
+    try {
+      assert.equal(render({ start, end }).length, end - start);
+      return Array.from({ length: end - start }, (_, i) => key(start + i));
+    } finally {
+      renderingItem = false;
+    }
+  };
+  lists.set(id, show);
+  show(0);
+  return element().id(id);
+};
 globalThis.queueScroll = { scroll_to_item: index => scrolls.push(index), release() {} };
 function element() {
   let id;
@@ -14,6 +31,8 @@ function element() {
     {
       get: (_, method) =>
         function (value, handler) {
+          if (renderingItem) assert.doesNotMatch(String(method), /^on_/);
+          if (method === 'on_item_secondary_click') mouse.set('secondary:' + id, value);
           if (String(method).includes('mouse')) mouse.set(method + ':' + id, handler ?? value);
           if (method === 'on_size_change') mouse.set('size:'+id,value);
           if (method === 'child' && typeof value === 'string') labels.push(value);
@@ -44,7 +63,7 @@ globalThis.element = element;
 const mocks = {
   'gpui-base':
     'export const ScrollHandle={new:()=>globalThis.queueScroll};' +
-    'export const TextView={markdown:(id,s)=>h_flex().child(s)},VirtualListScrollHandle={new:()=>({offset:()=>({y:304}),release(){},scroll_to_item(){}})}, Scrollbar={vertical:globalThis.element}, v_virtual_list=(id,count,height,key,render)=>{render({start:0,end:Math.min(count,6)});return h_flex().id(id);}, h_flex = globalThis.element, v_flex = h_flex, InputState={new:(opts)=>globalThis.makeField(opts)}, Input={new:h_flex}, Textarea=Input, TextareaState=InputState, Popup=Input;',
+    'export const TextView={markdown:(id,s)=>h_flex().child(s)},VirtualListScrollHandle={new:()=>({offset:()=>({y:304}),release(){},scroll_to_item(){}})}, Scrollbar={vertical:globalThis.element}, v_virtual_list=globalThis.virtualList, h_flex = globalThis.element, v_flex = h_flex, InputState={new:(opts)=>globalThis.makeField(opts)}, Input={new:h_flex}, Textarea=Input, TextareaState=InputState, Popup=Input;',
   'gpui-kit': 'export class View {} export const div = globalThis.element, svg=div;',
   herdr:
     'export const checking=()=>false, theme=()=>({background:"#151515"}), exec=async(cmd,args)=>args[2]==="stamps"&&globalThis.queueTimes?globalThis.queueTimes():cmd.endsWith("/git")?globalThis.git(args):args[0]==="readiness"?globalThis.readiness(args):args[0]==="processes"?globalThis.setup(args):cmd.endsWith("/python3")?globalThis.lab(args):cmd.endsWith("/node")?globalThis.store(JSON.parse(args[1])):args[2]==="checks"?({code:0,stdout:globalThis.required||"[]"}):({code:0,stdout:JSON.stringify({pid:52,path:"/home/dev/.local/state/blockodile/herdr-qa/result-test"})}), readTextFile=async path=>globalThis.qaResult, run=(...a)=>globalThis.commands.push(a),settings=()=>({}),spaces=()=>globalThis.spaces,focused=()=>({pane:1}), home=()=>"/home/dev", panes=()=>globalThis.panes, props=()=>null, window=null;',
@@ -301,9 +320,17 @@ confirm(null, cx);
 await task;
 assert.equal(calls.length, 2, 'double click must send just one more request');
 
+// Start in the Queue acts on the click. Only low disk space, as above, still asks.
+const fullCli = panel.cli;
+panel.cli = async (args) => args[0] === 'build-space' ? JSON.stringify({ available: 2 ** 40, estimated: 2 ** 30 }) : fullCli(args);
+await click('quick-first');
+await task;
+assert.deepEqual(calls.at(-1), ['start', 'first']);
+assert.equal(panel.pending, null);
+panel.cli = fullCli;
+panel.selected = null;
 await click('row-2');
 await click('act-Pause');
-await click('confirm');
 assert.deepEqual(calls.at(-1), ['pause', 'first']);
 items[1].kind = 'ticket';
 items[1].key = 'ticket';
@@ -334,11 +361,14 @@ items[1].key = undefined;
 await click('ticket-close');
 await click('refresh');
 await click('row-0');
-await click('act-Start ticket');
-labels.length=0;
-panel.render(cx);
-assert.ok(labels.some(label=>label.includes('Estimate unavailable')));
-assert.deepEqual(panel.pending, ['start', 'https://example.org/ticket']);
+// The Board only adds a ticket to the Queue, in one click. Start is the Queue's.
+const boardCli = panel.cli, added = [];
+panel.cli = async (args) => args[0] === 'add' ? (added.push(args), 'added') : (assert.notEqual(args[0], 'start'), boardCli(args));
+await click('act-Add to queue');
+assert.deepEqual(added, [['add', 'https://example.org/ticket']]);
+assert.equal(panel.pending, null);
+panel.cli = boardCli;
+await click('ticket-close');
 const pr = {
   number: 92,
   title: 'Test',
@@ -358,6 +388,41 @@ await click('section-Comments');
 assert.equal(panel.section, 'Comments');
 await click('section-Findings');
 assert.equal(panel.section, 'Findings');
+await click('section-Diff');
+buttons.clear(); panel.render(cx);
+assert.ok(!buttons.has('section-Wiki'));
+panel.data.wikiDirByRepo='one/a=old one/a=docs/notes';
+const wikiGh = panel.gh;
+const wikiFiles = ['docs/notes-other/page.md','docs/notes/page.md','docs/notes/new.md','docs/notes/gone.md'].map(filename =>
+  ({filename,patch:'@@ -1 +1 @@\n-old\n+new',status:'modified',additions:1,deletions:1,blob_url:'https://github.com/one/a/blob/sha/'+filename}));
+wikiFiles[2].status='added';
+wikiFiles[3].status='removed';
+panel.gh = async args => args.at(-1).includes('/files?') ? [wikiFiles] : wikiGh(args);
+globalThis.store = req => {
+  assert.equal(req.listOnly,true);
+  assert.equal(req.wikiDirByRepo,panel.data.wikiDirByRepo);
+  return {code:0,stdout:JSON.stringify({pages:['page.md']})};
+};
+await click('row-0');
+await click('section-Wiki');
+buttons.clear(); panel.render(cx);
+assert.ok(buttons.has('file-1') && !buttons.has('file-0'));
+assert.equal(panel.fileIndex,1);
+assert.ok(buttons.has('wiki-local'));
+let openedPage;
+cx.open_url = url => { openedPage = url; };
+await click('wiki-revision');
+assert.equal(openedPage, wikiFiles[1].blob_url);
+for (const i of [2,3]) {
+  await click('file-'+i);
+  buttons.clear(); panel.render(cx);
+  assert.ok(!buttons.has('wiki-local'));
+  await click('wiki-revision');
+  assert.equal(openedPage,wikiFiles[i].blob_url);
+}
+panel.gh = wikiGh;
+delete globalThis.store;
+delete cx.open_url;
 await click('section-Diff');
 // Merge isn't offered while the project requires more, and says what is missing.
 const wikiRule = (state) => JSON.stringify([{name:'Wiki',state,why:'src/a.rs changed',fix:'Update the Wiki',evidence:''}]);
@@ -387,8 +452,8 @@ await click('act-Merge PR');
 await click('cancel');
 await click('act-Run QA');
 assert.equal(panel.buildPreview.action[0],'qa');
-assert.equal(panel.buildPreview.checking,undefined);
-await click('confirm');
+await task;
+assert.equal(panel.pending, null);
 buttons.clear();
 panel.render(cx);
 assert.equal(panel.qaRuns.size, 1, panel.error);
@@ -602,8 +667,8 @@ await click('ticket-overview');
 assert.equal(issueCalls.length, 4);
 labels.length = 0;
 panel.render(cx);
-assert.ok(labels.indexOf('Start ticket') > labels.indexOf('Large ticket 2'));
-assert.ok(labels.indexOf('Start ticket') < labels.indexOf('Large ticket 3'));
+assert.ok(labels.indexOf('Add to queue') > labels.indexOf('Large ticket 2'));
+assert.ok(labels.indexOf('Add to queue') < labels.indexOf('Large ticket 3'));
 const field = panel.ticket.draft.field;
 const literal = '@file **test**\n$(echo hello)';
 field.set_value(literal);
@@ -634,13 +699,13 @@ assert.equal(field.value(), '');
 assert.equal(panel.ticket.comments.at(-1).body, literal);
 post(null, cx);
 assert.equal(posts.length, 2);
-activate('start:one/a#2');
-assert.deepEqual(panel.pending, ['start', 'https://example.org/2']);
-labels.length = 0;
-panel.render(cx);
-assert.ok(labels.includes('Confirm'));
-activate('cancel:one/a#2');
+const largeCli = panel.cli, queued = [];
+panel.cli = async (args) => args[0] === 'add' ? (queued.push(args), 'added') : largeCli(args);
+activate('add:one/a#2');
+await task;
+assert.deepEqual(queued, [['add', 'https://example.org/2']]);
 assert.equal(panel.pending, null);
+panel.cli = largeCli;
 panel.gh = async (args) => {
   if (args.at(-1).includes('/comments?')) throw Error('Could not read thread');
   return { body: 'Still available' };
@@ -653,6 +718,34 @@ assert.ok(labels.includes('Still available'));
 assert.ok(labels.some((label) => label.includes('Could not read thread')));
 await click('ticket-close');
 assert.equal(panel.selected, null);
+// Herdr rejects event handlers during layout, including on completed local tickets.
+const done = Array.from({ length: 43 }, (_, i) => ({
+  key: 'one/a#' + (101 + i), title: 'Finished ' + i, status: 'Done', done: true,
+}));
+panel.setBoard(done);
+const localDone = { kind: 'ticket', id: 'finished', key: done.at(-1).key, status: 'done' };
+panel.data.items.push(localDone);
+panel.render(cx);
+const showDone = lists.get('stack-Done-all');
+labels.length = 0;
+let lastKey;
+for (let start = 0; start < done.length; start += 6) lastKey = showDone(start).at(-1);
+assert.deepEqual(labels.filter(x => x.startsWith('Finished ')), done.map(row => row.title));
+mouse.get('item:stack-Done-all')(lastKey, cx);
+await task;
+assert.equal(panel.selected, localDone.key);
+panel.render(cx);
+const originalPreviewRemoval = panel.previewRemoval;
+const previews = [];
+panel.previewRemoval = (_, ticket) => previews.push(ticket);
+const secondaryClick = mouse.get('secondary:stack-Done-all');
+secondaryClick(lists.get('stack-Done-all')(0)[0], {}, cx);
+assert.deepEqual(previews, []);
+secondaryClick(lastKey, {}, cx);
+assert.deepEqual(previews, [localDone]);
+panel.previewRemoval = originalPreviewRemoval;
+panel.data.items.pop();
+await click('ticket-close');
 const savedBoard = panel.board;
 
 let resolveBoard,
@@ -904,6 +997,7 @@ const readinessStore = globalThis.store;
 globalThis.store = ({section,page='index.md'})=>{
   assert.equal(section,'wiki');
   return {code:0,stdout:JSON.stringify({pages:['index.md','wiki/setup.md'],page,
+    freshness:{state:'stale',commit:'a'.repeat(40),changes:['src/guide.js']},
     body:page==='index.md'?'[[wiki/setup|Guide]]':'# Set up'})};
 };
 panel.busy = true;
@@ -915,6 +1009,7 @@ panel.background = false;
 await click('Wiki');
 panel.render(cx);
 assert.ok(labels.includes('[Guide](wiki:1)'));
+assert.ok(labels.includes('src/guide.js') && labels.some(label=>label.includes('Stale')));
 const loadedWiki=panel.wiki.doc;
 panel.wiki.doc=undefined;
 panel.render(cx);
@@ -1027,9 +1122,12 @@ buttons.clear();
 interrupted.recovery={action:'retry',reason:'Retry verified step',token:'fresh'};
 panel.render(cx);
 assert.ok(!buttons.has('retry-attempt-2'));
+// These act on the click. What the engine was asked is kept, and nothing is reloaded in between.
+const acted=[], realLoad=panel.load;
+panel.load=(_,action)=>{panel.pending=null; acted.push(action)};
 await click('recover-attempt-2');
-assert.deepEqual(panel.pending,['recover','attempt-2','fresh']);
-panel.pending=null; panel.buildPreview=null; delete interrupted.recovery; panel.render(cx);
+assert.deepEqual(acted.pop(),['recover','attempt-2','fresh']);
+panel.buildPreview=null; delete interrupted.recovery; panel.render(cx);
 assert.equal(panel.pending,null);
 // A provider that ran out: the other one for this step, or Claude's own session when it had changed something.
 interrupted.note='Claude usage limit reached. Resets Tue 22 Dec 18:00.';
@@ -1038,20 +1136,38 @@ buttons.clear(); labels.length=0; panel.render(cx);
 assert.ok(labels.includes(interrupted.note));
 assert.ok(buttons.has('retry-attempt-2') && !buttons.has('continue-attempt-2'));
 await click('switch-attempt-2');
-assert.deepEqual(panel.pending,['retry','attempt-2','--with','codex']);
-labels.length=0; panel.render(cx);
-assert.ok(labels.some(label=>label.includes('Retry attempt-2 with Codex?') && label.includes('this step only')));
-panel.pending=null; panel.buildPreview=null;
+assert.deepEqual(acted.pop(),['retry','attempt-2','--with','codex']);
+panel.buildPreview=null;
 interrupted.failure={kind:'quota',provider:'claude',switch:[],resume:true};
 buttons.clear(); panel.render(cx);
 assert.ok(!buttons.has('switch-attempt-2'));
 await click('continue-attempt-2');
-assert.deepEqual(panel.pending,['continue','attempt-2']);
-panel.pending=null; panel.buildPreview=null;
+assert.deepEqual(acted.pop(),['continue','attempt-2']);
+panel.buildPreview=null; panel.load=realLoad;
+// A retry that throws away saved work still asks.
 await click('retry-attempt-2');
 labels.length=0; panel.render(cx);
 assert.ok(labels.some(label=>label.includes('starts over')));
 panel.pending=null; panel.buildPreview=null; interrupted.note=budget; delete interrupted.failure; panel.render(cx);
+// Retry and Approve only queue it, so the tab starts it too: no second click with Autopilot off.
+const sent=[], queueCli=panel.cli;
+panel.cli=async(args)=>{if(args[0]==='queue')return JSON.stringify(panel.data);if(args[0]!=='build-space')sent.push(args);return 'ok'};
+await click('retry-attempt-2');
+await task;
+assert.deepEqual(sent,[['retry','attempt-2'],['start','attempt-2']],panel.error);
+// Another run has the slot: it waits its turn, which is no error.
+const slotCli=panel.cli; sent.length=0;
+panel.cli=async(args)=>{const out=await slotCli(args);if(args[0]==='start')throw Error('attempt-2 queued: 1/1 tickets already running');return out};
+await click('retry-attempt-2');
+await task;
+assert.equal(sent.length,2); assert.equal(panel.error,'');
+// With Autopilot on, the queue takes it in its own order.
+panel.data.paused=false; sent.length=0;
+await click('retry-attempt-2');
+await task;
+assert.deepEqual(sent,[['retry','attempt-2']]);
+panel.data.paused=true;
+panel.cli=queueCli;
 await click('back-ticket');
 assert.equal(panel.page,'Board');
 assert.equal(panel.boardHandles.get('In Progress'),handle);

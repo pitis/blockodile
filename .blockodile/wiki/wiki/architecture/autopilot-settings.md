@@ -130,13 +130,14 @@ This repository uses a fixed WXT test port and selects Webpack for the offline N
 because the default tools probe or open local sockets. Normal builds keep Turbopack. New files enter the diff with intent to add.
 The sandbox also hides other processes, the shared temporary folder, Git metadata and the folders above the worktree.
 `hooks/ticket-check.py` puts a `mktemp` that stays in the temporary home first on `PATH`, and passes output on through a pipe: Node aborts when its output is a
-file the sandbox can't see. A test that needs what the
+file the sandbox can't see. It also points `DEVELOPER_DIR` at the Command Line Tools when they are installed and the project has no Xcode or Swift package files: with Xcode
+selected, each `/usr/bin/git` started `xcodebuild` and took over 1.6 s. A test that needs what the
 sandbox hides skips itself when `CODEX_SANDBOX_NETWORK_DISABLED` is set (Codex sets it for any command without network) and prints `SKIPPED IN SANDBOX: <what>`.
-The draft PR lists those lines under "Not run in the ticket sandbox": run `make check` outside it before merging.
+The PR lists those lines under "Not run in the ticket sandbox": run `make check` outside it before merging.
 
-When the checks fail and it isn't a compiler error, the ticket runs them once more on the same patch before it
-fails: a speed test can miss its limit on a busy Mac. The draft PR says when the first run failed. A failure
-that repeats still fails the ticket. The rerun takes a new baseline of ignored files first, because the first run's
+When the checks fail and it isn't a compiler error, the ticket runs them once more on the same patch: a speed
+test can miss its limit on a busy Mac. The PR says when the first run failed. A failure that repeats goes to the
+worker with its output, for at most two corrections, and fails the ticket after that. The rerun takes a new baseline of ignored files first, because the first run's
 build output would otherwise count as a change by the worker.
 The private tool in `hooks/ticket-session.py` reports readiness or a blocker. An independent
 reviewer sees the diff while the implementation session waits for feedback. Ending the run
