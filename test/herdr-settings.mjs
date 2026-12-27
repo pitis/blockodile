@@ -280,6 +280,14 @@ try {
   index(git('rev-parse','HEAD'));
   git('merge','-q','--no-ff','-m','merge the branch','older');
   assert.deepEqual(freshness(),{state:'current',commit:git('rev-parse','HEAD'),changes:[]});
+  // A comment after the commit, and an index that can't be read: the page still opens, by its own record.
+  const last = git('rev-parse','HEAD');
+  writeFileSync(pageFile,`---\ngeneratedCommit: ${last} # by AutoWiki\nsources: [source.js]\n---\n`);
+  fs.chmodSync(join(folder,'docs/notes/index.md'),0);
+  assert.deepEqual(freshness(),{state:'current',commit:last,changes:[]});
+  writeFileSync(pageFile,'---\nsources: [source.js]\n---\n');
+  assert.deepEqual(freshness(),{state:'unknown',commit:null,changes:[]});
+  fs.chmodSync(join(folder,'docs/notes/index.md'),0o600);
   symlinkSync(home,join(folder,'linked'));
   assert.throws(()=>request('wiki',{wikiDirByRepo:'example/shop=linked/shop'}),/directory/);
   assert.throws(()=>request('wiki',{wikiDirByRepo:'example/shop=../outside'}),/folder/);

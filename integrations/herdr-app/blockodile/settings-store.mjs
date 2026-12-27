@@ -196,7 +196,10 @@ function wikiSources(meta) {
 
 function wikiFreshness(folder, file, body, index) {
   const meta = frontmatter(body);
-  const recorded = (s) => /^generatedCommit:[ \t]*(.*)$/m.exec(s)?.[1].trim();
+  const recorded = (s) => {
+    const value = /^generatedCommit:[ \t]*(.*)$/m.exec(s)?.[1];
+    return value && uncomment(value).trim();
+  };
   const raw = recorded(meta) ?? recorded(frontmatter(index));
   let commit = /^(['"]?)([a-f0-9]{40})\1$/.exec(raw)?.[2] || null;
   const unknown = { state: 'unknown', commit, changes: [] };
@@ -266,10 +269,13 @@ function wiki(folder, root, requested, listOnly) {
   ensure(lstatSync(file).size <= 512 * 1024, 'Wiki page exceeds 512 KB.');
   const body = readFileSync(file, 'utf8');
   const index = join(root, 'index.md');
-  const record =
-    page !== 'index.md' && pages.includes('index.md') && lstatSync(index).size <= 512 * 1024
-      ? readFileSync(index, 'utf8')
-      : '';
+  let record = '';
+  try {
+    if (page !== 'index.md' && pages.includes('index.md') && lstatSync(index).size <= 512 * 1024)
+      record = readFileSync(index, 'utf8');
+  } catch {
+    // The page still opens. Without a record of its own, its freshness is unknown.
+  }
   return { pages, page, body, freshness: wikiFreshness(folder, file, body, record) };
 }
 
