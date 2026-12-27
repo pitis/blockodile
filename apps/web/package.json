@@ -12,11 +12,11 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@hugeicons/core-free-icons": "^4.5.0",
+    "@hugeicons/core-free-icons": "^4.5.1",
     "@hugeicons/react": "^1.1.11",
     "geist": "^1.10.0",
     "luxon": "^3.7.2",
-    "next": "16.5.2",
+    "next": "16.5.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "simple-icons": "^16.41.0"
