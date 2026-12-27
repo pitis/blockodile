@@ -1,4 +1,4 @@
-//! From `apps/cli/src/evaluate.ts`: what a path or a glob word may open on this disk.
+//! What a path or a glob word may open on this disk.
 
 use crate::files::in_home;
 use crate::glob::{MAX_EXPAND_LENGTH, Matcher, expand_braces, has_glob};

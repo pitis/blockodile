@@ -2,15 +2,16 @@
 # version you already trust. You merged it, so nothing asks. A branch, a hand edit or a change by a run still waits.
 update_blockodile() {
   [ -n "$INSTALLED" ] || { echo "this updates your installed Blockodile: blockodile update" >&2; return 1; }
-  local cli path sums f from odd="" target=install-terminal k=0
+  local cli sums f from odd="" target=install-terminal k=0
   update_ready || return 1
-  cli="$(dirname "$(dirname "$BLOCKODILE_BIN")")"; path="$cli:$PATH"  # the installed Node builds, so it stays the one you trust
+  command -v cargo >/dev/null || { echo "building Blockodile needs Rust: install it from https://rustup.rs, then update again" >&2; return 1; }
+  cli="$(dirname "$(dirname "$BLOCKODILE_BIN")")"
   : > "$STATE/update.log"
   # Checked on its own: `cd ""` succeeds, and the copy to remove would be the folder you are in.
   UPDATE_COPY="$(mktemp -d "${TMPDIR:-/tmp}/blockodile.XXXXXX")" && [ -n "$UPDATE_COPY" ] || return 1
   trap 'rm -rf "$UPDATE_COPY"' EXIT  # global: a local is gone by then
   mkdir "$UPDATE_COPY/home" || return 1
-  # Neither the download nor the build reads your home: a run can write the git, Cargo and pnpm settings and caches there.
+  # Neither the download nor the build reads your home: a run can write the git and Cargo settings and caches there.
   env -i HOME="$UPDATE_COPY/home" PATH="$PATH" GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
     git clone -q --depth 1 --branch main -- "$UPDATE_FROM" "$UPDATE_COPY/main" \
     || { echo "main couldn't be read from GitHub: nothing was installed" >&2; return 1; }
@@ -31,7 +32,7 @@ update_blockodile() {
   update_ready || return 1
   [ -d "$HOME/.config/herdr-app/mods/blockodile" ] && target=install-herdr-app
   update_make "$HOME" "$target" || { echo "the install failed ($STATE/update.log): blockodile herdr guards shows what changed" >&2; return 1; }
-  # Trusted only as the copy has it. Anything else that changed (your config or rules, Node, the wrapper) is yours to approve.
+  # Trusted only as the copy has it. Anything else that changed (your config or rules, the launcher) is yours to approve.
   sums="$(guard_sums)" || return 1
   while read -r f; do
     case "$f" in
@@ -46,12 +47,12 @@ update_blockodile() {
   trust_guards "$(sum_of "$sums")" || return 1
   echo "installed main at $(git -C "$UPDATE_COPY/main" rev-parse --short HEAD)"
 }
-# Cargo and Node also read the folders above, up to /, and a run can write some of those. main's own files win over
-# the other settings that are looked up that way (rust-toolchain, pnpm-workspace, tsconfig). Checked before the build and after.
+# Cargo also reads the folders above, up to /, and a run can write some of those. main's own rust-toolchain wins over
+# one up there. Checked before the build and after.
 update_alone() {
   local f up; up="$(cd "$UPDATE_COPY" && pwd -P)" || return 1
   while [ "$up" != / ]; do up="$(dirname "$up")"
-    for f in .cargo Cargo.toml node_modules package.json .npmrc; do
+    for f in .cargo Cargo.toml; do
       { [ ! -e "${up%/}/$f" ] && [ ! -L "${up%/}/$f" ]; } || { echo "${up%/}/$f would change the build: remove it, then update again" >&2; return 1; }
     done; done
 }
@@ -70,6 +71,6 @@ update_ready() {
 }
 # $2 of the copy's Makefile with $1 as home, none of your environment and no terminal (in one, an install asks).
 update_make() {
-  env -i HOME="$1" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" PATH="$path" LANG="${LANG:-en_US.UTF-8}" TMPDIR="${TMPDIR:-/tmp}" \
+  env -i HOME="$1" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" PATH="$PATH" LANG="${LANG:-en_US.UTF-8}" TMPDIR="${TMPDIR:-/tmp}" \
     make -C "$UPDATE_COPY/main" "$2" </dev/null >>"$STATE/update.log" 2>&1
 }

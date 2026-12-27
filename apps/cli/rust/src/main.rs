@@ -1,5 +1,4 @@
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::io::Write;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 // Without a cap a hostile word could take all memory, and the system would end the hook: an allow.
@@ -42,22 +41,17 @@ unsafe impl GlobalAlloc for Capped {
 }
 
 fn main() {
-    // Before anything else: a hook that ends any other way than 0 or 2 is an allow.
-    blockodile::crash::fail_closed();
     let args: Vec<String> = std::env::args_os()
         .skip(1)
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
     let arg = |i: usize| args.get(i).map(String::as_str);
     let code = if arg(0) == Some("hook") {
+        // Before anything else: a hook that ends any other way than 0 or 2 is an allow.
+        blockodile::crash::fail_closed();
         blockodile::hook::hook(arg(1), arg(2))
     } else {
-        let name = arg(0).unwrap_or("");
-        let _ = writeln!(
-            std::io::stderr(),
-            "blockodile: \"{name}\" is not in the Rust version yet."
-        );
-        2
+        blockodile::cli::main(&args)
     };
     std::process::exit(code);
 }

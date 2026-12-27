@@ -1,4 +1,4 @@
-//! From `apps/cli/src/evaluate.ts`: what a program does with its words. Which are a filter or a body
+//! What a program does with its words. Which are a filter or a body
 //! rather than a path, what curl reads and writes, where `cd` goes and what `ln` links.
 
 use crate::glob::{expand_braces, has_glob};

@@ -1,10 +1,11 @@
-//! `blockodile hook <agent> <event>` (`apps/cli/src/commands/hook.ts`): the agent's pre-action hook. It
+//! `blockodile hook <agent> <event>`: the agent's pre-action hook. It
 //! decides with the default policy and this Mac's rules, and fails closed: anything unexpected exits 2
 //! (exit 1, a crash and a timeout are all an allow to every agent), and a slow run is cut off.
 
-use crate::agents::{Agent, Normalised, Outcome, parse_json};
+use crate::agents::{Agent, Normalised, Outcome};
 use crate::evaluate::{Context, decide};
 use crate::js::{self, Result, Stop};
+use crate::json::parse_json;
 use crate::local::{
     LocalRules, call_id, clean_run_tag, env, log_decision, passwd_home, read_local_rules,
     with_local,
@@ -40,16 +41,21 @@ pub fn hook(agent: Option<&str>, event: Option<&str>) -> i32 {
 }
 
 /// Prints what `work` answers. It runs on a thread of its own, and this one keeps the time whatever it
-/// does: read, decide or log. Without an answer: exit 2.
+/// does: read, decide, log or write to a reader that takes nothing. Without an answer: exit 2.
 pub fn guarded(
     known: Agent,
     work: impl FnOnce() -> std::result::Result<String, String> + Send + 'static,
 ) -> i32 {
     let (done, answer) = channel();
     let work = move || {
-        let result = catch_unwind(AssertUnwindSafe(work));
-        let _ =
-            done.send(result.unwrap_or_else(|_| Err("internal error: the decision failed".into())));
+        let result = catch_unwind(AssertUnwindSafe(work))
+            .unwrap_or_else(|_| Err("internal error: the decision failed".into()));
+        let _ = done.send(result.and_then(|text| {
+            let mut out = std::io::stdout().lock();
+            out.write_all(text.as_bytes())
+                .and_then(|()| out.flush())
+                .map_err(|e| format!("internal error: {e}"))
+        }));
     };
     std::panic::set_hook(Box::new(|_| {})); // `fail` says it
     if let Err(e) = thread::Builder::new().stack_size(STACK).spawn(work) {
@@ -60,13 +66,7 @@ pub fn guarded(
         Err(RecvTimeoutError::Timeout) => Err("timed out".into()),
         Err(RecvTimeoutError::Disconnected) => Err("internal error: the decision ended".into()),
     };
-    let written = answer.and_then(|text| {
-        let mut out = std::io::stdout().lock();
-        out.write_all(text.as_bytes())
-            .and_then(|()| out.flush())
-            .map_err(|e| format!("internal error: {e}"))
-    });
-    match written {
+    match answer {
         Ok(()) => 0,
         Err(reason) => fail(Some(known), &reason),
     }

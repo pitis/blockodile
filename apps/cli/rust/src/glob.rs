@@ -1,4 +1,4 @@
-//! From `apps/cli/src/evaluate.ts`: what a command word may name by its text alone. Brace expansion,
+//! What a command word may name by its text alone. Brace expansion,
 //! curl's own globbing, and the readings and matches of `[…]` classes.
 
 use crate::js::{self, Cache, Result, Set, Stop, UnitRe, re};

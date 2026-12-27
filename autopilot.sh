@@ -20,9 +20,9 @@ fi
 export PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 SELF="$HERE/autopilot.sh"
-# Installed (blockodile apply puts the engine in lib/agent, beside the CLI's bundle): your config and state live in
+# Installed (blockodile apply puts the engine in lib/agent, beside the CLI): your config and state live in
 # your home, never in the install folder. A copy run from its repo keeps them beside itself.
-INSTALLED=""; [ -f "$HERE/../blockodile.mjs" ] && INSTALLED=1
+INSTALLED=""; [ -f "$HERE/../blockodile" ] && INSTALLED=1
 if [ -n "$INSTALLED" ]; then
   export AUTOPILOT_CONFIG="${AUTOPILOT_CONFIG:-$HOME/.config/blockodile/config.env}"
 else
@@ -93,11 +93,9 @@ if [ -f "$AUTOPILOT_CONFIG" ]; then
   if [ -f "$GUARD_MANIFEST" ] && grep -qxF "$(sha256 "$AUTOPILOT_CONFIG")" "$GUARD_MANIFEST"; then . "$AUTOPILOT_CONFIG"; else CONFIG_UNTRUSTED=1; fi
 fi
 # The installed Blockodile CLI, by its path, never one found on PATH: a folder of yours on PATH could hold one that
-# always says the policy is applied. Installed by blockodile apply (its Node copy is there), the one beside this engine;
-# a repo copy, your own install's. So is the engine an app bundle carries: the bin/blockodile beside it is brew's plain
-# wrapper (the PATH's node, the caller's whole environment), never a hook. The CLI's hook rides in every run's
-# settings (run_settings), and its files are guard files (guard_sums).
-if [ -n "$INSTALLED" ] && [ -x "$HERE/../../node" ]; then BLOCKODILE_BIN="${BLOCKODILE_BIN:-$(cd "$HERE/../.." && pwd -P)/bin/blockodile}"
+# always says the policy is applied. Installed, the one beside this engine; a repo copy, your own install's. The CLI's
+# hook rides in every run's settings (run_settings), and its files are guard files (guard_sums).
+if [ -n "$INSTALLED" ]; then BLOCKODILE_BIN="${BLOCKODILE_BIN:-$(cd "$HERE/../.." && pwd -P)/bin/blockodile}"
 else BLOCKODILE_BIN="${BLOCKODILE_BIN:-$HOME/$([ "$(uname)" = Darwin ] && echo "Library/Application Support/Blockodile" || echo .local/share/blockodile)/bin/blockodile}"; fi
 # Autopilot's settings in the window's settings.json, its "autopilot" object (the owner's choice, 2026-11-01), on
 # top of config.env; tokens, and the URLs and logins they are sent with, stay there. A run could write that file, so only the version you trusted is read (its
@@ -1899,11 +1897,10 @@ guard_sums() {
   [ -f "$HOME/.blockodile/rules.json" ] && sha256 "$HOME/.blockodile/rules.json"
   local cli; cli="$(dirname "$(dirname "$BLOCKODILE_BIN")")"
   [ -f "$BLOCKODILE_BIN" ] && sha256 "$BLOCKODILE_BIN"
-  [ -f "$cli/lib/blockodile.mjs" ] && sha256 "$cli/lib/blockodile.mjs"
-  # Its node by size, change time and inode, hashed (its contents would cost 0.24 s on every json poll): no write or
-  # swap keeps all three, and nothing running as you can set a change time.
+  [ -f "$cli/lib/blockodile" ] && sha256 "$cli/lib/blockodile"
+  # Its PR helper by size, change time and inode, hashed: no write or swap keeps all three, and nothing running as you
+  # can set a change time.
   [ -f "$cli/lib/terminal-pr" ] && echo "$(sum_of "$(stamp "$cli/lib/terminal-pr")")  $cli/lib/terminal-pr"
-  [ -f "$cli/node" ] && echo "$(sum_of "$(stamp "$cli/node")")  $cli/node"
   return 0
 }
 stamp() { if [ "$(uname)" = Darwin ]; then stat -f '%z %Fc %i' "$1"; else stat -c '%s %z %i' "$1"; fi; }
@@ -4201,7 +4198,7 @@ wiki_unfinished() {
 # Text a run wrote that could be posted under your name hides nothing: no control, bidi or zero-width character.
 JQ_PLAIN='def plain: test("[\u0001-\u0008\u000b-\u001f\u007f\u200b\u200c\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]") | not;'
 # A review's words reach a PR's comments, public on a public repository: whatever has a secret's shape is taken out
-# first. The shapes are the hook's scanner's (packages/core/src/secrets.ts PATTERNS): change them together.
+# first. The shapes are the hook's scanner's (apps/cli/rust/src/secrets.rs PATTERNS): change them together.
 JQ_REDACT='def redact: gsub("-----BEGIN [A-Z0-9 ]*PRIVATE KEY[\\s\\S]*|\\b(?:AKIA|ASIA)[0-9A-Z]{16}\\b|\\b(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,})\\b|\\b[sr]k_live_[A-Za-z0-9]{16,}|\\bxox[abprs]-[A-Za-z0-9-]{10,}|\\bsk-[A-Za-z0-9_-]{20,}|\\bAIza[0-9A-Za-z_-]{35}|eyJ[\\w-]{10,}\\.eyJ[\\w-]{10,}\\.[\\w-]{10,}"; "[REDACTED]");'
 
 # A ticket run's questions before it starts (#158): the lines between its <<<QUESTIONS and QUESTIONS>>> lines (a block

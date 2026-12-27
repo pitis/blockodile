@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [website, nextjs, marketing, static]
 created: 2026-11-05
-updated: 2026-12-06
+updated: 2026-12-27
 sources:
   [
     apps/web/app,
@@ -17,8 +17,8 @@ sources:
     apps/web/README.md,
     apps/web/wrangler.jsonc,
     apps/web/public/_headers,
-    apps/cli/src/evaluate.ts,
-    apps/cli/src/commands/hook.ts,
+    apps/cli/rust/src/evaluate.rs,
+    apps/cli/rust/src/hook.rs,
   ]
 ---
 
@@ -52,7 +52,7 @@ cookies, no third-party scripts.
 - The policy demo in `product-window.tsx` illustrates agent actions and decisions with
   fictional content. Its layout reflects the [[wiki/architecture/desktop|retired app]].
 - **The Rules panel** illustrates the policy decisions. "The
-  default" (core's default policy as `rules.rs` lists it: `~/.blockodile/**` protected always, a
+  default" (the default policy: `~/.blockodile/**` protected always, a
   secret blocked, an ask nobody can answer blocked), "Yours · ~/.blockodile/rules.json" (commands
   blocked, commands asked about, protected files), then Decisions: time, decision, rule, kind and
   agent, never the command.
@@ -69,10 +69,10 @@ cookies, no third-party scripts.
 
 ## Where the words come from
 
-The film and the cards use the CLI's and core's real strings, so they stay checkable:
+The film and the cards use the CLI's real strings, so they stay checkable:
 
-- The hook's messages (`apps/cli/src/evaluate.ts`, `VERB` and the `whose` prefix, checked in
-  `apps/cli/src/commands/hook.test.ts`): `blockodile: blocked by local rule "files:.env": <path>`
+- The hook's messages (`apps/cli/rust/src/evaluate.rs`, `VERB` and the `whose` prefix, checked in
+  `apps/cli/test/hook.test.ts`): `blockodile: blocked by local rule "files:.env": <path>`
   for a rule of yours, `blockodile: blocked by rule "secrets:anthropic-key"` for the default's, and
   `blockodile: confirmation needed for local rule "git push"` for an ask. A file block names the
   file; a command or secret block doesn't.
@@ -81,8 +81,8 @@ The film and the cards use the CLI's and core's real strings, so they stay check
   `~/.blockodile/decisions.jsonl` and keeps no command
   ([[wiki/decisions/2026-11-02-local-rules-and-decision-log|local rules and the decision log]]).
 - `apply`'s `wrote <path>` lines with each agent's own settings file (`userHook` in
-  `apps/cli/src/agents/*.ts`; the film writes your home as `~` and leaves out Codex's trust note), rule
-  names `files:<pattern>` and `secrets:<type>`, the 9 secret types (`packages/core/src/secrets.ts`)
+  `apps/cli/rust/src/agents.rs`; the film writes your home as `~` and leaves out Codex's trust note), rule
+  names `files:<pattern>` and `secrets:<type>`, the 9 secret types (`apps/cli/rust/src/secrets.rs`)
   and the four decisions.
 - Agent support: Claude Code "ready" (used daily); Codex, Gemini CLI and Cursor "preview" (from the
   vendors' docs, untested); Gemini CLI's users can still turn hooks off (the FAQ says so).

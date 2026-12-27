@@ -10,7 +10,7 @@ sources:
     hooks/protect-autopilot.sh,
     prompts/automation.md,
     test/run.sh,
-    apps/cli/src/commands/agent.ts,
+    apps/cli/rust/src/engine.rs,
     apps/desktop/src/automations.rs,
     apps/desktop/src/model.rs,
   ]

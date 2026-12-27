@@ -1,15 +1,14 @@
-//! `apps/cli/src/agents/`: each agent's hook payload in neutral terms, and its answer. Only what the
-//! hook needs: writing the agents' settings (`apply`) is not in the Rust version yet.
+//! Each agent's hook payload in neutral terms, and its answer. `agent_settings` writes the hooks into
+//! their settings.
 //!
 //! shortcut: Codex, Gemini CLI and Cursor are built from their docs (2026-10-30), not a recorded
 //! payload; record one and check again before dogfooding them.
 
 use crate::js::{self, Result, Stop, re};
+use crate::json::{Object, as_text, entries, parse_json, stringify};
 use crate::policy::Decision;
 use crate::shell::{parse_command, quote, runs_program};
-use serde_json::{Map, Value, json};
-
-type Object = Map<String, Value>;
+use serde_json::{Value, json};
 
 /// One thing an agent is about to do, as the policy sees it.
 #[derive(Debug, Clone, PartialEq)]
@@ -190,79 +189,6 @@ fn unknown_event<T>(event: &str) -> Result<T> {
     error(format!("unknown event \"{event}\""))
 }
 
-/// `JSON.parse`. JavaScript reads half of a surrogate pair; here it becomes U+FFFD, a character no
-/// rule names either.
-pub fn parse_json(text: &str) -> Option<Value> {
-    let half = re!(
-        r"(\\\\)|\\u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}|(\\u[dD][89a-fA-F][0-9a-fA-F]{2})"
-    );
-    let fixed = half.replace_all(text, |m| {
-        if m.get(2).is_some() {
-            r"\ufffd"
-        } else {
-            m.text(0)
-        }
-        .into()
-    });
-    serde_json::from_str(&fixed).ok()
-}
-
-/// `Object.entries`: keys that are whole numbers first, in order.
-fn entries(o: &Object) -> Vec<(&String, &Value)> {
-    let index = |key: &str| {
-        key.parse::<u32>()
-            .ok()
-            .filter(|n| *n < u32::MAX && n.to_string() == key)
-    };
-    let mut all: Vec<_> = o.iter().collect();
-    all.sort_by_key(|(key, _)| index(key).map_or((1, 0), |n| (0, n)));
-    all
-}
-
-/// `JSON.stringify`.
-fn stringify(v: &Value) -> String {
-    match v {
-        Value::Number(n) => js::number(n.as_f64().unwrap_or(f64::NAN)),
-        Value::Array(all) => {
-            format!(
-                "[{}]",
-                all.iter().map(stringify).collect::<Vec<_>>().join(",")
-            )
-        }
-        Value::Object(o) => {
-            let member = |(k, v): (&String, &Value)| format!("{}:{}", json!(k), stringify(v));
-            format!(
-                "{{{}}}",
-                entries(o)
-                    .into_iter()
-                    .map(member)
-                    .collect::<Vec<_>>()
-                    .join(",")
-            )
-        }
-        _ => v.to_string(),
-    }
-}
-
-/// `String(v)`.
-fn as_text(v: &Value) -> String {
-    match v {
-        Value::String(s) => s.clone(),
-        Value::Array(all) => {
-            let item = |v: &Value| {
-                if v.is_null() {
-                    String::new()
-                } else {
-                    as_text(v)
-                }
-            };
-            all.iter().map(item).collect::<Vec<_>>().join(",")
-        }
-        Value::Object(_) => "[object Object]".into(),
-        _ => stringify(v),
-    }
-}
-
 fn optional<'o>(o: &'o Object, key: &str) -> Option<&'o str> {
     o.get(key).and_then(Value::as_str)
 }
@@ -413,7 +339,11 @@ fn any_tool(input: &Object) -> Result<Vec<Action>> {
                 // An argv array as one shell command, each word quoted, so `['sh', '-c', script]` keeps
                 // its script whole.
                 ("command" | "cmd" | "script", Value::Array(argv)) => {
-                    let words: Vec<String> = argv.iter().map(|w| quote(&as_text(w))).collect();
+                    let words: Option<Vec<String>> =
+                        argv.iter().map(|w| Some(quote(&as_text(w)?))).collect();
+                    let Some(words) = words else {
+                        return error("Cannot convert object to primitive value");
+                    };
                     actions.push(Action::Command(words.join(" ")));
                 }
                 (key, Value::String(s)) if is_path_key(key) => {

@@ -825,3 +825,8 @@ Ticket text, Wiki pages and Wiki answers in [[wiki/architecture/herdr-console|He
 
 `apps/cli/rust` answers `blockodile hook` in 4 ms instead of 77 ms. Nothing installs it yet
 ([[wiki/architecture/cli-rust|the Rust version]], #85).
+
+## [2026-12-27 17:30] feature | The whole CLI in Rust, no Node in an install
+
+Every command is in `apps/cli/rust` and `apply` installs that one program; the TypeScript CLI, the settings
+script and the policy half of `packages/core` are gone ([[wiki/architecture/cli-rust|why the CLI is Rust]], #85, #160).

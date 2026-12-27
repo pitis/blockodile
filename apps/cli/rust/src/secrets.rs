@@ -1,4 +1,4 @@
-//! `packages/core/src/secrets.ts`: finds secrets in text, and masks them.
+//! Finds secrets in text, and masks them. The engine's `JQ_REDACT` (`autopilot.sh`) has the same shapes.
 
 use crate::js::{Re, re};
 use std::sync::LazyLock;

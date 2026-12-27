@@ -45,8 +45,8 @@ export async function store(request) {
   if (!spaces().some((s) => s.active && s.machine === null))
     throw Error('Open a local Herdr space to access Blockodile.');
   const result = await exec(
-    home() + '/Library/Application Support/Blockodile/node',
-    [home() + '/.config/herdr-app/mods/blockodile/settings-store.mjs', JSON.stringify(request)],
+    home() + '/Library/Application Support/Blockodile/bin/blockodile',
+    ['settings', JSON.stringify(request)],
     { timeout: request.section === 'wiki' && request.question ? 135000 : 10000 },
   );
   if (result.code !== 0) throw Error(result.stderr || 'Unable to open settings.');

@@ -1,4 +1,4 @@
-//! `apps/cli/src/shell.ts`: finds every simple command a shell string would run, for the policy's
+//! Finds every simple command a shell string would run, for the policy's
 //! prefix rules (`segments`) and protected-file checks (`words`). A security control: when it can't
 //! be sure, it answers `Stop::Unparsable`, which the hook turns into an ask.
 

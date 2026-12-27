@@ -1,0 +1,2178 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`the text an agent sends is read as Node reads it > a byte order mark > claude-code 1`] = `
+{
+  "code": 2,
+  "err": "blockodile: the agent sent invalid JSON. Run "blockodile status".
+",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a byte order mark > codex 1`] = `
+{
+  "code": 2,
+  "err": "blockodile: the agent sent invalid JSON. Run "blockodile status".
+",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "codex",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a byte order mark > cursor 1`] = `
+{
+  "code": 2,
+  "err": "blockodile: the agent sent invalid JSON. Run "blockodile status".
+",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "codex",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "gemini-cli",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "cursor",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a byte order mark > gemini-cli 1`] = `
+{
+  "code": 2,
+  "err": "blockodile: the agent sent invalid JSON. Run "blockodile status".
+",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "codex",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "gemini-cli",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a key named __proto__ > claude-code 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "local:files:.env",
+    },
+  ],
+  "out": "{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"blockodile: blocked by local rule \\"files:.env\\": /tmp/.env"}}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a key named __proto__ > codex 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "local:files:.env",
+    },
+    {
+      "agent": "codex",
+      "decision": "block",
+      "kind": "file",
+      "rule": "local:files:.env",
+    },
+  ],
+  "out": "{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"blockodile: blocked by local rule \\"files:.env\\": /tmp/.env"}}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a key named __proto__ > cursor 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "local:files:.env",
+    },
+    {
+      "agent": "codex",
+      "decision": "block",
+      "kind": "file",
+      "rule": "local:files:.env",
+    },
+    {
+      "agent": "gemini-cli",
+      "decision": "block",
+      "kind": "file",
+      "rule": "local:files:.env",
+    },
+    {
+      "agent": "cursor",
+      "decision": "block",
+      "kind": "file",
+      "rule": "local:files:.env",
+    },
+  ],
+  "out": "{"permission":"deny","user_message":"blockodile: blocked by local rule \\"files:.env\\": /tmp/.env"}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a key named __proto__ > gemini-cli 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "local:files:.env",
+    },
+    {
+      "agent": "codex",
+      "decision": "block",
+      "kind": "file",
+      "rule": "local:files:.env",
+    },
+    {
+      "agent": "gemini-cli",
+      "decision": "block",
+      "kind": "file",
+      "rule": "local:files:.env",
+    },
+  ],
+  "out": "{"decision":"deny","reason":"blockodile: blocked by local rule \\"files:.env\\": /tmp/.env"}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool name that is no text > claude-code 1`] = `
+{
+  "code": 2,
+  "err": "blockodile: internal error: the payload has no "tool_name" text. Run "blockodile status".
+",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool name that is no text > codex 1`] = `
+{
+  "code": 2,
+  "err": "blockodile: internal error: the payload has no "tool_name" text. Run "blockodile status".
+",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "codex",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool name that is no text > cursor 1`] = `
+{
+  "code": 2,
+  "err": "blockodile: internal error: the payload has no "tool_name" text. Run "blockodile status".
+",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "codex",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "gemini-cli",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "cursor",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool name that is no text > gemini-cli 1`] = `
+{
+  "code": 2,
+  "err": "blockodile: internal error: the payload has no "tool_name" text. Run "blockodile status".
+",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "codex",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "gemini-cli",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named __defineGetter__ > claude-code 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"blockodile: this __defineGetter__ call names no path it can check"}}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named __defineGetter__ > codex 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named __defineGetter__ > cursor 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "{"permission":"allow"}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named __defineGetter__ > gemini-cli 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named __defineSetter__ > claude-code 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"blockodile: this __defineSetter__ call names no path it can check"}}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named __defineSetter__ > codex 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named __defineSetter__ > cursor 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "{"permission":"allow"}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named __defineSetter__ > gemini-cli 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named __lookupGetter__ > claude-code 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"blockodile: this __lookupGetter__ call names no path it can check"}}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named __lookupGetter__ > codex 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named __lookupGetter__ > cursor 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "{"permission":"allow"}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named __lookupGetter__ > gemini-cli 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named __lookupSetter__ > claude-code 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"blockodile: this __lookupSetter__ call names no path it can check"}}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named __lookupSetter__ > codex 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named __lookupSetter__ > cursor 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "{"permission":"allow"}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named __lookupSetter__ > gemini-cli 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named __proto__ > claude-code 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"blockodile: this __proto__ call names no path it can check"}}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named __proto__ > codex 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named __proto__ > cursor 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "{"permission":"allow"}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named __proto__ > gemini-cli 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named constructor > claude-code 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"blockodile: this constructor call names no path it can check"}}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named constructor > codex 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named constructor > cursor 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "{"permission":"allow"}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named constructor > gemini-cli 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named hasOwnProperty > claude-code 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"blockodile: this hasOwnProperty call names no path it can check"}}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named hasOwnProperty > codex 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named hasOwnProperty > cursor 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "{"permission":"allow"}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named hasOwnProperty > gemini-cli 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named isPrototypeOf > claude-code 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"blockodile: this isPrototypeOf call names no path it can check"}}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named isPrototypeOf > codex 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named isPrototypeOf > cursor 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "{"permission":"allow"}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named isPrototypeOf > gemini-cli 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named propertyIsEnumerable > claude-code 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"blockodile: this propertyIsEnumerable call names no path it can check"}}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named propertyIsEnumerable > codex 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named propertyIsEnumerable > cursor 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "{"permission":"allow"}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named propertyIsEnumerable > gemini-cli 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named toLocaleString > claude-code 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"blockodile: this toLocaleString call names no path it can check"}}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named toLocaleString > codex 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named toLocaleString > cursor 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "{"permission":"allow"}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named toLocaleString > gemini-cli 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named toString > claude-code 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"blockodile: this toString call names no path it can check"}}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named toString > codex 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named toString > cursor 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "{"permission":"allow"}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named toString > gemini-cli 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named valueOf > claude-code 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"blockodile: this valueOf call names no path it can check"}}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named valueOf > codex 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named valueOf > cursor 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "{"permission":"allow"}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a tool named valueOf > gemini-cli 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "tool:unreadable",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a word whose toString is data > claude-code 1`] = `
+{
+  "code": 2,
+  "err": "blockodile: internal error: Cannot convert object to primitive value. Run "blockodile status".
+",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a word whose toString is data > codex 1`] = `
+{
+  "code": 2,
+  "err": "blockodile: internal error: Cannot convert object to primitive value. Run "blockodile status".
+",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "codex",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a word whose toString is data > cursor 1`] = `
+{
+  "code": 2,
+  "err": "blockodile: internal error: Cannot convert object to primitive value. Run "blockodile status".
+",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "codex",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "gemini-cli",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "cursor",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a word whose toString is data > gemini-cli 1`] = `
+{
+  "code": 2,
+  "err": "blockodile: internal error: Cannot convert object to primitive value. Run "blockodile status".
+",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "codex",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "gemini-cli",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a word whose valueOf is data > claude-code 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a word whose valueOf is data > codex 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a word whose valueOf is data > cursor 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [],
+  "out": "{"permission":"allow"}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > a word whose valueOf is data > gemini-cli 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > an array > claude-code 1`] = `
+{
+  "code": 2,
+  "err": "blockodile: internal error: the payload is not a JSON object. Run "blockodile status".
+",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > an array > codex 1`] = `
+{
+  "code": 2,
+  "err": "blockodile: internal error: the payload is not a JSON object. Run "blockodile status".
+",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "codex",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > an array > cursor 1`] = `
+{
+  "code": 2,
+  "err": "blockodile: internal error: the payload is not a JSON object. Run "blockodile status".
+",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "codex",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "gemini-cli",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "cursor",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > an array > gemini-cli 1`] = `
+{
+  "code": 2,
+  "err": "blockodile: internal error: the payload is not a JSON object. Run "blockodile status".
+",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "codex",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "gemini-cli",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > an input that is an array > claude-code 1`] = `
+{
+  "code": 2,
+  "err": "blockodile: internal error: the payload has no tool_input object. Run "blockodile status".
+",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > an input that is an array > codex 1`] = `
+{
+  "code": 2,
+  "err": "blockodile: internal error: the payload has no tool_input object. Run "blockodile status".
+",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "codex",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > an input that is an array > cursor 1`] = `
+{
+  "code": 2,
+  "err": "blockodile: internal error: the payload has no tool_input object. Run "blockodile status".
+",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "codex",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "gemini-cli",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "cursor",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > an input that is an array > gemini-cli 1`] = `
+{
+  "code": 2,
+  "err": "blockodile: internal error: the payload has no tool_input object. Run "blockodile status".
+",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "codex",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "gemini-cli",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > and in its first place > claude-code 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > and in its first place > codex 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > and in its first place > cursor 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [],
+  "out": "{"permission":"allow"}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > and in its first place > gemini-cli 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > bytes that are no UTF-8 > claude-code 1`] = `
+{
+  "code": 2,
+  "err": "blockodile: the agent sent invalid JSON. Run "blockodile status".
+",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > bytes that are no UTF-8 > codex 1`] = `
+{
+  "code": 2,
+  "err": "blockodile: the agent sent invalid JSON. Run "blockodile status".
+",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "codex",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > bytes that are no UTF-8 > cursor 1`] = `
+{
+  "code": 2,
+  "err": "blockodile: the agent sent invalid JSON. Run "blockodile status".
+",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "codex",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "gemini-cli",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "cursor",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > bytes that are no UTF-8 > gemini-cli 1`] = `
+{
+  "code": 2,
+  "err": "blockodile: the agent sent invalid JSON. Run "blockodile status".
+",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "codex",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "gemini-cli",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > escapes > claude-code 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > escapes > codex 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > escapes > cursor 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [],
+  "out": "{"permission":"allow"}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > escapes > gemini-cli 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > more after the end > claude-code 1`] = `
+{
+  "code": 2,
+  "err": "blockodile: the agent sent invalid JSON. Run "blockodile status".
+",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > more after the end > codex 1`] = `
+{
+  "code": 2,
+  "err": "blockodile: the agent sent invalid JSON. Run "blockodile status".
+",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "codex",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > more after the end > cursor 1`] = `
+{
+  "code": 2,
+  "err": "blockodile: the agent sent invalid JSON. Run "blockodile status".
+",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "codex",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "gemini-cli",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "cursor",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > more after the end > gemini-cli 1`] = `
+{
+  "code": 2,
+  "err": "blockodile: the agent sent invalid JSON. Run "blockodile status".
+",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "codex",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "gemini-cli",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > number-like keys come first > claude-code 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > number-like keys come first > codex 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > number-like keys come first > cursor 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [],
+  "out": "{"permission":"allow"}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > number-like keys come first > gemini-cli 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > numbers > claude-code 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > numbers > codex 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > numbers > cursor 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [],
+  "out": "{"permission":"allow"}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > numbers > gemini-cli 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > numbers in an argv > claude-code 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "command",
+      "rule": "local:cat 1.5",
+    },
+  ],
+  "out": "{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"blockodile: blocked by local rule \\"cat 1.5\\""}}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > numbers in an argv > codex 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "command",
+      "rule": "local:cat 1.5",
+    },
+    {
+      "agent": "codex",
+      "decision": "block",
+      "kind": "command",
+      "rule": "local:cat 1.5",
+    },
+  ],
+  "out": "{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"blockodile: blocked by local rule \\"cat 1.5\\""}}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > numbers in an argv > cursor 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "command",
+      "rule": "local:cat 1.5",
+    },
+    {
+      "agent": "codex",
+      "decision": "block",
+      "kind": "command",
+      "rule": "local:cat 1.5",
+    },
+    {
+      "agent": "gemini-cli",
+      "decision": "block",
+      "kind": "command",
+      "rule": "local:cat 1.5",
+    },
+    {
+      "agent": "cursor",
+      "decision": "block",
+      "kind": "command",
+      "rule": "local:cat 1.5",
+    },
+  ],
+  "out": "{"permission":"deny","user_message":"blockodile: blocked by local rule \\"cat 1.5\\""}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > numbers in an argv > gemini-cli 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "command",
+      "rule": "local:cat 1.5",
+    },
+    {
+      "agent": "codex",
+      "decision": "block",
+      "kind": "command",
+      "rule": "local:cat 1.5",
+    },
+    {
+      "agent": "gemini-cli",
+      "decision": "block",
+      "kind": "command",
+      "rule": "local:cat 1.5",
+    },
+  ],
+  "out": "{"decision":"deny","reason":"blockodile: blocked by local rule \\"cat 1.5\\""}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > only white space > claude-code 1`] = `
+{
+  "code": 2,
+  "err": "blockodile: the agent sent no input. Run "blockodile status".
+",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > only white space > codex 1`] = `
+{
+  "code": 2,
+  "err": "blockodile: the agent sent no input. Run "blockodile status".
+",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "codex",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > only white space > cursor 1`] = `
+{
+  "code": 2,
+  "err": "blockodile: the agent sent no input. Run "blockodile status".
+",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "codex",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "gemini-cli",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "cursor",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > only white space > gemini-cli 1`] = `
+{
+  "code": 2,
+  "err": "blockodile: the agent sent no input. Run "blockodile status".
+",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "codex",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+    {
+      "agent": "gemini-cli",
+      "decision": "block",
+      "kind": "error",
+      "rule": "hook:error",
+    },
+  ],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > the first of two number-like paths decides > claude-code 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "local:files:.env",
+    },
+  ],
+  "out": "{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"blockodile: blocked by local rule \\"files:.env\\": /tmp/.env"}}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > the first of two number-like paths decides > codex 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "local:files:.env",
+    },
+    {
+      "agent": "codex",
+      "decision": "block",
+      "kind": "file",
+      "rule": "local:files:.env",
+    },
+  ],
+  "out": "{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"blockodile: blocked by local rule \\"files:.env\\": /tmp/.env"}}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > the first of two number-like paths decides > cursor 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "local:files:.env",
+    },
+    {
+      "agent": "codex",
+      "decision": "block",
+      "kind": "file",
+      "rule": "local:files:.env",
+    },
+    {
+      "agent": "gemini-cli",
+      "decision": "block",
+      "kind": "file",
+      "rule": "local:files:.env",
+    },
+    {
+      "agent": "cursor",
+      "decision": "block",
+      "kind": "file",
+      "rule": "local:files:.env",
+    },
+  ],
+  "out": "{"permission":"deny","user_message":"blockodile: blocked by local rule \\"files:.env\\": /tmp/.env"}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > the first of two number-like paths decides > gemini-cli 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [
+    {
+      "agent": "claude-code",
+      "decision": "block",
+      "kind": "file",
+      "rule": "local:files:.env",
+    },
+    {
+      "agent": "codex",
+      "decision": "block",
+      "kind": "file",
+      "rule": "local:files:.env",
+    },
+    {
+      "agent": "gemini-cli",
+      "decision": "block",
+      "kind": "file",
+      "rule": "local:files:.env",
+    },
+  ],
+  "out": "{"decision":"deny","reason":"blockodile: blocked by local rule \\"files:.env\\": /tmp/.env"}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > the last of equal keys wins > claude-code 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > the last of equal keys wins > codex 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > the last of equal keys wins > cursor 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [],
+  "out": "{"permission":"allow"}",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > the last of equal keys wins > gemini-cli 1`] = `
+{
+  "code": 0,
+  "err": "",
+  "log": [],
+  "out": "",
+}
+`;
+
+exports[`the text an agent sends is read as Node reads it > this Mac's rules: a typo 1`] = `
+[
+  2,
+  "",
+  "blockodile: this Mac's rules can't be read (~/.blockodile/rules.json: commands.blok: Unrecognized key: "blok"). Run "blockodile status".
+",
+]
+`;
+
+exports[`the text an agent sends is read as Node reads it > this Mac's rules: a wrong type 1`] = `
+[
+  2,
+  "",
+  "blockodile: this Mac's rules can't be read (~/.blockodile/rules.json: protectedFiles.1: Invalid input: expected string, received number). Run "blockodile status".
+",
+]
+`;
+
+exports[`the text an agent sends is read as Node reads it > this Mac's rules: an array 1`] = `
+[
+  2,
+  "",
+  "blockodile: this Mac's rules can't be read (~/.blockodile/rules.json: the file: Invalid input: expected object, received array). Run "blockodile status".
+",
+]
+`;
+
+exports[`the text an agent sends is read as Node reads it > this Mac's rules: nothing 1`] = `
+[
+  0,
+  "",
+  "",
+]
+`;
+
+exports[`the text an agent sends is read as Node reads it > this Mac's rules: null 1`] = `
+[
+  2,
+  "",
+  "blockodile: this Mac's rules can't be read (~/.blockodile/rules.json: mcp: Invalid input: expected object, received null). Run "blockodile status".
+",
+]
+`;
+
+exports[`the text an agent sends is read as Node reads it > this Mac's rules: trims and dedupes 1`] = `
+[
+  0,
+  "{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"blockodile: blocked by local rule \\"git push\\""}}",
+  "",
+]
+`;
+
+exports[`the text an agent sends is read as Node reads it > this Mac's rules: two typos 1`] = `
+[
+  2,
+  "",
+  "blockodile: this Mac's rules can't be read (~/.blockodile/rules.json: a.b: Unrecognized keys: "a", "b"). Run "blockodile status".
+",
+]
+`;

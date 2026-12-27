@@ -1,4 +1,4 @@
-//! `packages/core/src/policy.ts`: the policy, and its verdict on one command, file, MCP server,
+//! The policy, and its verdict on one command, file, MCP server,
 //! model or text. Sites are the browser's to check, so not here.
 
 use crate::files::{BUILT_IN_PROTECTED, file_matches};
@@ -43,7 +43,7 @@ pub struct Policy {
     pub secrets: Option<Decision>,
 }
 
-/// The open policy (core's `DEFAULT_POLICY`).
+/// The policy of every install.
 impl Default for Policy {
     fn default() -> Self {
         Self {

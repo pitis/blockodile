@@ -3,12 +3,12 @@ type: architecture
 project: blockodile
 tags: [autopilot, settings, guards, security]
 created: 2026-11-01
-updated: 2026-12-26
+updated: 2026-12-27
 sources:
   [
     autopilot.sh,
     integrations/herdr-app/blockodile/settings.js,
-    integrations/herdr-app/blockodile/settings-store.mjs,
+    apps/cli/rust/src/settings.rs,
     integrations/herdr-app/blockodile/main.js,
     integrations/herdr-app/blockodile/project.js,
     providers/common.sh,

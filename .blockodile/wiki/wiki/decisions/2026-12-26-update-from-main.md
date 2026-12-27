@@ -41,7 +41,8 @@ got through, it could only install what is merged.
 
 ## Limits
 
-- It never upgrades Node. When Blockodile needs a newer one, `make herdr-app` with it asks once.
+- It never upgrades Node. When Blockodile needs a newer one, `make herdr-app` with it asks once. **Since #160 there is
+  no Node in an install**: Cargo builds both programs, and the update that brings that asks once, as the old updater runs it.
 - An engine that guards more files than the one before it asks once, as the older one can't vouch for those.
 - The tools that build (git, make, pnpm, cargo and the Rust compiler in `~/.rustup`) are the ones on this Mac, as for
   every other engine command. A

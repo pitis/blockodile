@@ -10,17 +10,16 @@ The policy hook checks tool calls against the default policy and your rules in
 
 ## Run in Herdr
 
-From a checkout on macOS with Git, Herdr, jq, Bash 4.4+, official Node 24, pnpm, Rust and
-the Xcode command line tools installed, clone this repository and run
+On macOS with Git, Herdr, jq, Bash 4.4+, Rust ([rustup](https://rustup.rs)) and the Xcode command line tools
+installed, clone this repository and run
 
 ```sh
-pnpm install --frozen-lockfile
 make herdr-app
 ```
 
 This installs the native tab in `~/.config/herdr-app/mods/blockodile`. For terminal use alone,
 run `make terminal` instead. Both targets build the
-CLI and shared Rust PR commands and run `blockodile apply` to install the agent and policy hooks. Put `~/.local/bin` on PATH.
+CLI and the PR helper, both Rust programs that need no Node, and run `blockodile apply` to install the agent and policy hooks. Put `~/.local/bin` on PATH.
 Existing installations keep their state and configuration.
 
 On a new installation, copy `config.example.env` to `~/.config/blockodile/config.env` with
@@ -30,7 +29,8 @@ Use `blockodile herdr doctor` and `blockodile herdr clone` to check and prepare 
 
 To update, run `blockodile update`. It downloads `main` from GitHub into a new folder, builds and installs it, and
 asks for no approval: it is what was merged. It installs nothing while something still waits for your approval, while
-an item runs, or when GitHub can't be reached or the build fails. Reload Herdr afterwards. Your Node stays as it is.
+an item runs, or when GitHub can't be reached or the build fails. Reload Herdr afterwards. An install from
+before the CLI was Rust updates itself with its old updater, which asks once: approve the change, and the ones after ask nothing.
 Installing from a checkout (`make herdr-app`), such as a branch you are trying, still asks you to approve the changed
 files: **Approve** in the Queue, or `blockodile herdr guards`.
 
@@ -76,7 +76,8 @@ state and settings. A stale PR needs `sync` before merging.
 
 ## Chrome extension
 
-After installing the CLI, run `pnpm --filter @blockodile/extension build`. Open
+After installing the CLI, with Node 24 and pnpm, run `pnpm install --frozen-lockfile` and
+`pnpm --filter @blockodile/extension build`. Open
 `chrome://extensions`, enable Developer mode, choose **Load unpacked** and select
 `apps/extension/.output/chrome-mv3` in this checkout. Keep the folder in place.
 Rebuild and click **Reload** after updates. The local native messaging host is registered
@@ -611,7 +612,7 @@ a design system rule), more tools to `EXTRA_ALLOWED_TOOLS`, more lanes to the en
   compared as the real path in small letters: a link, `..` or another letter case (this Mac's volume reads
   `CONFIG.ENV` as `config.env`) doesn't get around it.
 - **Guards.** The hook also refuses edits to autopilot's own files. Autopilot hashes them (engine, hook,
-  prompts, providers, `config.env`, `~/.blockodile/rules.json`, and the wrapper, bundle and Node of the CLI the
+  prompts, providers, `config.env`, `~/.blockodile/rules.json`, and the launcher and program of the CLI the
   policy hook runs) before and after every run; any change switches autopilot off until you
   review it and approve it: `blockodile herdr guards` or `trust-guards`. `blockodile update` is the exception: what
   it installs from `main` is trusted without asking. Autopilot

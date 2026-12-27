@@ -4,7 +4,7 @@ project: blockodile
 tags: [autopilot, cli, disk, worktrees, cleanup]
 created: 2026-12-15
 updated: 2026-12-27
-sources: [scripts/cargo-cache.py, test/cargo-cache.sh, apps/cli/src/commands/herdr.ts, integrations/herdr-app/blockodile/main.js, autopilot.sh, integrations/herdr-app/blockodile/settings.js, integrations/herdr-app/blockodile/settings-store.mjs, hooks/remove-ticket.sh, test/run.sh, test/merged-worktrees.sh, apps/desktop/src/main.rs, providers/code/github.sh, providers/code/gitlab.sh, providers/code/gitea.sh, providers/code/bitbucket.sh, apps/cli/src/commands/agent.ts, https://github.com/pitis/blockodile/pull/67]
+sources: [scripts/cargo-cache.py, test/cargo-cache.sh, apps/cli/rust/src/console.rs, integrations/herdr-app/blockodile/main.js, autopilot.sh, integrations/herdr-app/blockodile/settings.js, apps/cli/rust/src/settings.rs, hooks/remove-ticket.sh, test/run.sh, test/merged-worktrees.sh, apps/desktop/src/main.rs, providers/code/github.sh, providers/code/gitlab.sh, providers/code/gitea.sh, providers/code/bitbucket.sh, apps/cli/rust/src/engine.rs, https://github.com/pitis/blockodile/pull/67]
 ---
 
 # Disk use and a safe cleanup

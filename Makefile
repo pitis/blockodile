@@ -12,7 +12,7 @@ update:
 check:
 	$(MAKE) -j3 check-engine check-terminal check-workspace check-rust-cli
 
-check-engine:
+check-engine: build-cli
 	test/run.sh
 
 # Dependency reuse is optional, including on machines without Python.
@@ -26,22 +26,26 @@ check-terminal:
 check-workspace:
 	pnpm quality:check
 
-# After the workspace's: the comparison runs the TypeScript CLI on the core those build.
-check-rust-cli: check-workspace
+# Its tests as a program (apps/cli/test) are the workspace's.
+check-rust-cli:
 	cd apps/cli/rust && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked
-	pnpm --filter @blockodile/cli test:rust
 
-.PHONY: build-terminal install-terminal install-herdr-app terminal herdr-app
-build-terminal:
-	pnpm install --frozen-lockfile
-	pnpm turbo run build --filter=@blockodile/cli
+.PHONY: check-rust-cli build-cli build-terminal install-terminal install-herdr-app terminal herdr-app
+# Never over the old file: macOS ends a program whose file changes under it.
+put = mkdir -p apps/cli/dist && cp $(1) apps/cli/dist/.new-$(notdir $(1)) && mv -f apps/cli/dist/.new-$(notdir $(1)) apps/cli/dist/$(notdir $(1))
+
+build-cli:
+	cd apps/cli/rust && CARGO_TARGET_DIR=target cargo build --locked --release
+	$(call put,apps/cli/rust/target/release/blockodile)
+
+build-terminal: build-cli
 	$(call cargo_cache,restore release)
 	cd apps/terminal-pr && CARGO_TARGET_DIR=target cargo build --locked --release
 	$(call cargo_cache,save release)
-	cp apps/terminal-pr/target/release/terminal-pr apps/cli/dist/terminal-pr
+	$(call put,apps/terminal-pr/target/release/terminal-pr)
 
 install-terminal:
-	node apps/cli/dist/blockodile.mjs apply
+	apps/cli/dist/blockodile apply
 
 terminal: build-terminal
 	$(MAKE) install-terminal
@@ -52,4 +56,5 @@ herdr-app: build-terminal
 
 install-herdr-app: install-terminal
 	mkdir -p "$(HERDR_MOD_DIR)"
-	cp integrations/herdr-app/blockodile/*.js integrations/herdr-app/blockodile/*.mjs integrations/herdr-app/blockodile/mod.json "$(HERDR_MOD_DIR)/"
+	cp integrations/herdr-app/blockodile/*.js integrations/herdr-app/blockodile/mod.json "$(HERDR_MOD_DIR)/"
+	rm -f "$(HERDR_MOD_DIR)/settings-store.mjs" # from when the settings were a Node script

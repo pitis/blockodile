@@ -3,37 +3,38 @@ type: architecture
 project: blockodile
 tags: [cli, hooks, agents, apply, traps]
 created: 2026-10-30
-updated: 2026-12-21
+updated: 2026-12-27
 sources:
   [
-    apps/cli/src/main.ts,
-    apps/cli/src/commands/hook.ts,
-    apps/cli/src/local-rules.ts,
-    apps/cli/src/decision-log.ts,
-    apps/cli/src/commands/apply.ts,
-    apps/cli/src/agents/user-hooks.ts,
-    apps/cli/src/commands/status.ts,
-    apps/cli/src/shell.ts,
-    apps/cli/src/evaluate.ts,
-    apps/cli/src/agents/input.ts,
+    apps/cli/rust/src/cli.rs,
+    apps/cli/rust/src/hook.rs,
+    apps/cli/rust/src/local.rs,
+    apps/cli/rust/src/apply.rs,
+    apps/cli/rust/src/agent_settings.rs,
+    apps/cli/rust/src/status.rs,
+    apps/cli/rust/src/shell.rs,
+    apps/cli/rust/src/evaluate.rs,
+    apps/cli/rust/src/agents.rs,
     apps/cli/test/fixtures/README.md,
-    packages/core/src/files.ts,
-    packages/core/src/policy.ts,
+    apps/cli/rust/src/files.rs,
+    apps/cli/rust/src/policy.rs,
   ]
 ---
 
 # The `blockodile` CLI and agent hooks
 
-Commands: `status [--json]`, `apply [--off]`, `sudo apply --lock | --unlock`, `hook <agent> <event>`, `readiness [<folder>] [--json] [--last]` ([[wiki/architecture/readiness|Readiness]]), and the agent's (`commands/agent.ts`): `start`, `approve`,
+A Rust program ([[wiki/architecture/cli-rust|why, what changed with it, traps]]).
+
+Commands: `status [--json]`, `apply [--off]`, `sudo apply --lock | --unlock`, `hook <agent> <event>`, `readiness [<folder>] [--json] [--last]` ([[wiki/architecture/readiness|Readiness]]), and the agent's (`engine.rs`): `start`, `approve`,
 `reply`, `continue`, `retry`, `skip`, `cancel`, `pause`, `resume`, `tail`, `usage`, `wiki` ([[wiki/architecture/project-wiki|Project wiki]]), `automation` ([[wiki/architecture/automations|Automations]]), `update` ([[wiki/decisions/2026-12-26-update-from-main|main, with nothing to approve]]), each the installed engine's
 own command (`start` is its `run`), run with argv and the terminal's stdio, and `agent install
 [--from <folder>] | uninstall | doctor | trust` (`install` copies the `config.env`, the automations
 and `.state/` of an Autopilot run from its folder into `~/.config/blockodile/config.env` and `~/.local/state/blockodile/`, never over
 what's there, then `trust-guards` and `install`). `apply` copies the engine (what the guards hash,
-and `config.example.env`) from beside the bundle (`lib/agent`, or the repo the bundle was built in)
+and `config.example.env`) from beside the program (`lib/agent`, or the repo it was built in)
 into `<install dir>/lib/agent/`, plain files only: never through a symlink planted in the repo. `--off` removes them and the engine's
 emptied folders. Without an engine it says the agent isn't installed. In a terminal (stdin a TTY), an
-`apply` that changed the bundle or the engine asks at once: the engine's `trust-guards --ask` shows the changed
+`apply` that changed the program or the engine asks at once: the engine's `trust-guards --ask` shows the changed
 guard files in the approval dialog and trusts them only on Approve. Otherwise the next run waits for the
 window's Approve ([[wiki/decisions/2026-12-14-own-text-and-install-approval|own text and install approval]]). The agent's commands refuse to
 run as root (your config, state and tick would end up root's). `status`
@@ -41,16 +42,16 @@ lists the agent's queue (the engine's `status`); `--json` says only `agent.insta
 engine asks for it before every run. `--json` also says `userHook` (`on`, `missing` or `off`: your
 `~/.claude/settings.json` holds both of your install's hooks, or not, or turns every hook off with
 `disableAllHooks`), `locked` and `lockCurrent` (the Lock's managed hook is the default's, and its
-bundle's sha256 is your install's), and `applied` (rules readable, and your hook on or the Lock). Test overrides: `BLOCKODILE_HOME` (state dir, default
+program's sha256 is your install's), and `applied` (rules readable, and your hook on or the Lock). Test overrides: `BLOCKODILE_HOME` (state dir, default
 `~/.blockodile` under the passwd entry's home), `BLOCKODILE_ROOT` (prefix for every system path
 `apply` writes). `BLOCKODILE_RUN` is a run label and the only "unattended" marker for agents with no headless signal; Autopilot sets it to the
 item's id on every run. The installed wrapper gives the hook none of the overrides (below).
 
 `status --json`'s `applied` is true when all of these hold:
 - `rules.json` can be read, since otherwise the hook blocks every action;
-- Claude Code's managed settings (`claudeSettingsPath`) are on this machine as `apply` wrote them:
+- Claude Code's managed settings are on this machine as `apply` wrote them:
   `applied.json` lists the file with a sha256, and the file (not a link) still has it
-  (`claudeHookState()`, the same test `off` uses);
+  (the same test `off` uses);
 - and they are the default's, as `apply` writes them: managed settings with anything else in them
   (locked hooks, other knobs) read as not applied until `apply` runs again.
 
@@ -58,7 +59,7 @@ item's id on every run. The installed wrapper gives the hook none of the overrid
 Autopilot starts a run only when `applied` is true and `hooksLocked` is false. The text output says
 `Claude Code hook: applied`, or how to apply it.
 
-**The policy is core's `DEFAULT_POLICY`** (secrets blocked, an ask nobody can answer blocked,
+**The policy is `Policy::default`** (secrets blocked, an ask nobody can answer blocked,
 `~/.blockodile/**` protected), with this Mac's rules on top
 ([[wiki/architecture/ai-governance|AI governance]]). The hook reads no other file to decide. Of
 `applied.json`, `apply` reads only `files` (what `--off` removes or restores). An unknown option
@@ -67,21 +68,21 @@ to `apply` exits 1.
 ## How a hook call flows
 
 1. The agent runs `<install dir>/bin/blockodile hook <agent> <event>` with the payload on stdin.
-2. The **wrapper** (shell) runs the pinned `<install dir>/node` under `/usr/bin/env -i`, with
+2. The **launcher** (shell) runs `<install dir>/lib/blockodile` under `/usr/bin/env -i`, with
    `PATH=/usr/bin:/bin` and only what the CLI reads: `BLOCKODILE_RUN`,
    `CLAUDE_CODE_SESSION_ATTENDED`, `TMPDIR`, `LANG`, and the shell's `HOME` as
-   `BLOCKODILE_SHELL_HOME` (no `HOME`: node takes the passwd entry's). For `hook` it maps every
-   exit status except 0 and 2 to 2 and exits 2 if the bundle is missing. Other subcommands keep
+   `BLOCKODILE_SHELL_HOME` (no `HOME`: the program takes the passwd entry's). For `hook` it maps every
+   exit status except 0 and 2 to 2 and exits 2 if the program is missing. Other subcommands keep
    the user's env and statuses. Test the environment filter with library search paths. Injecting
    a missing library can abort the test shell itself on macOS. A variable an adapter starts to read must be added there.
-3. The **worker** (`worker_threads`) decides; the main thread's 3 s watchdog terminates it and
-   exits 2 ("blockodile: timed out"). Slowness becomes a block, never an agent-timeout allow.
+3. A **second thread** decides and answers; the main thread's 3 s watchdog ends the process with
+   exit 2 ("blockodile: timed out"). Slowness becomes a block, never an agent-timeout allow.
 4. `adapter.normalise` (payload + env) gives actions: shell command, file, search, `file:` URI,
    MCP call, or `unreadable` (a known file tool naming no path: blocked). A prompt has no
-   action: it is the scanned `input`. Codex uses Claude Code's protocol (`hookPayload`,
-   `hookAnswer`); the shared readers are in `agents/input.ts`.
-5. Shell commands go through `parseCommand` (`shell.ts`): every simple command as written and
-   **masked** (a run-time word `$X`, `$(…)`, a glob or a brace becomes core's sentinel), with
+   action: it is the scanned `input`. Codex uses Claude Code's protocol. All
+   four agents are in `agents.rs`.
+5. Shell commands go through `parse_command` (`shell.rs`): every simple command as written and
+   **masked** (a run-time word `$X`, `$(…)`, a glob or a brace becomes a sentinel), with
    wrapper tails (`sudo`, `timeout 5`, zsh's `noglob`, `nocorrect`, `-`, `coproc`, `builtin`,
    `repeat N`). It reads command strings passed to fish, csh, tcsh, su and script with the same
    parser as `sh -c`. Fish profile and feature flags consume their values. For macOS `script`,
@@ -102,18 +103,18 @@ to `apply` exits 1.
    owner, 2026-12-06, after a prompt on every such command made the hook unbearable). It is still
    read loosely (split on `; & | ( ) newline` and quotes, a rule matched at any word): a protected
    file or a blocked command anywhere in it asks, so `cat .env; case …` is no way around a block.
-   What may be a blocked command or a protected file (a run-time word, `files:glob`) still asks. Where the agent has no working ask (`canAsk`:
+   What may be a blocked command or a protected file (a run-time word, `files:glob`) still asks. Where the agent has no working ask (`can_ask`:
    Codex, Gemini, Cursor's `preToolUse`, read and prompt hooks; Claude Code prompts) an ask rule is
    decided, logged and answered as a block, saying the agent can't ask for approval.
-   **This Mac's rules** (`~/.blockodile/rules.json`, `local-rules.ts`): when it holds any, the
+   **This Mac's rules** (`~/.blockodile/rules.json`, `local.rs`): when it holds any, the
    action is decided again with them added to the policy's, and the stricter answer is kept, named
    `local:<rule>` and "local rule" in the message (a rule of the default's is just "rule"). Decided
    twice, not merged once, so the message names whose rule decided. A file that can't be read
    fails closed.
 7. `adapter.respond` prints the answer. allow and warn print nothing and exit 0, so the agent's
-   own confirmation still runs; **Cursor is the exception**: with `failClosed`, no output
+   own confirmation still runs; **Cursor is the exception**: with `fail_closed`, no output
    blocks, so it answers an explicit `{permission:"allow"}`.
-8. Every non-allow decision is a line in `decisions.jsonl` (`decision-log.ts`), and so is a hook
+8. Every non-allow decision is a line in `decisions.jsonl` (`local.rs`), and so is a hook
    error: when, the
    agent, the kind, the decision and the rule, never the command, file or prompt. It also keeps
    `call`, the agent's id for the tool call (Claude Code's `tool_use_id`, only when it is
@@ -133,23 +134,23 @@ to `apply` exits 1.
   would block every Grep in a repo holding a matching file: the owner's call.
 - **`blockodile apply` runs as you** (it refuses root: the install, its link and your settings
   would be root's). Your folder: `~/Library/Application Support/Blockodile/` (macOS) or
-  `~/.local/share/blockodile/`: `bin/blockodile` wrapper, `node` (a copy of the running Node,
-  smoke-run under its temp name and renamed into place only if it runs), `lib/` bundle and
+  `~/.local/share/blockodile/`: `bin/blockodile` launcher, `lib/blockodile` (the program,
+  smoke-run under its temp name and renamed into place only if it runs), `lib/terminal-pr` and
   `lib/agent/` engine, `applied.json` (sha256 manifest: only files we wrote are removed by
   `--off`). A PATH link at `~/.local/bin/blockodile`, never over another install's. Every parent
   must be yours or root's and not group/world-writable; writes are temp + rename.
-- **Each detected agent's own settings get the hook merged in** (`agents/user-hooks.ts`,
-  `mergeInto`): Claude Code `~/.claude/settings.json` (and `disableAllHooks: true` taken out,
+- **Each detected agent's own settings get the hook merged in** (`agent_settings.rs`,
+  `merge_into`): Claude Code `~/.claude/settings.json` (and `disableAllHooks: true` taken out,
   said as `turned disableAllHooks off in <path>`), Codex `~/.codex/hooks.json` (Codex runs it
   only once you trust it in `/hooks`: `apply` says so), Gemini CLI `~/.gemini/settings.json`
-  (timeout in ms), Cursor `~/.cursor/hooks.json` (flat, `failClosed`). Ours are found by their
-  command (`isOurs`: `blockodile hook <agent> `, from any install folder), so a re-apply replaces
+  (timeout in ms), Cursor `~/.cursor/hooks.json` (flat, `fail_closed`). Ours are found by their
+  command (`is_ours`: `blockodile hook <agent> `, from any install folder), so a re-apply replaces
   them and `--off` takes out only them, never the file. A file that isn't a JSON object, or whose
   hooks aren't in a known shape, is left as it is (`not changed <path>: …`); a symlinked one
   (dotfiles) is written through, the link kept. No backups: the file stays yours.
 - **The Lock** (`sudo blockodile apply --lock`, Settings → Safety): root-owned, in
-  `/Library/Application Support/Blockodile/` (macOS) or `/opt/blockodile/`: the runtime, bundle
-  and wrapper, and each detected agent's managed files below, recorded in its own `applied.json`
+  `/Library/Application Support/Blockodile/` (macOS) or `/opt/blockodile/`: the program
+  and launcher, and each detected agent's managed files below, recorded in its own `applied.json`
   (a foreign file backed up, never over an older `.bak`). No engine, link or Chrome host. Every
   parent must be root-owned; symlinks are refused. `--unlock` removes what it lists, which also
   removes a whole install from before Part 1 (engine, host, `/usr/local/bin` link). It writes no
@@ -181,13 +182,13 @@ to `apply` exits 1.
   class (a cap) becomes a `files:glob` ask; any other throw in a check is a bug and exits 2.
 - **curl expands quoted URLs and uploads** (#32). The hook checks local `file:` paths
   and `-T` values as patterns. It expands URL and upload globs by curl's own rules
-  (`expandCurlGlob`: any `{…}` is a set, `{h}` too, a `\` inside one escapes, `[a-z]` is a
+  (`expand_curl_glob`: any `{…}` is a set, `{h}` too, a `\` inside one escapes, `[a-z]` is a
   range) before decoding local paths. Output names and headers stay option values. For a
   direct curl with recognized options, repeated quoted inputs stay literal when every use has
   `-g` or `--globoff`.
   Ambiguous options keep the pattern checks.
-- **A quoted word its program reads as no glob is not a pattern** (#25, `BODIES` and `bodyWords`
-  in `evaluate.ts`): in a command made only of `BODIES` programs (`jq`, `grep`, `egrep`, `fgrep`,
+- **A quoted word its program reads as no glob is not a pattern** (#25, `BODIES` and `body_words`
+  in `evaluate.rs`): in a command made only of `BODIES` programs (`jq`, `grep`, `egrep`, `fgrep`,
   `rg`, `curl`, `gh` with one of its own commands) and `PLAIN` ones (`cat`, `head`, `sort`, …),
   each by its bare name, a quoted word whose only place is a text the program takes as a filter, a
   regex or a body (jq's and grep's words outside an option, `-e`; `curl -d` not itself another
@@ -205,7 +206,7 @@ to `apply` exits 1.
   Still asking: more than 64 brace alternatives beside a negated class in an unquoted word
   (`ls {a,b,c,d}{a,b,c,d}{a,b,c,d}{1,2}[!0-9].txt`), the shell's own expansion.
 - **`files:glob` is the hook's own ask, not a rule**: it can't tell which files a word names. One
-  of them says so in plain words (`GLOB_ASK` in `evaluate.ts`): a quoted word with more bracket
+  of them says so in plain words (`GLOB_ASK` in `evaluate.rs`): a quoted word with more bracket
   readings than the hook takes (below), when no other check of the command asks as
   strictly. "blockodile: confirmation needed: Blockodile can't tell which files this word names,
   and Yes runs the command whatever they are. It is safe to allow if the word isn't a file pattern
@@ -235,7 +236,7 @@ to `apply` exits 1.
   (`**/?env.local`), and a link planted there to a protected file (`node_modules/a/c ->
   ~/.ssh/config`, then `cat **/c`). An `ln -s` straight into the install is blocked: each of
   its names is a folder its link may go in, and so is that name's own folder, and the names
-  before it are read from there by their text (`linkReads`; before, from the cwd alone, where
+  before it are read from there by their text (`link_reads`; before, from the cwd alone, where
   `../../../.ssh/config` named nothing, and the two commands read a file a path rule protects:
   tried 2026-12-07 on PR #9's first build). A target comes before its link; where a `-t DIR` may
   be there (GNU's) or a name is said twice (`ln -s node_modules/a ../../../.ssh/config
@@ -303,10 +304,9 @@ to `apply` exits 1.
 - **In an unattended run a cap blocks.** A `**` word over a big tree (a Rust `target`) or a
   brace-heavy quoted word (a JSON body with 256+ commas, whose braces are over-expanded) hits a
   cap: an ask attended, a block unattended.
-- Node's `globSync` does not follow a symlinked folder matched by a wildcard; the CLI uses its
-  own bounded walker, which compiles each part once (`**` is also read as bash's `*`, zsh `***`
+- The CLI walks folders with its own bounded walker, which compiles each part once (`**` is also read as bash's `*`, zsh `***`
   follows links, a class ends the bash way and never spans a `/`).
-- `path.resolve` collapses `..` before symlinks resolve: `realpathSync.native` the raw path.
+- Collapsing `..` before symlinks resolve names another file: the real path is taken of the raw path.
 - Gemini CLI cannot sign in on an individuals account (`UNSUPPORTED_CLIENT`).
 - Claude Code's payload has no headless flag: only env `CLAUDE_CODE_SESSION_ATTENDED=0`.
 

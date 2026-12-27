@@ -1,23 +1,30 @@
-//! Answers for the comparison with the TypeScript CLI (`apps/cli/test/parity/`): one JSON call
-//! `[name, ...args]` per line in, `{"ok": …}` or `{"error": …}` per line out. Not part of the shipped
-//! program.
+//! One function at a time for the tests in `apps/cli/test/` (`rust.ts`): one JSON call `[name, ...args]`
+//! per line in, `{"ok": …}` or `{"error": …}` per line out. Not part of the shipped program.
 
-use blockodile::agents::{Action, Agent, Normalised, Outcome, parse_json};
+use blockodile::agent_settings::claude_state;
+use blockodile::agents::{Action, Agent, Normalised, Outcome};
 use blockodile::evaluate::{Context, decide};
 use blockodile::files::file_matches;
 use blockodile::glob::{expand_braces, expand_curl_glob};
 use blockodile::hook::decide_both;
+use blockodile::host::{Engine, handle};
 use blockodile::js::{Result, Stop};
+use blockodile::json::{Object, parse_json};
 use blockodile::local::{clean_run_tag, local_rules, read_local_rules, with_local};
 use blockodile::minimatch::matches_glob;
 use blockodile::policy::{
     Decision, Policy, Verdict, Word, evaluate_command, evaluate_file, evaluate_mcp, evaluate_model,
     evaluate_secrets, is_rule_ask,
 };
+use blockodile::readiness::{repository_top, score_repository};
+use blockodile::run::{Broken, Said};
 use blockodile::secrets::{find_secrets, redact_within};
 use blockodile::shell::parse_command;
 use serde_json::{Map, Value, json};
+use std::cell::Cell;
 use std::io::{BufRead, Write};
+use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 
 fn string(v: &Value) -> Option<String> {
     v.as_str().map(Into::into)
@@ -180,6 +187,41 @@ fn segments(v: &Value) -> Vec<Vec<Word>> {
     v.as_array().into_iter().flatten().map(words).collect()
 }
 
+fn settings(v: &Value) -> Object {
+    v.as_object().cloned().unwrap_or_default()
+}
+
+/// What the host answers `request`, and what it asked of the engine: `answers`, by the engine's command
+/// (`*`: any other; none: it hangs), or null when no engine is installed.
+fn host(request: &Value, answers: &Value) -> Value {
+    let calls = Mutex::new(Vec::new());
+    let opened = Cell::new(false);
+    let engine = |argv: &[&str], time: u64| {
+        let mut calls = calls.lock().unwrap_or_else(PoisonError::into_inner);
+        calls.push(json!([argv, time]));
+        let command = argv.first().copied().unwrap_or_default();
+        let said = answers.get(command).unwrap_or(&answers["*"]);
+        let text = |key: &str| string(&said[key]).unwrap_or_default().into_bytes();
+        let code = said["code"].as_i64().ok_or(Broken::TimedOut)?;
+        Ok(Said {
+            code: i32::try_from(code).ok(),
+            stdout: text("stdout"),
+            stderr: text("stderr"),
+        })
+    };
+    let installed = answers.is_object().then_some(&engine as Engine);
+    let reply = handle(request, installed, || {
+        opened.set(true);
+        true
+    });
+    let reply = match reply {
+        Ok(data) => json!({ "ok": true, "data": data }),
+        Err(error) => json!({ "ok": false, "error": error }),
+    };
+    let calls = calls.into_inner().unwrap_or_else(PoisonError::into_inner);
+    json!({ "reply": reply, "calls": calls, "opened": opened.get() })
+}
+
 fn call(name: &str, args: &[Value]) -> Result<Value> {
     let arg = |i: usize| args.get(i).unwrap_or(&Value::Null);
     let text = |i: usize| arg(i).as_str().unwrap_or_default();
@@ -279,6 +321,31 @@ fn call(name: &str, args: &[Value]) -> Result<Value> {
         "evaluateModel" => verdict_json(&evaluate_model(&policy(arg(0)), text(1))),
         "evaluateSecrets" => verdict_json(&evaluate_secrets(&policy(arg(0)), text(1)).0),
         "evaluateFile" => verdict_json(&evaluate_file(&policy(arg(0)), text(1), text(2))?),
+        "managed" => agent(arg(0))?
+            .managed(text(1), Path::new(text(2)))
+            .iter()
+            .map(|f| json!({ "path": f.path, "content": f.content }))
+            .collect::<Vec<_>>()
+            .into(),
+        "withHooks" | "withoutHooks" => {
+            let (agent, before) = (agent(arg(0))?, settings(arg(1)));
+            let after = if name == "withHooks" {
+                agent.with_hooks(&before, text(2))
+            } else {
+                agent.without_hooks(&before)
+            };
+            after
+                .map_err(|_| Stop::Error("unreadable hooks".into()))?
+                .into()
+        }
+        "ownSettings" => {
+            let agent = agent(arg(0))?;
+            json!({ "path": agent.settings(), "note": agent.note(&settings(arg(1))) })
+        }
+        "claudeState" => claude_state(&settings(arg(0)), text(1)).into(),
+        "host" => host(arg(0), arg(1)),
+        "repositoryTop" => repository_top(text(0)).map_err(Stop::Error)?.into(),
+        "scoreRepository" => score_repository(text(0), Path::new(text(1))).map_err(Stop::Error)?,
         "fileMatches" => file_matches(text(0), text(1), text(2))?.into(),
         _ => return Err(Stop::Error(format!("no such call: {name}"))),
     })

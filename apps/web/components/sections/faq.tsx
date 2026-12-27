@@ -15,7 +15,7 @@ export type Question = {
 export const QUESTIONS: Question[] = [
   {
     q: 'How do I set up Blockodile?',
-    a: 'On macOS, install the prerequisites in the README. From the checkout, run pnpm install --frozen-lockfile and make herdr-app. Reload Herdr and select Blockodile Queue to open Queue, Board and Reviews.',
+    a: 'On macOS, install the prerequisites in the README. From the checkout, run make herdr-app. Reload Herdr and select Blockodile Queue to open Queue, Board and Reviews.',
     more: { href: site.repo + '#run-in-herdr', label: 'Setup instructions' },
   },
   {

@@ -220,6 +220,32 @@ pub fn len(s: &str) -> usize {
     }
 }
 
+/// `s.slice(0, most)`.
+pub fn first(s: &str, most: usize) -> String {
+    if s.len() <= most {
+        return s.into();
+    }
+    let units: Vec<u16> = s.encode_utf16().take(most).collect();
+    String::from_utf16_lossy(&units)
+}
+
+/// How `sort` compares two strings.
+pub fn order(a: &str, b: &str) -> std::cmp::Ordering {
+    a.encode_utf16().cmp(b.encode_utf16())
+}
+
+pub fn encode_uri_component(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
+            out.push(b.into());
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 pub fn lower(s: &str) -> String {
     s.to_lowercase()
 }

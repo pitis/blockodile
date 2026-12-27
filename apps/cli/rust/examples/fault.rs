@@ -1,4 +1,4 @@
-//! A hook whose decision fails as its argument says: it must exit 2. For `apps/cli/test/parity/`.
+//! A hook whose decision fails as its argument says: it must exit 2. For `apps/cli/test/hook-limits.test.ts`.
 
 use blockodile::agents::Agent;
 

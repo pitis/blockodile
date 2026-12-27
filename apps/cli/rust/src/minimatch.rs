@@ -70,7 +70,7 @@ impl Minimatch {
                 set: vec![],
             });
         }
-        let parts = js::unique(brace_expand(&pattern))
+        let parts = js::unique(brace_expand(&pattern)?)
             .iter()
             .map(|s| slash_split(s))
             .collect();
@@ -337,16 +337,16 @@ fn parse_part(pattern: &str) -> Result<Part> {
 const OPEN: char = '\u{10fffd}';
 const CLOSE: char = '\u{10fffe}';
 
-fn brace_expand(pattern: &str) -> Vec<String> {
+fn brace_expand(pattern: &str) -> Result<Vec<String>> {
     if !re!(r"\{(?:(?!\{).)*\}").test(pattern) {
-        return vec![pattern.into()];
+        return Ok(vec![pattern.into()]);
     }
     let text = match pattern.strip_prefix("{}") {
         Some(rest) => format!("{OPEN}{CLOSE}{rest}"),
         None => pattern.into(),
     };
     let plain = |s: String| s.replace(OPEN, "{").replace(CLOSE, "}");
-    expand(&text, true).into_iter().map(plain).collect()
+    Ok(expand(&text, true)?.into_iter().map(plain).collect())
 }
 
 /// The first balanced `{…}`: what is before it, in it and after it.
@@ -408,20 +408,27 @@ fn comma_parts(s: &str) -> Vec<String> {
     parts
 }
 
-fn expand(s: &str, top: bool) -> Vec<String> {
+/// The most words one pattern's braces may stand for.
+const MAX_WORDS: usize = 1_000_000;
+
+fn too_many<T>() -> Result<T> {
+    Err(Stop::Error("a pattern stands for too many words".into()))
+}
+
+fn expand(s: &str, top: bool) -> Result<Vec<String>> {
     let Some((pre, body, post)) = balanced(s) else {
-        return vec![s.into()];
+        return Ok(vec![s.into()]);
     };
     let after = if post.is_empty() {
         vec![String::new()]
     } else {
-        expand(post, false)
+        expand(post, false)?
     };
     if pre.ends_with('$') {
-        return after
+        return Ok(after
             .iter()
             .map(|p| format!("{pre}{{{body}}}{p}"))
-            .collect();
+            .collect());
     }
     let digits = re!(r"^-?\d+\.\.-?\d+(?:\.\.-?\d+)?$").test(body);
     let letters = re!(r"^[a-zA-Z]\.\.[a-zA-Z](?:\.\.-?\d+)?$").test(body);
@@ -430,7 +437,7 @@ fn expand(s: &str, top: bool) -> Vec<String> {
         if re!(r",(?!,).*\}").test(post) {
             return expand(&format!("{pre}{{{body}{CLOSE}{post}"), false);
         }
-        return vec![s.into()];
+        return Ok(vec![s.into()]);
     }
     let mut alternatives = Vec::new();
     if sequence {
@@ -443,8 +450,16 @@ fn expand(s: &str, top: bool) -> Vec<String> {
         let width = n[0].len().max(n[1].len());
         let step = n.get(2).map_or(1.0, |t| value(t).abs());
         let padded = n.iter().any(|t| re!(r"^-?0\d").test(t));
+        // Node's never ends on a step of 0.
+        if step == 0.0 || (to - from).abs() / step > MAX_WORDS as f64 {
+            return too_many();
+        }
         let mut i = from;
         while if to < from { i >= to } else { i <= to } {
+            // Numbers so large that a step doesn't change them.
+            if alternatives.len() > MAX_WORDS {
+                return too_many();
+            }
             alternatives.push(if letters {
                 let c = char::from(i as u8);
                 if c == '\\' { String::new() } else { c.into() }
@@ -465,18 +480,21 @@ fn expand(s: &str, top: bool) -> Vec<String> {
     } else {
         let mut n = comma_parts(body);
         if n.len() == 1 {
-            n = expand(&n[0], false)
+            n = expand(&n[0], false)?
                 .iter()
                 .map(|t| format!("{{{t}}}"))
                 .collect();
             if n.len() == 1 {
-                return after.iter().map(|p| format!("{pre}{}{p}", n[0])).collect();
+                return Ok(after.iter().map(|p| format!("{pre}{}{p}", n[0])).collect());
             }
         }
         for part in &n {
             // An empty part has no braces: itself.
-            alternatives.extend(expand(part, false));
+            alternatives.extend(expand(part, false)?);
         }
+    }
+    if alternatives.len().saturating_mul(after.len()) > MAX_WORDS {
+        return too_many();
     }
     let mut out = Vec::new();
     for alternative in &alternatives {
@@ -487,7 +505,7 @@ fn expand(s: &str, top: bool) -> Vec<String> {
             }
         }
     }
-    out
+    Ok(out)
 }
 
 // ---- character classes ----

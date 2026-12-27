@@ -7,13 +7,12 @@ under a policy that stops what an agent shouldn't do.
 
 Each developer runs **the agent** on their own laptop. It takes their tickets into PRs and reviews
 what they're asked to: Autopilot's engine, run through `blockodile`. **Everything runs on the
-developer's Mac.** **The default policy** (core's
-`DEFAULT_POLICY`: secrets blocked, an ask nobody can answer blocked) plus this Mac's
+developer's Mac.** **The default policy** (the CLI's
+`Policy::default`: secrets blocked, an ask nobody can answer blocked) plus this Mac's
 `~/.blockodile/rules.json` (stricter only) governs it and every other coding agent, enforced
-locally by the hook, which logs its asks, warns and blocks on the Mac. Built: shared logic in
-`@blockodile/core` (policy evaluators, secret scanning), the `blockodile` CLI (hooks, `apply`, and
+locally by the hook, which logs its asks, warns and blocks on the Mac. Built: the `blockodile` CLI in Rust (policy, secret scanning, hooks, `apply`, and
 the agent's commands), steering by comments (`talk`), the Herdr tab and the browser
-extension. Install with `make herdr-app` using official Node 24. The optional Lock needs
+extension. Install with `make herdr-app` (needs Rust, not Node). The optional Lock needs
 administrator approval. See the README for CLI and Chrome setup.
 
 **This repo is `pitis/blockodile`, the product's home.**
@@ -52,11 +51,11 @@ The headless Rust helper in `apps/terminal-pr` checks QA and merge requests for 
   (hooks only) are written from the vendors' docs and untested.
 - **The decision log** (`~/.blockodile/decisions.jsonl`) keeps only `ask`, `warn` and `block`,
   never `allow`, and never the command, file or prompt text; the Rules panel and the chat read it.
-- **The CLI** (`apps/cli`): `status [--json]`, `apply [--off]`, `sudo apply --lock | --unlock`, `hook <agent> <event>`,
+- **The CLI** (`apps/cli/rust`, a Rust program; its tests run it from `apps/cli/test`, in Vitest): `status [--json]`, `apply [--off]`, `sudo apply --lock | --unlock`, `hook <agent> <event>`,
   `processes [show|init|import|propose|preview|setup] [folder]` (project guidance in `.blockodile/`),
   `readiness [<folder>] [--json] [--last]` (a repository scored from its files, `.blockodile/wiki/wiki/architecture/readiness.md`);
   the agent's `start`, `approve`, `reply`,
-  `continue`, `retry`, `skip`, `cancel`, `pause`, `resume`, `tail`, `usage`, `disk`, `wiki`, `automation`, `update` (each the installed engine's own,
+  `continue`, `retry`, `skip`, `cancel`, `pause`, `resume`, `tail`, `usage`, `disk`, `wiki`, `settings` (Herdr's), `automation`, `update` (each the installed engine's own,
   `start` its `run`) and `agent install [--from <folder>] | uninstall | doctor | trust`. Test overrides: `BLOCKODILE_HOME` (state
   dir) and `BLOCKODILE_ROOT` (prefix for every system path `apply` writes); the installed
   wrapper runs the hook with an allowlisted env, so neither reaches it. **The hook fails
@@ -64,7 +63,7 @@ The headless Rust helper in `apps/terminal-pr` checks QA and merge requests for 
   agent). Installed into your own folder: `~/Library/Application Support/Blockodile/` (macOS) or
   `~/.local/share/blockodile/`; the Lock's copy is root-owned, in `/Library/Application Support/Blockodile/`
   or `/opt/blockodile/`. Dogfood without sudo: build, set `BLOCKODILE_HOME` (a `rules.json` there),
-  then `claude -p --settings <file>` with a `PreToolUse` hook running the built bundle (same
+  then `claude -p --settings <file>` with a `PreToolUse` hook running `apps/cli/dist/blockodile` (same
   env). Details and traps: `.blockodile/wiki/wiki/architecture/cli.md`.
 - Details, traps and open owner decisions: `.blockodile/wiki/wiki/architecture/ai-governance.md`.
 
@@ -150,14 +149,14 @@ git merge origin/main`. Same for `commit --amend` or `reset --hard` on pushed co
 | Package manager | pnpm 12, the current release pinned exactly in `"packageManager"`, workspaces `apps/*`, `packages/*` |
 | Monorepo        | Turborepo: `build`, `dev`, `lint`, `typecheck`, `test`                                               |
 | Runtime         | Node 24 (`engines` + `.nvmrc`), ESM everywhere (`"type": "module"`, `.js` import specifiers)         |
-| Language        | TypeScript `~6.0`                                                                                    |
+| Language        | Rust (the CLI, the PR helper; toolchains pinned in `rust-toolchain.toml`), TypeScript `~6.0`         |
 | Validation      | Zod 4                                                                                                |
 | Dates           | **Luxon only**, everywhere, tests included                                                           |
 | Website         | Next.js 16 static export (`apps/web`), React 19; linted by the root config                           |
 | Herdr           | Native JS mod and Rust PR helper (`apps/terminal-pr`)                                                |
 | Extension       | WXT + Vue 3 + heroui-vue (`apps/extension`), Chrome MV3                                              |
 | Styling         | Tailwind 4                                                                                           |
-| Tests           | Vitest; the engine's `test/run.sh`; the helper's `cargo test`                                        |
+| Tests           | Vitest; the engine's `test/run.sh`; `cargo test` in both crates                                      |
 | Quality         | ESLint flat config, Prettier, husky hooks                                                            |
 
 ### Luxon only

@@ -3,8 +3,8 @@ type: architecture
 project: blockodile
 tags: [processes, reviews, desktop, cli]
 created: 2026-12-15
-updated: 2026-12-25
-sources: [apps/cli/src/project.ts, apps/cli/src/commands/processes.ts, apps/cli/src/readiness.ts, integrations/herdr-app/blockodile/settings.js, apps/desktop/src/processes.rs, autopilot.sh]
+updated: 2026-12-27
+sources: [apps/cli/rust/src/project.rs, apps/cli/rust/src/processes.rs, apps/cli/rust/src/readiness.rs, integrations/herdr-app/blockodile/settings.js, apps/desktop/src/processes.rs, autopilot.sh]
 ---
 
 # Project processes

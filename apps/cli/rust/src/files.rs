@@ -1,4 +1,4 @@
-//! `packages/core/src/files.ts`: protected-file patterns.
+//! Protected-file patterns.
 
 use crate::js::{self, Cache, Result, UnitRe};
 

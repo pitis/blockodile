@@ -1,18 +1,18 @@
-//! This Mac's side of the hook: its folder, its own rules (`local-rules.ts`) and the decision log
-//! (`decision-log.ts`).
+//! This Mac's side of the hook: its folder, its own rules and the decision log.
 
-use crate::agents::{Agent, parse_json};
+use crate::agents::Agent;
 use crate::js::{self, Result, Stop, re};
+use crate::json::parse_json;
 use crate::policy::{Decision, Policy};
 use crate::secrets::redact_within;
+use crate::time::now;
 use serde_json::{Map, Value, json};
-use std::ffi::{CStr, OsStr};
+use std::ffi::{CStr, OsStr, OsString};
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 const KEEP: usize = 1000;
 const TRIM_AT: usize = 1100;
@@ -24,10 +24,17 @@ pub fn env(name: &str) -> Option<String> {
 
 /// The user's home from the passwd entry: `$HOME` is env an agent can set through project settings.
 pub fn passwd_home() -> Result<PathBuf> {
+    passwd(|entry| entry.pw_dir)
+        .map(Into::into)
+        .ok_or_else(|| Stop::Error("this user has no home".into()))
+}
+
+/// One text of this user's passwd entry.
+pub fn passwd(field: fn(&libc::passwd) -> *mut libc::c_char) -> Option<OsString> {
     let mut buffer = vec![0; 16 * 1024];
     // SAFETY: a zeroed `passwd` is a valid one to be written over; `getpwuid_r` writes to it and to
     // `buffer`, whose length it is given, and `found` is null unless both hold an entry.
-    let home = unsafe {
+    unsafe {
         let mut entry: libc::passwd = std::mem::zeroed();
         let mut found = std::ptr::null_mut();
         libc::getpwuid_r(
@@ -37,15 +44,14 @@ pub fn passwd_home() -> Result<PathBuf> {
             buffer.len(),
             &raw mut found,
         );
-        (!found.is_null() && !entry.pw_dir.is_null())
-            .then(|| PathBuf::from(OsStr::from_bytes(CStr::from_ptr(entry.pw_dir).to_bytes())))
-    };
-    home.ok_or_else(|| Stop::Error("this user has no home".into()))
+        (!found.is_null() && !field(&entry).is_null())
+            .then(|| OsStr::from_bytes(CStr::from_ptr(field(&entry)).to_bytes()).into())
+    }
 }
 
 /// Where the CLI keeps its state. `BLOCKODILE_HOME` exists for tests (the installed wrapper unsets it
 /// for the hook).
-fn state_dir() -> Result<PathBuf> {
+pub fn state_dir() -> Result<PathBuf> {
     std::env::var_os("BLOCKODILE_HOME").map_or_else(
         || Ok(passwd_home()?.join(".blockodile")),
         |dir| Ok(dir.into()),
@@ -223,12 +229,17 @@ pub fn log_decision(agent: Agent, kind: &str, decision: Decision, rule: &str, ca
     let _ = state_dir().map(|dir| append(&dir, &line.to_string()));
 }
 
-fn append(dir: &Path, line: &str) -> std::io::Result<()> {
+/// Makes this Mac's folder, readable by nobody else.
+pub fn make_private(dir: &Path) -> std::io::Result<()> {
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(dir)?;
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+}
+
+fn append(dir: &Path, line: &str) -> std::io::Result<()> {
+    make_private(dir)?;
     let file = dir.join("decisions.jsonl");
     let mut log = fs::OpenOptions::new()
         .append(true)
@@ -248,32 +259,4 @@ fn append(dir: &Path, line: &str) -> std::io::Result<()> {
         fs::rename(&tmp, &file)?;
     }
     Ok(())
-}
-
-/// This Mac's time, with its offset: the window shows it as written.
-fn now() -> String {
-    let since = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
-    let seconds = libc::time_t::try_from(since.as_secs()).unwrap_or_default();
-    // SAFETY: a zeroed `tm` is a valid one, and `localtime_r` only writes to it.
-    let t = unsafe {
-        let mut t: libc::tm = std::mem::zeroed();
-        libc::localtime_r(&raw const seconds, &raw mut t);
-        t
-    };
-    let offset = t.tm_gmtoff / 60;
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}{}{:02}:{:02}",
-        t.tm_year + 1900,
-        t.tm_mon + 1,
-        t.tm_mday,
-        t.tm_hour,
-        t.tm_min,
-        t.tm_sec,
-        since.subsec_millis(),
-        if offset < 0 { '-' } else { '+' },
-        offset.abs() / 60,
-        offset.abs() % 60,
-    )
 }

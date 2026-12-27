@@ -1,4 +1,4 @@
-//! `decide` from `apps/cli/src/evaluate.ts`: what the policy says of an agent's action.
+//! `decide`: what the policy says of an agent's action.
 
 use crate::agents::{Action, Normalised, Outcome};
 use crate::disk::{Disk, Reading, folder_entries, literal_prefix, narrows, within};
