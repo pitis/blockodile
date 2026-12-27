@@ -801,6 +801,10 @@ The engine uses a unique project checkout for Git and new [[wiki/architecture/di
 
 [[wiki/architecture/qa|On-screen QA]] follows the reviewed commit through Queue and merge. The engine and terminal suites are optional (#149).
 
+## [2026-12-27 09:00] feature | Ask the project Wiki
+
+[[wiki/architecture/herdr-console|Herdr]] answers read-only questions with links to the selected commit and documented PRs (#62).
+
 ## [2026-12-27 09:00] feature | Return stopped tickets to their ready column
 
 The [[wiki/architecture/herdr-console|Queue]] retries board updates after failed, cancelled and removed runs and previews the destination before removal (#150).

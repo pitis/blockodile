@@ -702,6 +702,7 @@ export default class Blockodile extends View {
     this.commentDrafts.clear();
     this.preferences.release();
     this.wiki.search?.release();
+    this.wiki.question?.release();
     this.input.release();
   }
 

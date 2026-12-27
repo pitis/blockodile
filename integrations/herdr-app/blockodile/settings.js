@@ -45,7 +45,7 @@ export async function store(request) {
   const result = await exec(
     home() + '/Library/Application Support/Blockodile/node',
     [home() + '/.config/herdr-app/mods/blockodile/settings-store.mjs', JSON.stringify(request)],
-    { timeout: 10000 },
+    { timeout: request.section === 'wiki' && request.question ? 135000 : 10000 },
   );
   if (result.code !== 0) throw Error(result.stderr || 'Unable to open settings.');
   return JSON.parse(result.stdout);
