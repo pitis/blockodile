@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [autopilot, cli, desktop, automations, schedule]
 created: 2026-12-15
-updated: 2026-12-15
+updated: 2026-12-27
 sources:
   [
     autopilot.sh,
@@ -87,7 +87,7 @@ A run is the item `automation-<id>` (kind `automation`, `repo` the project, `tit
 automation`), dispatched by `tick` and `continue_queue`. `automation run <id>` queues it `manual`,
 so it starts while the agent is off, as ▶ Start does. It is not screened: the instructions are the
 owner's own file. `work` picks `reports/<YYYY-MM-DD-HHMM>.md` (a `-2` suffix if taken) and
-`prompts/automation.md` names the clone (`$WORKSPACE/<repo name>`), the folder and that file. The
+`prompts/automation.md` names the [[wiki/architecture/disk-use|selected checkout]], the folder and that file. The
 model is the automation's own, else `run_model`'s usual answer; there is no `automation=` pair in
 `runModelByKind`. Everything else is an item's: the Herdr tab, the policy hook, `runMinutes`, the
 `usage.jsonl` line ([[wiki/architecture/usage|Usage]]).

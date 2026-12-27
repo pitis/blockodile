@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [autopilot, cli, disk, worktrees, cleanup]
 created: 2026-12-15
-updated: 2026-12-22
+updated: 2026-12-27
 sources: [scripts/cargo-cache.py, test/cargo-cache.sh, apps/cli/src/commands/herdr.ts, integrations/herdr-app/blockodile/main.js, autopilot.sh, integrations/herdr-app/blockodile/settings.js, integrations/herdr-app/blockodile/settings-store.mjs, hooks/remove-ticket.sh, test/run.sh, test/merged-worktrees.sh, apps/desktop/src/main.rs, providers/code/github.sh, providers/code/gitlab.sh, providers/code/gitea.sh, providers/code/bitbucket.sh, apps/cli/src/commands/agent.ts, https://github.com/pitis/blockodile/pull/67]
 ---
 
@@ -86,10 +86,12 @@ This path avoids the disk inventory's size measurements.
   outputs and caches that its worktrees share. Never offered.
 - **worktree**: each `<project>/.blockodile/worktrees/<folder>` and legacy
   `WORKSPACE/.worktrees/<folder>`. A unique matching origin in the desktop's saved projects
-  selects the destination. Otherwise the managed clone serves as the project folder.
+  selects both the checkout for fetching and reading remote branches and the destination.
+  With zero or multiple matches the engine uses `WORKSPACE/<repo>`. Doctor reports this fallback.
+  Existing worktrees retain their Git owner. The legacy root drops out of inventory when empty.
   Nested worktrees are counted separately from their clone. Its ticket is the longest item id, of the clone's
-  repository, that the folder is or starts with plus `-` (a ticket's `<id>-<clone>`, a fix round's or
-  a wiki's `<id>`, a wiki's `<id>-2`, an automation's `<id>-<slug>`), else the name less `-<clone>` (the
+  repository, that the folder is or starts with plus `-` (a ticket's `<id>-<repo>`, a fix round's or
+  a wiki's `<id>`, a wiki's `<id>-2`, an automation's `<id>-<slug>`), else the name less `-<repo>` (the
   clone from `git rev-parse --git-common-dir`); the project that item's, else the clone's `origin`.
 - **log**: a ticket's run logs, `STATE/logs/<id>-YYYYMMDD-HHMMSS.jsonl`, one entry per item; its
   `path` is the pattern `<id>-*.jsonl` (quoted in the table, for zsh), `files` the exact files.
@@ -118,7 +120,7 @@ This path avoids the disk inventory's size measurements.
 ## What keeps an entry (`disk_why`), checked again right before removal
 
 A log: its item (`disk_item_why`). A worktree, in order: not a real folder directly under
-the matching project, clone or legacy worktree root; git can't read it; not a worktree of a clone in `WORKSPACE`; then every item
+the matching project, clone or legacy worktree root; git can't read it; no registered project or workspace clone owns it; then every item
 using it (`disk_users`): each whose folder it is, as for its ticket above, **and each whose `.branch` is
 its branch** (a fix, CI, conflict or findings round works in the ticket's worktree under its own id).
 An item holds it (`disk_item_why`) when it is running, queued or paused, or has a live pid (a

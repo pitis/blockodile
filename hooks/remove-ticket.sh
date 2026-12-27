@@ -49,7 +49,10 @@ removal_plan() {
       path="${path%/}"
       [ -d "$path" ] && [ ! -L "$path" ] && [ -f "$path/.git" ] && [ ! -L "$path/.git" ] || continue
       clone="$(disk_git -C "$path" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || continue
-      clone="${clone%/.git}"; name="$id-${clone##*/}"
+      clone="${clone%/.git}"
+      local repo
+      repo="$(disk_repo "$clone")" || repo="$clone"
+      name="$id-${repo##*/}"
       [[ "${path##*/}" = "$name" || "${path##*/}" = "$name".* ]] || continue
       row="$(removal_tree "$id" "$path")" || return 1
       trees="$(jq -c --argjson row "$row" '.+[$row]' <<<"$trees")" || return 1
