@@ -780,3 +780,7 @@ Approving another setting during a run works again, and removing the saved sessi
 ## [2026-12-27 04:15] chore | GitHub runs no checks
 
 The owner had both workflows removed: GitHub's macOS machines were often never free, so pull requests waited 20 minutes and ended red with nothing run. `make check` before a push is the gate. The Gitleaks scan and core's coverage minimum went with them ([[wiki/architecture/readiness|readiness]]).
+
+## [2026-12-27 06:20] fix | Show long Board columns with local tickets
+
+The [[wiki/architecture/herdr-console|Herdr Board]] handles right-clicks on the virtual list so tickets with local runs can render. The regression test covers 43 Done cards and both clicks on the last card (#140).

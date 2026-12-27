@@ -54,6 +54,10 @@ Blockodile in its own session. The saved workspace ID and label must match. Exis
 are reused and only new panes receive commands. Agent runs stay in Autopilot.
 
 Board keeps the ticket, search and column handles when a workflow opens another view.
+Columns with more than ten cards use Herdr's virtual list. Herdr rejects event handlers
+inside its row renderer, so `board.js` handles clicks and right-clicks on the list using
+the ticket key. A row with a local run used to register its own right-click handler,
+which could leave the column blank (#140, `test/herdr-app.mjs`).
 **Add to queue** on the Board sends `add <link>`: the ticket waits in Queue. With Autopilot on it starts when its
 turn comes. With Autopilot off, **Start** in Queue runs it. From there it needs no click until its pull request is
 open (#128). Start, Resume, Continue, Pause, Retry and Run QA act on the click. Low disk space still asks, as does a Retry that throws away saved work.
