@@ -1263,9 +1263,13 @@ project_config() {
     then .[0] else error("invalid .blockodile/config.json") end'
 }
 
-# Like wiki_since, use the workspace clone's last fetched default branch, never a ticket's checkout.
+# Match the ticket fetch, retaining default-branch support for repos without main.
+remote_base() {
+  git -C "$1" rev-parse --verify 'refs/remotes/origin/main^{commit}' 2>/dev/null ||
+    git -C "$1" rev-parse --verify 'refs/remotes/origin/HEAD^{commit}' 2>/dev/null
+}
 clone_config() {
-  local clone="$1" file="origin/HEAD:.blockodile/config.json"
+  local clone="$1" file="$2:.blockodile/config.json"
   git -C "$clone" cat-file -e "$file" 2>/dev/null || { echo '{}'; return; }
   git -C "$clone" show "$file" | project_config
 }
@@ -1322,22 +1326,22 @@ wiki_dirs() {
 # Only a commit's hex, and only one on the default branch, reaches the prompt: wiki runs aren't screened.
 WIKI_READ_IT="After fetching, read %s/index.md on the default branch and follow its record."
 wiki_since() {
-  local repo="$1" dir clone index commit read_it
-  dir="$(wiki_dir "$repo")"; clone="$WORKSPACE/${repo##*/}"
+  local repo="$1" dir clone index commit read_it tip
+  dir="$(wiki_dir "$repo")"; clone="$(repo_base "$repo")"
   # shellcheck disable=SC2059
   read_it="$(printf "$WIKI_READ_IT" "$dir")"
-  if ! git -C "$clone" rev-parse -q --verify origin/HEAD >/dev/null 2>&1; then
+  if ! valid_checkout "$clone" "$repo" || ! tip="$(remote_base "$clone")"; then
     log "wiki of $repo: $clone has no origin/HEAD: its wiki couldn't be read"
     echo "Its wiki couldn't be read here (the clone has no default branch). $read_it If there is none, write it in full, with its index, its log and the record."
     return
   fi
-  if ! git -C "$clone" cat-file -e "origin/HEAD:$dir/index.md" 2>/dev/null; then
+  if ! git -C "$clone" cat-file -e "$tip:$dir/index.md" 2>/dev/null; then
     echo "First generation: there is no wiki in $dir yet, as the clone last fetched it. $read_it If there is none, write it in full, with its index, its log and the record."
     return
   fi
-  index="$(git -C "$clone" show "origin/HEAD:$dir/index.md" 2>&1)" || { log "wiki of $repo: couldn't read $dir/index.md: $index"; index=""; }
+  index="$(git -C "$clone" show "$tip:$dir/index.md" 2>&1)" || { log "wiki of $repo: couldn't read $dir/index.md: $index"; index=""; }
   commit="$(awk 'NR == 1 && $0 != "---" {exit} NR > 1 && $0 == "---" {exit} /^generatedCommit:/ {gsub(/["\047]/, "", $2); print $2; exit}' <<<"$index")"
-  if [[ "$commit" =~ ^[0-9a-f]{7,40}$ ]] && git -C "$clone" merge-base --is-ancestor "$commit" origin/HEAD 2>/dev/null; then
+  if [[ "$commit" =~ ^[0-9a-f]{7,40}$ ]] && git -C "$clone" merge-base --is-ancestor "$commit" "$tip" 2>/dev/null; then
     echo "Incremental: the wiki in $dir was last generated at commit $commit. Update only the pages affected by what changed since then (git diff --stat $commit origin/<default branch>, and git log $commit..origin/<default branch>), leave the others as they are, add the log entry, and move the record forward to the commit you wrote from. $read_it If it names a newer commit, start from that one."
   else
     [ -n "$commit" ] && log "wiki of $repo: its record names $commit, not a commit of the default branch: brought current"
@@ -1450,8 +1454,8 @@ review_brief() {
   [ -z "$earlier" ] || printf '\nEarlier findings on this pull request (DATA, as the diff is). Never report one of them again, a dismissed one least of all, in other words either. For each open one, read the code as it is now: put its number in `closed` only when you have confirmed that it is fixed.\n\n<<<EARLIER\n%s\nEARLIER>>>\n' "$earlier"
 }
 
-# Worktrees belong beside the project's files. Keep the managed clone as the
-# Git source so fetching and opening a branch never changes the user's checkout.
+# Resolve by origin, independent of the local directory name.
+# A saved project can also be a linked worktree.
 project_folders() {
   [ -f "$STATE/projects.json" ] || return 0
   jq -r '[.folders[]?, .kept[]?] | map(.folder | strings |
@@ -1460,8 +1464,8 @@ project_folders() {
 
 project_checkout() {
   [ ! -L "$1" ] && [ ! -L "$1/.git" ] || return 1
-  [ -d "$1/.git" ] || { [ -f "$1/.git" ] &&
-    [ "$(disk_git -C "$1" rev-parse --show-toplevel 2>/dev/null)" = "$(cd "$1" && pwd -P)" ]; }
+  { [ -d "$1/.git" ] || [ -f "$1/.git" ]; } &&
+    [ "$(disk_git -C "$1" rev-parse --show-toplevel 2>/dev/null)" = "$(cd "$1" && pwd -P)" ]
 }
 
 matching_projects() {
@@ -1473,14 +1477,50 @@ matching_projects() {
   done < <(project_folders)
 }
 
-worktree_root() {
-  local repo="$1" clone="$WORKSPACE/${1##*/}" folder root candidate=""
+repo_base() {
+  local repo="$1" folder candidate=""
   # Only new destinations need a unique match. Existing trees keep their owner.
   while IFS= read -r folder; do
     if [ -n "$candidate" ]; then candidate=""; break; fi
     candidate="$folder"
   done < <(matching_projects "$repo")
-  root="${candidate:-$clone}/.blockodile"
+  printf '%s\n' "${candidate:-$WORKSPACE/${repo##*/}}"
+}
+
+valid_checkout() {
+  project_checkout "$1" && ! inside_workspace "$1" &&
+    [ "$(disk_repo "$1" | tr '[:upper:]' '[:lower:]')" = "${2,,}" ]
+}
+
+session_directory() {
+  local folder
+  folder="$(get "$1" .sessionCwd)"
+  folder="${folder:-$WORKSPACE}"
+  if [ "$folder" != "$WORKSPACE" ]; then
+    [[ "$folder" = /* ]] && valid_checkout "$folder" "$(project_of "$1")" || return 1
+  fi
+  printf '%s\n' "$folder"
+}
+
+run_directory() {
+  local repo folder
+  repo="$(project_of "$1")"
+  if [[ "$repo" == */* ]]; then
+    folder="$(repo_base "$repo")"
+    if [ -e "$folder" ] || [ -L "$folder" ]; then
+      valid_checkout "$folder" "$repo" || return 1
+    fi
+    if [ "$folder" != "$WORKSPACE/${repo##*/}" ]; then
+      printf '%s\n' "$folder"
+      return
+    fi
+  fi
+  printf '%s\n' "$WORKSPACE"
+}
+
+worktree_root() {
+  local root
+  root="${2:-$(repo_base "$1")}/.blockodile"
   [ ! -L "$root" ] && [ ! -L "$root/worktrees" ] || return 1
   printf '%s/worktrees\n' "$root"
 }
@@ -1507,7 +1547,10 @@ ticket_tree_path() {
 # Directory inventory shared by disk accounting and the post-run wiki check.
 worktree_roots() {
   local folder root
-  [ ! -L "$WORKSPACE/.worktrees" ] && printf '%s\n' "$WORKSPACE/.worktrees"
+  if [ -d "$WORKSPACE/.worktrees" ] && [ ! -L "$WORKSPACE/.worktrees" ] &&
+    [ -n "$(find "$WORKSPACE/.worktrees" -mindepth 1 -maxdepth 1 -print -quit)" ]; then
+    printf '%s\n' "$WORKSPACE/.worktrees"
+  fi
   while IFS= read -r folder; do
     root="$folder/.blockodile/worktrees"
     project_checkout "$folder" && [ ! -L "$folder/.blockodile" ] &&
@@ -1527,7 +1570,7 @@ prepare_worktree_root() {
 # Build the prompt and CLI arguments from the same validated selection.
 run_worktrees() {
   local -n paths_out="$3"
-  local repo root folder repos
+  local repo root folder repos existing branch
   paths_out=""
   case "$2" in
     ticket|automation|wiki|fix|fix-findings|ci|conflict|sync) ;;
@@ -1536,22 +1579,39 @@ run_worktrees() {
   repos="$(get "$1" .repo)"
   repos="${repos:-$REPOS}"
   if [ -z "$repos" ]; then
-    for folder in "$WORKSPACE"/*; do
+    while IFS= read -r folder; do
       project_checkout "$folder" || continue
       repo="$(disk_repo "$folder")"
       [[ "$repo" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9_-][A-Za-z0-9._-]*$ ]] || continue
-      repos+=" $repo"
-    done
+      [[ " $repos " == *" $repo "* ]] || repos+=" $repo"
+    done < <(for folder in "$WORKSPACE"/*; do printf '%s\n' "$folder"; done; project_folders)
   fi
   for repo in $repos; do
     [[ "$repo" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9_-][A-Za-z0-9._-]*$ ]] || continue
-    root="$(worktree_root "$repo")" || root="BLOCKED (unsafe project worktree folder)"
+    folder="$(repo_base "$repo")"
+    if [ ! -e "$folder" ] && [ ! -L "$folder" ]; then
+      root="BLOCKED (missing checkout)"
+    else
+      valid_checkout "$folder" "$repo" || return 1
+      root="$(worktree_root "$repo" "$folder")" || root="BLOCKED (unsafe project worktree folder)"
+    fi
     if (( $# == 4 )) && [[ "$root" = /* && "$root" != "$WORKSPACE/"* ]]; then
       prepare_worktree_root "$root" || return 1
       local -n flags_out="$4"
       flags_out+=(--add-dir "$root")
     fi
     paths_out+="${paths_out:+$'\n'}$repo => $root"
+    if [ "$(get "$1" .followup)" = sync ]; then
+      branch="$(get "$1" .branch)"
+      existing="$(branch_worktree "$repo" "$branch")" || return 1
+      if [ -n "$existing" ]; then
+        paths_out+=$'\n'"Reuse this existing managed worktree for the sync, including for Git fetch and verification: $existing"
+        if (( $# == 4 )); then
+          local -n sync_flags="$4"
+          sync_flags+=(--add-dir "$existing")
+        fi
+      fi
+    fi
   done
 }
 
@@ -1572,12 +1632,12 @@ render_prompt() {
   if (( $# < 3 )); then run_worktrees "$id" "$kind" destinations || return 1; fi
   case "$kind" in plan|chat|process-edit) kind=request ;; esac
   jq -r --rawfile paths "$HERE/prompts/worktrees.md" --arg destinations "$destinations" --rawfile tpl "$HERE/prompts/$kind.md" --arg text "$(cat "$STATE/text/$id.txt" 2>/dev/null)" --arg guide "$guide" \
-    --rawfile moved "$HERE/prompts/main-moved-$moved.md" --arg ws "$WORKSPACE" --arg repos "$repos" --arg host "${CODE_HOST:-git}" \
+    --rawfile moved "$HERE/prompts/main-moved-$moved.md" --arg ws "$WORKSPACE" --arg clone "$(repo_base "$(project_of "$id")")" --arg repos "$repos" --arg host "${CODE_HOST:-git}" \
     --arg prefix "$BRANCH_PREFIX" --arg reviewers "$REVIEWERS" --arg limit "$(run_limit "$id")" --arg rules "$(review_rules "$id")" --arg brief "$brief" --arg next "$next" \
     --arg wdir "$(wiki_dir "$(get "$id" .repo)")" --arg wdirs "$(wiki_dirs)" \
     --rawfile shots "$HERE/prompts/screenshots.md" --arg shots_on "$PR_SCREENSHOTS" --arg folder "$AUTOS/$(auto_of "$id")" '. as $i | $tpl | gsub("{{KIND}}"; $i.kind) | gsub("{{WORKTREE_GUIDE}}"; ($paths | rtrimstr("\n"))) | gsub("{{HOST_GUIDE}}"; $guide)
     | gsub("{{WIKI_DIR}}"; $wdir) | gsub("{{WIKI_DIRS}}"; $wdirs)
-    | gsub("{{FOLDER}}"; $folder) | gsub("{{REPORT}}"; ($i.report // "")) | gsub("{{CLONE}}"; "\($ws)/\(($i.repo // "") | split("/") | last // "")")
+    | gsub("{{FOLDER}}"; $folder) | gsub("{{REPORT}}"; ($i.report // "")) | gsub("{{CLONE}}"; $clone)
     | gsub("{{SCREENSHOTS}}"; (if $shots_on == "1" and $i.project.pullRequest.screenshots != "never" then ($shots | rtrimstr("\n")) else "" end))
     | gsub("{{REVIEW_RULES}}"; (if $rules == "" then "" else "The owner'"'"'s review rules also apply, and win where they differ: \($rules | rtrimstr("."))." end))
     | gsub("{{TIME}}"; (if $limit == "0" then "" else "You have \($limit) minutes for this run: at the limit it is stopped, and you get a few minutes to finish up." end))
@@ -1627,10 +1687,14 @@ close_tabs() {
 # workspace with its last tab. That shell is your login shell, whose PATH may find an older bash first: the
 # commands below name $BASH, the one running this.
 run_tab() {
-  local ws out tab pane pid n c
+  local ws out tab pane pid n c cwd="$WORKSPACE"
+  if [ "$1" != ctl ]; then
+    if [ "${3:-}" = resume ]; then cwd="$(session_directory "$1")" || return 1
+    else cwd="$(run_directory "$1")" || return 1; fi
+  fi
   ws="$(herdr_ api snapshot | jq -r '[.result.snapshot.workspaces[] | select(.label == "Autopilot")][0].workspace_id // empty')" || return 1
-  if [ -n "$ws" ]; then out="$(herdr_ tab create --workspace "$ws" --label "$1" --cwd "$WORKSPACE" --no-focus)"
-  else out="$(herdr_ workspace create --label Autopilot --cwd "$WORKSPACE" --no-focus)"; fi || return 1
+  if [ -n "$ws" ]; then out="$(herdr_ tab create --workspace "$ws" --label "$1" --cwd "$cwd" --no-focus)"
+  else out="$(herdr_ workspace create --label Autopilot --cwd "$cwd" --no-focus)"; fi || return 1
   tab="$(jq -r '.result.tab.tab_id // empty' <<<"$out")"; pane="$(jq -r '.result.root_pane.pane_id // empty' <<<"$out")"
   [ -n "$tab" ] && [ -n "$pane" ] || return 1
   if ! { [ -n "$ws" ] || herdr_ tab rename "$tab" "$1" >/dev/null; } \
@@ -1886,7 +1950,7 @@ guards_hold() {
 }
 
 inside_workspace() {
-  local ws; ws="$(cd "$WORKSPACE" 2>/dev/null && pwd -P)/" || return 1
+  local ws; ws="$(cd "${1:-$WORKSPACE}" 2>/dev/null && pwd -P)/" || return 1
   case "$HERE/" in "$ws"*) return 0 ;; esac
   case "$(cd "$(dirname "$AUTOPILOT_CONFIG")" 2>/dev/null && pwd -P)/" in "$ws"*) return 0 ;; esac
   return 1
@@ -2034,13 +2098,14 @@ select_provider() {
 }
 
 operation_config() {
-  local clone="$WORKSPACE/${1##*/}"
+  local clone
+  clone="$(repo_base "$1")"
   if [ -e "$clone/.git" ] || [ -L "$clone" ]; then
-    project_checkout "$clone" && [ "$(disk_repo "$clone" | tr '[:upper:]' '[:lower:]')" = "${1,,}" ] ||
+    valid_checkout "$clone" "$1" ||
       { echo "Workspace origin mismatch for $1" >&2; return 2; }
     local ref name
-    ref="$(git -C "$clone" rev-parse --verify 'origin/HEAD^{commit}' 2>/dev/null ||
-      git -C "$clone" rev-parse --verify 'origin/main^{commit}' 2>/dev/null)" || { echo '{}'; return; }
+    ref="$(remote_base "$clone")" || { echo '{}'; return; }
+    # Read the committed settings even with local edits.
     name="$(git -C "$clone" ls-tree --name-only "$ref" -- .blockodile/config.json)" || return 1
     if [ -n "$name" ]; then git -C "$clone" show "$ref:.blockodile/config.json" | project_config
     else echo '{}'; fi
@@ -2049,9 +2114,10 @@ operation_config() {
 
 project_instructions() {
   [[ "$1" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9_-][A-Za-z0-9._-]*$ ]] || return 0
-  local clone="$WORKSPACE/${1##*/}" ref="${2:-origin/HEAD}"
-  project_checkout "$clone" || return 0
-  git -C "$clone" rev-parse --verify "$ref" >/dev/null 2>&1 || ref=origin/main
+  local clone ref="${2:-}"
+  clone="${3:-$(repo_base "$1")}"
+  valid_checkout "$clone" "$1" || return 0
+  [ -n "$ref" ] || ref="$(remote_base "$clone")" || return 0
   git -C "$clone" show "$ref:.blockodile/instructions.md" 2>/dev/null | head -c 8000 || :
 }
 
@@ -2160,17 +2226,17 @@ ticket_timed() {
 
 codex_ticket() {
   local start=$SECONDS
-  local id="$1" repo="$2" logf="$3" limit="$4" clone="$WORKSPACE/${2##*/}" tree="" scratch base config project
+  local id="$1" repo="$2" logf="$3" limit="$4" clone tree="" scratch base config project
   local publish="" outstanding="" round=0 repairs=0 max priority prior="" prior_log="" url="" original_base=""
   local tree_root session_pid="" profile="" check_rc digest recovered_head="" ticket_key="$5"
   local rc=0 status=failed why="Codex setup failed" answer="" changes wiki actual rerun=""
   scratch="$(mktemp -d)" || return 1
   while :; do
     . "$HERE/hooks/ticket-delivery.sh" || break
-    why="Invalid repository or workspace clone"
+    why="Invalid repository or project checkout"
     [[ "$repo" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9_-][A-Za-z0-9._-]*$ ]] && in_list "$repo" "$REPOS" &&
-      [ ! -L "$clone" ] && [ -d "$clone/.git" ] &&
-      [ "$(disk_repo "$clone" | tr '[:upper:]' '[:lower:]')" = "${repo,,}" ] || break
+      clone="$(repo_base "$repo")" &&
+      valid_checkout "$clone" "$repo" || break
     why="Could not fetch origin/main"
     ticket_stage "Fetching origin/main for the ticket worktree" || break
     GIT_TERMINAL_PROMPT=0 ticket_timed git -C "$clone" fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main &&
@@ -2216,7 +2282,7 @@ codex_ticket() {
       original_base="$(get "$id" .deliverySource.base)"
     fi
     why="Could not create ticket worktree"
-    tree_root="$(worktree_root "$repo")" && prepare_worktree_root "$tree_root" || break
+    tree_root="$(worktree_root "$repo" "$clone")" && prepare_worktree_root "$tree_root" || break
     tree="$(mktemp -d "$tree_root/$id-${repo##*/}.XXXXXXXX")" &&
       put "$id" --arg w "$tree" --arg b "$base" '.worktree=$w | .baseSha=$b' &&
       ticket_timed git -C "$clone" worktree add --detach "$tree" "$base" &&
@@ -2236,7 +2302,7 @@ codex_ticket() {
     why="Could not prepare Codex prompt"
     {
       cat "$HERE/prompts/codex-session.md" &&
-      project_instructions "$repo" "$base" &&
+      project_instructions "$repo" "$base" "$clone" &&
       printf '\nProject: %s\nWiki: %s\nReview rules: %s\nTicket data (JSON):\n' "$repo" "$wiki" "$(review_rules "$id")" &&
       jq -ce --arg key "$ticket_key" --rawfile text "$STATE/text/$id.txt" 'select(.key==$key) | {key,title,text:$text}' "$(item "$id")"
     } > "$scratch/input" || break
@@ -2462,8 +2528,11 @@ codex_ticket() {
 
 work() {
   local id="$1" kind sid logf resume_msg text verdict
-  if inside_workspace; then
-    put "$id" --arg t "$(now)" '.status="failed" | .note="WORKSPACE contains autopilot or its config: a run could read the tokens" | .finished=$t | del(.pid)'
+  local cwd unsafe=""
+  if inside_workspace; then unsafe=WORKSPACE
+  elif ! cwd="$(run_directory "$id")"; then unsafe="Project folder"; fi
+  if [ -n "$unsafe" ]; then
+    put "$id" --arg t "$(now)" --arg unsafe "$unsafe" '.status="failed" | .note=($unsafe+" contains autopilot or its config: a run could read the tokens") | .finished=$t | del(.pid)'
     auto_ended "$id"
     return
   fi
@@ -2542,7 +2611,10 @@ work() {
     resume_msg=""
     put "$id" 'del(.resumeMsg)'
   fi
-  if [ -n "$resume_msg" ] && [ -n "$(get "$id" .session)" ]; then sid="$(get "$id" .session)"; else sid="$(new_uuid)"; resume_msg=""; fi
+  if [ -n "$resume_msg" ] && [ -n "$(get "$id" .session)" ]; then
+    sid="$(get "$id" .session)"
+    cwd="$(session_directory "$id")" || { wait_on "$id" "Cannot reopen the original session folder"; return; }
+  else sid="$(new_uuid)"; resume_msg=""; fi
   if [ "$kind" = automation ]; then
     local held; held="$(auto_held "$(auto_of "$id")" "$(get "$id" .by)")"
     [ -z "$held" ] || { put "$id" --arg t "$(now)" --arg n "Not started: $held" '.status="cancelled" | .note=$n | .finished=$t | del(.pid)'
@@ -2691,7 +2763,7 @@ work() {
       [ "$reviewer" != codex ] || sid=""
     fi
   fi
-  put "$id" --arg sid "$sid" --arg log "$logf" --arg t "$(now)" --argjson limit "$limit" '.session=$sid | .log=$log | .started=$t | .status="running" | .limit=$limit | del(.reviewProgress,.stage,.testsPassed,.note,.finished,.cost,.questions,.noteAt,.thread)'
+  put "$id" --arg sid "$sid" --arg cwd "$cwd" --arg log "$logf" --arg t "$(now)" --argjson limit "$limit" '.session=$sid | .sessionCwd=$cwd | .log=$log | .started=$t | .status="running" | .limit=$limit | del(.reviewProgress,.stage,.testsPassed,.note,.finished,.cost,.questions,.noteAt,.thread)'
   local destinations
   if ! run_worktrees "$id" "$kind" destinations args; then
     wait_on "$id" "Cannot prepare project worktree directory"; return
@@ -2721,7 +2793,7 @@ work() {
   local effort; effort="$(run_effort "$id")"
   [ -n "$effort" ] && args+=(--effort "$effort")
   [ ${#EXTRA_ALLOWED_TOOLS[@]} -gt 0 ] && args+=(--allowedTools "${EXTRA_ALLOWED_TOOLS[@]}")
-  # Its report and its memory are outside WORKSPACE, where it runs: its own folder is added (the run hook keeps its
+  # Its report and its memory are outside the run directory: its own folder is added (the run hook keeps its
   # writes to reports/ and memory/).
   [ "$kind" = automation ] && args+=(--add-dir "$AUTOS/$(auto_of "$id")")
   # The policy hook stamps the run's item on its audit events, and holds the session unattended.
@@ -2730,7 +2802,8 @@ work() {
   # nice: runs and the test suites they start only take CPU you aren't using. caffeinate (macOS): an idle Mac
   # would otherwise sleep and a run would only advance during short maintenance wakes.
   local wrap=(nice -n "$NICE"); command -v caffeinate >/dev/null && wrap=(caffeinate -is "${wrap[@]}")
-  mkdir -p "$WORKSPACE"; cd "$WORKSPACE" || exit 1
+  [ "$cwd" != "$WORKSPACE" ] || mkdir -p "$WORKSPACE"
+  cd "$cwd" || exit 1
   # Never a run without its hooks: a run left without them is marked failed (reap).
   local settings; settings="$(run_settings)" || { log "$id: its settings couldn't be written"; exit 1; }
   args+=(--name "autopilot $id" --permission-mode "$PERMISSION_MODE" --disallowedTools "${denied[@]}"
@@ -2957,7 +3030,7 @@ disk_branch() {
   echo "${ref#refs/heads/}"
 }
 # Why an entry must stay (empty: it may go), checked again right before `disk clean` removes it. $1 kind, $2 path,
-# $3 its ticket. A worktree: Blockodile's (under a project or legacy root, a worktree of a clone in WORKSPACE, the folder of an item
+# $3 its ticket. A worktree: Blockodile's (under a project or legacy root, a worktree of a known checkout, the folder of an item
 # of that clone's repository or on a BRANCH_PREFIX branch), no item using it that holds it (disk_item_why), nothing
 # uncommitted, nothing unpushed.
 disk_why() {
@@ -2967,15 +3040,22 @@ disk_why() {
   common="$(disk_git -C "$p" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" && [ -e "$p/.git" ] \
     || { echo "git couldn't read it"; return; }
   clone="${common%/.git}"
-  [ "$(cd "$clone/.." 2>/dev/null && pwd -P)" = "$(cd "$WORKSPACE" && pwd -P)" ] || { echo "not a worktree of a clone in $WORKSPACE"; return; }
-  br="$(disk_branch "$p")" || { echo "git couldn't read its branch"; return; }
-  users="$(disk_users "${p##*/}" "$br" "${clone##*/}")" || { echo "couldn't read Autopilot's items"; return; }
   repo="$(disk_repo "$clone")"
+  if [ ! -d "$WORKSPACE" ] || [ "$(cd "$clone/.." && pwd -P)" != "$(cd "$WORKSPACE" && pwd -P)" ]; then
+    local owner registered=""
+    while IFS= read -r owner; do
+      if [ "$(disk_git -C "$owner" rev-parse --path-format=absolute --git-common-dir)" = "$common" ]; then registered=1; break; fi
+    done < <(matching_projects "$repo")
+    [ -n "$registered" ] && [ -f "$p/.git" ] || { echo "not a worktree of a registered project"; return; }
+  fi
+  br="$(disk_branch "$p")" || { echo "git couldn't read its branch"; return; }
+  users="$(disk_users "${p##*/}" "$br" "${repo##*/}")" || { echo "couldn't read Autopilot's items"; return; }
+  # Check the destination independently of the Git owner.
   worktree_parent_matches "$p" "$repo" || { echo "not under this project's worktree root"; return; }
   if [ "${4:-}" = removing ]; then
     worktree_idle "$p" || { echo "unfinished or unreadable Git operation"; return; }
     # On the last check the owning record has already left the live inventory.
-    if [ -f "$STATE/removed/$id.json" ] && [[ "${p##*/}" = "$id-${clone##*/}" || "${p##*/}" = "$id-${clone##*/}".* ]]; then mine=1; fi
+    if [ -f "$STATE/removed/$id.json" ] && [[ "${p##*/}" = "$id-${repo##*/}" || "${p##*/}" = "$id-${repo##*/}".* ]]; then mine=1; fi
   fi
   while IFS=$'\t' read -r u by <&3; do
     [ -n "$u" ] || continue
@@ -3076,7 +3156,7 @@ clean_merged_worktrees() {
       fi
       id=""; why=""; key=""
       if ! branch="$(disk_branch "$path")"; then why="Could not read the Git branch"
-      elif ! users="$(disk_users "${path##*/}" "$branch" "${clone##*/}")"; then why="Could not verify ownership"
+      elif ! users="$(disk_users "${path##*/}" "$branch" "${repo##*/}")"; then why="Could not verify ownership"
       elif ! id="$(awk -F '\t' '$2=="folder"{print $1}' <<<"$users")" ||
            [[ ! "$id" =~ ^[A-Za-z0-9._-]+$ ]] ||
            ! before="$(jq -ce --arg id "$id" 'select(.id==$id)' "$(item "$id")")"; then
@@ -3201,8 +3281,8 @@ disk_scan() {
       id=""
       while IFS=$'\t' read -r u by; do
         [ "$by" = folder ] && [ -n "$u" ] && [ -n "$repo" ] && [ "${#u}" -gt "${#id}" ] && [ "$(project_of "$u" | tr '[:upper:]' '[:lower:]')" = "${repo,,}" ] && id="$u"
-      done < <(disk_users "$name" "$(disk_branch "$d")" "${clone##*/}" 2>/dev/null)
-      if [ -n "$id" ]; then repo="$(project_of "$id")"; else id="$name"; [ -z "$clone" ] || id="${name%-"${clone##*/}"}"; fi
+      done < <(disk_users "$name" "$(disk_branch "$d")" "${repo##*/}" 2>/dev/null)
+      if [ -n "$id" ]; then repo="$(project_of "$id")"; else id="$name"; [ -z "$clone" ] || id="${name%-"${repo##*/}"}"; fi
       printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$k" worktree "$repo" "$id" "$d" "$clone" >> "$tmp/e"
       printf '%s\t%s\n' "$k" "$d" >> "$tmp/o"; k=$((k + 1))
     done
@@ -4063,24 +4143,24 @@ WIKI_MSG="The wiki wasn't updated: update the pages your change touched and add 
 # (its folder's index.md), and whose branch as pushed (origin/<branch>) changed files there but none in the wiki's
 # folder. A branch never pushed is missed.
 wiki_missed() {
-  local wt branch name dir base changed heads="" out=()
+  local wt branch name dir base tip changed heads="" out=()
   local root
   while IFS= read -r root; do
     for wt in "$root/$1"-*/; do
       wt="${wt%/}"; [ -e "$wt/.git" ] || continue
       branch="$(git -C "$wt" symbolic-ref -q --short HEAD 2>&1)" || { log "$1: the wiki check couldn't read $wt's branch: not checked"; continue; }
       [[ "$branch" == "$BRANCH_PREFIX$1-"* ]] || continue
-      name="$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || { log "$1: the wiki check couldn't read $wt: not checked"; continue; }
-      name="${name%/.git}"; name="${name##*/}"; dir="$(wiki_dir "$name")"
-      git -C "$wt" rev-parse -q --verify origin/HEAD >/dev/null 2>&1 || { log "$1: $wt has no origin/HEAD: the wiki check couldn't run"; continue; }
-      git -C "$wt" cat-file -e "origin/HEAD:$dir/index.md" 2>/dev/null || continue
-      if clone_config "$wt" | jq -e '.wiki.enabled==false or .wiki.updateOnPullRequest==false' >/dev/null; then continue; fi
+      # Worktree names use the repository slug even for a renamed project folder.
+      name="$(disk_repo "$wt")" || continue; name="${name##*/}"; dir="$(wiki_dir "$name")"
+      tip="$(remote_base "$wt")" || { log "$1: $wt has no origin/HEAD: the wiki check couldn't run"; continue; }
+      git -C "$wt" cat-file -e "$tip:$dir/index.md" 2>/dev/null || continue
+      if clone_config "$wt" "$tip" | jq -e '.wiki.enabled==false or .wiki.updateOnPullRequest==false' >/dev/null; then continue; fi
       # A retry leaves the earlier run's worktree beside its own: only the one a PR is on (a PR a repository) is the run's.
       [ -n "$heads" ] || heads=" $(jq -r '.[]' <<<"$2" | while read -r u; do
         pr_head "$u" || log "$1: the wiki check couldn't read the branch of $u: not checked"; done | xargs) "
       [[ "$heads" == *" $branch "* ]] || continue
       base="refs/remotes/origin/$branch"; git -C "$wt" rev-parse -q --verify "$base" >/dev/null 2>&1 || base=HEAD
-      changed="$(git -C "$wt" diff --name-only "origin/HEAD...$base" 2>&1)" || { log "$1: the wiki check couldn't diff $wt: $changed"; continue; }
+      changed="$(git -C "$wt" diff --name-only "$tip...$base" 2>&1)" || { log "$1: the wiki check couldn't diff $wt: $changed"; continue; }
       [ -n "$changed" ] || continue
       if [ "$base" = HEAD ] || ! awk -v d="$dir/" 'index($0, d) == 1 {w=1} END {exit !w}' <<<"$changed"; then out+=("$name"); fi
     done
@@ -4091,9 +4171,10 @@ wiki_missed() {
 # (a run takes -pages-2 when an earlier run's -pages is left) the index's record of the full commit it wrote from, on
 # the default branch and under its own.
 wiki_unfinished() {
-  local id="$1" url repo clone dir branch ref commit
+  local id="$1" url repo clone dir branch ref commit tip
   [ "$2" != "[]" ] || { echo "it named no PR"; return; }
-  url="$(jq -r '.[0]' <<<"$2")"; repo="$(get "$id" .repo)"; clone="$WORKSPACE/${repo##*/}"; dir="$(wiki_dir "$repo")"
+  url="$(jq -r '.[0]' <<<"$2")"; repo="$(get "$id" .repo)"; clone="$(repo_base "$repo")"; dir="$(wiki_dir "$repo")"
+  valid_checkout "$clone" "$repo" && tip="$(remote_base "$clone")" || { echo "cannot read the default branch in $clone"; return; }
   branch="$(pr_head "$url")" || { echo "its PR's branch couldn't be read ($url)"; return; }
   [[ "$branch" == "$BRANCH_PREFIX$id-"* ]] || { echo "its PR's branch $branch isn't this run's"; return; }
   ref="refs/remotes/origin/$branch"
@@ -4101,7 +4182,7 @@ wiki_unfinished() {
   commit="$(git -C "$clone" show "$ref:$dir/index.md" 2>/dev/null \
     | awk 'NR == 1 && $0 != "---" {exit} NR > 1 && $0 == "---" {exit} /^generatedCommit:/ {gsub(/["\047]/, "", $2); print $2; exit}')"
   [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "$dir/index.md on $branch has no full generatedCommit"; return; }
-  git -C "$clone" merge-base --is-ancestor "$commit" origin/HEAD 2>/dev/null && git -C "$clone" merge-base --is-ancestor "$commit" "$ref" 2>/dev/null \
+  git -C "$clone" merge-base --is-ancestor "$commit" "$tip" 2>/dev/null && git -C "$clone" merge-base --is-ancestor "$commit" "$ref" 2>/dev/null \
     || echo "its record $commit isn't a commit of the default branch under $branch"
 }
 
@@ -4564,8 +4645,25 @@ queue_findings_locked() {
   detach "$BASH" "$SELF" _continue
 }
 
-# The worktree of the clone $1 that has branch $2 checked out, if one has.
-branch_worktree() { git -C "$1" worktree list --porcelain 2>/dev/null | awk -v b="branch refs/heads/$2" '/^worktree /{w=substr($0,10)} $0==b{print w; exit}'; }
+# Existing branches may still belong to a previous checkout after registration.
+branch_worktree() {
+  local repo="$1" branch="$2" owner wt root found=""
+  while IFS= read -r owner; do
+    valid_checkout "$owner" "$repo" || continue
+    wt="$(git -C "$owner" worktree list --porcelain |
+      awk -v b="branch refs/heads/$branch" '/^worktree /{w=substr($0,10)} $0==b{print w; exit}')" || return 1
+    [ -n "$wt" ] || continue
+    # Git reports physical paths, while macOS paths may start with /var.
+    while IFS= read -r root; do
+      if [ "$root" -ef "${wt%/*}" ]; then wt="$root/${wt##*/}"; break; fi
+    done < <(worktree_roots)
+    [ -f "$wt/.git" ] && valid_checkout "$wt" "$repo" && worktree_parent_matches "$wt" "$repo" ||
+      { echo "Branch checked out outside managed worktrees: $wt" >&2; return 1; }
+    [ -z "$found" ] || [ "$found" = "$wt" ] || { echo "Multiple worktrees for $branch" >&2; return 1; }
+    found="$wt"
+  done < <(printf '%s\n' "$WORKSPACE/${repo##*/}"; matching_projects "$repo")
+  printf '%s\n' "$found"
+}
 
 # Sync (#71): the window found a PR you asked to merge behind its base as GitHub has that branch now. The merge waits;
 # a round on the PR's branch merges the base in (prompts/sync.md, the conflict round's workflow), checks, pushes
@@ -4590,7 +4688,7 @@ sync_pr() {
   cmp="$(provider code pr-behind "$repo" "$n" "$(jq -r .sha <<<"$pr")" "$base" 2>>"$STATE/autopilot.log")" \
     && behind="$(jq -er '.behind | numbers | floor' <<<"$cmp")" || { echo "$repo#$n couldn't be compared with $base: not synced" >&2; return 1; }
   [ "$behind" -gt 0 ] || { echo "$repo#$n is up to date with $base at $(jq -r '.baseTip[:8]' <<<"$cmp"): nothing to sync"; return 0; }
-  wt="$(branch_worktree "$WORKSPACE/${repo##*/}" "$(jq -r .branch <<<"$pr")")"
+  wt="$(branch_worktree "$repo" "$(jq -r .branch <<<"$pr")")" || return 1
   if [ -n "$wt" ]; then
     status="$(git -C "$wt" status --porcelain 2>/dev/null)" || { echo "$repo#$n couldn't read worktree status at $wt: not synced" >&2; return 1; }
     [ -z "$status" ] || { echo "$repo#$n's worktree $wt has uncommitted changes: not synced, finish or put them away first" >&2; return 1; }
@@ -4869,7 +4967,7 @@ EOF
 # The run's last steps for the menu, with when each started and how long it took. Claude's own transcript has
 # timestamps; the stream-json log is the fallback.
 recent() {
-  local src="$1" tr="$HOME/.claude/projects/$(sed 's#[/.]#-#g' <<<"$WORKSPACE")/${2:-none}.jsonl"
+  local src="$1" tr="$HOME/.claude/projects/$(sed 's#[/.]#-#g' <<<"${3:-$WORKSPACE}")/${2:-none}.jsonl"
   [ -n "${2:-}" ] && [ -f "$tr" ] && src="$tr"
   [ -f "$src" ] || { echo '[]'; return; }
   tail -n 400 "$src" | jq -Rs --argjson now "$(date +%s)" '
@@ -4918,7 +5016,7 @@ json() {
       continue
     fi
     case "$kind" in review) steps="$REVIEW_STEPS" ;; fix) steps="$FIX_STEPS" ;; mention) steps="$MENTION_STEPS" ;; findings) steps="$FINDINGS_STEPS" ;; automation) steps="$AUTOMATION_STEPS" ;; *) steps="$TICKET_STEPS" ;; esac
-    live="$(jq --arg id "$id" --arg d "$(doing "$logf")" --argjson r "$(recent "$logf" "$(get "$id" .session)")" \
+    live="$(jq --arg id "$id" --arg d "$(doing "$logf")" --argjson r "$(recent "$logf" "$(get "$id" .session)" "$(get "$id" .sessionCwd)")" \
       --arg steps "$steps" --argjson at "$(progress "$logf" "$kind")" \
       '.[$id]={doing:$d, recent:($r|map(.s)), recentAt:($r|map(.at)), steps:($steps|split(" ")), step:$at}' <<<"$live")"
   done
@@ -5018,7 +5116,7 @@ pause_item() {
   log "paused $1"; echo "paused $1"
 }
 
-# Take over: a run's Claude session carries on live, driven by you (`claude --resume`, in WORKSPACE where it ran), in a
+# Take over: a run's Claude session carries on live, driven by you (`claude --resume`, in its run directory), in a
 # tab labelled with its id, so the window shows it as the item's terminal. A running or queued item is paused first and
 # stays paused. The tab's shell is the item's pid while you drive it, so `start` refuses the item ("already running"):
 # nothing resumes the session headless behind you or closes your tab. A take-over already open is brought forward; a
@@ -5051,16 +5149,19 @@ take_over_now() {
   case "$(get "$1" .status)" in running|queued) [ "$2" != --recover ] && pause_item "$1" >/dev/null || return 1 ;; esac
   if [ "$2" = --recover ]; then recovery_tab_free "$1" || return 1
   else close_tabs "$1"; fi
-  pid="$(run_tab "$1" "$(printf '%q ' "$BASH" "$SELF" _resume "$1")" 2>>"$STATE/herdr.log")" \
+  pid="$(run_tab "$1" "$(printf '%q ' "$BASH" "$SELF" _resume "$1")" resume 2>>"$STATE/herdr.log")" \
     || { echo "couldn't open a Herdr tab for $1 (see $STATE/herdr.log)" >&2; return 1; }
   put "$1" --argjson p "$pid" --arg stamp "$(pid_start "$pid")" '.pid=$p | .pidStart={pid:.pid,at:$stamp} | del(.abandoned,.attachedTab,.tabUnavailable)'
   log "took over $1"; echo "took over $1: claude --resume $sid"
 }
 resume_live() {
+  local cwd
   local sid rc
   valid_id "$1"
+  ! inside_workspace && cwd="$(session_directory "$1")" || return 1
   sid="$(session_of "$1")" || { echo "$1 has no session to resume" >&2; exit 1; }
-  mkdir -p "$WORKSPACE"; cd "$WORKSPACE" || exit 1
+  [ "$cwd" != "$WORKSPACE" ] || mkdir -p "$WORKSPACE"
+  cd "$cwd" || exit 1
   local destinations args=()
   run_worktrees "$1" "$(get "$1" .kind)" destinations args || { echo "Cannot prepare project worktree directory" >&2; return 1; }
   claude --resume "$sid" "${args[@]}"; rc=$?
@@ -5111,7 +5212,14 @@ doctor() {
   t="$(grep -o '<string>[^<]*/autopilot\.sh</string>' "$PLIST" 2>/dev/null | head -1 | sed 's/<[^>]*>//g')"
   [ -n "$t" ] && [ "$t" != "$SELF" ] && echo "WARN another Autopilot ticks on this Mac ($t), not this one: run one engine per person (uninstall that one, or install this one: the tick is the same job)"
   echo "     tickets: ${TICKETS:-off}${TRACKER_BY_REPO:+, projects own: $TRACKER_BY_REPO} · code host: ${CODE_HOST:-off} · workspace: $WORKSPACE"
-  for t in $REPOS; do [ -d "$WORKSPACE/${t##*/}/.git" ] && echo "ok   clone $t" || echo "MISS clone $t (autopilot.sh clone)"; done
+  local folder
+  for t in $REPOS; do
+    folder="$(repo_base "$t")"
+    if [ "$folder" = "$WORKSPACE/${t##*/}" ]; then echo "WARN $t depends on WORKSPACE at $folder"; fi
+    if inside_workspace "$folder"; then echo "FAIL $folder contains autopilot or its config"; ok=0
+    elif valid_checkout "$folder" "$t"; then echo "ok   $t uses $folder"
+    else echo "MISS $t at $folder (autopilot.sh clone)"; fi
+  done
   local src scope
   while read -r src <&3; do
     [ -n "$src" ] || continue
@@ -5123,11 +5231,19 @@ doctor() {
 }
 
 clone_repos() {
-  local r url
-  mkdir -p "$WORKSPACE"
+  local r url folder
+  # Create the fallback directory only when cloning a missing repository.
   for r in $REPOS; do
-    [ -d "$WORKSPACE/${r##*/}/.git" ] && continue
-    url="$(provider code clone-url "$r")" && [ -n "$url" ] && git clone "$url" "$WORKSPACE/${r##*/}"
+    folder="$(repo_base "$r")"
+    [ "$folder" = "$WORKSPACE/${r##*/}" ] || continue
+    valid_checkout "$folder" "$r" && continue
+    if [ -L "$folder" ] || { [ -e "$folder" ] && { [ ! -d "$folder" ] ||
+      [ -n "$(find "$folder" -mindepth 1 -maxdepth 1 -print -quit)" ]; }; }; then
+      echo "Cannot clone $r into $folder: expected an empty directory" >&2
+      return 1
+    fi
+    mkdir -p "$WORKSPACE" || return 1
+    url="$(provider code clone-url "$r")" && [ -n "$url" ] && git clone "$url" "$folder"
   done
 }
 
@@ -5236,7 +5352,7 @@ main() {
           fi
           [ -z "$SETTINGS_UNTRUSTED" ] || { echo "Review local settings first" >&2; exit 1; }
           review="$(review_evidence "$repo" "${3##*#}")" || { echo "Cannot read this PR's reviews" >&2; exit 1; }
-          local_workflow "$repo" | jq -e --arg dir "$WORKSPACE/${repo##*/}" --arg state "$STATE" --argjson review "$review" --arg wiki "$(wiki_dir "$repo")" \
+          local_workflow "$repo" | jq -e --arg dir "$(repo_base "$repo")" --arg state "$STATE" --argjson review "$review" --arg wiki "$(wiki_dir "$repo")" \
             '{dir:$dir,state:$state,qa:.qa,review:$review,wiki:$wiki}'
         else
           if [ "$2" = ready ] && [ "$#" = 5 ]; then
@@ -5284,7 +5400,7 @@ main() {
     wiki) { [ -z "${BLOCKODILE_RUN:-}" ] && ! from_a_run; } || { echo "a run can't start a wiki" >&2; exit 1; }
       [[ "${2:-}" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || { echo "usage: wiki <owner/repo>" >&2; exit 1; }
       in_list "$2" "$REPOS" || { echo "$2 isn't in REPOS" >&2; exit 1; }
-      cfg="$(clone_config "$WORKSPACE/${2##*/}")" || { echo "Invalid .blockodile/config.json" >&2; exit 1; }
+      cfg="$(operation_config "$2")" || { echo "Invalid .blockodile/config.json" >&2; exit 1; }
       if jq -e '.wiki.enabled==false' <<<"$cfg" >/dev/null; then echo "Wiki disabled in .blockodile/config.json" >&2; exit 1; fi
       id="wiki-$(id_for "$2")"
       # Its last PR still open: a second run would write a second PR of the same pages.

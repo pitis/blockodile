@@ -17,7 +17,8 @@ review "$old"
 lock() { mkdir "$1" 2>/dev/null; }
 mkdir "$report.screen"
 sleep() { review "$new"; rmdir "$report.screen"; }
-disk_repo() { echo acme/demo; }
+repo_base() { echo "$STATE/project"; }
+valid_checkout() { [ "$1 $2" = "$STATE/project acme/demo" ]; }
 guards_hold() { :; }
 provider() {
   jq -n --arg h "$new" --arg u "$url" '{url:$u,sha:$h,baseSha:$h,state:"OPEN",draft:false,fork:false,mine:true,branch:"autopilot/t"}'
@@ -27,7 +28,7 @@ put() {
   local record="$ITEMS/$1.json"; shift
   jq "$@" "$record" > "$record.tmp" && mv "$record.tmp" "$record"
 }
-python3() { [ "$7" = "$new" ] || return 1; echo '{"state":"passed"}'; }
+python3() { [ "$3" = "$STATE/project" ] && [ "$7" = "$new" ] || return 1; echo '{"state":"passed"}'; }
 screen_qa acme/demo 5 "$report"
 jq -e --arg h "$new" --arg u "$url" '.screenQA[$u]=={head:$h,state:"passed"}' "$ITEMS/t.json" >/dev/null
 [ ! -d "$report.screen" ]

@@ -31,7 +31,8 @@ patch_reviewed() {
 }
 
 screen_qa() (
-  local repo="$1" n="$2" f="$3" url="https://github.com/$1/pull/$2" clone="$WORKSPACE/${1##*/}"
+  local repo="$1" n="$2" f="$3" url="https://github.com/$1/pull/$2" clone
+  clone="$(repo_base "$1")"
   local t head pr base result fix branch
   [ "$CODE_HOST" = github ] || return 0
   t="$(linked_ticket "$url")" || return
@@ -44,7 +45,7 @@ screen_qa() (
   done
   trap 'rm -rf "$f.screen"' EXIT
   head="$(jq -er --arg u "$url" 'select(.url==$u and all(.findings[]; .state!="open")) | .head' "$f")" || return
-  [[ "$head" =~ ^[0-9a-f]{40}$ && "$(disk_repo "$clone")" = "$repo" ]] || return
+  [[ "$head" =~ ^[0-9a-f]{40}$ ]] && valid_checkout "$clone" "$repo" || return
   pr="$(provider code pr-head "$repo" "$n")" &&
     jq -e --arg h "$head" --arg u "$url" '.url==$u and .sha==$h and .state=="OPEN" and .draft==false and .fork==false' <<<"$pr" >/dev/null || return
   own_pr "$pr" && guards_hold "$t" before || return
