@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Autopilot: picks up tickets and review requests with Claude Code and Codex.
-# Usage: autopilot.sh tick|scan|refresh|json|board [all]|check <tracker> <repo>|ticket-text <key>|move <key> <status>|status|doctor|clone|tail <id>|run <id>|run <ticket link>|next|fix-pr <repo>#<n>|sync <repo>#<n>|wiki <owner/repo>
+# Usage: autopilot.sh tick|scan|refresh|json|board [all]|check <tracker> <repo>|ticket-text <key>|move <key> <status>|status|doctor|clone|tail <id>|run <id>|run <ticket link>|add <ticket link>|next|fix-pr <repo>#<n>|sync <repo>#<n>|wiki <owner/repo>
 #        |cancel <id>|remove <id> [<preview-token> [keep|delete-anyway]]|forget-repo <owner/repo>|pause [<id>]|resume|unpause <id>|continue <id>|reply <id>|retry <id>|skip <id>|approve <id>|prompt <id>
 #        |order <id> up|down [<places>]|automation list|add|edit|run|pause|resume|remove|log|starters|check
 #        |focus <id>|takeover <id>|herdr|trust-guards|update|install|uninstall|ended|mentions-on|mentions-off
@@ -225,7 +225,7 @@ DENIED_TOOLS=(
   # Approving, starting or going on with an item is the owner's (approve also asks them in a dialog; the run hook
   # refuses the same words).
   "Bash(*autopilot.sh approve*)" "Bash(*autopilot.sh continue*)" "Bash(*autopilot.sh retry*)" "Bash(*autopilot.sh run *)"
-  "Bash(*autopilot.sh next*)" "Bash(*autopilot.sh unpause*)" "Bash(*autopilot.sh _work*)" "Bash(*autopilot.sh _continue*)"
+  "Bash(*autopilot.sh add *)" "Bash(*autopilot.sh next*)" "Bash(*autopilot.sh unpause*)" "Bash(*autopilot.sh _work*)" "Bash(*autopilot.sh _continue*)"
   "Bash(*blockodile approve*)" "Bash(*blockodile continue*)" "Bash(*blockodile retry*)" "Bash(*blockodile run *)"
   "Bash(*autopilot.sh update*)" "Bash(*blockodile update*)" "Bash(*blockodile start*)" "Bash(*blockodile next*)" "Bash(*blockodile unpause*)" "Bash(*blockodile agent*)"
   "Bash(*blockodile reply*)"
@@ -1132,6 +1132,7 @@ quiet_claude() { mkdir -p "$STATE/quiet" && (cd "$STATE/quiet" && claude "$@"); 
 # Prints OK, or FLAG <reason>. A regex catches the obvious; a small model call catches the rest.
 screen_text() {
   local what="$1" text="$2" hit out verdict
+  [[ "$text${4:-}" =~ [^[:space:]] ]] || { echo OK; return; }
   hit="$(grep -oiE "$SCREEN_PATTERN|$INJECTION_PATTERN" <<<"$text${4:+$'\n'$4}" | sort -u | head -3 | paste -sd, -)"
   [ -n "$hit" ] && { echo "FLAG $what contains: $hit"; return; }
   [ "$SCREEN_WITH_CLAUDE" = 1 ] || { echo OK; return; }
@@ -2192,7 +2193,7 @@ codex_ticket() {
         [ "$?" = 0 ] || break
         url="$(get "$id" '.prs[0]')"
         [ -n "$url" ] || break
-        status=done; why="Draft PR ready for the owner: $url"
+        status=done; why="PR ready for the owner: $url"
         break
       fi
       if jq -e 'has("verified")' "$(item "$id")" >/dev/null; then
@@ -2205,8 +2206,8 @@ codex_ticket() {
         [ "$?" = 0 ] || break
         url="$(get "$id" '.prs[0]')"
         [ -n "$url" ] || break
-        status=done; why="Draft PR ready for the owner: $url"
-        [ -z "$outstanding" ] || why="Draft PR with remaining P2 findings: $url"
+        status=done; why="PR ready for the owner: $url"
+        [ -z "$outstanding" ] || why="Draft PR with open review findings: $url"
         break
       fi
       prior="$(get "$id" .deliverySource.tree)"
@@ -2310,12 +2311,20 @@ codex_ticket() {
         if ! ticket_diagnostics; then
           # Not the compiler, so maybe a test that was slow on a busy Mac. The same patch gets one more run.
           # What the first run built is not the worker's: take a new baseline, as a repair does.
-          [ -z "$rerun" ] && ticket_baseline || break 2
-          rerun=yes; continue
+          if [ -z "$rerun" ]; then
+            ticket_baseline || break 2
+            rerun=yes; continue
+          fi
+          # Twice is no accident: the worker gets the failure, as it gets a compiler's.
+          why="Project checks failed after two repairs (see $logf.checks)"
+          (( repairs < 2 )) || break 2
+          why="Project checks failed, and their output names no failure (see $logf.checks)"
+          ticket_failures || break 2
+        else
+          why="Compiler or Clippy errors remain after two repairs (see $logf.checks)"
+          (( repairs < 2 )) || break 2
         fi
-        why="Compiler or Clippy errors remain after two repairs (see $logf.checks)"
-        (( repairs < 2 )) || break 2
-        why="Could not prepare compiler correction"
+        why="Could not prepare the correction"
         ticket_baseline && ticket_repair || break 2
         rerun=""
       fi
@@ -2359,16 +2368,12 @@ codex_ticket() {
         break 2
       fi
       if [ "$mode" = verdict ]; then
-        why="Review verdict was inconclusive"
+        # An unclear verdict counts as findings: the worker sees the report. No review clears it later, so the PR stays a draft.
         local verdict
-        verdict="$(jq -er '.status | select(.=="clean" or .=="fix")' "$scratch/output")" || break 2
+        verdict="$(jq -er '.status | select(.=="clean" or .=="fix")' "$scratch/output")" || { verdict=fix; outstanding=yes; }
         if grep -Eq "\[P[0-${priority#P}]\]" "$scratch/report"; then verdict=fix; fi
         if [ "$verdict" = fix ] && (( round >= max )); then
-          if grep -Fq '[P2]' "$scratch/report" && ! grep -Eq '\[P[01]\]' "$scratch/report"; then
-            outstanding=yes
-          else
-            status=handoff; why="Review still has blocking or unclassified findings after $round fix rounds"; break 2
-          fi
+          outstanding=yes
         elif [ "$verdict" = fix ]; then
           why="Could not prepare the next fix round"
           ticket_fix || break 2
@@ -2394,8 +2399,10 @@ codex_ticket() {
           ticket_validate && ticket_snapshot || break 2
         # After the fix, check and publish this exact patch without another review.
         if (( round > 0 || repairs > 0 )); then
-          why="Correction did not change the ticket patch"
-          if cmp -s "$scratch/before-fix" "$scratch/complete"; then break 2; fi
+          if cmp -s "$scratch/before-fix" "$scratch/complete"; then
+            # The worker left the code as it was: its findings stay open on a draft, or the same checks run once more.
+            if (( repairs > 0 )); then rerun=yes; else outstanding=yes; fi
+          fi
           mode=checks; continue
         fi
         ticket_review_input || break 2
@@ -2409,15 +2416,15 @@ codex_ticket() {
       fi
     done
     # Only successful full checks reach this point. Save before the guard gate.
-    ticket_stage "Publishing the checked branch and opening a draft PR"
+    ticket_stage "Publishing the checked branch and opening the PR"
     why="Publication stopped. Check main, the branch and $logf.checks"
     ticket_live || break
     ticket_publish >>"$logf.checks" 2>&1
     [ "$?" = 0 ] || break
     url="$(get "$id" '.prs[0]')"
     [ -n "$url" ] || break
-    status=done; why="Draft PR ready for the owner: $url"
-    [ -z "$outstanding" ] || why="Draft PR with remaining P2 findings: $url"
+    status=done; why="PR ready for the owner: $url"
+    [ -z "$outstanding" ] || why="Draft PR with open review findings: $url"
     break
   done 2>/dev/null
   if [ -n "$session_pid" ]; then
@@ -5324,6 +5331,13 @@ main() {
         { echo "No matching reviewed patch. Delivery stopped." >&2; exit 1; }
       put "$2" --arg digest "$digest" '.deliverySource={tree:.worktree,base:.baseSha,log:.log,digest:$digest,rounds:(.fixRounds // 0)} | .manual=true' && start_mine "$2" ;;
     run) valid_id "$2"; [ -f "$(item "$2")" ] || { echo "unknown $2"; exit 1; }; put "$2" '.manual=true'; start_mine "$2" ;;
+    # The Board's Add to queue: a ticket link waits in the Queue. It starts by itself only with Autopilot on.
+    add) { [ -z "${BLOCKODILE_RUN:-}" ] && ! from_a_run; } || { echo "a run can't add a ticket" >&2; exit 1; }
+      [[ "${2:-}" == https://* ]] || { echo "usage: add <ticket link>" >&2; exit 1; }
+      before="$(ids_where true)"; id="$(link_item "$2")" || exit 1
+      if grep -qxF -- "$id" <<<"$before"; then echo "$id is already $(get "$id" .status)"; exit 0; fi
+      [ -f "$STATE/PAUSED" ] || detach "$BASH" "$SELF" _continue
+      echo "$(get "$id" .key) added to the Queue" ;;
     remove) shift; . "$HERE/hooks/remove-ticket.sh" && remove_ticket "$@" ;;
     cancel) cancel "$2" ;;
     forget-repo) forget_repo "${2:-}" ;;

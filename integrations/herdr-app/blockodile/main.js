@@ -221,7 +221,7 @@ export default class Blockodile extends View {
       cx.notify();
     });
   }
-  prepareBuild(cx, action) {
+  prepareBuild(cx, action, ask = false) {
     this.pending = action;
     this.message = '';
     this.globalAction = null;
@@ -252,6 +252,11 @@ export default class Blockodile extends View {
             : size(estimated) + ' estimated from local outputs',
         ].join(' · '),
       };
+      // The click was the go. Only low disk space, or saved work at stake, still asks.
+      if (!low && !ask) {
+        if (action[0] === 'qa') this.deliver(cx, this.review.pr, 'qa');
+        else this.load(cx, action);
+      }
       cx.notify();
     });
   }
@@ -588,11 +593,18 @@ export default class Blockodile extends View {
             )
               throw Error('Queue changed. Select the ticket again.');
           }
-          const output = await this.cli(action).catch((e) => {
-            // Cancel in the approval dialog: the files keep waiting, and the line stays.
-            if (action[0] === 'guards' && /not trusted/.test(e.message)) return '';
-            throw e;
-          });
+          const send = (args) =>
+            this.cli(args).catch((e) => {
+              // Cancel in the approval dialog: the files keep waiting, and the line stays.
+              if (args[0] === 'guards' && /not trusted/.test(e.message)) return '';
+              // Another run has the slot: it starts after that one, which is no error.
+              if (args[0] === 'start' && / queued: \d+\/\d+ /.test(e.message)) return e.message;
+              throw e;
+            });
+          const output = await send(action);
+          // Both only queue it, and with Autopilot off it would wait for one more click.
+          if (this.data?.paused && ['retry', 'approve'].includes(action[0]))
+            await send(['start', action[1]]);
           if (action[0] === 'remove') {
             if (action.length === 2) {
               const plan = JSON.parse(output);
@@ -1423,10 +1435,13 @@ export default class Blockodile extends View {
               ),
             );
           if (running && r.kind !== 'workflow')
-            actions.child(button('pause-' + key, 'Pause', () => request('pause', key)));
+            actions.child(button('pause-' + key, 'Pause', (cx) => this.load(cx, ['pause', key])));
           if (status === 'flagged')
             actions
-              .child(button('approve-' + key, 'Approve', () => request('approve', key), true))
+              .child(
+                // Its macOS dialog is the question.
+                button('approve-' + key, 'Approve', (cx) => this.load(cx, ['approve', key]), true),
+              )
               .child(button('skip-' + key, 'Skip', () => request('skip', key)));
           if (
             interrupted &&
@@ -1460,7 +1475,7 @@ export default class Blockodile extends View {
             actions.child(
               button('retry-' + key, 'Retry', (cx) => {
                 this.selected = key;
-                this.prepareBuild(cx, ['retry', key]);
+                this.prepareBuild(cx, ['retry', key], !!(interrupted || r.failure?.resume));
               }),
             );
           if (r.flow?.number || running || ['flagged', 'failed'].includes(status))
@@ -1543,10 +1558,9 @@ export default class Blockodile extends View {
             )
             .child(button('confirm', 'Confirm', (cx) => this.load(cx, action), true));
         } else if (!this.error) {
-          const add = (name, ...args) =>
-            actions.child(button('act-' + name, name, () => request(...args)));
           if (queue) {
-            if (pos) add('Pause', 'pause', key);
+            if (pos)
+              actions.child(button('act-Pause', 'Pause', (cx) => this.load(cx, ['pause', key])));
             if (local)
               actions.child(button('act-Remove', 'Remove', (cx) => this.previewRemoval(cx, local)));
           }

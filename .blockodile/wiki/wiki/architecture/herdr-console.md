@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [herdr, cli, autopilot]
 created: 2026-12-17
-updated: 2026-12-26
+updated: 2026-12-27
 sources: [providers/tickets/github.sh, hooks/provider-failure.sh, test/provider-failure.sh, hooks/session-recovery.sh, test/session-recovery.sh, integrations/herdr-app/blockodile/reviews.js, hooks/codex-operation.sh, hooks/operation-tool.py, test/operation-providers.sh, integrations/herdr-app/blockodile/settings-store.mjs, Makefile, apps/cli/src/commands/herdr.ts, apps/cli/src/commands/apply.ts, autopilot.sh, hooks/remove-ticket.sh, hooks/ticket-sync.sh, test/ticket-sync.sh, integrations/herdr-app/blockodile/workflow.js, hooks/herdr-console.sh, apps/terminal-pr/src/terminal_pr.rs, integrations/herdr-app/blockodile/main.js, test/herdr-console.sh]
 ---
 
@@ -45,6 +45,18 @@ Blockodile in its own session. The saved workspace ID and label must match. Exis
 are reused and only new panes receive commands. Agent runs stay in Autopilot.
 
 Board keeps the ticket, search and column handles when a workflow opens another view.
+**Add to queue** on the Board sends `add <link>`: the ticket waits in Queue. With Autopilot on it starts when its
+turn comes. With Autopilot off, **Start** in Queue runs it. From there it needs no click until its pull request is
+open (#128). Start, Resume, Continue, Pause, Retry and Run QA act on the click. Low disk space still asks, as does a Retry that throws away saved work.
+Approve goes straight to its macOS dialog, and an approved or retried item starts by itself.
+
+A ticket run ends without a pull request only when it has nothing safe to publish:
+
+- A failed project check runs once more, then its output goes to the worker (`ticket_failures`), at most twice.
+- Findings left after the fix round, or an unclear verdict, make a draft that lists them. A clean one is ready,
+  and says when the code was corrected after its one review.
+- `main` moving on during a run leaves the branch behind, which Merge syncs. Only a rewritten `main` stops it.
+- Your own title isn't screened, unless someone else renamed it or that can't be read.
 A failed card opens the exact Queue ID. Ticket details join review evidence by PR URL and
 check both revisions for QA. The provider commands and base guidance come from the review run.
 The merge action stays in Reviews with [[wiki/architecture/sync-before-merge|human confirmation]].

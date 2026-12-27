@@ -8,7 +8,7 @@ import { engineDir } from './apply.js';
 
 const pages = ['Board', 'Queue', 'Reviews'];
 const help = [
-  'Board    start <link> · ticket-text <key> · move <key> <status> · check <tracker> <repo>',
+  'Board    add <link> · ticket-text <key> · move <key> <status> · check <tracker> <repo>',
   'Queue    start <id> · next · pause [id] · resume · unpause <id> · retry <id> · order <id> up|down',
   'Runs     show · focus · tail · reply · approve · skip · cancel · remove · takeover · continue · deliver   <id>',
   'Reviews  findings · report · fix-pr · sync · diff · ready · qa · merge   <owner/repo#number>',
@@ -18,7 +18,7 @@ const help = [
   'View     /search · / clears · [ previous · ] next · Enter reload · q close tab',
 ].join('\n');
 const commands = new Set(
-  'next unpause order focus takeover cleanup deliver fix-pr sync scan refresh reconcile recover doctor clone board ticket-text move check mentions-on mentions-off json'.split(
+  'add next unpause order focus takeover cleanup deliver fix-pr sync scan refresh reconcile recover doctor clone board ticket-text move check mentions-on mentions-off json'.split(
     ' ',
   ),
 );
@@ -213,15 +213,11 @@ export function lineArgs(line: string, targets: unknown[]) {
     const row = targets[Number(args[0].slice(1)) - 1];
     let target: unknown = row;
     if (row && typeof row === 'object' && 'key' in row && 'link' in row) {
-      if (!['move', 'ticket-text', 'start', 'remove'].includes(command))
-        throw Error('Use start, remove, move or ticket-text on a Board row');
+      if (!['move', 'ticket-text', 'add', 'remove'].includes(command))
+        throw Error('Use add, remove, move or ticket-text on a Board row');
       target =
-        command === 'remove'
-          ? 'local' in row && row.local
-          : command === 'start'
-            ? row.link
-            : row.key;
-      if (command === 'start' && (typeof target !== 'string' || !target.startsWith('https://')))
+        command === 'remove' ? 'local' in row && row.local : command === 'add' ? row.link : row.key;
+      if (command === 'add' && (typeof target !== 'string' || !target.startsWith('https://')))
         throw Error('Missing ticket link');
     }
     if (typeof target !== 'string' || !target || clean(target) !== target)

@@ -59,7 +59,7 @@ elif mode == "sensitive":
     Path(".env").write_text("fixture\n")
     call(ready=True)
 else:
-    if "Fix the review findings" not in prompt and "compilerDiagnostics" not in prompt:
+    if "Fix the review findings" not in prompt and "compilerDiagnostics" not in prompt and "failedChecks" not in prompt:
         assert source.read_text() == "const search = false;\n"
         source.write_text("const search = true;\n")
         if mode == "native":
@@ -72,6 +72,16 @@ else:
         assert "const search = true;" in source.read_text()
         if mode != "unchanged":
             source.write_text("const search = 1;\n")
+        prompt = call(ready=True)
+    # A failed test reaches the worker with its output, which it can correct.
+    while "failedChecks" in prompt:
+        assert "expected 1 to be 5" in prompt and "ok   a passing check" not in prompt
+        assert "[REDACTED]" in prompt and "private-value" not in prompt
+        assert "key-line" not in prompt and "long-line" not in prompt
+        with (home / "repairs").open("a") as out:
+            print("repair", file=out)
+        if mode != "stubborn":
+            source.write_text("const search = 5;\n")
         prompt = call(ready=True)
     for n in (1, 2):
         if "compilerDiagnostics" not in prompt:
