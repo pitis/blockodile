@@ -50,6 +50,8 @@ function queueWork(r) {
         : ['PR review', 'Reviewing the pull request'];
     case 'fix':
       switch (r.followup) {
+        case 'qa':
+          return ['QA failed', 'Fixing failed acceptance points'];
         case 'ci':
           return ['CI fix', 'Fixing failing checks'];
         case 'conflict':

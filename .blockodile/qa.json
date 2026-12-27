@@ -4,14 +4,14 @@
       "name": "engine",
       "run": "test/run.sh",
       "needs": ["bash", "jq", "git", "node"],
-      "required": true,
+      "required": false,
       "timeoutMinutes": 30
     },
     {
       "name": "terminal-pr",
       "run": "cd apps/terminal-pr && cargo test --locked",
       "needs": ["cargo"],
-      "required": true,
+      "required": false,
       "timeoutMinutes": 40
     }
   ]

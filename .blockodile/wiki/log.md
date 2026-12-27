@@ -796,3 +796,7 @@ A failed ticket's card in the [[wiki/architecture/herdr-console|Herdr Queue]] sh
 ## [2026-12-27 06:57] feature | Run tickets from registered project checkouts
 
 The engine uses a unique project checkout for Git and new [[wiki/architecture/disk-use|worktrees]]. Doctor identifies repositories still using the fallback workspace (#123).
+
+## [2026-12-27 08:00] feature | Check ticket acceptance points after review
+
+[[wiki/architecture/qa|On-screen QA]] follows the reviewed commit through Queue and merge. The engine and terminal suites are optional (#149).
