@@ -1049,6 +1049,18 @@ panel.cli=async(args)=>{if(args[0]==='queue')return JSON.stringify(panel.data);i
 await click('retry-attempt-2');
 await task;
 assert.deepEqual(sent,[['retry','attempt-2'],['start','attempt-2']],panel.error);
+// Another run has the slot: it waits its turn, which is no error.
+const slotCli=panel.cli; sent.length=0;
+panel.cli=async(args)=>{const out=await slotCli(args);if(args[0]==='start')throw Error('attempt-2 queued: 1/1 tickets already running');return out};
+await click('retry-attempt-2');
+await task;
+assert.equal(sent.length,2); assert.equal(panel.error,'');
+// With Autopilot on, the queue takes it in its own order.
+panel.data.paused=false; sent.length=0;
+await click('retry-attempt-2');
+await task;
+assert.deepEqual(sent,[['retry','attempt-2']]);
+panel.data.paused=true;
 panel.cli=queueCli;
 await click('back-ticket');
 assert.equal(panel.page,'Board');

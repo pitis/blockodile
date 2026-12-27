@@ -65,6 +65,8 @@ case "$tool" in
     norm="$(printf '%b' "$norm" | tr -d "\"'\\\\")"
     grep -qE "(autopilot\.sh|blockodile)[[:space:]]+(approve|continue|retry|run|start|next|unpause|_work|_continue|reply|agent|providers|plan|chat|process-edit|wiki|herdr|console|terminal-pr|update)\b" <<<"$norm" \
       && block "approve, start or continue an item: that's the owner's"
+    # Not after `blockodile`: `git -C …/blockodile add` is a run's own work.
+    grep -qE "autopilot\.sh[[:space:]]+add\b" <<<"$norm" && block "add a ticket to the queue: that's the owner's"
     # Of `automation`, a run may only read: the word after each mention is one of these.
     while read -r w; do
       w="${w##*automation}"; w="${w#"${w%%[![:space:]]*}"}"

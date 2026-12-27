@@ -179,12 +179,14 @@ case "${1:-}" in
       fragment E on UserContentEditConnection { totalCount nodes { editor { login } } }' \
       | jq -cs --arg k "$2" --arg me "$me" "$PR_TEXT_JQ"'def mine: $me != "" and .author.login == $me
           and .userContentEdits.totalCount <= 20 and all(.userContentEdits.nodes[]; .editor.login == $me);
-        # Your title too, unless someone else renamed it, or who did cannot be read.
-        def title_mine: mine and (.timelineItems | (.totalCount | type == "number" and . <= 20) and all(.nodes[]; .actor.login == $me));
+        # Your title too, unless someone else renamed it, or who did cannot be read. Its own header ends before a
+        # description someone else edited, which stays theirs.
+        def title_mine: $me != "" and .author.login == $me and (.timelineItems | (.totalCount | type == "number" and . <= 20) and all(.nodes[]; .actor.login == $me));
         map(.data.repository.issue) | .[0] as $i
         | {key: $k, title: $i.title, url: $i.url, type: "",
            text: ((if $i | title_mine then "--- your comment:\n" else "" end) + "# " + ($i.title | line) + "\n\n"
-             + (if $i | mine and (title_mine | not) then "--- your comment:\n" else "" end) + ($i.body // "" | esc)
+             + (if ($i | mine) == ($i | title_mine) then "" elif $i | mine then "--- your comment:\n" else "--- description, edited by others:\n" end)
+             + ($i.body // "" | esc)
              + ([.[].comments.nodes[] | comment(.author.login; .body; mine)] | join("")))}' ;;
   done)  # true when the issue is closed (#201): its state alone.
     split_key "$2"

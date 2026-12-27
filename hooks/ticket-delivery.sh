@@ -212,8 +212,11 @@ ticket_publish() (
     printf 'Blockodile ran Astra 6.3 at medium effort for implementation and review, including %s fix round(s).\n\n' "$round"
     printf 'Checks passed on %s with pnpm format, git diff --check and make check.\n\n' "$head"
     [ "$(get "$id" .checksRerun)" != true ] || printf 'They failed on the first run and passed on the second, with the same code.\n\n'
+    [ "$round$(get "$id" .compilerRepairs)" = 00 ] ||
+      printf 'The code was corrected after its one review. The checks ran on the corrected code, but it was not reviewed again.\n\n'
     if [ -n "$outstanding" ]; then
-      printf '### Open review findings\n\nDraft only. The automated fix budget is exhausted. Check these items before merging.\n\n'
+      printf '### Open review findings\n\nDraft only. No review has cleared these. Check them before merging.\n\n'
+      grep -q '\[P[0-2]\]' "$scratch/report" || printf -- '- The review gave no clear verdict and named no finding. Read the diff before merging.\n'
       # Keep only brief headings, excluding local paths, mentions and Markdown commands.
       LC_ALL=C sed -n 's/^.*\[P[0-2]\] *//p' "$scratch/report" | sed -E 's/—.*//;s#(/Users/|/private/|/var/|/home/).*##;s/[^a-zA-Z0-9 ,.()_-]//g;s/^/- /' | cut -c1-160
       printf '\n'
@@ -271,6 +274,8 @@ ticket_resume_publication() (
     exit 1
   fi
   [ "$(ticket_timed git ls-remote origin "refs/heads/$branch" | cut -f1)" = "$head" ] || exit 1
+  # Again after the push, which takes a while.
+  ticket_base_on_main || exit 1
   title="$(get "$id" .title | tr '\r\n' ' ' | cut -c1-160)"
   get "$id" .publication.body > "$scratch/body"
   url="$(ticket_timed gh pr list --repo "$repo" --base main --head "$branch" --state open --json headRefOid,url,isCrossRepository --jq ".[] | select(.isCrossRepository == false and .headRefOid == \"$head\") | .url")"

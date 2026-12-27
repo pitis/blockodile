@@ -110,10 +110,12 @@ input="$(cat)"
 if [[ "$input" == "The text on stdin"* ]]; then echo "VERDICT: OK" > "$2"
 elif [[ "$input" == "Review this proposed patch"* ]]; then echo "Review complete" > "$2"
 elif [[ "$input" == "Review this entire"* ]]; then
-  if [ -e "$HOME/block-review" ]; then echo "[P1] unresolved problem" > "$2"
+  if [ -e "$HOME/unclear" ]; then echo "Something looks odd" > "$2"
+  elif [ -e "$HOME/block-review" ]; then echo "[P1] unresolved problem" > "$2"
   elif [[ "$input" == *"+const search = true;"* ]]; then echo "[P2] use a string" > "$2"
   else echo "No issues" > "$2"; fi
-elif [[ "$input" == "Classify the following"* ]]; then echo '{"status":"clean"}' > "$2"
+elif [[ "$input" == "Classify the following"* ]]; then
+  if [ -e "$HOME/unclear" ]; then echo '{"status":"unsure"}' > "$2"; else echo '{"status":"clean"}' > "$2"; fi
 else exit 9; fi
 SH
 printf '#!/bin/sh\ntouch "$HOME/bad"\nexit 1\n' > "$t/bin/claude"
@@ -245,6 +247,8 @@ case "$(cat "$HOME/check-mode" 2>/dev/null)" in
   test)
     grep -q 'search = 5' search.ts && exit 0
     echo 'ok   a passing check'
+    printf '%s\n' "-----BEGIN ""PRIVATE KEY-----" key-line key-line "-----END ""PRIVATE KEY-----"
+    printf 'error: long-line %02500d\n' 0
     echo 'AssertionError: expected 1 to be 5 token=private-value'
     echo 'FAIL search'
     exit 2 ;;
@@ -284,8 +288,29 @@ grep -Fxq -- '- a bad byte  at ' "$t/pr-body"
 if grep -q 'passed on the second' "$t/pr-body"; then exit 1; fi
 # Reviewed, fixed and checked: the PR is ready, with no draft for the owner to lift.
 if grep -q -- '--draft' "$t/pr-args"; then exit 1; fi
+grep -q 'it was not reviewed again' "$t/pr-body"
 git -C "$t/work/web" show codex/ticket-1:search.ts | grep -q "search = 1"
 # A worker that leaves a finding as it is still gives a PR: a draft that lists it.
+# An unclear verdict gets the fix round too, but no review clears it: a draft that says so.
+touch "$t/unclear"
+jq '.key="acme/web#18" | del(.deliverySource)' "$t/seed" > "$f"
+engine work
+jq -e '.status=="done" and .fixRounds==1 and (.note|contains("open review findings"))' "$f" || { cat "$f"; exit 1; }
+grep -q -- '--draft' "$t/pr-args" && grep -q 'gave no clear verdict' "$t/pr-body"
+rm "$t/unclear"
+# main rewritten while the branch is pushed: no PR against a history it isn't from.
+main="$(git -C "$t/work/web" rev-parse main)"
+cat > "$t/work/web/.git/hooks/post-receive" <<'SH'
+#!/bin/sh
+git update-ref refs/heads/main "$(git commit-tree "$(git mktree </dev/null)" -m rewritten)"
+SH
+chmod +x "$t/work/web/.git/hooks/post-receive"
+jq '.key="acme/web#19" | del(.deliverySource)' "$t/seed" > "$f"
+engine work
+git -C "$t/work/web" show-ref --verify --quiet refs/heads/codex/ticket-19
+[ "$(git -C "$t/work/web" rev-parse main)" != "$main" ]
+jq -e '.status=="failed" and .prs==null' "$f" || { cat "$f"; exit 1; }
+rm "$t/work/web/.git/hooks/post-receive"; git -C "$t/work/web" update-ref refs/heads/main "$main"
 echo unchanged > "$t/mode"
 jq '.key="acme/web#13" | del(.deliverySource)' "$t/seed" > "$f"
 engine work

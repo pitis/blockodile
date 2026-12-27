@@ -77,6 +77,7 @@ else:
     while "failedChecks" in prompt:
         assert "expected 1 to be 5" in prompt and "ok   a passing check" not in prompt
         assert "[REDACTED]" in prompt and "private-value" not in prompt
+        assert "key-line" not in prompt and "long-line" not in prompt
         with (home / "repairs").open("a") as out:
             print("repair", file=out)
         if mode != "stubborn":

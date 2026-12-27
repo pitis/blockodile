@@ -111,10 +111,20 @@ def failures(path):
     failed = re.compile(r'\bFAIL(?:ED|URE)?\b|^\s*(?:not ok\b|failures:)|AssertionError|\bpanicked at\b'
                         r'|(?:^|\s)error(?:\[\w+\])?:|^make(?:\[\d+\])?: \*\*\*|ELIFECYCLE')
     noise = re.compile(r"^\s*ok\b|couldn't create cache file|sysmon request failed|DVTFilePathFSEvents")
+    lines = []
+    key = 0  # Lines left of a private key: hidden here, as a window could start inside it, past the header redaction knows.
     with open(path, 'rb') as stream:
-        lines = [re.sub(r'[\x00-\x08\x0b-\x1f\x7f]', ' ', re.sub(r'\x1b\[[0-9;]*m', '', raw.decode('utf8', 'replace')).rstrip('\r\n'))
-                 for raw in stream]
-    lines = [line[:500] for line in lines if not noise.search(line)]
+        for raw in stream:
+            line = re.sub(r'\x1b\[[0-9;]*m', '', raw.decode('utf8', 'replace')).rstrip('\r\n')
+            line = re.sub(r'[\x00-\x08\x0b-\x1f\x7f]', ' ', line)
+            if re.search(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY', line):
+                key = 100
+                lines.append('[REDACTED]')
+            if key:
+                key = 0 if re.search(r'-----END [A-Z0-9 ]*PRIVATE KEY', line) else key - 1
+            # A long line goes whole: a cut could split a secret before it is redacted.
+            elif len(line) <= 2000 and not noise.search(line):
+                lines.append(line)
     keep = set()
     for i, line in enumerate(lines):
         if failed.search(line) and not re.search(r'[✓✔]', line):

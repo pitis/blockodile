@@ -593,13 +593,18 @@ export default class Blockodile extends View {
             )
               throw Error('Queue changed. Select the ticket again.');
           }
-          const output = await this.cli(action).catch((e) => {
-            // Cancel in the approval dialog: the files keep waiting, and the line stays.
-            if (action[0] === 'guards' && /not trusted/.test(e.message)) return '';
-            throw e;
-          });
+          const send = (args) =>
+            this.cli(args).catch((e) => {
+              // Cancel in the approval dialog: the files keep waiting, and the line stays.
+              if (args[0] === 'guards' && /not trusted/.test(e.message)) return '';
+              // Another run has the slot: it starts after that one, which is no error.
+              if (args[0] === 'start' && / queued: \d+\/\d+ /.test(e.message)) return e.message;
+              throw e;
+            });
+          const output = await send(action);
           // Both only queue it, and with Autopilot off it would wait for one more click.
-          if (['retry', 'approve'].includes(action[0])) await this.cli(['start', action[1]]);
+          if (this.data?.paused && ['retry', 'approve'].includes(action[0]))
+            await send(['start', action[1]]);
           if (action[0] === 'remove') {
             if (action.length === 2) {
               const plan = JSON.parse(output);

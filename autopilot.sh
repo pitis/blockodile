@@ -225,7 +225,7 @@ DENIED_TOOLS=(
   # Approving, starting or going on with an item is the owner's (approve also asks them in a dialog; the run hook
   # refuses the same words).
   "Bash(*autopilot.sh approve*)" "Bash(*autopilot.sh continue*)" "Bash(*autopilot.sh retry*)" "Bash(*autopilot.sh run *)"
-  "Bash(*autopilot.sh next*)" "Bash(*autopilot.sh unpause*)" "Bash(*autopilot.sh _work*)" "Bash(*autopilot.sh _continue*)"
+  "Bash(*autopilot.sh add *)" "Bash(*autopilot.sh next*)" "Bash(*autopilot.sh unpause*)" "Bash(*autopilot.sh _work*)" "Bash(*autopilot.sh _continue*)"
   "Bash(*blockodile approve*)" "Bash(*blockodile continue*)" "Bash(*blockodile retry*)" "Bash(*blockodile run *)"
   "Bash(*autopilot.sh update*)" "Bash(*blockodile update*)" "Bash(*blockodile start*)" "Bash(*blockodile next*)" "Bash(*blockodile unpause*)" "Bash(*blockodile agent*)"
   "Bash(*blockodile reply*)"
@@ -2368,9 +2368,9 @@ codex_ticket() {
         break 2
       fi
       if [ "$mode" = verdict ]; then
-        # An unclear verdict counts as findings: the worker sees the report, and never a pass.
+        # An unclear verdict counts as findings: the worker sees the report. No review clears it later, so the PR stays a draft.
         local verdict
-        verdict="$(jq -er '.status | select(.=="clean" or .=="fix")' "$scratch/output")" || verdict=fix
+        verdict="$(jq -er '.status | select(.=="clean" or .=="fix")' "$scratch/output")" || { verdict=fix; outstanding=yes; }
         if grep -Eq "\[P[0-${priority#P}]\]" "$scratch/report"; then verdict=fix; fi
         if [ "$verdict" = fix ] && (( round >= max )); then
           outstanding=yes

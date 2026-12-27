@@ -53,7 +53,8 @@ Approve goes straight to its macOS dialog, and an approved or retried item start
 A ticket run ends without a pull request only when it has nothing safe to publish:
 
 - A failed project check runs once more, then its output goes to the worker (`ticket_failures`), at most twice.
-- Findings left after the fix round, or an unclear verdict, make a draft that lists them. A clean one is ready.
+- Findings left after the fix round, or an unclear verdict, make a draft that lists them. A clean one is ready,
+  and says when the code was corrected after its one review.
 - `main` moving on during a run leaves the branch behind, which Merge syncs. Only a rewritten `main` stops it.
 - Your own title isn't screened, unless someone else renamed it or that can't be read.
 A failed card opens the exact Queue ID. Ticket details join review evidence by PR URL and
