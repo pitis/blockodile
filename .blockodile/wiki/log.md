@@ -788,3 +788,7 @@ The [[wiki/architecture/herdr-console|Herdr Board]] handles right-clicks on the 
 ## [2026-12-27 06:55] fix | Remove a failed ticket from its card, and a watchdog test that failed on a busy Mac
 
 A failed ticket's card in the [[wiki/architecture/herdr-console|Herdr Queue]] shows **Remove** next to **Retry**. Before, it took a click on the card or a right-click to find it. The hook's watchdog test allowed 3.6 s in all, and a busy Mac took 3.7 s: ticket #140 ran all its checks twice and then failed to push. It now allows 10 s, when the agents stop waiting for the hook and let the call through.
+
+## [2026-12-27 06:57] feature | Run tickets from registered project checkouts
+
+The engine uses a unique project checkout for Git and new [[wiki/architecture/disk-use|worktrees]]. Doctor identifies repositories still using the fallback workspace (#123).

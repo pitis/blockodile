@@ -24,6 +24,7 @@ provider() {
     "tickets done") echo false ;;
     "tickets show") echo '{"text":"Add search tests"}' ;;
     "tickets start"|"tickets review") : ;;
+    "code clone-url") echo "$HOME/source" ;;
     *) echo unexpected >> "$HOME/bad"; return 1 ;;
   esac
 }
@@ -37,11 +38,16 @@ case "$1" in
   prompt) render_prompt search ;;
   launch)
     args=()
-    run_worktrees search "$2" destinations args
+    run_worktrees search "$2" destinations args || exit 1
     printf '%s\n' "${args[@]}" ;;
   unrestricted) REPOS=""; jq "del(.repo)" "$ITEMS/search.json" > "$ITEMS/unassigned.json"; render_prompt unassigned ticket ;;
   existing) ticket_tree_path "$2" search acme/web ;;
   roots) worktree_roots ;;
+  cwd) run_directory search ;;
+  session) session_directory search ;;
+  clone) clone_repos ;;
+  config) operation_config acme/web ;;
+  guidance) project_instructions acme/web ;;
   root) worktree_root "$2" ;;
   legacy) ticket_tree_path "$WORKSPACE/.worktrees/search-web.Ab123456" search acme/web ;;
   wrong) ticket_tree_path "$WORKSPACE/.worktrees/unrelated/search-web.Ab123456" search acme/web ;;
@@ -68,7 +74,8 @@ ln -s local.txt "$t/work/web/untracked-link"
 ln -s loop "$t/work/web/loop"
 ln -s .gitignore "$t/work/web/hidden-link"
 ln -s "$t/mode" "$t/work/web/outside-link"
-git -C "$t/work/web" add pages apps .gitignore search.ts .blockodile/config.json large-a.ts CLAUDE.md AGENTS.md .cursorrules hidden-link outside-link untracked-link loop
+echo fallback > "$t/work/web/.blockodile/instructions.md"
+git -C "$t/work/web" add .blockodile/instructions.md pages apps .gitignore search.ts .blockodile/config.json large-a.ts CLAUDE.md AGENTS.md .cursorrules hidden-link outside-link untracked-link loop
 git -C "$t/work/web" -c user.email=test@example.com -c user.name=Test commit -qm initial
 git -C "$t/work/web" remote add origin "$t/work/web"
 git -C "$t/work/web" fetch -q origin
@@ -155,13 +162,33 @@ run_fake() {
 if engine expired; then exit 1; else [ "$?" = 124 ]; fi
 [ ! -e "$t/late" ]
 project="$t/my project"
-git init -q -b main "$project"
+mv "$t/work/web" "$t/source"
+git clone -q "$t/source" "$project"
+echo project > "$project/.blockodile/instructions.md"
+echo '{"review":{"provider":"both","maxFixRounds":3},"wiki":{"enabled":false}}' > "$project/.blockodile/config.json"
+git -C "$project" -c user.email=test@example.com -c user.name=Test commit -qam project
+git -C "$project" remote set-url origin "$project"
+git -C "$project" fetch -q origin
+git -C "$project" switch -qc developer HEAD~
+git -C "$project" update-ref refs/remotes/origin/other HEAD
+git -C "$project" remote set-head origin other
+echo dirty >> "$project/search.ts"
 git init -q -b main "$t/other project"
 mkdir -p "$t/state"
 jq -n --arg web "$project" --arg other "$t/other project" '{folders:{w:{folder:$web}}, kept:[{folder:$other}]}' > "$t/state/projects.json"
 run_fake ok gpt-6.3-astra
 [[ "$(jq -r .worktree "$f")" == "$project/.blockodile/worktrees/search-web."* ]]
-[ -z "$(git -C "$project" status --porcelain)" ]
+[ "$(git -C "$project" status --porcelain)" = " M search.ts" ]
+[ "$(git -C "$project" branch --show-current)" = developer ]
+[ "$(engine guidance)" = project ]
+[ "$(engine cwd)" = "$project" ]
+[ "$(engine session)" = "$t/work" ]
+mkdir -p "$t/work/.worktrees/old"
+engine roots | grep -Fx "$t/work/.worktrees"
+rmdir "$t/work/.worktrees/old"
+if engine roots | grep -Fx "$t/work/.worktrees"; then exit 1; fi
+engine config | jq -e '.review.maxFixRounds==3'
+[ ! -d "$t/work/web" ]
 [ "$(engine root other/web)" = "$t/other project/.blockodile/worktrees" ]
 [ "$(engine root acme/api)" = "$t/work/api/.blockodile/worktrees" ]
 [ "$(engine launch ticket)" = "$(printf '%s\n' --add-dir "$project/.blockodile/worktrees")" ]
@@ -178,6 +205,16 @@ tree="$(jq -r .worktree "$f")"
 cp "$t/state/projects.json" "$t/projects.saved"
 jq --arg tree "$tree" '.kept += [{folder:$tree}]' "$t/projects.saved" > "$t/state/projects.json"
 [ "$(engine root acme/web)" = "$t/work/web/.blockodile/worktrees" ]
+jq --arg cwd "$project" '.sessionCwd=$cwd' "$f" > "$t/session"
+mv "$t/session" "$f"
+[ "$(engine session)" = "$project" ]
+ln -s "$project" "$t/work/web"
+if engine launch ticket || engine cwd; then exit 1; fi
+unlink "$t/work/web"
+mkdir "$t/work/web"
+engine clone
+[ -d "$t/work/web/.git" ]
+mv "$t/work/web" "$t/empty-dir-clone"
 engine existing "$tree"
 jq --arg tree "$tree" '{folders:{w:{folder:$tree}}}' "$t/projects.saved" > "$t/state/projects.json"
 [ "$(engine root acme/web)" = "$tree/.blockodile/worktrees" ]
@@ -206,6 +243,18 @@ held="$(engine review 9>&1 >/dev/null 2>&1)"
 [ -z "$held" ] && [ "$((SECONDS - began))" -lt 20 ] || { echo "the time limit's sleep outlived the review"; exit 1; }
 rm "$t/bin/pkill"
 tail -1 "$t/calls" | grep -q -- '--model gpt-6.3-astra -c model_reasoning_effort=medium -c review_model=gpt-6.3-astra review'
+touch "$project/config.env"
+AUTOPILOT_CONFIG="$project/config.env" run_fake ok gpt-6.3-astra
+jq -e '.status=="failed" and (.note|contains("contains autopilot"))' "$f"
+mv "$t/source" "$t/work/web"
+jq --arg tree "$tree" '.kept += [{folder:$tree}]' "$t/state/projects.json" > "$t/two"
+mv "$t/two" "$t/state/projects.json"
+run_fake ok gpt-6.3-astra
+[[ "$(jq -r .worktree "$f")" == "$t/work/web/.blockodile/worktrees/search-web."* ]]
+jq -e '.status=="handoff"' "$f"
+[ "$(engine guidance)" = fallback ]
+engine config | jq -e '.review.maxFixRounds==2'
+mv "$t/state/projects.json" "$t/old-projects.json"
 cat > "$t/bin/gh" <<'SH'
 #!/usr/bin/env bash
 [[ "$*" != "pr list "* ]] || exit 0
@@ -509,7 +558,8 @@ jq -e --arg h "$saved" '.status=="done" and .checkedHead==$h and .verified==null
 run_fake native gpt-6.3-astra
 jq -e '.status=="handoff"' "$f"
 git -C "$(jq -r .worktree "$f")" diff HEAD | grep -q '+export const tested = true;'
-mv "$t/state/projects.json" "$t/old-projects.json"
+[ "$(engine guidance)" = fallback ]
+engine config | jq -e '.review.maxFixRounds==2'
 run_fake ok gpt-6.3-astra "ACME/Web=worker other/repo=gpt-6-luna"
 [[ "$(jq -r .worktree "$f")" == "$t/work/web/.blockodile/worktrees/search-web."* ]]
 [ "$(grep -c -- '--model gpt-6.3-astra' "$t/calls")" = 3 ]

@@ -2910,10 +2910,14 @@ git init -q -b main "$T/ws/web" && git -C "$T/ws/web" commit -q --allow-empty -m
   && git -C "$T/ws/web" remote add origin "$T/acme/web" \
   && git -C "$T/ws/web" update-ref refs/remotes/origin/main HEAD \
   && git -C "$T/ws/web" worktree add -q -b autopilot/acme-web-5-export "$T/ws/.worktrees/web-9" && touch "$T/ws/.worktrees/web-9/half-done.txt"
+git init -q -b main "$T/new-web"
+git -C "$T/new-web" remote add origin "$T/acme/web"
+jq -n --arg folder "$T/new-web" '{kept:[{$folder}]}' > "$AUTOPILOT_STATE/projects.json"
 out="$(FAKE_GH_BEHIND=3 "$A" sync acme/web#9 2>&1)"; rc=$?
 has "a worktree with uncommitted changes is left alone" "web-9 has uncommitted changes: not synced, finish or put them away first" "$out"
 eq "and nothing is queued" "1|no" "$rc|$([ -e "$S" ] && echo yes || echo no)"
 rm "$T/ws/.worktrees/web-9/half-done.txt"
+rm "$AUTOPILOT_STATE/projects.json"
 : > "$FAKE_LOG"
 eq "behind with Autopilot paused: the merge waits and a sync is queued, as you asked" \
   "acme/web#9 is 3 commits behind main: the merge waits, and a sync is queued|fix|sync|queued|true|main|base77|sha12|3|autopilot/acme-web-5-export" \

@@ -63,6 +63,9 @@ set -eu
 [ -z "${GH_TOKEN:-}" ]
 if [ "$1" = sandbox ]; then
   [[ "$*" == *"permissions.operation.filesystem="* && "$*" == *"pwd"* ]] || exit 9
+  if [[ "$*" == *"/linked project"* ]]; then
+    [[ "$*" == *'/ws/web/.git"="read"'* && "$*" != *'/ws/web"="read"'* ]] || exit 9
+  fi
   echo checked; exit
 fi
 if [ -n "${BLOCKODILE_LOCAL_TICKET:-}" ]; then
@@ -111,6 +114,8 @@ export BLOCKODILE_BIN="$t/bin/blockodile"
   rm "$t/state/MENTIONS_ON"
 )
 snapshot '{"providers":{"planning":"codex","processes":"codex","fixing":"claude","automations":"codex","wiki":"codex","chat":"codex"}}'
+git -C "$repo" worktree add -q --detach "$t/linked project" HEAD
+jq -n --arg folder "$t/linked project" '{kept:[{$folder}]}' > "$t/state/projects.json"
 for kind in plan chat process-edit; do
   key="$(echo 'Explain the change' | ./autopilot.sh "$kind" acme/web)"
   [[ "$key" == "$kind-"* ]]
@@ -118,7 +123,9 @@ for kind in plan chat process-edit; do
   jq -e '.provider=="codex" and .status=="done" and (.session|not)' "$t/state/items/$key.json" >/dev/null
   grep -q 'Remember the checkout rules' "$t/request"
   grep -q 'Explain the change' "$t/request"
+  grep -Fq "$t/linked project" "$t/request"
 done
+rm "$t/state/projects.json"
 ! grep -q 'claude cwd' "$FAKE_LOG" || exit 1
 grep -q 'hook codex UserPromptSubmit' "$t/hooks.log"
 grep -q 'hook codex PreToolUse' "$t/hooks.log"

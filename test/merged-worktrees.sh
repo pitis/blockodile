@@ -184,7 +184,7 @@ git -C "$clone" worktree add -q "$tree" "$FAKE_GH_BRANCH"
 kept
 
 # A subgroup must match the full origin. The same leaf under another group is unrelated.
-tree="$tmp/ws/.worktrees/T-1-web"
+tree="$tmp/ws/.worktrees/T-1-app"
 git -C "$clone" worktree add -q -b faster-build "$tree" HEAD
 echo '{"autopilot":{"localWorkflows":{"group/sub/app":{"cleanupMerged":true},"ws/svc":{"cleanupMerged":true}}}}' > "$tmp/settings"
 printf 'CODE_HOST=gitlab\nGITLAB_TOKEN=t\nGITLAB_URL=https://gitlab.example.com\n' >> "$tmp/config"
@@ -198,6 +198,7 @@ git -C "$clone" remote set-url origin https://gitlab.example.com/group/sub/app.g
 test ! -e "$tree"
 
 # Only Bitbucket can return an abbreviated hash, and a ref with that name is not proof.
+tree="$tmp/ws/.worktrees/T-1-svc"
 git -C "$clone" worktree add -q -b cache-layer "$tree" HEAD
 git -C "$clone" remote set-url origin git@bitbucket.org:ws/svc.git
 printf 'CODE_HOST=bitbucket\nBITBUCKET_USER=u\nBITBUCKET_TOKEN=t\n' >> "$tmp/config"

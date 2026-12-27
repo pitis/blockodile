@@ -135,7 +135,11 @@ Review again and merge both require confirmation in Reviews.
 
 Runs never merge or deploy. Each project keeps new worktrees under `<project>/.blockodile/worktrees/`.
 Blockodile matches the repository to a saved project folder by its Git origin. If there is no unique
-match, it uses `$WORKSPACE/<repo>/.blockodile/worktrees/`. The managed clone still supplies Git history.
+match, it uses `$WORKSPACE/<repo>` (default `~/autopilot-workspace/<repo>`) as the fallback checkout.
+Runs fetch Git history there or in the matching project, leaving your checked-out branch and files alone.
+Run `./autopilot.sh doctor` to see each path and warnings for repos that still need `WORKSPACE`.
+Once every repo has a unique project folder outside it, finish or clean up old worktrees and
+save any local work before deleting the fallback workspace.
 Before a manual ticket start, resume, retry or QA run, Herdr shows available space and estimates
 demand from existing build outputs and dependencies in the open project. When the estimate would
 leave less than 1 GiB free, choose **Postpone**, **Review cleanup** or proceed. With no estimate,
@@ -230,7 +234,7 @@ only with Claude. Codex usage is billed separately and is absent from the Claude
 In **Settings → Providers**, choose **This Mac** for defaults or **Repository** for overrides.
 Each row shows the active provider and model for the selected project and whether the executable
 is installed. Sign in separately. Approval activates local changes. Commit, merge and refresh the
-workspace clone to activate project changes. Reviews use the PR target branch.
+project checkout to activate project changes. Reviews use the PR target branch.
 
 ```sh
 blockodile providers owner/repo
@@ -344,7 +348,7 @@ between runs:
   automation runs at a time, in a lane of its own beside tickets and reviews, and one automation never has two runs
   at once: a time that comes while its last run is still going is skipped.
 - **A run** is an item like any other (`automation-<id>`: a Herdr tab, the policy hook, the denied tools, `runMinutes`,
-  a line in `usage`). It works in the project's clone under `WORKSPACE`, in a worktree if it changes files, gets your
+  a line in `usage`). It works in the project's selected checkout, in a worktree if it changes files, gets your
   instructions as its task, and is told where to write its report and where its memory is. Its last line is DONE,
   BLOCKED or FAILED. Its model is the automation's own (`--model`), else `runModel`.
 - **States.** Active; Paused (by you, or by itself, with the reason beside it); Blocked while its last run waits for
@@ -429,7 +433,7 @@ Each person picks how a held item of theirs reaches them: `talk` in settings.jso
 cp config.example.env config.env      # pick TICKETS + CODE_HOST, fill in their section
 ./autopilot.sh trust-guards           # now, and after every edit of config.env (nothing runs until you do)
 ./autopilot.sh doctor                 # tools, config, and whether both providers answer
-./autopilot.sh clone                  # clones REPOS into $WORKSPACE
+./autopilot.sh clone                  # clones only missing fallback repos into $WORKSPACE
 ./autopilot.sh scan                   # queue what's there now and show it, without starting anything
 ./autopilot.sh herdr                  # start the Herdr session from your terminal (on macOS, see below)
 ./autopilot.sh install                # macOS: launchd job; Linux: prints a crontab line
@@ -466,7 +470,7 @@ with `herdr session stop autopilot` while no run is in flight (it ends them), th
 | `tail <id>` | follow a run's log |
 | `automation list \| starters \| check \| add \| edit \| run \| pause \| resume \| remove \| log` | prompts of yours on a schedule (Automations, above); `list`, `starters` and `log <id>` take `--json` |
 | `focus <id>` | bring a run's tab to the front of the Herdr session |
-| `takeover <id>` | carry a run's session on yourself: `claude --resume` in `WORKSPACE`, in a tab named after the item (a running or queued one is paused first and stays paused; while you're in it nothing starts the item; an open take-over is brought forward) |
+| `takeover <id>` | carry a run's session on yourself: `claude --resume` in the project folder or fallback workspace, in a tab named after the item (a running or queued one is paused first and stays paused; while you're in it nothing starts the item; an open take-over is brought forward) |
 | `prompt <id>` | print the prompt a run gets |
 | `trust-guards [<sum>]` | accept changed autopilot files or `config.env` after you reviewed them (see Safety); with `json`'s `guards.sum`, only if nothing changed since |
 | `update` | install `main` as GitHub has it now, built by the version you already trust: nothing to approve (`blockodile update`; a run can't) |
@@ -669,7 +673,7 @@ a design system rule), more tools to `EXTRA_ALLOWED_TOOLS`, more lanes to the en
     (all but the resume that takes a click), and the engine notes its resume as its own; capitals outside ASCII in a protected folder's path
     aren't folded; and what a run wrote in its own `memory/` is read by the next run as notes, not orders, which is a
     sentence in its prompt, not a check.
-- **Workspace.** `WORKSPACE` must not contain autopilot's folder or `config.env`; runs refuse to start if it does,
+- **Workspace.** Neither `WORKSPACE` nor a selected project folder may contain autopilot's folder or `config.env`; runs refuse to start if it does,
   since every search in the workspace would reach the tokens.
 - **What the guards are not.** The hook checks shell commands by their text, which a determined run can get
   around, and a run is a program running as you: it can reach whatever your user can. For real isolation, run
@@ -677,7 +681,7 @@ a design system rule), more tools to `EXTRA_ALLOWED_TOOLS`, more lanes to the en
   user only the repositories and tokens it needs.
 - **Take over is you, unguarded.** `takeover <id>`, and Open session on the Herdr Board for a run that isn't going, resumes a run's session as your own interactive `claude`:
   none of the run's guards apply (no run hook, denied tools or `PERMISSION_MODE`), and it works on a
-  transcript the run wrote, in a `WORKSPACE` whose `CLAUDE.md` and `.claude/` settings a run could have
+  transcript the run wrote, in a run directory whose `CLAUDE.md` and `.claude/` settings a run could have
   edited. Read what it proposes as you would a stranger's.
 - **The policy hook, and the Lock.** `blockodile apply` merges the hook into each agent's own settings
   (`~/.claude/settings.json`; `~/.codex/hooks.json`, which Codex runs only once you trust it in its `/hooks`; Gemini

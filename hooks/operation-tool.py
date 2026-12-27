@@ -40,11 +40,28 @@ def command(args):
 
     # Resolve permissions outside the checkout. Never give the sandbox agent
     # credentials, access to the run folder, or another project's checkout.
-    clone = workspace / run["repo"].split("/")[-1]
-    if clone.is_symlink() or not clone.is_dir() or clone.resolve().parent != workspace:
+    clone = Path(run["workspace"])
+    if clone.is_symlink() or not clone.is_dir() or clone.resolve() != workspace:
         return "Project checkout unavailable"
     mode = run["mode"]
-    rules = {":minimal": "read", str(clone): "read"}
+    rules = {":minimal": "read", str(workspace): "read"}
+    common = workspace / ".git"
+    if common.is_symlink():
+        return "Unsafe Git directory"
+    if common.is_file():
+        # A linked checkout keeps its index and HEAD separately from shared objects.
+        result = subprocess.run(
+            ["git", "-C", str(workspace), "rev-parse", "--path-format=absolute",
+             "--git-common-dir", "--absolute-git-dir"],
+            env=env, capture_output=True, text=True, timeout=15)
+        paths = result.stdout.splitlines()
+        if result.returncode or len(paths) != 2:
+            return "Project checkout unavailable"
+        common, linked = (Path(p).resolve(strict=True) for p in paths)
+        if (common.name != ".git" or linked.parent != common / "worktrees" or
+                Path((linked / "gitdir").read_text().rstrip("\n")).resolve() != workspace / ".git"):
+            return "Unsafe Git directory"
+        rules[str(common)] = "read"
     for path in ("/opt/homebrew/bin", "/opt/homebrew/Cellar", "/opt/homebrew/opt",
                  "/usr/local/bin", "/Library/Developer", "/Applications/Xcode.app", "/System/Library"):
         if Path(path).exists():
@@ -57,7 +74,7 @@ def command(args):
             return "Unsafe worktree directory"
         rules[str(root.resolve())] = mode
         for name in ("objects", "refs", "logs", "worktrees", "FETCH_HEAD"):
-            path = clone / ".git" / name
+            path = common / name
             if path.is_symlink() or path.parent.is_symlink():
                 return "Unsafe Git directory"
             rules[str(path)] = mode
