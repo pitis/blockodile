@@ -216,6 +216,9 @@ printf 'SKIPPED IN SANDBOX: a bad byte \377 at /Users/someone/project\n'
 echo "@web/cli:test: SKIPPED IN SANDBOX: stopping a live run for @someone"
 # Node stops at startup when its output is a log the sandbox can't see, so it gets a pipe.
 [ -p /dev/stdout ] && [ -p /dev/stderr ] || { echo "output goes straight to a file"; exit 2; }
+# Xcode's git starts xcodebuild on every call in the sandbox.
+clt=/Library/Developer/CommandLineTools
+[ ! -f "$clt/usr/bin/git" ] || [ "${DEVELOPER_DIR:-}" = "$clt" ] || { echo "git goes through Xcode"; exit 2; }
 # Temporary files stay in the sandbox's private folder. A given path is kept.
 case "$(mktemp -d)" in "$TMPDIR"*) ;; *) echo "mktemp left the private folder"; exit 2 ;; esac
 case "$(mktemp -t name.XXXXXX)" in "$TMPDIR"*) ;; *) echo "mktemp -t left the private folder"; exit 2 ;; esac

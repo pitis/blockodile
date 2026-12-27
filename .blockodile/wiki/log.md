@@ -768,3 +768,7 @@ Approving another setting during a run works again, and removing the saved sessi
 ## [2026-12-27 03:20] fix | A started ticket ends in a pull request
 
 8 of 22 ticket runs on the owner's Mac had ended with no pull request. The worker never saw a failed test, and leftover findings threw the work away. Both now lead to a pull request. The Board only adds to the Queue, and Start is there, with no Confirm ([[wiki/architecture/herdr-console|Herdr console]], #128).
+
+## [2026-12-27 04:45] fix | A ticket's checks no longer start Xcode for every git call
+
+#63 failed twice on a test that passes outside the ticket sandbox: its code gives git 3 seconds, and each `/usr/bin/git` in the sandbox started `xcodebuild` first. That test took 149 s there and now takes 1 s ([[wiki/architecture/autopilot-settings|engine settings]]).
