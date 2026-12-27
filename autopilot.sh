@@ -4611,16 +4611,16 @@ auto_review() {
 }
 # A sync's new head that only brought the base in: a merge of the PR's old head and a commit of the base, with the
 # files Git's own merge gives. The wiki's log aside, where every change adds its entry. Merged again in an empty
-# repository reading the clone's objects, so nothing a run wrote in the clone's config runs here. A run can move the
-# clone's origin refs too, so GitHub says whether the base has that commit.
+# repository, so nothing a run wrote in the clone's config runs here: the fetch hashes every object it copies, so a
+# commit is what its name says. A run can move the clone's origin refs too, so GitHub says whether the base has it.
 only_merged() (
-  local repo="$1" new="$3" fix clone objects scratch merge tree conflicts changed
+  local repo="$1" new="$3" fix clone scratch merge tree conflicts changed
   fix="fix-$(id_for "$repo")-$2"; clone="$(repo_base "$repo")"
   [ "$(get "$fix" .followup)" = sync ] && [[ "$new" =~ ^[0-9a-f]{40}$ ]] && valid_checkout "$clone" "$repo" || return 1
-  objects="$(git -C "$clone" rev-parse --path-format=absolute --git-path objects)" && scratch="$(mktemp -d)" || return 1
+  scratch="$(mktemp -d)" || return 1
   trap 'rm -rf "$scratch"' EXIT
-  git init -q --bare "$scratch" && cd "$scratch" || return 1
-  export GIT_ALTERNATE_OBJECT_DIRECTORIES="$objects"
+  git init -q --bare "$scratch" && cd "$scratch" \
+    && git -c protocol.version=2 fetch -q --no-tags "$clone" "$new" 2>>"$STATE/autopilot.log" || return 1
   read -ra merge < <(git rev-list --parents -n 1 "$new" 2>/dev/null)
   [ "${#merge[@]}" = 3 ] && [ "${merge[1]}" = "$(get "$fix" .sha)" ] || return 1
   provider code pr-behind "$repo" "$2" "${merge[2]}" "$(get "$fix" .base)" 2>>"$STATE/autopilot.log" | jq -e '.ahead == 0' >/dev/null || return 1

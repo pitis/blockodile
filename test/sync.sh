@@ -81,6 +81,7 @@ export FAKE_GH_AHEAD=0
 synced
 [[ "$(get "$review" .status)" == done && "$(jq -r .head "$f")" == "$FAKE_GH_HEAD" ]]
 grep -q '^screen_qa acme/web 9 ' "$screen_qa_ran"
+clean="$FAKE_GH_HEAD"
 # Never reviewed at its old head: the sync doesn't claim it was, and starts no review either.
 reviewed=other synced
 [[ "$(get "$review" .status)" == done && "$(jq -r .head "$f")" == other && ! -s "$screen_qa_ran" ]]
@@ -88,6 +89,12 @@ reviewed=other synced
 extra() { echo extra >> "$web/pr"; }
 synced extra
 [[ "$(get "$review" .status)" == queued && "$(jq -r .head "$f")" == "$old" ]]
+# Also when the clone's objects were rewritten to show a clean merge under that commit's name.
+object() { echo "$web/.git/objects/${1:0:2}/${1:2}"; }
+real="$(object "$FAKE_GH_HEAD")"
+cp "$real" "$scratch/real"; cp -f "$(object "$clean")" "$real"
+if only_merged acme/web 9 "$FAKE_GH_HEAD"; then echo "a forged commit passed"; exit 1; fi
+cp -f "$scratch/real" "$real"
 # So is a conflict in the code, however it was resolved, and a commit after the merge.
 git -C "$web" checkout -q main; printf '1\nmain\n3\n' > "$web/code"; save code; git -C "$web" update-ref refs/remotes/origin/main main
 git -C "$web" checkout -q --detach "$old"; printf '1\npr\n3\n' > "$web/code"; save code; old="$(git -C "$web" rev-parse HEAD)"
