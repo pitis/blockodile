@@ -816,3 +816,7 @@ Your own PR behind its base or in conflict shows Sync in Reviews. A sync that on
 ## [2026-12-27 14:35] fix | Wiki questions find Claude's login
 
 Ask Wiki in [[wiki/architecture/herdr-console|Herdr]] passes `USER` to the Chat provider. Without it Claude can't read its login from the keychain.
+
+## [2026-12-27 14:50] fix | Text from others never loads a picture
+
+Ticket text, Wiki pages and Wiki answers in [[wiki/architecture/herdr-console|Herdr]] share one filter. A backslash in the text could undo the old one.

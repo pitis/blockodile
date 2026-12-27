@@ -127,6 +127,10 @@ assert.deepEqual(
     ],
   },
 );
+// With or without a backslash of its own, text from others can't start a picture.
+const { withoutImages } = await import('../integrations/herdr-app/blockodile/settings.js');
+for (const image of ['![x](https://example.org/a)', '\\![x](https://example.org/a)', '![x][a]'])
+  assert.doesNotMatch(withoutImages(image), /!\[/);
 const {resolveProject,scoped}=await import('../integrations/herdr-app/blockodile/project.js');
 hooks.deregister();
 // Settings waiting for approval aren't applied, so the engine reports no projects. The tab must still open to approve them.
