@@ -155,7 +155,14 @@ export class Wiki {
     if (response?.result) {
       const { provider, answer, links, missing } = response.result;
       article.child(text(response.question + ' · ' + provider, t.accent));
-      article.child(text(answer));
+      // Its sources are the links below. One the answer writes itself opens nothing.
+      article.child(
+        TextView.markdown('wiki-answer-' + response.question, answer.replace(/!\[/g, '\\!['))
+          .raw_html(false)
+          .selectable(true)
+          .scrollable(false)
+          .on_link_click(() => {}),
+      );
       if (missing) article.child(text(missing, t.muted));
       links.forEach(({ label, url }, i) => {
         article.child(

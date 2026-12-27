@@ -812,3 +812,7 @@ The [[wiki/architecture/herdr-console|Queue]] retries board updates after failed
 ## [2026-12-27 14:10] feature | Sync a PR from Reviews
 
 Your own PR behind its base or in conflict shows Sync in Reviews. A sync that only brought the base in isn't reviewed again ([[wiki/architecture/sync-before-merge|sync before merge]]).
+
+## [2026-12-27 14:35] fix | Wiki questions find Claude's login
+
+Ask Wiki in [[wiki/architecture/herdr-console|Herdr]] passes `USER` to the Chat provider. Without it Claude can't read its login from the keychain.
