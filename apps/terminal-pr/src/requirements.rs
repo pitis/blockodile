@@ -65,6 +65,28 @@ pub struct Review {
     open: u64,
     file: String,
     runs: Vec<Run>,
+    screen: Option<Screen>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+struct Screen {
+    head: String,
+    state: String,
+}
+
+impl Screen {
+    fn requirement(&self, head: &str) -> Requirement {
+        let (state, why) = match self.state.as_str() {
+            _ if self.head != head => (State::Waiting, "Awaiting QA on this commit"),
+            "skipped" => (State::Inapplicable, "Only configuration changed"),
+            "passed" => (State::Passed, "Every acceptance point passed"),
+            "running" => (State::Waiting, "QA is running"),
+            "failed" => (State::Failed, "An acceptance point failed"),
+            _ => (State::Waiting, "QA couldn't check every point"),
+        };
+        Requirement::new("On-screen QA", state, why, "")
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -330,6 +352,9 @@ pub fn check(
     let cfg = qa::with_local(qa::config_at(dir, &base), local)?;
     let kept = qa::path(state, pr.url).and_then(|p| qa::read(&p));
     let mut all = tests(cfg.as_ref(), kept.as_ref(), pr.head);
+    if let Some(screen) = &review.screen {
+        all.push(screen.requirement(pr.head));
+    }
     if git(&["ls-tree", "--full-tree", &base, "--", CONFIG])?.is_empty() {
         return Ok(all);
     }
@@ -401,6 +426,21 @@ mod tests {
 
     fn review(json: serde_json::Value) -> Review {
         serde_json::from_value(json).unwrap()
+    }
+
+    #[test]
+    fn screen_qa_requires_a_complete_result_on_this_commit() {
+        for state in ["passed", "failed", "unavailable", "running", "skipped", ""] {
+            let result = Screen {
+                head: "abc".into(),
+                state: state.into(),
+            };
+            assert!(gate(&[result.requirement("def")]).is_err());
+            assert_eq!(
+                gate(&[result.requirement("abc")]).is_ok(),
+                matches!(state, "passed" | "skipped")
+            );
+        }
     }
 
     #[test]

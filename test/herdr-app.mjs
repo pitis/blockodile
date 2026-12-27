@@ -89,6 +89,22 @@ function flowFixture(check, state = 'OPEN', head = 'abc') {
   return items;
 }
 const progressing = flowFixture({in_progress:true});
+{
+  const url = 'https://github.com/one/a/pull/42';
+  const row = (state, head = 'abc') => {
+    const items = [{kind:'ticket',id:'t',key:'one/a#1',status:'done',prs:[url],
+      checkedHead:'abc',screenQA:{[url]:{head:'abc',state}}}];
+    ticketFlows({repos:'one/a',items}, [], [{number:42,state:'OPEN',headRefOid:head}]);
+    return items[0];
+  };
+  assert.equal(row('running').status,'running');
+  assert.equal(row('unavailable').status,'blocked');
+  assert.match(row('unavailable').doing,/couldn.t check/i);
+  assert.equal(row('passed').flow.index,5);
+  assert.equal(row('skipped').flow.index,5);
+  assert.equal(row('passed','def').flow.index,1);
+  assert.deepEqual(row(undefined).flow.done,[0,1]);
+}
 assert.equal(progressing[0].flow.key, 'one/a#32');
 assert.equal(progressing[0].flow.index, 4);
 assert.deepEqual(progressing[0].flow.done, [0,1,2,3]);
@@ -1190,6 +1206,10 @@ const workflowPr = {state:'OPEN',headRefOid:'a',baseRefOid:'b'};
 const reviewed = {kind:'findings',status:'done',sha:'a',baseSha:'b'};
 const qa = {head:'a',base:'b',...passedQA};
 const cleanReport = {head:'a',findings:[]};
+const passedScreen = [{name:'On-screen QA',state:'passed'}];
+const broken = {...qa,checks:[{name:'engine',required:true,state:'failed'}]};
+assert.equal(delivery(workflowPr,reviewed,cleanReport,broken,passedScreen).verification,'Check required tests');
+assert.equal(delivery(workflowPr,reviewed,cleanReport,null,[...passedScreen,{name:'QA: engine',state:'waiting'}]).verification,'Check required tests');
 assert.equal(delivery(workflowPr,reviewed,cleanReport,qa).next,'Confirm merge in Reviews');
 assert.equal(delivery(workflowPr,{...reviewed,status:'failed'},cleanReport,qa).next,'Retry failed review');
 assert.equal(delivery(workflowPr,reviewed,{head:'a',findings:[{state:'open'}]},qa).next,'Resolve 1 open finding');

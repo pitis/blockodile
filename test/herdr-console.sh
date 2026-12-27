@@ -68,5 +68,8 @@ echo '{"id":"findings-acme-web-7","kind":"findings","repo":"acme/web","number":7
 echo '{"id":"fix-acme-web-7","kind":"fix","repo":"acme/web","number":7,"sha":"def","status":"done"}' > "$AUTOPILOT_STATE/items/fix-acme-web-7.json"
 echo '{"id":"findings-acme-web-8","kind":"findings","repo":"acme/web","number":8,"sha":"def","status":"done"}' > "$AUTOPILOT_STATE/items/findings-acme-web-8.json"
 installed terminal-context merge acme/web#7 | jq -e '.review.head=="abc" and .review.open==1 and (.review.file|endswith("/findings/acme-web-7.json")) and .review.runs==[{sha:"def",base:"b1",status:"failed",note:"Codex is signed out"}]'
+echo '{"id":"ticket","kind":"ticket","prs":["https://github.com/acme/web/pull/7"]}' > "$AUTOPILOT_STATE/items/ticket.json"
+installed terminal-context merge acme/web#7 | jq -e '.review.screen=={head:"",state:""}'
+installed terminal-context checks acme/web#8 | jq -e '.review.screen==null'
 echo changed >> "$t/lib/terminal-pr"
 if installed terminal-context qa acme/web#7; then exit 1; fi

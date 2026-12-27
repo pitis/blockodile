@@ -24,6 +24,7 @@ provider() {
     "tickets done") echo false ;;
     "tickets show") echo '{"text":"Add search tests"}' ;;
     "tickets start"|"tickets review") : ;;
+    "code pr-head") return 1 ;;
     "code clone-url") echo "$HOME/source" ;;
     *) echo unexpected >> "$HOME/bad"; return 1 ;;
   esac

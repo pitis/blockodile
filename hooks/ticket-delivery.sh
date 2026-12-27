@@ -287,5 +287,6 @@ ticket_resume_publication() (
   fi
   [[ "$url" = "https://github.com/$repo/pull/"* && "${url##*/}" =~ ^[1-9][0-9]*$ ]] || exit 1
   [ "$url" = "https://github.com/$repo/pull/${url##*/}" ] || exit 1
-  put "$id" --arg url "$url" --arg head "$head" '.prs=[$url] | .checkedHead=$head | del(.publication,.verified,.deliverySource)'
+  put "$id" --arg url "$url" --arg head "$head" '.prs=[$url] | .checkedHead=$head |
+    .reviewDraft=(.publication.body | contains("### Open review findings")) | del(.publication,.verified,.deliverySource)'
 )

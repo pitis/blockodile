@@ -105,34 +105,56 @@ export function ticketFlows(data, records, pulls) {
     const current = runs.find((r) => !archived(r));
     if (ticket.status !== 'done' || !ticket.key || pr?.state === 'CLOSED') continue;
     const done = [0];
+    const checked = !!ticket.checkedHead && ticket.checkedHead === pr?.headRefOid;
+    const screen = ticket.screenQA?.[url];
+    const state = screen && screen.head === pr?.headRefOid ? screen.state : null;
+    if (checked) done.push(1);
     if (review?.since || runs.some((r) => r.followup === 'findings')) done.push(1);
     for (const r of runs) {
       if (r.status === 'done' && (!r.sha || !pr || r.sha === pr.headRefOid)) done.push(stageOf(r));
     }
     const failed = qa?.checks?.filter((c) => c.required && c.state !== 'passed') || [];
-    const passed = qa && !qa.in_progress && qa.checks?.length && !failed.length;
+    const running = state === 'running' || qa?.in_progress;
+    const blocked = state === 'failed' || state === 'unavailable';
+    const passed =
+      !running &&
+      !failed.length &&
+      (state
+        ? ['passed', 'skipped'].includes(state)
+        : !checked && !screen && qa?.checks?.some((c) => c.required));
     if (passed) done.push(4);
     if (merged) done.push(5);
     let row = current;
     if (!row) {
       if (!pr && !qa?.in_progress) continue;
-      const reviewed = review?.status === 'done' && (!review.sha || review.sha === pr?.headRefOid);
+      const reviewed =
+        checked ||
+        state ||
+        (review?.status === 'done' && (!review.sha || review.sha === pr?.headRefOid));
       const index = merged || passed ? 5 : qa || reviewed ? 4 : done.includes(2) ? 3 : 1;
       const doing = merged
         ? 'Merged'
-        : qa?.in_progress
-          ? 'Running local QA checks'
-          : failed.length
-            ? 'QA failed · ' + failed.map((c) => c.name).join(', ')
-            : passed
-              ? 'QA passed · Awaiting merge'
-              : pr?.isDraft
-                ? 'Waiting for the PR to be marked ready'
-                : index === 4
-                  ? 'Review complete · Awaiting QA'
-                  : index === 3
-                    ? 'Waiting for re-review'
-                    : 'Waiting for review';
+        : state === 'running'
+          ? 'Running on-screen QA'
+          : blocked
+            ? state === 'failed'
+              ? 'QA failed'
+              : 'QA couldn’t check every point'
+            : qa?.in_progress
+              ? 'Running local QA checks'
+              : failed.length
+                ? 'QA failed · ' + failed.map((c) => c.name).join(', ')
+                : passed
+                  ? state === 'skipped'
+                    ? 'Config only · Awaiting merge'
+                    : 'QA passed · Awaiting merge'
+                  : pr?.isDraft
+                    ? 'Waiting for the PR to be marked ready'
+                    : index === 4
+                      ? 'Review complete · Awaiting QA'
+                      : index === 3
+                        ? 'Waiting for re-review'
+                        : 'Waiting for review';
       row = {
         id: 'workflow-' + ticket.id + '-' + number,
         kind: 'workflow',
@@ -146,9 +168,9 @@ export function ticketFlows(data, records, pulls) {
         doing,
         status: merged
           ? 'done'
-          : qa?.in_progress
+          : running
             ? 'running'
-            : failed.length
+            : blocked || failed.length
               ? 'blocked'
               : 'waiting',
         flow: { labels, index, done, number, key: ticket.key },
@@ -172,13 +194,18 @@ export function delivery(pr, review, report, qa, required) {
   const open =
     report?.head === pr.headRefOid ? report.findings?.filter((f) => f.state === 'open') : null;
   const checks = qa?.head === pr.headRefOid && qa.base === pr.baseRefOid ? qa.checks : null;
-  const verification = !checks?.length
-    ? 'Pending'
-    : qa.in_progress
+  const screen = required?.find((r) => r.name === 'On-screen QA');
+  const missing = required?.some((r) => r.name?.startsWith('QA: ') && r.state !== 'passed');
+  const verification =
+    checks && qa.in_progress
       ? 'Running'
-      : checks.some((c) => c.required && c.state !== 'passed')
+      : missing || checks?.some((c) => c.required && c.state !== 'passed')
         ? 'Check required tests'
-        : 'Passed';
+        : screen && !['passed', 'inapplicable'].includes(screen.state)
+          ? screen.why
+          : screen || checks?.length
+            ? 'Passed'
+            : 'Pending';
   let next = 'Review PR';
   if (pr.isDraft) next = 'Inspect draft in Reviews';
   else if (review && !current) next = 'Review again';
@@ -186,7 +213,7 @@ export function delivery(pr, review, report, qa, required) {
   else if (review && review.status !== 'done') next = 'Check review in Queue';
   else if (open?.length)
     next = 'Resolve ' + open.length + ' open finding' + (open.length === 1 ? '' : 's');
-  else if (review?.status === 'done' && (open || review.kind === 'review'))
+  else if ((review?.status === 'done' && (open || review.kind === 'review')) || (open && screen))
     next =
       verification === 'Passed'
         ? 'Confirm merge in Reviews'
