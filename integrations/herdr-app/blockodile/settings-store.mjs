@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const ensure = (ok, message) => {
@@ -139,8 +139,114 @@ function pairs(value = '') {
   ensure(typeof value === 'string', 'Invalid per-project model settings.');
   return value.split(/\s+/).filter(Boolean);
 }
+function frontmatter(body) {
+  return /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(body.replaceAll('\r\n', '\n'))?.[1] || '';
+}
+
+function flowSources(list) {
+  const values = [];
+  const item = /\s*("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^,'"\s][^,]*?)\s*(?:,|$)/y;
+  const body = list.slice(1, -1).trimEnd();
+  while (item.lastIndex < body.length) {
+    const match = item.exec(body);
+    if (!match) return [];
+    values.push(match[1]);
+  }
+  return values;
+}
+
+// A quote opens a string only at the start of a value, and # a comment only after a space.
+function uncomment(line) {
+  return /^(?:(?<![^\s[,])(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')|(?!(?<!\S)#).)*/.exec(line)[0];
+}
+
+function unquote(s) {
+  if (/^'.*'$/.test(s)) return s.slice(1, -1).replaceAll("''", "'");
+  if (!/^".*"$/.test(s)) return s;
+  try {
+    return JSON.parse(s);
+  } catch {
+    return s.slice(1, -1);
+  }
+}
+
+// AutoWiki writes a flow list. Also accept indented Markdown frontmatter lists.
+function wikiSources(meta) {
+  const list = (/^sources:[ \t]*(.*(?:\n(?:[ \t].*|-[ \t].*|#.*|))*)/m.exec(meta)?.[1] || '')
+    .split('\n')
+    .map(uncomment)
+    .join('\n')
+    .trim();
+  const values =
+    list.startsWith('[') && list.endsWith(']')
+      ? flowSources(list)
+      : list
+          .split('\n')
+          .filter((s) => /^\s*-\s+/.test(s))
+          .map((s) => s.trim().slice(1));
+  return values
+    .map((s) => unquote(s.trim()).replace(/^\.\//, '').replace(/\/$/, ''))
+    .filter(
+      (s) =>
+        s &&
+        !/^[#/]|^[a-z][\w+.-]*:\/\/|[\\\p{Cc}]/iu.test(s) &&
+        !s.split('/').some((p) => !p || p === '.' || p === '..'),
+    );
+}
+
+function wikiFreshness(folder, file, body, index) {
+  const meta = frontmatter(body);
+  const recorded = (s) => {
+    const value = /^generatedCommit:[ \t]*(.*)$/m.exec(s)?.[1];
+    return value && uncomment(value).trim();
+  };
+  const raw = recorded(meta) ?? recorded(frontmatter(index));
+  let commit = /^(['"]?)([a-f0-9]{40})\1$/.exec(raw)?.[2] || null;
+  const unknown = { state: 'unknown', commit, changes: [] };
+  const sources = [...new Set(wikiSources(meta))];
+  if (!commit || !sources.length || sources.length > 500) return unknown;
+  const git = (...args) =>
+    execFileSync('/usr/bin/git', ['-C', folder, ...args], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      env: { ...process.env, GIT_NO_LAZY_FETCH: '1' },
+      timeout: 3000,
+    });
+  try {
+    const head = git('rev-parse', '--verify', 'HEAD').trim();
+    git('merge-base', '--is-ancestor', commit, head);
+    // A page changed after the wiki was generated, as a ticket does with its sources, counts from that change.
+    const page = relative(folder, file);
+    const range = `${commit}..${head}`;
+    commit =
+      git('--literal-pathspecs', 'rev-list', '-1', '--ancestry-path', range, '--', page).trim() ||
+      commit;
+    const changes = git(
+      '--literal-pathspecs',
+      'diff',
+      '--no-ext-diff',
+      '--no-renames',
+      '--name-only',
+      '-z',
+      commit,
+      head,
+      '--',
+      ...sources,
+    )
+      .split('\0')
+      .filter(Boolean);
+    if (changes.length) return { state: 'stale', commit, changes };
+    // ls-tree already matches literal paths and rejects literal pathspec magic on older Git.
+    if (!git('ls-tree', '-z', commit, '--', ...sources)) return unknown;
+    return { state: 'current', commit, changes };
+  } catch {
+    // Shallow checkout, missing objects or a baseline from a different branch.
+    return unknown;
+  }
+}
+
 // Only return a page enumerated inside this checkout. Skip links, including directories.
-function wiki(root, requested) {
+function wiki(folder, root, requested, listOnly) {
   const pages = [];
   let remaining = 5000;
   function collect(dir, prefix, depth) {
@@ -155,12 +261,22 @@ function wiki(root, requested) {
   }
   collect(root, '', 0);
   pages.sort();
+  if (listOnly) return { pages };
   const page = requested || (pages.includes('index.md') ? 'index.md' : pages[0]);
   if (!page) return { pages };
   ensure(pages.includes(page), 'Page unavailable. Open the wiki index to refresh.');
   const file = join(root, page);
   ensure(lstatSync(file).size <= 512 * 1024, 'Wiki page exceeds 512 KB.');
-  return { pages, page, body: readFileSync(file, 'utf8') };
+  const body = readFileSync(file, 'utf8');
+  const index = join(root, 'index.md');
+  let record = '';
+  try {
+    if (page !== 'index.md' && pages.includes('index.md') && lstatSync(index).size <= 512 * 1024)
+      record = readFileSync(index, 'utf8');
+  } catch {
+    // The page still opens. Without a record of its own, its freshness is unknown.
+  }
+  return { pages, page, body, freshness: wikiFreshness(folder, file, body, record) };
 }
 
 const skillBody = `---
@@ -300,14 +416,15 @@ export function settings(req, home = homedir()) {
       dir === '.blockodile/wiki' || parts.every((x) => /^[\w-][\w.-]*$/.test(x)),
       'Invalid wiki folder.',
     );
-    let root = dirname(checkout(req.folder, repo));
+    const folder = dirname(checkout(req.folder, repo));
+    let root = folder;
     for (const part of parts) {
       root = join(root, part);
       const stat = lstatSync(root, { throwIfNoEntry: false });
       if (!stat) return { pages: [] };
       ensure(stat.isDirectory(), 'Expected a regular wiki directory.');
     }
-    return wiki(root, req.page);
+    return wiki(folder, root, req.page, req.listOnly);
   }
   if (section === 'readiness') {
     const saved = read(join(home, '.local/state/blockodile/projects.json')).value;
