@@ -377,6 +377,10 @@ export default class Blockodile extends View {
       ticketFlows(project, records, this.flowPulls || []);
       await stepDetails(project);
       project.items.sort(order);
+      // Without local times the Queue still loads and its actions still work.
+      await annotate(project).catch(() => {
+        project.clock = '';
+      });
     }
     return project;
   }
@@ -662,9 +666,6 @@ export default class Blockodile extends View {
       } finally {
         this.readiness.fresh = false;
         if (this.page === 'Queue' && !this.localProject) {
-          await annotate(this.data).catch(() => {
-            this.data.clock = '';
-          });
           this.limit = await ticketLimit().catch(() => null);
         }
         this.busy = false;

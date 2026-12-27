@@ -765,6 +765,10 @@ Herdr can defer a [[wiki/architecture/autopilot-settings|guarded session change]
 
 Approving another setting during a run works again, and removing the saved session waits like changing it. The approved list holds the session on a line of its own ([[wiki/architecture/autopilot-settings|engine session]], #2).
 
+## [2026-12-27 00:55] fix | Keep Queue times visible during refresh
+
+The [[wiki/architecture/herdr-console|Herdr Queue]] prepares local times before showing new data. A regression test redraws the timeline during that calculation (#139).
+
 ## [2026-12-27 03:20] fix | A started ticket ends in a pull request
 
 8 of 22 ticket runs on the owner's Mac had ended with no pull request. The worker never saw a failed test, and leftover findings threw the work away. Both now lead to a pull request. The Board only adds to the Queue, and Start is there, with no Confirm ([[wiki/architecture/herdr-console|Herdr console]], #128).

@@ -94,6 +94,9 @@ model call a question, so the one-minute check skips it: Refresh or a tick with 
 
 ## Queue timeline (#127)
 
+Queue adds local run times and the **Now** clock before replacing the visible snapshot.
+Redraws during refresh keep the previous times (#139).
+
 Queue opens with the last three finished runs across all days, oldest first. **Now**
 marks current work and items that need attention. **Next** lists queued runs in start
 order. The control above the scrolling list reveals the newest of the earlier runs
