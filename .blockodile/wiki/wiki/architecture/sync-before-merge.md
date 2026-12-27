@@ -67,7 +67,7 @@ which side should win (BLOCKED, after `git merge --abort`). Its text is Autopilo
 it isn't screened. When it ends done, `review_synced` decides about the review:
 
 - The new head only brought the base in (`only_merged`): no new review. It has two parents, the PR's old head and a
-  commit of the base, and its files are the ones `git merge-tree` gives for them, the wiki's `log.md` aside. A review
+  commit GitHub says the base has, and its files are the ones `git merge-tree` gives for them, the wiki's `log.md` aside. A review
   of the old head then stands for the new one, and [[wiki/architecture/qa|on-screen QA]] runs on it.
 - Anything else, a conflict in the code or a repair commit: the review by itself on one of Autopilot's own PRs, else a
   Review now (`queue_findings`).

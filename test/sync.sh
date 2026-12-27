@@ -74,6 +74,10 @@ synced() {
   : > "$screen_qa_ran"
   review_synced acme/web 9
 }
+# GitHub's base, not the clone's origin/main, says the merged commit is the base's.
+synced
+[[ "$(get "$review" .status)" == queued ]]
+export FAKE_GH_AHEAD=0
 synced
 [[ "$(get "$review" .status)" == done && "$(jq -r .head "$f")" == "$FAKE_GH_HEAD" ]]
 grep -q '^screen_qa acme/web 9 ' "$screen_qa_ran"

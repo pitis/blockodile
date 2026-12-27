@@ -4611,19 +4611,19 @@ auto_review() {
 }
 # A sync's new head that only brought the base in: a merge of the PR's old head and a commit of the base, with the
 # files Git's own merge gives. The wiki's log aside, where every change adds its entry. Merged again in an empty
-# repository reading the clone's objects, so nothing a run wrote in the clone's config runs here.
+# repository reading the clone's objects, so nothing a run wrote in the clone's config runs here. A run can move the
+# clone's origin refs too, so GitHub says whether the base has that commit.
 only_merged() (
-  local repo="$1" new="$3" fix clone tip objects scratch merge tree conflicts changed
+  local repo="$1" new="$3" fix clone objects scratch merge tree conflicts changed
   fix="fix-$(id_for "$repo")-$2"; clone="$(repo_base "$repo")"
   [ "$(get "$fix" .followup)" = sync ] && [[ "$new" =~ ^[0-9a-f]{40}$ ]] && valid_checkout "$clone" "$repo" || return 1
-  tip="$(git -C "$clone" rev-parse --verify "refs/remotes/origin/$(get "$fix" .base)" 2>/dev/null)" \
-    && objects="$(git -C "$clone" rev-parse --path-format=absolute --git-path objects)" \
-    && scratch="$(mktemp -d)" || return 1
+  objects="$(git -C "$clone" rev-parse --path-format=absolute --git-path objects)" && scratch="$(mktemp -d)" || return 1
   trap 'rm -rf "$scratch"' EXIT
   git init -q --bare "$scratch" && cd "$scratch" || return 1
   export GIT_ALTERNATE_OBJECT_DIRECTORIES="$objects"
   read -ra merge < <(git rev-list --parents -n 1 "$new" 2>/dev/null)
-  [ "${#merge[@]}" = 3 ] && [ "${merge[1]}" = "$(get "$fix" .sha)" ] && git merge-base --is-ancestor "${merge[2]}" "$tip" || return 1
+  [ "${#merge[@]}" = 3 ] && [ "${merge[1]}" = "$(get "$fix" .sha)" ] || return 1
+  provider code pr-behind "$repo" "$2" "${merge[2]}" "$(get "$fix" .base)" 2>>"$STATE/autopilot.log" | jq -e '.ahead == 0' >/dev/null || return 1
   # 1 is a merge with conflicts: its tree still comes first, then the files.
   tree="$(git merge-tree --write-tree --name-only --no-messages "${merge[1]}" "${merge[2]}")" || [ "$?" = 1 ] || return 1
   conflicts="$(sed 1d <<<"$tree")"; tree="${tree%%$'\n'*}"
