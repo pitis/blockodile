@@ -332,7 +332,9 @@ hook) cat >/dev/null;;
       writeFileSync(join(root,'notes/index.md'),'Use '+other);
       const scope = {folder:root,repo:'example/'+color,wikiDirByRepo:'example/'+color+'=notes'};
       assert.equal(request('wiki',scope).revision,revision);
+      // Claude finds its login in the macOS keychain by USER.
       writeFileSync(join(home,'.local/bin',provider),`#!/bin/sh
+[ "$USER" = "$(id -un)" ] || exit 1
 case " $* " in *" --sandbox read-only "*" --model test-model "*|*" --tools  "*) ;; *) exit 1;; esac
 input=$(cat)
 case "$input" in *"Use ${other}"*) exit 1;; *Uncited*) echo "Use ${color}"; exit;; *Unknown*) echo "Insufficient evidence."; exit;; esac

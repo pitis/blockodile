@@ -15,7 +15,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, userInfo } from 'node:os';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -431,7 +431,13 @@ function askWiki(folder, dir, req, home) {
       missing,
     }),
   ].join('\n');
-  const env = { HOME: home, PATH: process.env.PATH, BLOCKODILE_RUN: 'wiki-question' };
+  // Without USER, Claude can't find its login in the macOS keychain.
+  const env = {
+    HOME: home,
+    USER: userInfo().username,
+    PATH: process.env.PATH,
+    BLOCKODILE_RUN: 'wiki-question',
+  };
   const claude = provider === 'claude';
   const check = spawnSync(cli, ['hook', claude ? 'claude-code' : 'codex', 'UserPromptSubmit'], {
     env,
