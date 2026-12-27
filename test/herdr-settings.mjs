@@ -263,7 +263,8 @@ try {
   writeFileSync(join(folder,"docs/names/owner's.md"),'changed');
   git('commit','-qam','names changed');
   for(const sources of ["['docs/names/owner''s.md', source.js]",'["docs/names/owner\\u0027s.md", source.js]',
-    "[docs/names/owner's.md, source.js] # it's [both]","# all\n  - docs/names/owner's.md # it's one\n  - source.js"]) {
+    "[docs/names/owner's.md, source.js] # it's [both]","# all\n  - docs/names/owner's.md # it's one\n  - source.js",
+    "\n  - source.js\n\n  - docs/names/owner's.md","\n- source.js\n# both\n- docs/names/owner's.md\ntitle: x"]) {
     writeFileSync(pageFile,`---\nsources: ${sources}\n---\n`);
     assert.deepEqual(freshness(),{state:'stale',commit:names,changes:["docs/names/owner's.md"]},sources);
   }

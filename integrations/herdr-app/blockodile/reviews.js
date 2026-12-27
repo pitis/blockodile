@@ -262,9 +262,8 @@ export function wikiPages({ pr, files }, wikiDirByRepo) {
   const page = (path) => path?.startsWith(root) && path.endsWith('.md') && path.slice(root.length);
   const pages = new Map();
   files.forEach((file, i) => {
-    const current = page(file.filename);
-    const path = current || page(file.previous_filename);
-    if (path) pages.set(i, { path, removed: !current || file.status === 'removed' });
+    const path = page(file.filename) || page(file.previous_filename);
+    if (path) pages.set(i, path);
   });
   return pages;
 }
@@ -315,23 +314,17 @@ function diff(panel, { t, text, line, button, click }, pages) {
   );
   const page = pages.get(panel.fileIndex);
   if (page) {
-    const { pr } = panel.review;
-    const { removed } = page;
-    const revision = removed ? pr.baseRefOid : pr.headRefOid;
-    const path = (removed && file.previous_filename ? file.previous_filename : file.filename)
-      .split('/')
-      .map(encodeURIComponent)
-      .join('/');
     header.child(
-      button('wiki-revision', removed ? 'Base page' : 'PR page', (cx) =>
-        cx.open_url('https://github.com/' + pr.repo + '/blob/' + revision + '/' + path),
+      // GitHub's own link: the PR's version, or for a removed page the one its diff starts from.
+      button('wiki-revision', file.status === 'removed' ? 'Base page' : 'PR page', (cx) =>
+        cx.open_url(file.blob_url),
       ),
     );
-    if (panel.review.localPages?.has(page.path))
+    if (panel.review.localPages?.has(page))
       header.child(
         button('wiki-local', 'Local Wiki', (cx) => {
           if (panel.busy || panel.pending) return;
-          panel.wiki.page = page.path;
+          panel.wiki.page = page;
           panel.visit(cx, 'Wiki');
         }),
       );

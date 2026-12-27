@@ -353,7 +353,7 @@ assert.ok(!buttons.has('section-Wiki'));
 panel.data.wikiDirByRepo='one/a=old one/a=docs/notes';
 const wikiGh = panel.gh;
 const wikiFiles = ['docs/notes-other/page.md','docs/notes/page.md','docs/notes/new.md','docs/notes/gone.md'].map(filename =>
-  ({filename,patch:'@@ -1 +1 @@\n-old\n+new',status:'modified',additions:1,deletions:1}));
+  ({filename,patch:'@@ -1 +1 @@\n-old\n+new',status:'modified',additions:1,deletions:1,blob_url:'https://github.com/one/a/blob/sha/'+filename}));
 wikiFiles[2].status='added';
 wikiFiles[3].status='removed';
 panel.gh = async args => args.at(-1).includes('/files?') ? [wikiFiles] : wikiGh(args);
@@ -371,13 +371,13 @@ assert.ok(buttons.has('wiki-local'));
 let openedPage;
 cx.open_url = url => { openedPage = url; };
 await click('wiki-revision');
-assert.equal(openedPage, 'https://github.com/one/a/blob/' + pr.headRefOid + '/docs/notes/page.md');
+assert.equal(openedPage, wikiFiles[1].blob_url);
 for (const i of [2,3]) {
   await click('file-'+i);
   buttons.clear(); panel.render(cx);
   assert.ok(!buttons.has('wiki-local'));
   await click('wiki-revision');
-  assert.equal(openedPage,'https://github.com/one/a/blob/'+(i===2?pr.headRefOid:pr.baseRefOid)+'/'+wikiFiles[i].filename);
+  assert.equal(openedPage,wikiFiles[i].blob_url);
 }
 panel.gh = wikiGh;
 delete globalThis.store;

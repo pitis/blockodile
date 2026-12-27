@@ -172,7 +172,7 @@ function unquote(s) {
 
 // AutoWiki writes a flow list. Also accept indented Markdown frontmatter lists.
 function wikiSources(meta) {
-  const list = (/^sources:[ \t]*(.*(?:\n[ \t]+.*)*)/m.exec(meta)?.[1] || '')
+  const list = (/^sources:[ \t]*(.*(?:\n(?:[ \t].*|-[ \t].*|#.*|))*)/m.exec(meta)?.[1] || '')
     .split('\n')
     .map(uncomment)
     .join('\n')
