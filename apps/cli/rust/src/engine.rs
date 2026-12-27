@@ -169,7 +169,9 @@ fn move_in(from: &str) -> Result<(), String> {
         (from.join("automations"), folder.join("automations")),
     ] {
         if theirs.exists() {
-            merge(&theirs, &yours)?;
+            // The folder itself may be a link: what it leads to is copied.
+            let real = fs::canonicalize(&theirs).map_err(failed(&theirs))?;
+            merge(&real, &yours)?;
             out(&format!(
                 "copied {} into {} (what was there is kept)\n",
                 theirs.display(),

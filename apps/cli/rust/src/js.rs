@@ -28,7 +28,7 @@ impl Re {
     /// `pattern` is one of ours, tested as it stands: a bad one is a bug the hook fails closed on.
     #[expect(
         clippy::expect_used,
-        reason = "constant patterns, all compiled by a test"
+        reason = "constant patterns: a bad one shows the first time its line runs"
     )]
     pub fn new(pattern: &str, flags: &str) -> Self {
         Self(regress::Regex::with_flags(pattern, flags).expect("a valid pattern"))

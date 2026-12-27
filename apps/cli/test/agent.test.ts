@@ -6,6 +6,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -47,6 +48,26 @@ afterEach(() => {
   delete process.env.FAKE_ENGINE_LOG;
   delete process.env.FAKE_RC;
   process.env.HOME = saved.home;
+});
+
+it('an unknown command prints the help and exits 1', () => {
+  const { code, out, err } = run(['deploy']);
+  expect([code, out]).toEqual([1, '']);
+  expect(err).toContain('blockodile: unknown command "deploy"\n\n');
+  expect(err).toContain('apply');
+});
+
+it('moves in a state folder that is a link, into one that is there already', () => {
+  installEngine();
+  const old = join(root, 'linked');
+  mkdirSync(join(root, 'real-state'), { recursive: true });
+  mkdirSync(old);
+  writeFileSync(join(root, 'real-state/kept.json'), 'mine');
+  symlinkSync(join(root, 'real-state'), join(old, '.state'));
+  const state = join(process.env.HOME!, '.local/state/blockodile');
+  mkdirSync(state, { recursive: true });
+  expect(agentSetup(['install', '--from', old]).code).toBe(0);
+  expect(readFileSync(join(state, 'kept.json'), 'utf8')).toBe('mine');
 });
 
 it("runs the installed engine's own command, by argv", () => {

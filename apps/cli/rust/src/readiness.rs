@@ -5,7 +5,6 @@
 
 use crate::js::{self, Re, re};
 use crate::json::{parse_json, str_of};
-use crate::places::set;
 use crate::project::{PROCESSES, config, process_path};
 use crate::run::{Broken, ask};
 use serde_json::{Value, json};
@@ -1442,8 +1441,8 @@ pub fn setup_evidence(dir: &str) -> Result<Evidence, String> {
         ("Gemfile", "bundler"),
     ];
     let repo = Repo::new(dir, MAX_FILES, MAX_BYTES)?;
-    let state = set("AUTOPILOT_STATE").unwrap_or_default();
-    let report = score(&repo, &Path::new(&state).join("usage.jsonl"))?;
+    // The project alone: a plan of its files says nothing of this Mac's runs.
+    let report = score(&repo, Path::new(""))?;
     let mut sources = vec![format!(
         "Readiness · Level {} · {}",
         report["level"],

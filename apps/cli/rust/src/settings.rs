@@ -339,6 +339,12 @@ fn inspect_skill(provider: &str) -> Value {
     row
 }
 
+/// `check` just before: an edit made since it was read is never deleted.
+fn remove(path: &Path, check: impl FnOnce() -> Result<()>) -> Result<()> {
+    check()?;
+    fs::remove_file(path).map_err(at(path))
+}
+
 fn skills(req: &Value) -> Result<Value> {
     ensure(
         str_of(req, "scope") == "local",
@@ -371,8 +377,7 @@ fn skills(req: &Value) -> Result<Value> {
     };
     match action {
         "Remove" => {
-            check()?;
-            fs::remove_file(path).map_err(at(path))?;
+            remove(path, check)?;
         }
         "Install" => {
             let folder = path.parent().unwrap_or(Path::new("/"));
@@ -900,4 +905,22 @@ pub fn chat_provider(repo: &str) -> Result<(String, String)> {
         "Invalid Chat provider.",
     )?;
     Ok((provider.into(), str_of(chat, "model").into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_changed_since_it_was_read_is_never_removed() {
+        let file = std::env::temp_dir().join(format!("blockodile-remove-{}", std::process::id()));
+        assert!(fs::write(&file, "yours").is_ok());
+        assert_eq!(
+            remove(&file, || Err("changed".into())),
+            Err("changed".into())
+        );
+        assert!(file.exists());
+        assert_eq!(remove(&file, || Ok(())), Ok(()));
+        assert!(!file.exists());
+    }
 }

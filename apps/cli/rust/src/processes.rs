@@ -5,10 +5,11 @@ use crate::json::{Shape, parse_json, pretty, str_of, stringify};
 use crate::project::{PROCESSES, config, process_path};
 use crate::readiness::{Evidence, git, repository_top, setup_evidence};
 use crate::run::{ask, err, hex, out, random_name, sha256};
+use crate::settings::{at, lstat};
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 use std::collections::HashMap;
-use std::fs::{self, Metadata};
+use std::fs;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::Command;
@@ -55,15 +56,6 @@ fn text_in<'t>(all: &'t mut Templates, path: &str) -> &'t mut String {
 
 fn is_template(path: &str) -> bool {
     re!(r"^(skills|automations)\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}\.md$").test(path)
-}
-
-fn lstat(path: &Path) -> Option<Metadata> {
-    fs::symlink_metadata(path).ok()
-}
-
-fn at<E: std::fmt::Display>(path: &Path) -> impl FnOnce(E) -> String {
-    let path = path.display().to_string();
-    move |e| format!("{path}: {e}")
 }
 
 fn catalog(folder: &Path) -> Result<Vec<String>> {

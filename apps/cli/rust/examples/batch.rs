@@ -10,7 +10,7 @@ use blockodile::hook::decide_both;
 use blockodile::host::{Engine, handle};
 use blockodile::js::{Result, Stop};
 use blockodile::json::{Object, parse_json};
-use blockodile::local::{clean_run_tag, local_rules, read_local_rules, with_local};
+use blockodile::local::{local_rules, read_local_rules, state_dir, with_local};
 use blockodile::minimatch::matches_glob;
 use blockodile::policy::{
     Decision, Policy, Verdict, Word, evaluate_command, evaluate_file, evaluate_mcp, evaluate_model,
@@ -278,7 +278,6 @@ fn call(name: &str, args: &[Value]) -> Result<Value> {
                 "headless": n.headless,
             }))
         }
-        "canAsk" => agent(arg(0))?.can_ask(text(1)).into(),
         "respond" => {
             let o = arg(2);
             let o = Outcome {
@@ -297,7 +296,7 @@ fn call(name: &str, args: &[Value]) -> Result<Value> {
                 local_rules(arg(1)).map_err(|(at, why)| Stop::Error(format!("{at}: {why}")))?;
             policy_json(&with_local(&policy(arg(0)), &local))
         }
-        "cleanRunTag" => clean_run_tag(text(0)).into(),
+        "stateDir" => state_dir()?.to_string_lossy().into(),
         "findSecrets" => {
             // JavaScript counts UTF-16 units. In order, from the last place on: there may be thousands.
             let (mut at, mut count) = (0, 0);

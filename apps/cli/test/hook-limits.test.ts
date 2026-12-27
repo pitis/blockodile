@@ -215,8 +215,8 @@ describe('the Rust hook ends with 2, whatever goes wrong', () => {
 });
 
 it('the log keeps its last 1,000 lines once past 1,100', () => {
-  const line = JSON.stringify({ at: 'x', kind: 'command' });
-  writeFileSync(paths().decisions, `${line}\n`.repeat(1100));
+  const lines = Array.from({ length: 1100 }, (_, n) => `${JSON.stringify({ rule: `r${n}` })}\n`);
+  writeFileSync(paths().decisions, lines.join(''));
   writeFileSync(paths().rules, JSON.stringify({ commands: { block: ['ls'] } }));
   const r = spawnSync(built('blockodile'), ['hook', 'claude-code', 'PreToolUse'], {
     input: bash('ls'),
@@ -225,5 +225,6 @@ it('the log keeps its last 1,000 lines once past 1,100', () => {
   expect(r.status).toBe(0);
   const log = readLog();
   expect(log).toHaveLength(1000);
+  expect(log[0]).toEqual({ rule: 'r101' });
   expect(log.at(-1)).toMatchObject({ kind: 'command', decision: 'block', rule: 'local:ls' });
 });

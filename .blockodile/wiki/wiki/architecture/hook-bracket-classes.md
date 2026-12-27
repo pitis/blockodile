@@ -4,14 +4,14 @@ project: blockodile
 tags: [cli, hooks, globs, traps]
 created: 2026-12-13
 updated: 2026-12-27
-sources: [apps/cli/rust/src/evaluate.rs, apps/cli/test/evaluate.test.ts, apps/cli/rust/src/shell.rs]
+sources: [apps/cli/rust/src/glob.rs, apps/cli/rust/src/evaluate.rs, apps/cli/test/evaluate.test.ts, apps/cli/rust/src/shell.rs]
 ---
 
 # How the hook reads a bracket class
 
 The hook judges every word of a command as a possible file pattern
 ([[wiki/architecture/cli|CLI and agent hooks]]). A word with a bracket class (`[…]`) names
-different files in different readers, so `widen_classes` in `evaluate.rs` reads it every way a
+different files in different readers, so `widen_classes` in `glob.rs` reads it every way a
 reader may, each class the matchers could take differently turned into `?` (a superset), and each
 reading is judged like any glob (#18, #23). Each line below was checked in zsh 5.9, bash 5.3,
 /bin/bash 3.2, macOS `find` and git 2.54.

@@ -12,6 +12,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -276,6 +277,40 @@ it.each([
     expect(readFileSync(bundle, 'utf8')).toBe('mine');
   },
 );
+
+it('an upgrade puts back the file its Node had replaced', () => {
+  const node = join(dir(), 'node');
+  mkdirSync(dir(), { recursive: true });
+  writeFileSync(node, 'old');
+  writeFileSync(`${node}.bak`, 'yours');
+  const files = [{ path: node, sha256: sha('old'), backup: `${node}.bak` }];
+  writeFileSync(join(dir(), 'applied.json'), JSON.stringify({ files }));
+  expect(run()).toBe(0);
+  expect(out).toContain(`restored ${node}`);
+  expect(readFileSync(node, 'utf8')).toBe('yours');
+});
+
+it('an upgrade that stops halfway leaves the old engine what it knows its install by', () => {
+  const bundle = join(lib(), 'blockodile.mjs');
+  mkdirSync(join(lib(), 'agent'), { recursive: true });
+  writeFileSync(bundle, 'old');
+  symlinkSync('/nowhere', join(lib(), 'agent/autopilot.sh'));
+  const files = [{ path: bundle, sha256: sha('old') }];
+  writeFileSync(join(dir(), 'applied.json'), JSON.stringify({ files }));
+  const repo = join(root, 'repo');
+  program = buildIn(repo);
+  writeFileSync(join(repo, 'autopilot.sh'), '#!/bin/sh\n');
+  expect(run()).toBe(1);
+  expect(err).toContain('it is a symlink');
+  expect(existsSync(bundle)).toBe(true);
+  unlinkSync(join(lib(), 'agent/autopilot.sh'));
+  mkdirSync(join(repo, 'hooks'), { mode: 0 });
+  expect(run()).toBe(1);
+  expect(err).toContain(join(repo, 'hooks'));
+  chmodSync(join(repo, 'hooks'), 0o755);
+  expect([run(), err]).toEqual([0, '']);
+  expect(existsSync(bundle)).toBe(false);
+});
 
 it('--unlock removes a file that had no original', () => {
   lock();

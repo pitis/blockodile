@@ -112,7 +112,7 @@ to `apply` exits 1.
    twice, not merged once, so the message names whose rule decided. A file that can't be read
    fails closed.
 7. `adapter.respond` prints the answer. allow and warn print nothing and exit 0, so the agent's
-   own confirmation still runs; **Cursor is the exception**: with `fail_closed`, no output
+   own confirmation still runs; **Cursor is the exception**: with `failClosed`, no output
    blocks, so it answers an explicit `{permission:"allow"}`.
 8. Every non-allow decision is a line in `decisions.jsonl` (`local.rs`), and so is a hook
    error: when, the
@@ -143,7 +143,7 @@ to `apply` exits 1.
   `merge_into`): Claude Code `~/.claude/settings.json` (and `disableAllHooks: true` taken out,
   said as `turned disableAllHooks off in <path>`), Codex `~/.codex/hooks.json` (Codex runs it
   only once you trust it in `/hooks`: `apply` says so), Gemini CLI `~/.gemini/settings.json`
-  (timeout in ms), Cursor `~/.cursor/hooks.json` (flat, `fail_closed`). Ours are found by their
+  (timeout in ms), Cursor `~/.cursor/hooks.json` (flat, `failClosed`). Ours are found by their
   command (`is_ours`: `blockodile hook <agent> `, from any install folder), so a re-apply replaces
   them and `--off` takes out only them, never the file. A file that isn't a JSON object, or whose
   hooks aren't in a known shape, is left as it is (`not changed <path>: …`); a symlinked one

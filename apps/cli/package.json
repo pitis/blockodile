@@ -9,7 +9,7 @@
     "build": "make -C ../.. build-cli",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint .",
-    "test": "(cd rust && cargo build --release --locked --bins --examples) && vitest run --testTimeout=30000"
+    "test": "(cd rust && CARGO_TARGET_DIR=target cargo build --release --locked --bins --examples) && vitest run --testTimeout=30000"
   },
   "devDependencies": {
     "@blockodile/core": "workspace:*",

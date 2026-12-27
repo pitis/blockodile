@@ -47,19 +47,27 @@ export function readLog(): Record<string, unknown>[] {
     .map((l) => JSON.parse(l));
 }
 
-/** One function's answer. Its error is thrown. */
+/** What each function answers, each asked as `[name, ...args]`. An error is thrown. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- each caller below names its type
-export function call(name: string, ...args: unknown[]): any {
+export function calls(jobs: [name: string, ...args: unknown[]][]): any[] {
   const r = spawnSync(built('examples/batch'), {
-    input: JSON.stringify([name, ...args]) + '\n',
+    input: jobs.map((job) => JSON.stringify(job) + '\n').join(''),
     encoding: 'utf8',
     maxBuffer: 2 ** 28,
   });
-  if (r.status !== 0) throw new Error(`${name}: ${r.error ?? r.signal ?? r.stderr}`);
-  const answer = JSON.parse(r.stdout) as { ok: unknown } | { error: string };
-  if ('error' in answer) throw new Error(answer.error);
-  return answer.ok;
+  if (r.status !== 0) throw new Error(`${jobs[0]?.[0]}: ${r.error ?? r.signal ?? r.stderr}`);
+  return r.stdout
+    .trimEnd()
+    .split('\n')
+    .map((line) => {
+      const answer = JSON.parse(line) as { ok: unknown } | { error: string };
+      if ('error' in answer) throw new Error(answer.error);
+      return answer.ok;
+    });
 }
+/** One function's answer. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- as above
+export const call = (name: string, ...args: unknown[]): any => calls([[name, ...args]])[0];
 
 // ---- what its functions take and give ----
 
@@ -67,14 +75,10 @@ export type Env = Record<string, string | undefined>;
 export type Decision = 'allow' | 'ask' | 'warn' | 'block';
 export type Verdict = { decision: Decision; rule: string | null };
 export type Policy = {
-  version: 1;
-  sites: { approved: string[]; blockOtherAi: boolean };
   agents: {
     models: string[];
     mcp: { allow: string[]; block: string[] };
     commands: { block: string[]; ask: string[] };
-    noBypass: boolean;
-    lockHooks: boolean;
     protectedFiles: string[];
     unattended: { ask: 'block' | 'warn' };
   };
@@ -82,14 +86,10 @@ export type Policy = {
 };
 /** What the hook applies: this Mac's rules come on top. */
 export const DEFAULT_POLICY: Policy = {
-  version: 1,
-  sites: { approved: [], blockOtherAi: false },
   agents: {
     models: [],
     mcp: { allow: [], block: [] },
     commands: { block: [], ask: [] },
-    noBypass: false,
-    lockHooks: false,
     protectedFiles: [],
     unattended: { ask: 'block' },
   },

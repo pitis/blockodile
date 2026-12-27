@@ -4,6 +4,7 @@ import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  call,
   decideJob,
   DEFAULT_POLICY,
   readLog as logged,
@@ -90,6 +91,16 @@ describe('hook: the home it protects', () => {
     expect(JSON.parse(out.stdout).hookSpecificOutput.permissionDecision).toBe('deny');
   });
 
+  it('is where its rules and log are, whatever $HOME says', () => {
+    const { HOME, BLOCKODILE_HOME } = process.env;
+    delete process.env.BLOCKODILE_HOME;
+    process.env.HOME = '/nowhere';
+    try {
+      expect(call('stateDir')).toBe(`${userInfo().homedir}/.blockodile`);
+    } finally {
+      Object.assign(process.env, { HOME, BLOCKODILE_HOME });
+    }
+  });
   it('is the passwd entry, not $HOME (an agent can set env through project settings)', () => {
     const env = { ...interactive, HOME: '/nowhere' };
     hook(bash(`cat ${userInfo().homedir}/.blockodile/rules.json`), { env });

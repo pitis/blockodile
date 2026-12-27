@@ -68,7 +68,7 @@ characters, secrets masked, empty is none.
   `evaluate_file`. `with_local` (`local.rs`) adds `rules.json`, trimmed and deduped.
   - Command rules match each segment's head raw, or with wrappers unwrapped (`sudo command env
     exec nohup time nice` and more, options that take a value included) and shell keywords
-    skipped. `COMMAND_WRAPPERS` includes zsh's precommand modifiers (`noglob`, `nocorrect`, `-`),
+    skipped. `is_wrapper` knows zsh's precommand modifiers (`noglob`, `nocorrect`, `-`),
     `coproc`, `builtin` and `repeat N`. The CLI's shell parser uses it too.
   - A word known only at run time is a sentinel (`RUN_TIME_WORD`, `RUN_TIME_WORDS`). A rule that
     matches only through one asks, never blocks or allows. `is_rule_ask` tells an ask rule matched

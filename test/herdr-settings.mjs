@@ -14,8 +14,9 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const cli = new URL('../apps/cli/dist/blockodile', import.meta.url).pathname;
+const cli = fileURLToPath(new URL('../apps/cli/dist/blockodile', import.meta.url));
 /** What Herdr runs for its settings: the answer is JSON, a refusal is on stderr. */
 function settings(request, home) {
   const env = { ...process.env, HOME: home };

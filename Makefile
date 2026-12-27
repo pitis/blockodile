@@ -32,7 +32,8 @@ check-rust-cli:
 
 .PHONY: check-rust-cli build-cli build-terminal install-terminal install-herdr-app terminal herdr-app
 # Never over the old file: macOS ends a program whose file changes under it.
-put = mkdir -p apps/cli/dist && cp $(1) apps/cli/dist/.new-$(notdir $(1)) && mv -f apps/cli/dist/.new-$(notdir $(1)) apps/cli/dist/$(notdir $(1))
+# By a name of its own: `check` builds twice at once.
+put = mkdir -p apps/cli/dist && new=apps/cli/dist/.new-$$$$ && cp $(1) $$new && mv -f $$new apps/cli/dist/$(notdir $(1))
 
 build-cli:
 	cd apps/cli/rust && CARGO_TARGET_DIR=target cargo build --locked --release
@@ -47,8 +48,9 @@ build-terminal: build-cli
 install-terminal:
 	apps/cli/dist/blockodile apply
 
+# A tab that is installed goes with its CLI: an older one's settings run the Node this takes out.
 terminal: build-terminal
-	$(MAKE) install-terminal
+	if [ -d "$(HERDR_MOD_DIR)" ]; then $(MAKE) install-herdr-app; else $(MAKE) install-terminal; fi
 
 HERDR_MOD_DIR ?= $(HOME)/.config/herdr-app/mods/blockodile
 herdr-app: build-terminal

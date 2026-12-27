@@ -29,7 +29,8 @@ Node) are the command `blockodile settings <json>`.
 
 `apps/cli/test` runs the built program, as an agent, Chrome, Herdr or you would. Where a test asks one
 function (a parser, an agent's answer), it goes through `examples/batch.rs`, which isn't shipped.
-What only the inside can show (root's folders, the read limits) is in `cargo test`.
+What only the inside can show (root's folders, the read limits) is in `cargo test`. `glob.test.ts` holds
+`minimatch.rs` to the matcher in the Node that runs it.
 
 Before the TypeScript was removed, both were run on the same input: the hook's own tests and 4,000 made-up calls
 a round with no difference, 4,080 random `readiness` and `processes` runs, and 126 sequences of

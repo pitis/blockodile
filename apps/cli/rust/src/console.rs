@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 type Result<T> = std::result::Result<T, String>;
@@ -371,14 +372,36 @@ fn action(args: &[String]) -> Result<i32> {
 /// The terminal with each key read as it is typed, until this is dropped.
 struct Keys(libc::termios);
 
+/// The terminal's modes before the first prompt, for a signal that ends the program.
+static BEFORE: OnceLock<libc::termios> = OnceLock::new();
+
+extern "C" fn ended(signal: libc::c_int) {
+    // SAFETY: all of it may be called in a signal handler. The signal's own action is back by now
+    // (`SA_RESETHAND`), so raising it again ends the program as it would have.
+    unsafe {
+        if let Some(before) = BEFORE.get() {
+            libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, before);
+        }
+        libc::raise(signal);
+    }
+}
+
 impl Keys {
     fn new() -> Option<Self> {
-        // SAFETY: a zeroed `termios` is a valid one to be written over; both calls only read and set the
-        // terminal's modes.
+        // SAFETY: a zeroed `termios` and `sigaction` are valid ones to be written over; the calls only read
+        // and set the terminal's modes, and `ended` is safe in a handler.
         unsafe {
             let mut before: libc::termios = std::mem::zeroed();
             if libc::tcgetattr(libc::STDIN_FILENO, &raw mut before) != 0 {
                 return None;
+            }
+            if BEFORE.set(before).is_ok() {
+                for signal in [libc::SIGTERM, libc::SIGHUP] {
+                    let mut action: libc::sigaction = std::mem::zeroed();
+                    action.sa_sigaction = ended as *const () as usize;
+                    action.sa_flags = libc::SA_RESETHAND;
+                    libc::sigaction(signal, &raw const action, std::ptr::null_mut());
+                }
             }
             let mut raw = before;
             raw.c_lflag &= !(libc::ICANON | libc::ECHO | libc::ISIG | libc::IEXTEN);
@@ -785,5 +808,22 @@ mod tests {
             assert!(args(bad).is_err(), "{bad}");
         }
         assert_eq!(args("show  x"), Ok("show|x".into()));
+        let odd = [Target::Id("bad\nvalue".into())];
+        assert!(line_args("show @1", &odd).is_err());
+    }
+
+    #[test]
+    fn a_build_is_estimated_from_what_is_there() -> std::io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("blockodile-space-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let space = || build_space(&dir.to_string_lossy(), false);
+        assert!(space()["available"].as_u64() > Some(0));
+        assert!(space()["estimated"].is_null());
+        std::fs::create_dir(dir.join("target"))?;
+        std::fs::write(dir.join("target/a"), [1; 9000])?;
+        assert!(space()["estimated"].as_u64() >= Some(9000));
+        std::fs::remove_dir_all(&dir)?;
+        assert_eq!(space(), json!({"available": null, "estimated": null}));
+        Ok(())
     }
 }

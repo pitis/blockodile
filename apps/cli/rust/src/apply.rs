@@ -11,6 +11,7 @@ use crate::places::{
     user_dir, user_home,
 };
 use crate::run::{ask, err, hand_over, out, sha256};
+use crate::settings::{at, lstat};
 use crate::time::now_millis;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -72,21 +73,12 @@ fn read_record(path: &Path) -> Option<Vec<Entry>> {
     Some(files.iter().filter_map(Entry::read).collect())
 }
 
-fn lstat(path: &Path) -> Option<Metadata> {
-    fs::symlink_metadata(path).ok()
-}
-
 fn is_file(path: &Path) -> bool {
     lstat(path).is_some_and(|m| m.is_file())
 }
 
 fn hash(path: &Path) -> Result<String> {
     fs::read(path).map(sha256).map_err(at(path))
-}
-
-fn at<E: std::fmt::Display>(path: &Path) -> impl FnOnce(E) -> String {
-    let path = path.display().to_string();
-    move |e| format!("{path}: {e}")
 }
 
 // ---- what is installed ----
@@ -107,23 +99,26 @@ fn myself() -> Result<PathBuf> {
 /// through a symlink: anything running as you can plant a link in the repo, and the guards would hash what
 /// it points at. shortcut: a link swapped in between this walk and the read isn't caught; read through an
 /// fd opened with O_NOFOLLOW if someone installs from a repo others can write to.
-fn engine_files(program: &Path) -> Vec<(PathBuf, PathBuf)> {
-    fn walk(root: &Path, dir: &Path, found: &mut Vec<PathBuf>) {
+fn engine_files(program: &Path) -> Result<Vec<(PathBuf, PathBuf)>> {
+    fn walk(root: &Path, dir: &Path, found: &mut Vec<PathBuf>) -> Result<()> {
         let full = root.join(dir);
         if !lstat(&full).is_some_and(|m| m.is_dir()) {
-            return;
+            return Ok(());
         }
-        for entry in fs::read_dir(&full).into_iter().flatten().flatten() {
+        for entry in fs::read_dir(&full).map_err(at(&full))? {
+            let entry = entry.map_err(at(&full))?;
             let path = dir.join(entry.file_name());
-            match entry.file_type() {
-                Ok(kind) if kind.is_dir() => walk(root, &path, found),
-                Ok(kind) if kind.is_file() => found.push(path),
-                _ => {}
+            let kind = entry.file_type().map_err(at(&entry.path()))?;
+            if kind.is_dir() {
+                walk(root, &path, found)?;
+            } else if kind.is_file() {
+                found.push(path);
             }
         }
+        Ok(())
     }
     let Some(dir) = program.parent() else {
-        return vec![];
+        return Ok(vec![]);
     };
     let repo = dir.ancestors().nth(3).map(Path::to_path_buf);
     let from = [Some(dir.join("agent")), repo]
@@ -131,24 +126,24 @@ fn engine_files(program: &Path) -> Vec<(PathBuf, PathBuf)> {
         .flatten()
         .find(|d| d.join("autopilot.sh").exists());
     let Some(from) = from.filter(|d| is_file(&d.join("autopilot.sh"))) else {
-        return vec![];
+        return Ok(vec![]);
     };
     let mut files = vec![PathBuf::from("autopilot.sh")];
     if is_file(&from.join("config.example.env")) {
         files.push("config.example.env".into());
     }
-    walk(&from, Path::new("hooks"), &mut files);
-    walk(&from, Path::new("prompts"), &mut files);
+    walk(&from, Path::new("hooks"), &mut files)?;
+    walk(&from, Path::new("prompts"), &mut files)?;
     let mut providers = vec![];
-    walk(&from, Path::new("providers"), &mut providers);
+    walk(&from, Path::new("providers"), &mut providers)?;
     providers.retain(|f| f.extension().is_some_and(|e| e == "sh" || e == "md"));
     files.extend(providers);
     files.sort();
-    files
+    Ok(files
         .into_iter()
         .map(|rel| (from.join(&rel), rel))
         .map(|(abs, rel)| (rel, abs))
-        .collect()
+        .collect())
 }
 
 /// The Lock (`sudo blockodile apply --lock`): `locked`, its managed hook is in place as apply writes it;
@@ -351,17 +346,22 @@ impl Writer {
         Ok(())
     }
 
-    /// Takes out a file of an older layout, only as we wrote it.
-    fn retire(&mut self, file: &Path) {
-        let Some(entry) = self.before.get(file) else {
-            return;
-        };
-        if is_file(file) && hash(file).ok() == entry.sha256 && fs::remove_file(file).is_ok() {
-            out(&format!("removed {}\n", file.display()));
+    /// Takes out what an install from before the CLI was one program had: a copy of Node and a bundle, only
+    /// as we wrote them. Last: the old engine knows by the bundle that it is installed, so it stays
+    /// until nothing of that engine is left.
+    fn retire_node(&mut self, at_dir: &Path) -> Result<()> {
+        for file in ["node", "lib/blockodile.mjs"].map(|f| at_dir.join(f)) {
+            let Some(entry) = self.before.get(&file) else {
+                continue;
+            };
+            if is_file(&file) && Some(hash(&file)?) == entry.sha256 {
+                put_back(entry)?;
+            } else if lstat(&file).is_some() {
+                continue;
+            }
+            self.before.remove(&file);
         }
-        if lstat(file).is_none() {
-            self.before.remove(file);
-        }
+        Ok(())
     }
 
     /// The CLI into `at`: this program and its launcher, which names `real` (`at` as the system sees it).
@@ -378,9 +378,6 @@ impl Writer {
             0o755,
             None,
         )?;
-        // Before it was one program: a copy of Node and a bundle. Only once nothing starts them.
-        self.retire(&at_dir.join("node"));
-        self.retire(&at_dir.join("lib/blockodile.mjs"));
         Ok(launcher)
     }
 
@@ -598,7 +595,7 @@ fn install(parents: Parents) -> Result<()> {
             let bytes = fs::read(&helper).map_err(at(&helper))?;
             w.put(&dir.join("lib/terminal-pr"), &bytes, 0o755, None)?;
         }
-        let engine = engine_files(&me);
+        let engine = engine_files(&me)?;
         if engine.is_empty() {
             out("no Autopilot engine beside the CLI: the agent isn't installed\n");
         }
@@ -608,6 +605,7 @@ fn install(parents: Parents) -> Result<()> {
             let mode = if script { 0o755 } else { 0o644 };
             w.put(&engine_dir().join(rel), &bytes, mode, None)?;
         }
+        w.retire_node(&dir)?;
 
         // Each agent here gets the hook in its own settings, the rest of them left as you wrote it.
         let here: Vec<Agent> = AGENTS.into_iter().filter(|a| a.is_here()).collect();
@@ -663,8 +661,22 @@ fn lock(root: &Path, parents: Parents) -> Result<()> {
                 w.put(&file.path, file.content.as_bytes(), 0o644, None)?;
             }
         }
-        Ok(())
+        w.retire_node(&dir)
     })
+}
+
+/// Removes a file or link of ours, and puts back what was there before it.
+fn put_back(e: &Entry) -> Result<()> {
+    let name = e.path.display();
+    fs::remove_file(&e.path).map_err(at(&e.path))?;
+    match e.backup.as_ref().filter(|b| b.exists()) {
+        Some(backup) => {
+            fs::rename(backup, &e.path).map_err(at(&e.path))?;
+            out(&format!("restored {name}\n"));
+        }
+        None => out(&format!("removed {name}\n")),
+    }
+    Ok(())
 }
 
 /// Takes out what `folder`'s record lists, then its folders that are left empty, deepest first.
@@ -701,19 +713,33 @@ fn take_out(folder: &Path, parents: &Parents) -> Result<()> {
             out(&format!("kept {name}: changed since apply\n"));
             continue;
         }
-        fs::remove_file(&e.path).map_err(at(&e.path))?;
-        match e.backup.filter(|b| b.exists()) {
-            Some(backup) => {
-                fs::rename(&backup, &e.path).map_err(at(&e.path))?;
-                out(&format!("restored {name}\n"));
-            }
-            None => out(&format!("removed {name}\n")),
-        }
+        put_back(&e)?;
     }
     fs::remove_file(&record).map_err(at(&record))?;
     out(&format!("removed {}\n", record.display()));
     empty_dirs(folder);
     Ok(())
+}
+
+/// Who may own the folders written under: root alone for the Lock, else also you (none: a test's root,
+/// not checked). Or why `apply` doesn't run as this user.
+fn owners(
+    locking: bool,
+    root: bool,
+    testing: bool,
+    me: u32,
+) -> std::result::Result<Option<Vec<u32>>, &'static str> {
+    if locking && !testing && !root {
+        return Err("the Lock needs sudo: sudo blockodile apply --lock\n");
+    }
+    // Under sudo your install, its link and your settings would end up root's.
+    if !locking && root {
+        return Err(
+            "run it as yourself: blockodile apply (the Lock is sudo blockodile apply --lock)\n",
+        );
+    }
+    let owners = if locking { vec![0] } else { vec![0, me] };
+    Ok((!testing).then_some(owners))
 }
 
 pub fn apply(argv: &[String]) -> i32 {
@@ -731,19 +757,15 @@ pub fn apply(argv: &[String]) -> i32 {
     }
     let locking = matches!(mode, "--lock" | "--unlock");
     let testing = std::env::var_os("BLOCKODILE_ROOT").is_some_and(|r| !r.is_empty());
-    if locking && !testing && !is_root() {
-        err("the Lock needs sudo: sudo blockodile apply --lock\n");
-        return 1;
-    }
-    // Under sudo your install, its link and your settings would end up root's.
-    if !locking && is_root() {
-        err("run it as yourself: blockodile apply (the Lock is sudo blockodile apply --lock)\n");
-        return 1;
-    }
     // SAFETY: it only answers.
     let me = unsafe { libc::getuid() };
-    let owners = if locking { vec![0] } else { vec![0, me] };
-    let parents = Parents((!testing).then_some(owners));
+    let parents = match owners(locking, is_root(), testing, me) {
+        Ok(owners) => Parents(owners),
+        Err(why) => {
+            err(why);
+            return 1;
+        }
+    };
     let root = root_dir();
     let done = match mode {
         "--lock" => lock(&root, parents),
@@ -791,6 +813,17 @@ mod tests {
             );
         }
         assert!(check(&[0], "/", (0, 0o777)).is_some());
+    }
+
+    #[test]
+    fn the_lock_is_roots_and_your_install_is_yours() {
+        assert_eq!(owners(true, true, false, 0), Ok(Some(vec![0])));
+        assert_eq!(owners(false, false, false, 501), Ok(Some(vec![0, 501])));
+        assert!(owners(true, false, false, 501).is_err_and(|why| why.contains("needs sudo")));
+        for testing in [false, true] {
+            let refused = owners(false, true, testing, 0);
+            assert!(refused.is_err_and(|why| why.contains("run it as yourself")));
+        }
     }
 
     #[test]
