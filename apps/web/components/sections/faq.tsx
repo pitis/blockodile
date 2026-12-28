@@ -24,7 +24,7 @@ export const QUESTIONS: Question[] = [
   },
   {
     q: 'How do I update it?',
-    a: 'Run blockodile update. It downloads what is merged on main, builds it and installs it, unless something is running or waiting for your approval. Then reload Herdr. The Chrome extension is separate: rebuild it in your checkout and click Reload in chrome://extensions.',
+    a: 'Run blockodile update. It downloads what is merged on main, builds it and installs it, unless something is running or waiting for your approval. Then reload Herdr. The Chrome extension is separate: run git pull in your checkout, build it again with the commands in Install, and click Reload in chrome://extensions.',
   },
   {
     q: 'Does my code leave my Mac?',

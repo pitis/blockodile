@@ -44,7 +44,8 @@ const STEPS: { title: string; text: ReactNode; command?: string; after?: ReactNo
     command: 'blockodile agent install\nblockodile herdr doctor\nblockodile herdr clone',
     after: (
       <>
-        Reload Herdr, press <kbd>⇧⌘P</kbd> in a project and choose <b>Blockodile Queue</b>.
+        Reload Herdr, press <kbd>⇧⌘P</kbd> in a project and choose <b>Blockodile Queue</b>. Without
+        the app, run <code>blockodile herdr</code>.
       </>
     ),
   },

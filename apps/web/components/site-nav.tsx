@@ -54,7 +54,7 @@ export function SiteNav() {
         </nav>
 
         <div className={styles.actions}>
-          <Link href="/#install" className={styles.cta}>
+          <Link href="/#install" className={styles.cta} onClick={() => setOpen(false)}>
             Install
           </Link>
           <button
