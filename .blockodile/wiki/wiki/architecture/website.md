@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [website, nextjs, marketing, static]
 created: 2026-11-05
-updated: 2026-12-27
+updated: 2026-12-28
 sources:
   [
     apps/web/app,
@@ -15,6 +15,8 @@ sources:
     apps/web/components/site-footer.tsx,
     apps/web/lib/site.ts,
     apps/web/README.md,
+    integrations/herdr-app/blockodile,
+    README.md,
     apps/web/wrangler.jsonc,
     apps/web/public/_headers,
     apps/cli/rust/src/evaluate.rs,
@@ -25,46 +27,45 @@ sources:
 # The website (`apps/web`)
 
 Blockodile's presentation site for blockodile.app: one page that presents Blockodile as a free,
-local Herdr extension for one developer on their own Mac, and sends them to the code. Every call to
-action links to the GitHub repo (`site.repo` in `lib/site.ts`, https://github.com/pitis/blockodile).
+local agent for one developer on their own Mac, used from Herdr, the terminal or Chrome, and tells
+them how to install it from the GitHub repo (`site.repo` in `lib/site.ts`,
+https://github.com/pitis/blockodile).
 Next.js 16, static export (`output: "export"`), the monorepo's one React app. No analytics, no
 cookies, no third-party scripts.
 
 ## What it says
 
-- The homepage introduces coding agents in Herdr. The headline lives in `scene.tsx`.
-  The title, tagline, description and contact address live in `lib/site.ts`. The FAQ links
-  to installation instructions in the repository.
-- **Main call to action:** "Get it on GitHub", in the nav, the hero, the footer and the FAQ's last
-  answer. The hero's chip says "Free and open source". The footer's note: "Free and MIT-licensed,
-  for macOS. Nothing to register."
+- The headline, "Tickets in, pull requests out.", lives in `scene.tsx`. The title, tagline,
+  description and contact address live in `lib/site.ts`.
+- **Main call to action:** "Install", in the nav, the hero and the footer, to the page's own Install
+  section. The hero's chip, "Free and open source", goes to GitHub. The footer's note: "Free and
+  MIT-licensed, for macOS. Nothing to register."
+- **Install** (`sections/install.tsx`) repeats the root README's from-source commands, each block with
+  a Copy button: change both together. There is no release or package to download.
 - **Plain, short sentences to one developer**, never to a buyer. The site never promises
   `brew install`.
 
 ## The page
 
-- **Opening** (`components/scene`): the chip, the headline, the lede, Get it on GitHub and See it
+- **Opening** (`components/scene`): the chip, the headline, the lede, Install and See it
   work, over a dark ground with the brand green glowing through halftone dots. Then a pinned film
-  driven by scroll (`film.ts`, tested in `film.test.ts`): five chapters (agents, apply, file,
-  secret, ask), an exponential ease toward the scroll's goal at most 2.2 chapters a second, captions
-  and step dots that scroll to a chapter's rest. The film ends on the ask chapter, with the IDE and
-  its Rules panel in view; the scene's height follows from the chapter count (`SCENE_SCREENS`).
-- The policy demo in `product-window.tsx` illustrates agent actions and decisions with
-  fictional content. Its layout reflects the [[wiki/architecture/desktop|retired app]].
-- **The Rules panel** illustrates the policy decisions. "The
-  default" (the default policy: `~/.blockodile/**` protected always, a
-  secret blocked, an ask nobody can answer blocked), "Yours · ~/.blockodile/rules.json" (commands
-  blocked, commands asked about, protected files), then Decisions: time, decision, rule, kind and
-  agent, never the command.
-- **The story:** the shell runs `blockodile apply` and prints the agents' own settings it merged the
-  hook into (the real output has the CLI's files too) as the Rules panel opens. Claude Code then reads `.env` and is stopped by your rule, puts a key in a
-  command and is stopped by the default, and asks before `git push`. Each stop lands in Decisions,
-  and the claude row turns to an amber `?`. On a phone the frame is portrait: the chat over the
-  shell, no sidebar, panel or rail.
-- **Sections** (`components/sections`): Agents (`#agents`: your rules, the agents, secrets), the
+  driven by scroll (`film.ts`, tested in `film.test.ts`): five chapters (board, queue, file,
+  ask, review), an exponential ease toward the scroll's goal at most 2.2 chapters a second, captions
+  and step dots that scroll to a chapter's rest. The film ends on the pull request; the scene's
+  height follows from the chapter count (`SCENE_SCREENS`).
+- **The window** (`product-window.tsx`) is Herdr with the Blockodile tab, drawn in HTML and CSS: a real
+  screenshot would show private work. Colours are Herdr's default dark theme, plus the tab's lime for
+  what runs. When the tab's pages change, this drawing goes stale.
+- **The story:** a ticket is added to the queue on the Board; the Queue shows its run; in a Claude Code
+  session of your own the hook blocks `cat .env` and asks before `git push`; the pull request waits in
+  Reviews for you to merge. The stops are in your own session because a run's tab doesn't print the
+  hook's messages. On a phone the frame is portrait, without Herdr's sidebar, the ticket pane, the
+  review list and the file list.
+- **Sections** (`components/sections`): Ways in (`#ways`: the Herdr tab, the Chrome popup, the CLI),
+  Agents (`#agents`: your rules, the agents, secrets), the
   Allow/Ask/Warn/Block wheel (`#decisions`), the hook's log (`#log`: what it keeps, never the
   command, a plain file), Autopilot (`#unattended`: tickets from GitHub, Jira and Linear into pull
-  requests, review findings fixed, you merge), FAQ (`#faq`), then the footer's call to action and
+  requests, review findings fixed, you merge), Install (`#install`), FAQ (`#faq`), then the footer's call to action and
   wordmark.
 
 ## Where the words come from
@@ -80,14 +81,14 @@ The film and the cards use the CLI's real strings, so they stay checkable:
   don't (`secrets:anthropic-key`); the agent is the adapter's source (`claude-code`). The log is
   `~/.blockodile/decisions.jsonl` and keeps no command
   ([[wiki/decisions/2026-11-02-local-rules-and-decision-log|local rules and the decision log]]).
-- `apply`'s `wrote <path>` lines with each agent's own settings file (`userHook` in
-  `apps/cli/rust/src/agents.rs`; the film writes your home as `~` and leaves out Codex's trust note), rule
-  names `files:<pattern>` and `secrets:<type>`, the 9 secret types (`apps/cli/rust/src/secrets.rs`)
+- The window's labels from `integrations/herdr-app/blockodile`, the popup's from
+  `apps/extension/entrypoints/popup`, and the commands from the CLI's help.
+- Rule names `files:<pattern>` and `secrets:<type>`, the 9 secret types (`apps/cli/rust/src/secrets.rs`)
   and the four decisions.
 - Agent support: Claude Code "ready" (used daily); Codex, Gemini CLI and Cursor "preview" (from the
   vendors' docs, untested); Gemini CLI's users can still turn hooks off (the FAQ says so).
 - The license is MIT ([[wiki/decisions/2026-12-02-mit-license|MIT]]). The project, the people, the
-  folder (`~/acme/checkout`) and the times in the window are made up.
+  repository (`fernhill/shop`) and the times in the window are made up.
 
 ## Integration and traps
 

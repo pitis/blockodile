@@ -13,10 +13,12 @@ const columns = [
   {
     title: 'Product',
     links: [
+      { href: '/#ways', label: 'Ways in' },
       { href: '/#agents', label: 'Agents' },
       { href: '/#decisions', label: 'Decisions' },
       { href: '/#log', label: 'Log' },
       { href: '/#unattended', label: 'Autopilot' },
+      { href: '/#install', label: 'Install' },
       { href: '/#faq', label: 'FAQ' },
     ],
   },
@@ -40,10 +42,10 @@ export function SiteFooter() {
           <span> Your rules.</span>
         </h2>
         <div className={styles.get} data-reveal style={{ '--delay': '0.08s' } as CSSProperties}>
-          <a href={site.repo} className={styles.access}>
-            Get it on GitHub
+          <Link href="/#install" className={styles.access}>
+            Install
             <HugeiconsIcon icon={ArrowRight01Icon} size={16} strokeWidth={1.8} aria-hidden />
-          </a>
+          </Link>
           <p className={styles.note}>Free and MIT-licensed, for macOS. Nothing to register.</p>
         </div>
       </FooterCta>

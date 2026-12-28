@@ -10,8 +10,8 @@ export const metadata: Metadata = {
   description: site.description,
   applicationName: site.name,
   keywords: [
-    'agentic IDE',
     'coding agents',
+    'Herdr',
     'Claude Code',
     'Codex',
     'Gemini CLI',

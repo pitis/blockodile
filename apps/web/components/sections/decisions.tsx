@@ -51,8 +51,8 @@ export function Decisions() {
             Out of the agent&apos;s reach
           </dt>
           <dd>
-            Installed where only an administrator can change it. Your rules in ~/.blockodile are
-            always off limits to agents.
+            Your rules in ~/.blockodile are always off limits to agents. With the optional lock,
+            only an administrator can change the hook.
           </dd>
         </div>
         <div>

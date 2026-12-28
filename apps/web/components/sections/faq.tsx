@@ -15,8 +15,16 @@ export type Question = {
 export const QUESTIONS: Question[] = [
   {
     q: 'How do I set up Blockodile?',
-    a: 'On macOS, install the prerequisites in the README. From the checkout, run make herdr-app. Reload Herdr and select Blockodile Queue to open Queue, Board and Reviews.',
-    more: { href: site.repo + '#run-in-herdr', label: 'Setup instructions' },
+    a: 'On a Mac, clone the repository, run make herdr-app and fill in one config file. The commands are in Install, above, and the README has the details.',
+    more: { href: site.repo + '#run-in-herdr', label: 'Read the README' },
+  },
+  {
+    q: 'Do I need the Herdr app?',
+    a: 'No. make terminal installs Blockodile without the tab, and blockodile herdr opens the same Board, Queue and Reviews in a terminal. You do need the herdr command: runs open in its tabs. The Chrome extension is optional too.',
+  },
+  {
+    q: 'How do I update it?',
+    a: 'Run blockodile update. It downloads what is merged on main, builds it and installs it, unless something is running or waiting for your approval. Then reload Herdr. The Chrome extension is separate: run git pull in your checkout, build it again with the commands in Install, and click Reload in chrome://extensions.',
   },
   {
     q: 'Does my code leave my Mac?',
@@ -24,7 +32,7 @@ export const QUESTIONS: Question[] = [
   },
   {
     q: 'Which agents does it work with?',
-    a: "Any agent that runs in a terminal runs in Herdr. The hook guards Claude Code, which we use under it every day. Codex, Gemini CLI and Cursor are in preview: their hooks follow each vendor's documentation.",
+    a: "The hook guards Claude Code, which we use under it every day. Codex, Gemini CLI and Cursor are in preview: their hooks follow each vendor's documentation.",
   },
   {
     q: 'Can an agent turn it off?',
@@ -45,7 +53,7 @@ export const QUESTIONS: Question[] = [
   {
     q: 'What does it cost?',
     a: 'Nothing. Blockodile is free and MIT-licensed, and there is nothing to register.',
-    more: { href: site.repo, label: 'Get it on GitHub' },
+    more: { href: site.repo, label: 'See the code' },
   },
 ];
 

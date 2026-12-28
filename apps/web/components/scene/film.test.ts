@@ -13,19 +13,21 @@ import {
   type Beat,
 } from './film';
 
-/** The chapter each terminal beat belongs to. */
+/** The chapter each beat belongs to. */
 const CHAPTER_OF: Record<Beat, number> = {
-  apply: 1,
-  applied: 1,
-  prompt: 2,
+  add: 1,
+  start: 1,
+  writes: 1,
+  session: 2,
   read: 2,
   readFile: 2,
   fileBlocked: 2,
-  withKey: 3,
-  secretBlocked: 3,
-  edit: 4,
-  push: 4,
-  pushAsks: 4,
+  edit: 3,
+  push: 3,
+  pushAsks: 3,
+  reviews: 4,
+  checked: 4,
+  merge: 4,
 };
 const beats = Object.keys(BEATS) as Beat[];
 
@@ -64,11 +66,14 @@ describe('the film', () => {
     }
   });
 
-  it('opens the Rules panel as the hook is applied, and ends on it after the last ask', () => {
-    expect(flagsAt(0).rules).toBe(false);
-    expect(flagsAt(BEATS.apply).rules).toBe(true);
-    CHAPTERS.forEach((_, chapter) => expect(flagsAt(chapter).rules).toBe(chapter > 0));
-    expect(CHAPTERS[LAST]).toBe('ask');
+  it('rests each chapter on its own page, and ends on the pull request', () => {
+    expect(CHAPTERS.map((_, chapter) => flagsAt(chapter).view)).toEqual([
+      'board',
+      'queue',
+      'session',
+      'session',
+      'reviews',
+    ]);
     expect(flagsAt(LAST).printed).toBe(beats.length);
   });
 

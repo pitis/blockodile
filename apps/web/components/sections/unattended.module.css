@@ -48,6 +48,7 @@
 
 .stack li {
   display: grid;
+  align-content: start;
   gap: 6px;
   padding: 28px;
   border-radius: 24px;

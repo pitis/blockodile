@@ -5,11 +5,11 @@
 export const site = {
   name: 'Blockodile',
   url: 'https://blockodile.app',
-  title: 'Blockodile: local coding agents in Herdr',
-  tagline: 'Your coding agents in Herdr.',
+  title: 'Blockodile: tickets in, pull requests out, on your Mac',
+  tagline: 'Tickets in, pull requests out.',
   description:
-    'Blockodile is a free, MIT-licensed extension for Herdr on macOS where Claude Code, Codex, Gemini CLI and other coding agents run side by side. A hook checks every action against your rules before it runs, and Autopilot works your tickets into pull requests.',
+    'Blockodile is a free, MIT-licensed agent for macOS that works your tickets into pull requests and reviews the ones you are asked to. Use it from Herdr, the terminal or Chrome. A hook checks what your coding agents do against your rules before it runs.',
   contact: 'hello@blockodile.app',
-  /** Where to get it: every call to action points here. */
+  /** The code, which is also what you install from. */
   repo: 'https://github.com/pitis/blockodile',
 } as const;
