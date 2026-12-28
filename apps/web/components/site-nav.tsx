@@ -9,6 +9,7 @@ import { useEffect, useState } from 'react';
 import styles from './site-nav.module.css';
 
 const links = [
+  { href: '/#ways', label: 'Ways in' },
   { href: '/#agents', label: 'Agents' },
   { href: '/#decisions', label: 'Decisions' },
   { href: '/#log', label: 'Log' },
@@ -53,9 +54,9 @@ export function SiteNav() {
         </nav>
 
         <div className={styles.actions}>
-          <a href={site.repo} className={styles.cta}>
-            Get it on GitHub
-          </a>
+          <Link href="/#install" className={styles.cta}>
+            Install
+          </Link>
           <button
             type="button"
             className={styles.menu}
@@ -83,7 +84,7 @@ export function SiteNav() {
         <div className={styles.access}>
           <a href={site.repo} onClick={() => setOpen(false)}>
             <HugeiconsIcon icon={GithubIcon} size={18} strokeWidth={1.8} aria-hidden />
-            Get it on GitHub
+            GitHub
           </a>
         </div>
       </nav>

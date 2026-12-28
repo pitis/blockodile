@@ -1,11 +1,11 @@
 /*
  * Blockodile at work, as a film. Its clock is `p`, from 0 to LAST: one unit
  * per chapter, and each whole number is a chapter at rest. What switches (the
- * Rules panel opening, how many beats have happened) is read from it as
- * flags, so the page re-renders only when one of them flips.
+ * tab in front, how many beats have happened) is read from it as flags, so the
+ * page re-renders only when one of them flips.
  */
 
-export const CHAPTERS = ['agents', 'apply', 'file', 'secret', 'ask'] as const;
+export const CHAPTERS = ['board', 'queue', 'file', 'ask', 'review'] as const;
 export const LAST = CHAPTERS.length - 1;
 
 /** Screens of scroll: the rise, a rest on the first chapter, each chapter, the exit. */
@@ -18,28 +18,39 @@ const MOVING = 0.7;
 export const MAX_RATE = 2.2;
 
 /**
- * When each beat happens in the IDE, on the film's clock. Every beat of a
+ * When each beat happens in Herdr, on the film's clock. Every beat of a
  * chapter lands once its caption shows and before the chapter rests (its
  * whole number).
  */
 export const BEATS = {
-  apply: 0.5,
-  applied: 0.72,
-  prompt: 1.42,
+  add: 0.42,
+  start: 0.58,
+  writes: 0.84,
+  session: 1.42,
   read: 1.55,
-  readFile: 1.75,
-  fileBlocked: 1.9,
-  withKey: 2.5,
-  secretBlocked: 2.85,
-  edit: 3.42,
-  push: 3.6,
-  pushAsks: 3.85,
+  readFile: 1.72,
+  fileBlocked: 1.88,
+  edit: 2.45,
+  push: 2.62,
+  pushAsks: 2.82,
+  reviews: 3.42,
+  checked: 3.66,
+  merge: 3.86,
 } as const;
 
 export type Beat = keyof typeof BEATS;
 
-/** The Rules panel opens as the hook is applied, and stays open to the end. */
-const RULES_FROM = 0.45;
+/** What Herdr shows: a page of the Blockodile tab, or your own Claude Code tab. */
+export type View = 'board' | 'queue' | 'session' | 'reviews';
+
+const viewAt = (p: number): View =>
+  p >= BEATS.reviews
+    ? 'reviews'
+    : p >= BEATS.session
+      ? 'session'
+      : p >= BEATS.start
+        ? 'queue'
+        : 'board';
 
 const clamp = (value: number, low = 0, high = 1) => Math.min(high, Math.max(low, value));
 
@@ -66,8 +77,7 @@ export const SCENE_SCREENS = SCROLL.intro + SCROLL.rest + LAST * SCROLL.chapter 
 /** The discrete state of the film at a moment. */
 export function flagsAt(p: number) {
   return {
-    /** The IDE's Rules panel is open. */
-    rules: p >= RULES_FROM,
+    view: viewAt(p),
     /** How many beats have happened. */
     printed: Object.values(BEATS).filter((at) => p >= at).length,
     /** The chapter the captions and steps speak for. */

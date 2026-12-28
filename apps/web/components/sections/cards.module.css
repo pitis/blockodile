@@ -12,6 +12,7 @@
   font-weight: 600;
   line-height: 1.02;
   letter-spacing: -0.045em;
+  text-wrap: balance;
 }
 
 .head p {

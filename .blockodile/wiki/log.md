@@ -830,3 +830,8 @@ Ticket text, Wiki pages and Wiki answers in [[wiki/architecture/herdr-console|He
 
 Every command is in `apps/cli/rust` and `apply` installs that one program; the TypeScript CLI, the settings
 script and the policy half of `packages/core` are gone ([[wiki/architecture/cli-rust|why the CLI is Rust]], #85, #160).
+
+## [2026-12-28 03:30] feature | The website shows the Herdr tab, the CLI and Chrome, and how to install
+
+The film follows one ticket through Herdr instead of the retired window, a section shows the three ways in, and
+Install has the README's commands to copy ([[wiki/architecture/website|Website]]).

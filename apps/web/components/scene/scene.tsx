@@ -27,17 +27,17 @@ import styles from './scene.module.css';
 
 const COMPACT = '(max-width: 720px)';
 
-const TITLE = 'Your coding agents, together in Herdr.';
+const TITLE = 'Tickets in, pull requests out.';
 /** The last word of the first clause; the light in the title changes after it. */
 const COMMA = TITLE.split(' ').findIndex((word) => word.endsWith(','));
 
 /** One line of story per chapter, under the window. */
 const CAPTIONS = [
-  'Every agent you run, side by side.',
-  'One hook guards every one of them.',
-  'An agent reaches for .env. It never gets there.',
-  'A key in a command never leaves your Mac.',
+  'Your board, inside Herdr. Add a ticket to the queue.',
+  'An agent works it in its own worktree.',
+  'Your own sessions are guarded too. This one never gets .env.',
   'Risky commands wait for you.',
+  'You read the diff, and you merge.',
 ];
 
 /** Whether the screen is narrow enough for the portrait window. */
@@ -54,9 +54,9 @@ function useCompact() {
 }
 
 /**
- * The opening of the site: the promise, then a policy walkthrough
- * rising into view, an agent at work in it under your rules and stopped by
- * them, each stop landing in the Rules panel.
+ * The opening of the site: the promise, then Herdr with the Blockodile tab
+ * rising into view, and one ticket followed through it: the Board, the Queue,
+ * a guarded session beside it, and the pull request in Reviews.
  *
  * The page scrolls natively; nothing scroll-jacks or snaps. Scroll sets where
  * the film should be; the film eases toward it, so a flick glides instead of
@@ -222,17 +222,17 @@ export function Scene() {
                 >
                   {word}{' '}
                 </span>
-                {word.endsWith(',') ? <br className={styles.break} /> : null}
+                {word.endsWith(',') ? <br /> : null}
               </Fragment>
             ))}
           </h1>
           <p className={styles.lede}>
-            Run Claude Code, Codex and Gemini CLI side by side. A hook checks every action against
-            your rules, and Autopilot turns tickets into pull requests.
+            Blockodile runs coding agents on your Mac, under your rules. Use it from Herdr, the
+            terminal or Chrome.
           </p>
           <div className={styles.actions}>
-            <a href={site.repo} className={styles.primary}>
-              Get it on GitHub
+            <a href="#install" className={styles.primary}>
+              Install
             </a>
             <button type="button" className={styles.secondary} onClick={() => go(0)}>
               See it work

@@ -10,7 +10,7 @@ import {
 import styles from './cards.module.css';
 
 /** A feature card: a piece of the product on its desk, above one line about it. */
-function Card({
+export function Card({
   title,
   children,
   visual,
@@ -66,11 +66,11 @@ export function Agents() {
     >
       <header className={styles.head}>
         <h2 id="agents-title" data-reveal>
-          Every agent, one Herdr session.
+          One hook, every agent.
         </h2>
         <p data-reveal style={{ '--delay': '0.08s' } as CSSProperties}>
-          Agents run in terminals, grouped by project and session. One hook, written into each
-          agent&apos;s own settings, checks them all against the same rules.
+          Written into each agent&apos;s own settings, it checks your sessions and Autopilot&apos;s
+          runs against the same rules.
         </p>
       </header>
 

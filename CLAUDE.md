@@ -31,8 +31,8 @@ installs the engine in `<install dir>/lib/agent/`; installed, it keeps your conf
 itself). The Herdr mod in `integrations/herdr-app/blockodile` uses that installed engine.
 The headless Rust helper in `apps/terminal-pr` checks QA and merge requests for both Herdr clients.
 
-- **The website** (`apps/web`, Next.js static export, the one React app) illustrates an agent
-  stopped by policy. Keep its examples in sync with the CLI. Live on
+- **The website** (`apps/web`, Next.js static export, the one React app) shows a ticket worked
+  in the Herdr tab, and how to install. Keep its examples and commands in sync with the CLI and README. Live on
   Cloudflare (Workers static assets; Cloudflare also runs the domain's DNS);
   `pnpm --filter @blockodile/web run deploy` publishes it by hand.
   Details: `.blockodile/wiki/wiki/architecture/website.md`.

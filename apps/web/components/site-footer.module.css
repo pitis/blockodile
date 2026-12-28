@@ -2,7 +2,7 @@
   overflow: hidden;
 }
 
-/* The last word on the left; Get it on GitHub and its note on the right, both
+/* The last word on the left; Install and its note on the right, both
    standing on the wordmark below. No plate: type and one button are enough. */
 .cta {
   display: grid;
@@ -43,7 +43,7 @@
   }
 }
 
-/* Get it on GitHub: the one lit button. */
+/* Install: the one lit button. */
 .access {
   display: inline-flex;
   align-items: center;

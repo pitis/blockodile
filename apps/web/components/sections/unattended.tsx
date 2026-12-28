@@ -6,12 +6,12 @@ import styles from './unattended.module.css';
 const STEPS: { icon: IconSvgElement; title: string; text: string }[] = [
   {
     icon: Ticket01Icon,
-    title: 'Tickets in',
+    title: 'Takes your tickets',
     text: 'From Jira, Linear or GitHub, each worked in its own worktree, with tests, and ending in a pull request.',
   },
   {
     icon: GitPullRequestIcon,
-    title: 'Reviews out',
+    title: 'Reviews for you',
     text: 'It reviews the pull requests people ask of you, and flags anything that needs a person.',
   },
   {
