@@ -15,7 +15,6 @@ import argparse
 import contextlib
 import fcntl
 import hashlib
-import io
 import json
 import math
 import os
@@ -25,7 +24,6 @@ import signal
 import statistics
 import subprocess
 import sys
-import tarfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -88,7 +86,7 @@ def looked_it_up(command):
 
 
 def run(command, timeout, input=None, text=True, **k):
-    """subprocess.run, but nothing it started outlives it: a timeout there kills only the first process, and an AI would go on."""
+    """subprocess.run, but what it started ends with it: a timeout there kills only the first process, and an AI would go on."""
     with subprocess.Popen(command, stdin=subprocess.DEVNULL if input is None else subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, text=text, start_new_session=True, **k) as p:
         try:
@@ -96,7 +94,18 @@ def run(command, timeout, input=None, text=True, **k):
         finally:
             with contextlib.suppress(OSError):  # nothing is left
                 os.killpg(p.pid, signal.SIGKILL)
+            stop_left()
     return subprocess.CompletedProcess(command, p.returncode, out, err)
+
+
+def stop_left():
+    """Ends what still runs in WORK, such as a server the AI started: Claude gives each command a process group of its own."""
+    said = subprocess.run(["/usr/sbin/lsof", "-a", "-d", "cwd", "-u", str(os.getuid()), "-Fpn"], capture_output=True, text=True).stdout
+    for pid, where in re.findall(r"^p(\d+)\nfcwd\nn(.+)$", said, re.M):
+        terminal = subprocess.run(["ps", "-o", "tty=", "-p", pid], capture_output=True, text=True).stdout.strip() if Path(where).is_relative_to(WORK.resolve()) else ""
+        if terminal == "??":  # not a shell of yours that is in there
+            with contextlib.suppress(OSError):
+                os.kill(int(pid), signal.SIGKILL)
 
 
 def by_chance(a, b):
@@ -144,8 +153,7 @@ class Replay:
         for old in (path, WORK / "tmp"):  # the other side's temp files could tell its solution
             shutil.rmtree(old, ignore_errors=True)
         path.mkdir(parents=True)
-        with tarfile.open(fileobj=io.BytesIO(self.git("archive", f"{case['sha']}^"))) as code:
-            code.extractall(path, filter="data")
+        self.boxed(case, path, "tar", "-xf", "-", input=self.git("archive", f"{case['sha']}^"))
         for command in (["git", "init", "-q"], ["git", "add", "-A"],
                         ["git", "-c", "user.name=replay", "-c", "user.email=replay@localhost", "commit", "-qm", "Before the ticket"], INSTALL):
             self.boxed(case, path, *command)

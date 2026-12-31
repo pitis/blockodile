@@ -92,14 +92,17 @@ def test_a_ticket_is_checked_and_redone():
 
 
 def test_nothing_outlives_a_timeout():
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory() as d, mock.patch.object(replay, "WORK", Path(d)):
         try:
             replay.run(["sh", "-c", f"(sleep 1; touch {d}/alive) | cat"], timeout=0.2)
         except subprocess.TimeoutExpired:
             time.sleep(1.3)
             assert not (Path(d) / "alive").exists()
-            return
-        assert False, "no timeout"
+        else:
+            assert False, "no timeout"
+        left = subprocess.Popen(["sleep", "60"], cwd=d, start_new_session=True)  # in a group of its own, as Claude's commands are
+        replay.run(["true"], timeout=60)
+        assert left.wait(5) == -9
 
 
 def ai(r, plugins, commands=(), **end):
