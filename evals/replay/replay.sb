@@ -1,0 +1,25 @@
+; The sandbox around a replay (replay.py). It works in a copy of the old code and can't look up how the ticket ended: not in
+; the repository (REPO) and its worktrees, the engine's records, earlier sessions or Gortex, and not with your GitHub login.
+; Not covered: the repository is public, so a plain download could still find it. replay.py looks for that in the log.
+(version 1)
+(allow default)
+(define (home path) (string-append (param "HOME") path))
+(deny file-write* (subpath (param "HOME")) (subpath "/opt/homebrew") (subpath "/usr/local") (subpath "/Applications") (subpath (param "REPO")))
+(allow file-write*
+  (subpath (param "WORK")) (subpath (home "/.claude")) (regex (string-append "^" (regex-quote (home "/.claude.json"))))
+  (subpath (home "/.local/state/claude")) (literal (home "/.blockodile/decisions.jsonl")) (subpath (home "/.config/ponytail"))
+  (subpath (home "/.cache")) (subpath (home "/Library/Caches")) (subpath (home "/Library/pnpm/store")) (subpath (home "/.cargo/registry")))
+(deny file-write*
+  (subpath (home "/.claude/hooks")) (subpath (home "/.claude/plugins")) (subpath (home "/.claude/skills")) (subpath (home "/.claude/agents"))
+  (subpath (home "/.claude/commands")) (literal (home "/.claude/CLAUDE.md")) (literal (home "/.claude/settings.json"))
+  (literal (home "/.claude/settings.local.json")))
+(deny file-read-data
+  (subpath (param "REPO")) (subpath (home "/.local/state/blockodile")) (subpath (home "/.claude/projects")) (subpath (home "/.claude/file-history"))
+  (subpath (home "/.codex")) (subpath (home "/.gortex/store")) (subpath (home "/.config/gh")) (subpath (home "/.ssh")))
+(deny process-exec* (regex #"/(gh|gortex|git-credential-osxkeychain)$") (literal "/bin/launchctl"))
+(deny network-outbound (remote unix-socket))
+(allow network-outbound (literal "/private/var/run/mDNSResponder"))
+(deny lsopen)
+(deny appleevent-send)
+; ps is setuid, which a sandbox refuses to start; Claude Code lists processes with it.
+(allow process-exec* (literal "/bin/ps") (with no-sandbox))

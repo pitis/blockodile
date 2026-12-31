@@ -1569,6 +1569,9 @@ eq "the run's settings carry the policy hook, quoted as one word" "false|$q" \
 eq "every hook a run carries blocks its call when it can't run (onFailure), never lets it through" "3|block" \
   "$(jq -r '[.hooks[][].hooks[].onFailure] | "\(length)|\(unique | join(","))"' "$T/state-sp/run-settings.json" 2>/dev/null)"
 has "and sh runs it as that one file" "blockodile hook claude-code PreToolUse" "$(calls)"
+eq "with no plugin named, a run keeps yours" '{}' "$(jq -c .enabledPlugins "$T/state-sp/run-settings.json" 2>/dev/null)"
+eq "a plugin in OFF_PLUGINS is off in a run's settings" '{"a@m":false,"b@m":false}' \
+  "$(STATE="$T" HERE="$ROOT" OFF_PLUGINS=(a@m b@m); eval "$(sed -n '/^run_settings()/,/^}/p' "$A")"; jq -c .enabledPlugins "$(run_settings)")"
 # Never a run without its hooks: settings it can't write stop it, a stale file left behind is never used.
 echo '{"stale":true}' > "$T/state-sp/run-settings.json"
 jq '.status = "queued" | del(.pid, .note, .finished, .session)' "$T/state-sp/items/ABC-1.json" > "$T/x" && mv "$T/x" "$T/state-sp/items/ABC-1.json"

@@ -835,3 +835,8 @@ script and the policy half of `packages/core` are gone ([[wiki/architecture/cli-
 
 The film follows one ticket through Herdr instead of the retired window, a section shows the three ways in, and
 Install has the README's commands to copy ([[wiki/architecture/website|Website]]).
+
+## [2026-12-31 21:40] feature | Runs can go without a plugin, and a replay shows whether one helps
+
+`OFF_PLUGINS` turns Claude Code plugins off in runs only. `evals/replay` redoes merged tickets with and without one
+([[wiki/architecture/plugin-replay|the replay]]). Not run on real tickets yet.

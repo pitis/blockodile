@@ -65,7 +65,7 @@ Keys: `tickets`, `trackerByRepo` (each project's own tracker: `owner/repo=github
 `=jira:KEY` or `=linear:KEY`, checked as its own kind, `trackers`), `codeHost`, `workspace`, `repos`, `reviewAuthors`, `reviewers`, `branchPrefix`,
 `maxTickets`, `maxReviews`, `tickEvery`, `runModel`, `runModelByKind`, `runEffort`, `runEffortByKind`, `runMinutes`, `runMinutesByRepo`, `wikiDirByRepo`, `prScreenshots`, `reviewRules`, `reviewRulesByRepo`, `reviewSkillsByRepo`, `reviewRounds`, `reviewPriority`, `permissionMode`,
 `contextWindowTokens`, `screenWithClaude` (a boolean becomes 1 or 0, an array space-joined words),
-the lists `extraAllowedTools` and `extraDeniedTools` (bash arrays), and the trackers' (words):
+the lists `extraAllowedTools`, `extraDeniedTools` and `offPlugins` (bash arrays; the last names plugins a run's `--settings` turn off), and the trackers' (words):
 `jiraJql`, `jiraBoard`, `jiraStartStatus`, `jiraReviewStatus`, `jiraMergedStatus`, `linearFilter` (its JSON as a
 string), `linearTeam`, `linearStartStatus`, `linearReviewStatus`, `linearMergedStatus`, `githubIssuesQuery`,
 `githubProject`, `githubProjectStatus`, `githubStartStatus`, `githubReviewStatus`, `githubMergedStatus`,
