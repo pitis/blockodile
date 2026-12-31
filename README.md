@@ -626,8 +626,8 @@ a design system rule), more tools to `EXTRA_ALLOWED_TOOLS`, more lanes to the en
   `~/.config/blockodile/settings.json` (or `BLOCKODILE_SETTINGS`), under `"autopilot"`, on top of `config.env`
   (tokens, and the URLs and logins they are sent with, stay there): `tickets`, `codeHost`, `workspace`,
   `repos`, `trackerByRepo`, `reviewAuthors`, `reviewers`, `branchPrefix`, `maxTickets`, `maxReviews`, `tickEvery`, `runModel`, `runModelByKind`,
-  `runEffort`, `runEffortByKind`, `runMinutes`, `runMinutesByRepo`, `wikiDirByRepo`, `prScreenshots`, `providerFallback`, `reviewRules`, `reviewRulesByRepo`, `reviewSkillsByRepo`, `reviewRounds`, `reviewPriority`, `permissionMode`, `contextWindowTokens`, `screenWithClaude`, the lists `extraAllowedTools` and
-  `extraDeniedTools`, `offPlugins`, and the trackers' `jiraJql`, `jiraBoard`, `jiraStartStatus`, `jiraReviewStatus`, `jiraMergedStatus`,
+  `runEffort`, `runEffortByKind`, `runMinutes`, `runMinutesByRepo`, `wikiDirByRepo`, `prScreenshots`, `providerFallback`, `reviewRules`, `reviewRulesByRepo`, `reviewSkillsByRepo`, `reviewRounds`, `reviewPriority`, `permissionMode`, `contextWindowTokens`, `screenWithClaude`, the lists `extraAllowedTools`,
+  `extraDeniedTools` and `offPlugins`, and the trackers' `jiraJql`, `jiraBoard`, `jiraStartStatus`, `jiraReviewStatus`, `jiraMergedStatus`,
   `linearFilter` (its JSON as a string), `linearTeam`, `linearStartStatus`, `linearReviewStatus`, `linearMergedStatus`,
   `githubIssuesQuery`, `githubProject`, `githubProjectStatus`, `githubStartStatus`, `githubReviewStatus`, `githubMergedStatus`,
   `githubStartLabel`, `githubReviewLabel` and `githubOwner`. Autopilot hands them to the providers, which read

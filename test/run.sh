@@ -4272,6 +4272,7 @@ bash "$ROOT/test/operation-providers.sh" && ok "Operation providers" || bad "Ope
 python3 -I "$ROOT/test/screen-qa.py" && ok "On-screen QA" || bad "On-screen QA"
 bash "$ROOT/test/screen-qa.sh" && ok "QA follows the latest reviewed head" || bad "QA follows the latest reviewed head"
 bash "$ROOT/test/codex-ticket.sh" && ok "Codex ticket and review model" || bad "Codex ticket and review model"
+if [ "$(uname)" = Darwin ]; then python3 "$ROOT/evals/replay/test_replay.py" >/dev/null && ok "plugin replay" || bad "plugin replay"; fi
 }
 
 for suite in "${suites[@]}"; do

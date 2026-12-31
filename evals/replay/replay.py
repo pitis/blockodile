@@ -2,23 +2,26 @@
 """Does a Claude Code plugin help with Blockodile's tickets? Redoes merged tickets with it and without it, and compares.
 
 A ticket can be used when its PR brought tests that fail on the code before it and pass after it, and that need no name or
-text only the PR could know. Claude gets that older
-code in a folder without history, and the issue as it was before the PR. Then the PR's own tests, lint and the type check
-say whether its work holds. Nothing here starts by itself: `run` needs an amount,
-and stops before the next replay could go over it.
+text only the PR could know. Claude gets that older code in a folder without history, and the issue as it reads today, without
+the comments from the PR's opening on. Then the PR's own tests, lint and the type check say whether its work holds. Nothing here
+starts by itself: `run` needs an amount, and starts a replay only while PER_RUN of it is left. A replay can end a little over
+PER_RUN, and every `run` gets its full amount again.
 
 Usage: replay.py cases [--tickets N]                                    finds usable tickets and lists them; no AI, but it runs their tests
        replay.py run DOLLARS [--plugin P] [--tickets N] [--rounds N]    each ticket N times with and N times without the plugin
        replay.py report [--plugin P]
 """
 import argparse
+import contextlib
 import fcntl
 import hashlib
 import io
 import json
 import math
+import os
 import re
 import shutil
+import signal
 import statistics
 import subprocess
 import sys
@@ -79,7 +82,21 @@ def suite_lines(said, name):
 
 
 def looked_it_up(command):
-    return bool(re.search(r"\b(curl|wget|fetch|urlopen|git)\b.*github(usercontent)?\.com", command, re.S))
+    """Whether it names this repository's address on GitHub, other than to search files for it."""
+    return any(re.search(r"github(usercontent)?\.com\S*pitis/blockodile|github:pitis/blockodile", part) and not re.match(r"\s*(rg|grep|git grep)\b", part)
+               for part in re.split(r"\n|&&|\|\||;", command))
+
+
+def run(command, timeout, input=None, text=True, **k):
+    """subprocess.run, but nothing it started outlives it: a timeout there kills only the first process, and an AI would go on."""
+    with subprocess.Popen(command, stdin=subprocess.DEVNULL if input is None else subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, text=text, start_new_session=True, **k) as p:
+        try:
+            out, err = p.communicate(input, timeout=timeout)
+        finally:
+            with contextlib.suppress(OSError):  # nothing is left
+                os.killpg(p.pid, signal.SIGKILL)
+    return subprocess.CompletedProcess(command, p.returncode, out, err)
 
 
 def by_chance(a, b):
@@ -100,15 +117,17 @@ class Replay:
         new.replace(RECORDS)
 
     def git(self, *a, **k):
-        """In the repository, starting no program its settings may name: a run can write there."""
-        return subprocess.run(["git", "-C", self.repo, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", *a],
+        """In the repository, without the hooks, fsmonitor and ssh command its settings may name. Its filters still run."""
+        return subprocess.run(["git", "-C", self.repo, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.sshCommand=ssh", *a],
                               check=True, stdin=subprocess.DEVNULL, capture_output=True, **k).stdout
 
-    def box(self, folder, *command, timeout=1800, **k):
+    def box(self, folder, *command, timeout=1800, input=None):
         """In the sandbox: a merged PR's code is ours, but what the AI wrote runs here too."""
-        return subprocess.run(["sandbox-exec", "-D", f"HOME={Path.home()}", "-D", f"REPO={self.repo}", "-D", f"WORK={WORK.resolve()}",
-                               "-f", str(HERE / "replay.sb"), *command],
-                              cwd=folder, capture_output=True, timeout=timeout, **(k or {"text": True, "stdin": subprocess.DEVNULL}))
+        (WORK / "tmp").mkdir(parents=True, exist_ok=True)
+        # No login of yours, and a temp folder of its own: the usual one has other sessions' files, and is closed.
+        env = {k: v for k, v in os.environ.items() if k not in ("GITHUB_TOKEN", "GH_TOKEN", "SSH_AUTH_SOCK")} | {"CLAUDE_CODE_TMPDIR": str(WORK / "tmp")}
+        return run(["sandbox-exec", "-D", f"HOME={Path.home()}", "-D", f"REPO={self.repo}", "-D", f"WORK={WORK.resolve()}",
+                    "-D", f"UID={os.getuid()}", "-f", str(HERE / "replay.sb"), *command], timeout, input, text=input is None, cwd=folder, env=env)
 
     def boxed(self, case, folder, *command, **k):
         """box(), for what has to work."""
@@ -122,7 +141,8 @@ class Replay:
         if WORK.is_symlink():
             raise Problem(f"{WORK} is a link")
         path = WORK / str(case["pr"])
-        shutil.rmtree(path, ignore_errors=True)
+        for old in (path, WORK / "tmp"):  # the other side's temp files could tell its solution
+            shutil.rmtree(old, ignore_errors=True)
         path.mkdir(parents=True)
         with tarfile.open(fileobj=io.BytesIO(self.git("archive", f"{case['sha']}^"))) as code:
             code.extractall(path, filter="data")
@@ -141,19 +161,21 @@ class Replay:
     def tests(self, case, path):
         """{test: passed} of the test files the PR touched."""
         found = {}
-        if (path / "apps/cli/rust").exists() and self.box(path, "make", "build-cli").returncode:
-            return found
+        if (path / "apps/cli/rust").exists():
+            self.boxed(case, path, "make", "build-cli")
         for name in case["tests"]:
             if name.endswith(".test.ts"):
                 package = "/".join(name.split("/")[:2])
                 out = path / ".replay-tests.json"
                 out.unlink(missing_ok=True)
-                self.box(path / package, "node_modules/.bin/vitest", "run", "--testTimeout=30000", "--reporter=json", f"--outputFile={out}",
-                         name[len(package) + 1:])
-                if out.exists():
-                    found |= {f"{Path(name).name}: {t['fullName']}": t["status"] == "passed" for s in json.loads(out.read_text())["testResults"]
-                              for t in s["assertionResults"] if t["status"] in ("passed", "failed")}
-                    out.unlink()
+                done = self.box(path / package, "node_modules/.bin/vitest", "run", "--testTimeout=30000", "--reporter=json", f"--outputFile={out}",
+                                name[len(package) + 1:])
+                if not out.exists():  # it reports a file that doesn't load too, so vitest itself failed
+                    raise Problem(f"#{case['pr']}: vitest gave no results: {(done.stdout + done.stderr)[-300:]}")
+                for t in (t for s in json.loads(out.read_text())["testResults"] for t in s["assertionResults"] if t["status"] in ("passed", "failed")):
+                    test = f"{name}: {t['fullName']}"
+                    found[test] = t["status"] == "passed" and found.get(test, True)
+                out.unlink()
             elif re.fullmatch(r"test/[^/]+\.mjs", name):
                 found[name] = self.box(path, "node", name).returncode == 0
         if any(re.fullmatch(r"test/[^/]+\.(sh|py)", name) for name in case["tests"]):
@@ -226,7 +248,7 @@ class Replay:
             shutil.rmtree(path, ignore_errors=True)
 
     def cases(self):
-        use, no = self.saved["use"], self.saved["not"]
+        use, no, skipped = self.saved["use"], self.saved["not"], 0
         for case in self.candidates():
             if len(use) >= self.args.tickets:
                 break
@@ -235,6 +257,7 @@ class Replay:
             try:
                 why = self.check(case)
             except (Problem, subprocess.SubprocessError) as e:
+                skipped += 1
                 print(f"#{case['pr']} skipped for now: {e}", file=sys.stderr, flush=True)
                 continue
             if why:
@@ -245,7 +268,7 @@ class Replay:
             print(f"#{case['pr']} {why or 'usable'}", file=sys.stderr, flush=True)
         for c in use[:self.args.tickets]:
             print(f"#{c['pr']}  {c['lines']:3} lines, {c['files']} files, {c['failing']} failing tests  {c['title']}")
-        print(f"{len(use[:self.args.tickets])} usable, {len(no)} not")
+        print(f"{len(use[:self.args.tickets])} usable, {len(no)} not, {skipped} skipped for now")
 
     def ask(self, case, path, on):
         """The AI's turn: (dollars, turns, whether it ended by itself, whether it looked on GitHub)."""
@@ -262,11 +285,13 @@ class Replay:
                 pass
         start = next((x for x in said if x.get("subtype") == "init"), None)
         end = next((x for x in reversed(said) if x.get("type") == "result"), None)
+        paid = f"${(end or {}).get('total_cost_usd', 0):.2f} spent and not saved"
         if not start or not end or end["is_error"] and end["subtype"] != "error_max_budget_usd":
-            raise Problem(f"the AI call failed: {(end or {}).get('result') or done.stderr[-300:]}")
+            why = (end or {}).get("result") or "; ".join((end or {}).get("errors") or []) or done.stderr[-300:]
+            raise Problem(f"the AI call failed ({paid}): {why}")
         # The whole comparison hangs on this, so Claude's own list decides, not our settings.
         if (self.args.plugin.split("@")[0] in [p["name"] for p in start["plugins"]]) != on:
-            raise Problem(f"{self.args.plugin} should be {'on' if on else 'off'} and isn't: is it installed?")
+            raise Problem(f"{self.args.plugin} should be {'on' if on else 'off'} and isn't ({paid})")
         commands = [c["input"].get("command", "") for x in said if x.get("type") == "assistant"
                     for c in x["message"]["content"] if c.get("type") == "tool_use"]
         return end["total_cost_usd"], end["num_turns"], not end["is_error"], any(map(looked_it_up, commands))
@@ -274,14 +299,25 @@ class Replay:
     def replay(self, case, on):
         path = self.folder(case)
         try:
-            cost, turns, ended, looked = self.ask(case, path, on)
-            self.boxed(case, path, "git", "add", "-A")
-            changed = [line.split("\t") for line in self.boxed(case, path, "git", "diff", "--cached", "--numstat", "--no-renames").splitlines()]
-            clean = ended and self.box(path, *CHECK).returncode == 0
-            self.put(case, path, case["tests"])
-            result = self.tests(case, path) if ended else {}
-            return {"cost": cost, "turns": turns, "looked": looked, "tests": all(result.get(t) for t in case["must"]), "clean": clean,
-                    "lines": sum(int(a) + int(d) for a, d, name in changed if a != "-" and not TESTS.search(name))}
+            start = self.boxed(case, path, "git", "rev-parse", "HEAD").strip()
+            try:
+                cost, turns, ended, looked = self.ask(case, path, on)
+            except subprocess.TimeoutExpired:
+                cost, turns, ended, looked = PER_RUN, 0, False, False  # what it spent is unknown, so the most it may
+            row = {"cost": cost, "turns": turns, "ended": ended, "looked": looked, "tests": False, "clean": False, "lines": 0, "broke": ""}
+            try:
+                self.boxed(case, path, "git", "add", "-A")
+                # Against the first commit: the AI may have made its own.
+                changed = [line.split("\t") for line in self.boxed(case, path, "git", "diff", "--cached", "--numstat", "--no-renames", start).splitlines()]
+                row["lines"] = sum(int(a) + int(d) for a, d, name in changed if a != "-" and not TESTS.search(name))
+                if ended:
+                    row["clean"] = self.box(path, *CHECK).returncode == 0
+                    self.put(case, path, case["tests"])
+                    result = self.tests(case, path)
+                    row["tests"] = all(result.get(t) for t in case["must"])
+            except Exception as e:  # it is paid for: whatever its code breaks here is a result, never a reason to pay again
+                row["broke"] = f"{type(e).__name__}: {e}"[:300]
+            return row
         finally:
             shutil.rmtree(path, ignore_errors=True)
 
@@ -289,7 +325,12 @@ class Replay:
         """What must be the same for two results to be comparable."""
         return hashlib.sha256(json.dumps([case["sha"], case["ticket"], PROMPT, MODEL, PER_RUN]).encode()).hexdigest()[:12]
 
+    def installed(self):
+        return [p["id"] for p in json.loads(subprocess.run(["claude", "plugin", "list", "--json"], check=True, capture_output=True, text=True).stdout)]
+
     def run(self):
+        if self.args.plugin not in self.installed():
+            raise Problem(f"{self.args.plugin} isn't installed: `claude plugin list` has the names")
         cases = self.saved["use"][:self.args.tickets]
         if len(cases) < self.args.tickets:
             raise Problem(f"{len(cases)} usable tickets, {self.args.tickets} asked for: run `cases` first")
@@ -308,16 +349,17 @@ class Replay:
                     self.save()
                     spent += row["cost"]
                     print(f"#{case['pr']} {'with' if on else 'without'}: {'solved' if row['tests'] and row['clean'] else 'not solved'}, ${row['cost']:.2f}"
+                          + (f", its checks broke: {row['broke']}" if row["broke"] else "")
                           + (", but it looked on GitHub: left out of the report" if row["looked"] else ""), flush=True)
 
     def report(self):
         use = {c["pr"]: self.snapshot(c) for c in self.saved["use"]}
-        print(summary([r for r in self.saved["runs"] if r["plugin"] == self.args.plugin and not r["looked"] and use.get(r["pr"]) == r["snapshot"]],
-                      self.args.plugin.split("@")[0]))
+        rows = [r for r in self.saved["runs"] if r["plugin"] == self.args.plugin]
+        print(summary([r for r in rows if not r["looked"] and use.get(r["pr"]) == r["snapshot"]], self.args.plugin.split("@")[0], len(rows)))
 
 
-def summary(rows, name):
-    """Per ticket, both sides, over the rounds that have both."""
+def summary(rows, name, saved):
+    """Per ticket, both sides, over the rounds that have both; `saved` counts the results left out too."""
     sides = {(r["pr"], r["round"], r["on"]): r for r in rows}
     both = sorted((pr, n) for pr, n, on in sides if on and (pr, n, False) in sides)
     if not both:
@@ -337,6 +379,12 @@ def summary(rows, name):
     verdict = lambda a, b: "more than chance" if by_chance(a, b) < 0.05 else "could be chance"
     out += ["", f"Solved: {name} did better on {better} tickets and worse on {worse} of {len(tickets)} ({verdict(better, worse)}).",
             f"Cost: {name} was cheaper on {cheaper} and dearer on {dearer} ({verdict(cheaper, dearer)}); the middle ticket cost {statistics.median(ratios) - 1:+.0%}."]
+    compared = [r for pairs in tickets.values() for pair in pairs for r in pair]
+    for n, what in ((sum(not r["ended"] for r in compared), "stopped at a limit and count as not solved"),
+                    (sum(bool(r["broke"]) for r in compared), "broke their checks and count as not solved"),
+                    (saved - len(compared), "left out: only one side is done, one looked on GitHub, or the ticket or model changed since")):
+        if n:
+            out.append(f"{n} of {saved} replays {what}.")
     return "\n".join(out)
 
 

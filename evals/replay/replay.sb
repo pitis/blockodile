@@ -1,6 +1,7 @@
 ; The sandbox around a replay (replay.py). It works in a copy of the old code and can't look up how the ticket ended: not in
-; the repository (REPO) and its worktrees, the engine's records, earlier sessions or Gortex, and not with your GitHub login.
-; Not covered: the repository is public, so a plain download could still find it. replay.py looks for that in the log.
+; the repository (REPO) and its worktrees, the engine's own clone, its installed copy and its records, earlier sessions or Gortex,
+; and not with your GitHub login. Not covered: a clone somewhere else, and a plain download, as the repository is public.
+; replay.py looks for a download in the log.
 (version 1)
 (allow default)
 (define (home path) (string-append (param "HOME") path))
@@ -15,7 +16,12 @@
   (literal (home "/.claude/settings.local.json")))
 (deny file-read-data
   (subpath (param "REPO")) (subpath (home "/.local/state/blockodile")) (subpath (home "/.claude/projects")) (subpath (home "/.claude/file-history"))
-  (subpath (home "/.codex")) (subpath (home "/.gortex/store")) (subpath (home "/.config/gh")) (subpath (home "/.ssh")))
+  (subpath (home "/autopilot-workspace")) (subpath (home "/Library/Application Support/Blockodile")) (subpath (home "/.config/herdr-app/mods/blockodile"))
+  (subpath (home "/.claude/plugins/marketplaces/blockodile")) (literal (home "/.claude/history.jsonl")) (subpath (home "/.claude/plans"))
+  (subpath (home "/.claude/paste-cache")) (subpath (string-append "/private/tmp/claude-" (param "UID")))
+  (subpath (home "/.codex")) (regex #"/\.gortex/(store|cache|memories|sidecar)") (subpath (home "/.config/gh")) (subpath (home "/.ssh")))
+; Your own hooks start the installed command.
+(allow file-read-data (subpath (home "/Library/Application Support/Blockodile/bin")))
 (deny process-exec* (regex #"/(gh|gortex|git-credential-osxkeychain)$") (literal "/bin/launchctl"))
 (deny network-outbound (remote unix-socket))
 (allow network-outbound (literal "/private/var/run/mDNSResponder"))

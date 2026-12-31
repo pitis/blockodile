@@ -19,15 +19,19 @@ redoes merged tickets with it and without it:
 - `cases` finds usable tickets: small PRs that closed one issue, whose tests fail on the code before and pass after. No AI,
   but it runs those tests.
 - `run DOLLARS` lets Claude redo each one from the older code, in a copy without history. The PR's own tests, lint and the
-  type check decide. It stops before the next replay could go over the amount.
-- `report` compares solved tickets, cost and changed lines, and says when a difference could be chance.
+  type check decide. It starts a replay only while $15 of the amount is left. One can end a little over $15,
+  and every `run` gets its full amount again.
+- `report` compares solved tickets, cost and changed lines, says whether the first two could be chance, and counts what it left out.
 
 It is for work on Blockodile itself and starts only by hand. Records: `~/.local/state/blockodile/replay.json`.
 
 Limits:
 
-- The sandbox (`replay.sb`, macOS) closes the repository, the engine's records, earlier sessions and `gh`. The repository is
-  public, so a plain download could still find the fix: a replay whose commands did that is left out of the report.
+- The sandbox (`replay.sb`, macOS) closes the repository, the engine's own clone (in the default workspace), its installed copy
+  and records, earlier sessions and your GitHub login. The repository is public, so a plain download could still find the fix: a
+  replay whose commands name its address on GitHub is left out of the report. A script that hides the address isn't noticed.
+- The issue is read as it is today: only later comments are left out, not later edits.
+- Your other plugins stay on for both sides, those in `OFF_PLUGINS` too.
 - Anyone can write on a public issue, so only the owner's issues and comments reach the AI.
 - Plugins are Claude Code's, so this says nothing about tickets Codex works on.
 - **Unverified** on Blockodile's own tickets: only on the made-up project in `test_replay.py`.

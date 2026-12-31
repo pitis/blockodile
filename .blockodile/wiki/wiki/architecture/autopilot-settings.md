@@ -3,7 +3,7 @@ type: architecture
 project: blockodile
 tags: [autopilot, settings, guards, security]
 created: 2026-11-01
-updated: 2026-12-27
+updated: 2026-12-31
 sources:
   [
     autopilot.sh,
