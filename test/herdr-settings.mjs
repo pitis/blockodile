@@ -21,6 +21,7 @@ const cli = fileURLToPath(new URL('../apps/cli/dist/blockodile', import.meta.url
 function settings(request, home) {
   const env = { ...process.env, HOME: home };
   delete env.BLOCKODILE_RUN; // an agent's run may not change settings
+  delete env.BLOCKODILE_SETTINGS; // test/run.sh names its own file, and this one reads the home's
   const r = spawnSync(cli, ['settings', JSON.stringify(request)], { env, encoding: 'utf8' });
   if (r.status !== 0) throw new Error(r.stderr || String(r.error ?? r.signal));
   return JSON.parse(r.stdout);
