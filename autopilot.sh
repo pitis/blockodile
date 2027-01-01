@@ -67,6 +67,7 @@ SECONDS_PER_MINUTE="${AUTOPILOT_SECONDS_PER_MINUTE:-60}"  # the tests' clock
 PERMISSION_MODE="auto"
 EXTRA_ALLOWED_TOOLS=()
 EXTRA_DENIED_TOOLS=()
+OFF_PLUGINS=()  # Claude Code plugins of yours that runs go without: "name@marketplace"
 CONTEXT_WINDOW_TOKENS=""
 SCREEN_WITH_CLAUDE=1
 NICE=15
@@ -156,7 +157,7 @@ settings_shell() {
        reviewRounds: ["REVIEW_ROUNDS", "count0"], reviewPriority: ["REVIEW_PRIORITY", "priority"], reviewSkillsByRepo: ["REVIEW_SKILLS_BY_REPO", "skills"],
        permissionMode: ["PERMISSION_MODE", "word"], herdrSession: ["HERDR_SESSION", "session"],
        contextWindowTokens: ["CONTEXT_WINDOW_TOKENS", "count0"], screenWithClaude: ["SCREEN_WITH_CLAUDE", "flag"],
-       extraAllowedTools: ["EXTRA_ALLOWED_TOOLS", "list"], extraDeniedTools: ["EXTRA_DENIED_TOOLS", "list"],
+       extraAllowedTools: ["EXTRA_ALLOWED_TOOLS", "list"], extraDeniedTools: ["EXTRA_DENIED_TOOLS", "list"], offPlugins: ["OFF_PLUGINS", "list"],
        jiraJql: ["JIRA_JQL", "word"], jiraBoard: ["JIRA_BOARD", "word"], jiraStartStatus: ["JIRA_START_STATUS", "word"],
        jiraReviewStatus: ["JIRA_REVIEW_STATUS", "word"], jiraMergedStatus: ["JIRA_MERGED_STATUS", "word"], linearFilter: ["LINEAR_FILTER", "word"],
        linearTeam: ["LINEAR_TEAM", "word"], linearStartStatus: ["LINEAR_START_STATUS", "word"],
@@ -1973,10 +1974,10 @@ run_settings() {
   # that can't start, or times out, blocks the call. Written whole, then moved: another run's claude may be reading it.
   local bin="'${BLOCKODILE_BIN//\'/\'\\\'\'}'" f="$STATE/run-settings.json"
   jq -n --arg hook "$(printf '%q' "$HERE/hooks/protect-autopilot.sh")" --arg bin "$bin" \
-    '{disableAllHooks: false, hooks: {
+    '{disableAllHooks: false, enabledPlugins: ($ARGS.positional | map({(.): false}) | add // {}), hooks: {
       PreToolUse: [{matcher: "Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Glob|LS|Bash", hooks: [{type: "command", command: $hook, onFailure: "block"}]},
         {matcher: "*", hooks: [{type: "command", command: ($bin + " hook claude-code PreToolUse"), timeout: 10, onFailure: "block"}]}],
-      UserPromptSubmit: [{hooks: [{type: "command", command: ($bin + " hook claude-code UserPromptSubmit"), timeout: 10, onFailure: "block"}]}]}}' \
+      UserPromptSubmit: [{hooks: [{type: "command", command: ($bin + " hook claude-code UserPromptSubmit"), timeout: 10, onFailure: "block"}]}]}}' --args -- "${OFF_PLUGINS[@]}" \
     > "$f.$$" && mv "$f.$$" "$f" || { rm -f "$f.$$"; return 1; }
   echo "$f"
 }
@@ -5218,7 +5219,7 @@ resume_live() {
 }
 
 doctor() {
-  local ok=1 t
+  local ok=1 t plugins
   for t in jq herdr git curl; do command -v "$t" >/dev/null && echo "ok   $t" || { echo "MISS $t"; ok=0; }; done
   if [ -f "$STATE/MENTIONS_ON" ] && ! command -v claude >/dev/null; then
     echo "MISS claude (public mentions)"; ok=0
@@ -5253,6 +5254,9 @@ doctor() {
   esac
   for t in $RUN_EFFORT_BY_KIND; do [[ "$t" =~ $EFFORT_PAIR ]] || echo "WARN RUN_EFFORT_BY_KIND has \"$t\", not <kind>=<effort>: runs leave it out"; done
   read -ra t <<<"$RUN_MODEL_BY_KIND"; for t in "${t[@]}"; do [[ "$t" =~ $MODEL_PAIR ]] || echo "WARN RUN_MODEL_BY_KIND has \"$t\", not <kind>=<model>: runs leave it out"; done
+  if [ "${#OFF_PLUGINS[@]}" -gt 0 ] && plugins="$(claude plugin list --json 2>/dev/null)"; then
+    for t in "${OFF_PLUGINS[@]}"; do jq -e --arg p "$t" 'any(.[]; .id == $p)' <<<"$plugins" >/dev/null || echo "WARN OFF_PLUGINS has \"$t\", which isn't in claude plugin list: it turns nothing off"; done
+  fi
   # One engine per person: another would take your tickets too, and read its runs' comments as your replies.
   # shortcut: launchd only; check crontab when a team runs the agent on Linux.
   t="$(grep -o '<string>[^<]*/autopilot\.sh</string>' "$PLIST" 2>/dev/null | head -1 | sed 's/<[^>]*>//g')"

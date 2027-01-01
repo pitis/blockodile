@@ -1569,6 +1569,11 @@ eq "the run's settings carry the policy hook, quoted as one word" "false|$q" \
 eq "every hook a run carries blocks its call when it can't run (onFailure), never lets it through" "3|block" \
   "$(jq -r '[.hooks[][].hooks[].onFailure] | "\(length)|\(unique | join(","))"' "$T/state-sp/run-settings.json" 2>/dev/null)"
 has "and sh runs it as that one file" "blockodile hook claude-code PreToolUse" "$(calls)"
+eq "with no plugin named, a run keeps yours" '{}' "$(jq -c .enabledPlugins "$T/state-sp/run-settings.json" 2>/dev/null)"
+eq "a plugin in OFF_PLUGINS is off in a run's settings" '{"a@m":false,"b@m":false}' \
+  "$(STATE="$T" HERE="$ROOT" OFF_PLUGINS=(a@m b@m); eval "$(sed -n '/^run_settings()/,/^}/p' "$A")"; jq -c .enabledPlugins "$(run_settings)")"
+eq "doctor warns of one that isn't installed" 'WARN OFF_PLUGINS has "b", which isn'"'"'t in claude plugin list: it turns nothing off' \
+  "$(claude() { echo '[{"id":"a@m"}]'; }; OFF_PLUGINS=(a@m b); eval "$(sed -n '/^  if \[ "${#OFF_PLUGINS/,/^  fi/p' "$A")")"
 # Never a run without its hooks: settings it can't write stop it, a stale file left behind is never used.
 echo '{"stale":true}' > "$T/state-sp/run-settings.json"
 jq '.status = "queued" | del(.pid, .note, .finished, .session)' "$T/state-sp/items/ABC-1.json" > "$T/x" && mv "$T/x" "$T/state-sp/items/ABC-1.json"
@@ -4269,6 +4274,7 @@ bash "$ROOT/test/operation-providers.sh" && ok "Operation providers" || bad "Ope
 python3 -I "$ROOT/test/screen-qa.py" && ok "On-screen QA" || bad "On-screen QA"
 bash "$ROOT/test/screen-qa.sh" && ok "QA follows the latest reviewed head" || bad "QA follows the latest reviewed head"
 bash "$ROOT/test/codex-ticket.sh" && ok "Codex ticket and review model" || bad "Codex ticket and review model"
+if [ "$(uname)" = Darwin ] && ! sandboxed "the plugin replay"; then python3 "$ROOT/evals/replay/test_replay.py" >/dev/null && ok "plugin replay" || bad "plugin replay"; fi
 }
 
 for suite in "${suites[@]}"; do

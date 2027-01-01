@@ -1,0 +1,32 @@
+; The sandbox around a replay (replay.py). It works in a copy of the old code and can't look up how the ticket ended: not in
+; the repository (REPO) and its worktrees, the engine's own clone, its installed copy and its records, earlier sessions or Gortex,
+; and not with gh, its config, SSH or a token. Your trackers' logins are closed too. Not covered: a clone somewhere else, the
+; keychain (open for Claude's own login; replay.py forbids Claude to look there), and a plain download, as the repository is
+; public. replay.py looks for a download in the log.
+(version 1)
+(allow default)
+(define (home path) (string-append (param "HOME") path))
+(deny file-write* (subpath (param "HOME")) (subpath "/opt/homebrew") (subpath "/usr/local") (subpath "/Applications") (subpath (param "REPO")))
+(allow file-write*
+  (subpath (param "WORK")) (subpath (home "/.claude")) (regex (string-append "^" (regex-quote (home "/.claude.json"))))
+  (subpath (home "/.local/state/claude")) (literal (home "/.blockodile/decisions.jsonl")) (subpath (home "/.config/ponytail"))
+  (subpath (home "/.cache")) (subpath (home "/Library/Caches")) (subpath (home "/Library/pnpm/store")) (subpath (home "/.cargo/registry")))
+(deny file-write*
+  (subpath (home "/.claude/hooks")) (subpath (home "/.claude/plugins")) (subpath (home "/.claude/skills")) (subpath (home "/.claude/agents"))
+  (subpath (home "/.claude/commands")) (literal (home "/.claude/CLAUDE.md")) (literal (home "/.claude/settings.json"))
+  (literal (home "/.claude/settings.local.json")))
+(deny file-read-data
+  (subpath (param "REPO")) (subpath (home "/.local/state/blockodile")) (subpath (home "/.claude/projects")) (subpath (home "/.claude/file-history"))
+  (subpath (home "/autopilot-workspace")) (subpath (home "/Library/Application Support/Blockodile")) (subpath (home "/.config/herdr-app/mods/blockodile"))
+  (subpath (home "/.claude/plugins/marketplaces/blockodile")) (literal (home "/.claude/history.jsonl")) (subpath (home "/.claude/plans"))
+  (subpath (home "/.claude/paste-cache")) (subpath (string-append "/private/tmp/claude-" (param "UID")))
+  (subpath (home "/.codex")) (regex #"/\.gortex/(store|cache|memories|sidecar)") (subpath (home "/.config/gh")) (subpath (home "/.config/blockodile")) (subpath (home "/.ssh")))
+; Your own hooks start the installed command, and it reads its settings, which have no login in them.
+(allow file-read-data (subpath (home "/Library/Application Support/Blockodile/bin")) (literal (home "/.config/blockodile/settings.json")))
+(deny process-exec* (regex #"/(gh|gortex|git-credential-osxkeychain)$") (literal "/bin/launchctl"))
+(deny network-outbound (remote unix-socket))
+(allow network-outbound (literal "/private/var/run/mDNSResponder"))
+(deny lsopen)
+(deny appleevent-send)
+; ps is setuid, which a sandbox refuses to start; Claude Code lists processes with it.
+(allow process-exec* (literal "/bin/ps") (with no-sandbox))
