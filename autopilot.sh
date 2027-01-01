@@ -5219,7 +5219,7 @@ resume_live() {
 }
 
 doctor() {
-  local ok=1 t
+  local ok=1 t plugins
   for t in jq herdr git curl; do command -v "$t" >/dev/null && echo "ok   $t" || { echo "MISS $t"; ok=0; }; done
   if [ -f "$STATE/MENTIONS_ON" ] && ! command -v claude >/dev/null; then
     echo "MISS claude (public mentions)"; ok=0
@@ -5254,6 +5254,9 @@ doctor() {
   esac
   for t in $RUN_EFFORT_BY_KIND; do [[ "$t" =~ $EFFORT_PAIR ]] || echo "WARN RUN_EFFORT_BY_KIND has \"$t\", not <kind>=<effort>: runs leave it out"; done
   read -ra t <<<"$RUN_MODEL_BY_KIND"; for t in "${t[@]}"; do [[ "$t" =~ $MODEL_PAIR ]] || echo "WARN RUN_MODEL_BY_KIND has \"$t\", not <kind>=<model>: runs leave it out"; done
+  if [ "${#OFF_PLUGINS[@]}" -gt 0 ] && plugins="$(claude plugin list --json 2>/dev/null)"; then
+    for t in "${OFF_PLUGINS[@]}"; do jq -e --arg p "$t" 'any(.[]; .id == $p)' <<<"$plugins" >/dev/null || echo "WARN OFF_PLUGINS has \"$t\", which isn't in claude plugin list: it turns nothing off"; done
+  fi
   # One engine per person: another would take your tickets too, and read its runs' comments as your replies.
   # shortcut: launchd only; check crontab when a team runs the agent on Linux.
   t="$(grep -o '<string>[^<]*/autopilot\.sh</string>' "$PLIST" 2>/dev/null | head -1 | sed 's/<[^>]*>//g')"

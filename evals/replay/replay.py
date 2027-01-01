@@ -37,7 +37,8 @@ MAX_LINES, MAX_FILES = 600, 12
 TESTS = re.compile(r"\.test\.ts$|(^|/)test/")
 INSTALL = ["env", "HUSKY=0", "pnpm", "install", "--frozen-lockfile", "--prefer-offline"]
 CHECK = ["pnpm", "exec", "turbo", "run", "lint", "typecheck"]
-DENIED = ["Bash(sudo *)", "Bash(rm -rf *)", "Bash(git push*)", "Bash(git reset --hard*)", "Bash(curl * | sh*)", "Bash(curl * | bash*)"]
+DENIED = ["Bash(sudo *)", "Bash(rm -rf *)", "Bash(git push*)", "Bash(git reset --hard*)", "Bash(curl * | sh*)", "Bash(curl * | bash*)",
+          "Bash(*security find-*)"]  # the keychain stays open for Claude's own login, and gh's is in it too
 PROMPT = """This folder is a copy of the Blockodile repository, with its packages installed and without its git history. Do the ticket below \
 in it: change the code, and write or change the tests it needs. Run the tests, lint and type check of what you changed. Nobody can answer \
 questions: decide yourself. Don't commit, push or open a pull request, and don't look for the ticket or its solution anywhere else, GitHub \
@@ -108,6 +109,22 @@ def stop_left():
                 os.kill(int(pid), signal.SIGKILL)
 
 
+def failed(done, what):
+    """Why a check says no, or "". One that crashed says nothing about the code."""
+    if not done.returncode:
+        return ""
+    why = f"{what} (exit {done.returncode}): {' '.join((done.stdout + done.stderr).split())[-200:]}"
+    if done.returncode < 0 or done.returncode > 125:
+        raise Problem(f"crashed: {why}")
+    return why
+
+
+def told(e):
+    """An error with what the command itself said."""
+    said = getattr(e, "stderr", None) or ""
+    return f"{e} {said if isinstance(said, str) else said.decode(errors='replace')}".strip()
+
+
 def by_chance(a, b):
     """How often a split of a against b, or a more uneven one, comes up when both are as good (sign test, two-sided)."""
     n = a + b
@@ -152,6 +169,8 @@ class Replay:
         path = WORK / str(case["pr"])
         for old in (path, WORK / "tmp"):  # the other side's temp files could tell its solution
             shutil.rmtree(old, ignore_errors=True)
+            if old.exists():
+                raise Problem(f"{old} can't be deleted, and could tell a solution: delete it yourself")
         path.mkdir(parents=True)
         self.boxed(case, path, "tar", "-xf", "-", input=self.git("archive", f"{case['sha']}^"))
         for command in (["git", "init", "-q"], ["git", "add", "-A"],
@@ -159,15 +178,18 @@ class Replay:
             self.boxed(case, path, *command)
         return path
 
+    def files(self, case, names):
+        """{name: (mode, content)} as the PR left them."""
+        return {name: ("755" if self.git("ls-tree", case["sha"], "--", name).startswith(b"100755") else "644",
+                       self.git("show", "--no-textconv", f"{case['sha']}:{name}")) for name in names}
+
     def put(self, case, path, files):
-        """These files as the PR left them. Written in the sandbox: the AI may have put a link in their way."""
-        for name in files:
-            mode = "755" if self.git("ls-tree", case["sha"], "--", name).startswith(b"100755") else "644"
-            self.boxed(case, path, "sh", "-c", 'mkdir -p "$(dirname "$1")" && rm -f "$1" && cat > "$1" && chmod "$2" "$1"', "put", name, mode,
-                       input=self.git("show", "--no-textconv", f"{case['sha']}:{name}"))
+        """Written in the sandbox: the AI may have put a link in their way."""
+        for name, (mode, content) in files.items():
+            self.boxed(case, path, "sh", "-c", 'mkdir -p "$(dirname "$1")" && rm -f "$1" && cat > "$1" && chmod "$2" "$1"', "put", name, mode, input=content)
 
     def tests(self, case, path):
-        """{test: passed} of the test files the PR touched."""
+        """{test: passed} of the test files the PR touched, and of the engine's whole suite when one of them is a shell or Python test."""
         found = {}
         if (path / "apps/cli/rust").exists():
             self.boxed(case, path, "make", "build-cli")
@@ -178,16 +200,29 @@ class Replay:
                 out.unlink(missing_ok=True)
                 done = self.box(path / package, "node_modules/.bin/vitest", "run", "--testTimeout=30000", "--reporter=json", f"--outputFile={out}",
                                 name[len(package) + 1:])
-                if not out.exists():  # it reports a file that doesn't load too, so vitest itself failed
+                try:
+                    report = json.loads(out.read_text())
+                except (OSError, ValueError):  # it reports a file that doesn't load too, so vitest itself failed
                     raise Problem(f"#{case['pr']}: vitest gave no results: {(done.stdout + done.stderr)[-300:]}")
-                for t in (t for s in json.loads(out.read_text())["testResults"] for t in s["assertionResults"] if t["status"] in ("passed", "failed")):
+                finally:
+                    out.unlink(missing_ok=True)
+                for t in (t for s in report["testResults"] for t in s["assertionResults"] if t["status"] in ("passed", "failed")):
                     test = f"{name}: {t['fullName']}"
                     found[test] = t["status"] == "passed" and found.get(test, True)
-                out.unlink()
             elif re.fullmatch(r"test/[^/]+\.mjs", name):
                 found[name] = self.box(path, "node", name).returncode == 0
         if any(re.fullmatch(r"test/[^/]+\.(sh|py)", name) for name in case["tests"]):
-            found |= suite_lines(self.box(path, "test/run.sh").stdout, "engine")
+            done = self.box(path, "test/run.sh")
+            failed(done, "test/run.sh")  # raises if it crashed: its failing tests are in what it printed
+            found |= suite_lines(done.stdout, "engine")
+        return found
+
+    def tests_again(self, case, path, good):
+        """tests(), and once more when they aren't good(results): one with a time limit can miss it on a busy Mac. Passing once is enough."""
+        found = self.tests(case, path)
+        if not good(found):
+            again = self.tests(case, path)
+            found = {t: found.get(t, False) or again.get(t, False) for t in found | again}
         return found
 
     def candidates(self):
@@ -239,16 +274,17 @@ class Replay:
             return "its tests need what only the PR could know: " + ", ".join(secret[:4])
         path = self.folder(case)
         try:
-            self.put(case, path, case["tests"])
+            self.put(case, path, self.files(case, case["tests"]))
             before = self.tests(case, path)
-            self.put(case, path, case["source"])
+            self.put(case, path, self.files(case, case["source"]))
             for name in case["deleted"]:
                 (path / name).unlink(missing_ok=True)
-            after = self.tests(case, path)
+            after = self.tests_again(case, path, lambda found: usable(before, found))
             if not usable(before, after):
                 return "its tests don't tell before from after"
-            if self.box(path, *CHECK).returncode:
-                return "lint or the type check fails on the merged PR"
+            why = failed(self.box(path, *CHECK), "lint or the type check")
+            if why:
+                return f"fails on the merged PR: {why}"
             # Some of the engine's tests can't pass inside a sandbox: they fail on both sides and don't count.
             case["must"] = sorted(t for t in after if after[t])
             case["failing"] = sum(after[t] and not before[t] for t in before)
@@ -266,7 +302,7 @@ class Replay:
                 why = self.check(case)
             except (Problem, subprocess.SubprocessError) as e:
                 skipped += 1
-                print(f"#{case['pr']} skipped for now: {e}", file=sys.stderr, flush=True)
+                print(f"#{case['pr']} skipped for now: {told(e)}", file=sys.stderr, flush=True)
                 continue
             if why:
                 no[str(case["pr"])] = why
@@ -294,7 +330,8 @@ class Replay:
         start = next((x for x in said if x.get("subtype") == "init"), None)
         end = next((x for x in reversed(said) if x.get("type") == "result"), None)
         paid = f"${(end or {}).get('total_cost_usd', 0):.2f} spent and not saved"
-        if not start or not end or end["is_error"] and end["subtype"] != "error_max_budget_usd":
+        limit = end and end["subtype"] == "error_max_budget_usd"
+        if not start or not end or not limit and (end["is_error"] or end["subtype"] != "success"):
             why = (end or {}).get("result") or "; ".join((end or {}).get("errors") or []) or done.stderr[-300:]
             raise Problem(f"the AI call failed ({paid}): {why}")
         # The whole comparison hangs on this, so Claude's own list decides, not our settings.
@@ -302,29 +339,35 @@ class Replay:
             raise Problem(f"{self.args.plugin} should be {'on' if on else 'off'} and isn't ({paid})")
         commands = [c["input"].get("command", "") for x in said if x.get("type") == "assistant"
                     for c in x["message"]["content"] if c.get("type") == "tool_use"]
-        return end["total_cost_usd"], end["num_turns"], not end["is_error"], any(map(looked_it_up, commands))
+        return end["total_cost_usd"], end["num_turns"], not limit, any(map(looked_it_up, commands))
 
     def replay(self, case, on):
         path = self.folder(case)
         try:
             start = self.boxed(case, path, "git", "rev-parse", "HEAD").strip()
+            tests = self.files(case, case["tests"])  # now: after the AI, a problem of ours would count as its
+            row = {"cost": PER_RUN, "turns": 0, "looked": False, "timeout": False, "tests": False, "clean": False, "lines": 0, "why": ""}
             try:
-                cost, turns, ended, looked = self.ask(case, path, on)
-            except subprocess.TimeoutExpired:
-                cost, turns, ended, looked = PER_RUN, 0, False, False  # what it spent is unknown, so the most it may
-            row = {"cost": cost, "turns": turns, "ended": ended, "looked": looked, "tests": False, "clean": False, "lines": 0, "broke": ""}
+                row["cost"], row["turns"], ended, row["looked"] = self.ask(case, path, on)
+            except subprocess.TimeoutExpired:  # says nothing about the plugin, and what it spent is unknown
+                return row | {"timeout": True, "why": "ran out of time"}
             try:
                 self.boxed(case, path, "git", "add", "-A")
                 # Against the first commit: the AI may have made its own.
                 changed = [line.split("\t") for line in self.boxed(case, path, "git", "diff", "--cached", "--numstat", "--no-renames", start).splitlines()]
                 row["lines"] = sum(int(a) + int(d) for a, d, name in changed if a != "-" and not TESTS.search(name))
-                if ended:
-                    row["clean"] = self.box(path, *CHECK).returncode == 0
-                    self.put(case, path, case["tests"])
-                    result = self.tests(case, path)
-                    row["tests"] = all(result.get(t) for t in case["must"])
+                if not ended:
+                    row["why"] = f"reached ${PER_RUN}"
+                    return row
+                unclean = failed(self.box(path, *CHECK), "lint or the type check")
+                row["clean"] = not unclean
+                self.put(case, path, tests)
+                wrong = lambda found: [t for t in case["must"] if not found.get(t)]
+                left = wrong(self.tests_again(case, path, lambda found: not wrong(found)))
+                row["tests"] = not left
+                row["why"] = "; ".join(filter(None, [left and f"{len(left)} of {len(case['must'])} tests fail, first {left[0]}", unclean]))
             except Exception as e:  # it is paid for: whatever its code breaks here is a result, never a reason to pay again
-                row["broke"] = f"{type(e).__name__}: {e}"[:300]
+                row["why"] = f"its checks broke: {type(e).__name__}: {e}"[:400]
             return row
         finally:
             shutil.rmtree(path, ignore_errors=True)
@@ -334,41 +377,46 @@ class Replay:
         return hashlib.sha256(json.dumps([case["sha"], case["ticket"], PROMPT, MODEL, PER_RUN]).encode()).hexdigest()[:12]
 
     def installed(self):
-        return [p["id"] for p in json.loads(subprocess.run(["claude", "plugin", "list", "--json"], check=True, capture_output=True, text=True).stdout)]
+        """{plugin: version}"""
+        return {p["id"]: p.get("version") for p in json.loads(subprocess.run(["claude", "plugin", "list", "--json"], check=True, capture_output=True, text=True).stdout)}
 
     def run(self):
-        if self.args.plugin not in self.installed():
+        plugins = self.installed()
+        if self.args.plugin not in plugins:
             raise Problem(f"{self.args.plugin} isn't installed: `claude plugin list` has the names")
         cases = self.saved["use"][:self.args.tickets]
         if len(cases) < self.args.tickets:
             raise Problem(f"{len(cases)} usable tickets, {self.args.tickets} asked for: run `cases` first")
-        rows, spent = self.saved["runs"], 0.0
+        rows, spent, made = self.saved["runs"], 0.0, 0
         for n in range(self.args.rounds):
             for i, case in enumerate(cases):
                 for on in (True, False) if (i + n) % 2 else (False, True):
-                    key = {"plugin": self.args.plugin, "on": on, "pr": case["pr"], "round": n, "snapshot": self.snapshot(case)}
+                    key = {"plugin": self.args.plugin, "version": plugins[self.args.plugin] if on else None, "on": on, "pr": case["pr"], "round": n,
+                           "snapshot": self.snapshot(case)}
                     if any(key.items() <= r.items() for r in rows):
                         continue
-                    if spent + PER_RUN > self.args.dollars:
+                    if not spent + PER_RUN <= self.args.dollars:  # so that nan stops too
                         print(f"stopped at ${spent:.2f} of ${self.args.dollars:g}: the next replay could go over. `run` again goes on from here.")
                         return
                     row = key | self.replay(case, on) | {"at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
                     rows.append(row)
                     self.save()
-                    spent += row["cost"]
-                    print(f"#{case['pr']} {'with' if on else 'without'}: {'solved' if row['tests'] and row['clean'] else 'not solved'}, ${row['cost']:.2f}"
-                          + (f", its checks broke: {row['broke']}" if row["broke"] else "")
+                    spent, made = spent + row["cost"], made + 1
+                    print(f"#{case['pr']} {'with' if on else 'without'}: {row['why'] or 'solved'}, ${row['cost']:.2f}"
                           + (", but it looked on GitHub: left out of the report" if row["looked"] else ""), flush=True)
+        print(f"{made} replays done for ${spent:.2f}, all are in now" if made else "nothing left to do: every replay of this plugin's version is in")
 
     def report(self):
         use = {c["pr"]: self.snapshot(c) for c in self.saved["use"]}
         rows = [r for r in self.saved["runs"] if r["plugin"] == self.args.plugin]
-        print(summary([r for r in rows if not r["looked"] and use.get(r["pr"]) == r["snapshot"]], self.args.plugin.split("@")[0], len(rows)))
+        newest = next((r["version"] for r in reversed(rows) if r["on"]), None)
+        print(summary([r for r in rows if not r["looked"] and use.get(r["pr"]) == r["snapshot"] and (not r["on"] or r["version"] == newest)],
+                      f"{self.args.plugin.split('@')[0]} {newest or ''}".strip(), len(rows)))
 
 
 def summary(rows, name, saved):
     """Per ticket, both sides, over the rounds that have both; `saved` counts the results left out too."""
-    sides = {(r["pr"], r["round"], r["on"]): r for r in rows}
+    sides = {(r["pr"], r["round"], r["on"]): r for r in rows if not r["timeout"]}
     both = sorted((pr, n) for pr, n, on in sides if on and (pr, n, False) in sides)
     if not both:
         return "nothing to compare yet"
@@ -388,11 +436,13 @@ def summary(rows, name, saved):
     out += ["", f"Solved: {name} did better on {better} tickets and worse on {worse} of {len(tickets)} ({verdict(better, worse)}).",
             f"Cost: {name} was cheaper on {cheaper} and dearer on {dearer} ({verdict(cheaper, dearer)}); the middle ticket cost {statistics.median(ratios) - 1:+.0%}."]
     compared = [r for pairs in tickets.values() for pair in pairs for r in pair]
-    for n, what in ((sum(not r["ended"] for r in compared), "stopped at a limit and count as not solved"),
-                    (sum(bool(r["broke"]) for r in compared), "broke their checks and count as not solved"),
-                    (saved - len(compared), "left out: only one side is done, one looked on GitHub, or the ticket or model changed since")):
-        if n:
-            out.append(f"{n} of {saved} replays {what}.")
+    if saved > len(compared):
+        out.append(f"{saved - len(compared)} of {saved} replays left out: only one side is done, one ran out of time or looked on GitHub, "
+                   "or the ticket, model or plugin changed since.")
+    # Every reason, with its side: a check that broke by itself counts as not solved too, and only a reader can tell.
+    for r in compared + [r for r in rows if r["timeout"]]:
+        if r["why"]:
+            out.append(f"#{r['pr']} {'with' if r['on'] else 'without'}: {r['why']}")
     return "\n".join(out)
 
 
@@ -412,16 +462,19 @@ def main():
     # The main checkout, from a worktree too: the sandbox closes all of it.
     common = subprocess.run(["git", "-C", str(HERE), "rev-parse", "--path-format=absolute", "--git-common-dir"],
                             check=True, capture_output=True, text=True).stdout
-    WORK.mkdir(parents=True, exist_ok=True)
+    for s in (signal.SIGHUP, signal.SIGTERM):  # a closed terminal ends the AI too, not only this
+        if signal.getsignal(s) is signal.SIG_DFL:
+            signal.signal(s, lambda *_: sys.exit(1))
+    RECORDS.parent.mkdir(parents=True, exist_ok=True)
     try:
-        with open(WORK / "lock", "w") as lock:
+        with open(RECORDS.with_suffix(".lock"), "w") as lock:  # not in WORK: what the AI wrote could put a link there
             if args.command != "report":
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # two at once would share a folder and overwrite each other's records
             getattr(Replay(args, str(Path(common.strip()).parent.resolve())), args.command)()
     except BlockingIOError:
         raise SystemExit("replay: another one is running")
     except (Problem, subprocess.SubprocessError) as e:
-        raise SystemExit(f"replay: {e}")
+        raise SystemExit(f"replay: {told(e)}")
 
 
 if __name__ == "__main__":

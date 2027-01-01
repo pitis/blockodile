@@ -1,8 +1,10 @@
 """The replay on a made-up project, without an AI or the network: python3 evals/replay/test_replay.py (macOS)"""
 import contextlib
+import fcntl
 import io
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -20,6 +22,13 @@ SUITE = """#!/bin/sh
 echo "ok   starts"
 echo "FAIL never in a sandbox"
 """
+# Its results are those of add.txt: 3 is right, with "skip" a test never runs, with "none" vitest itself fails.
+VITEST = """#!/bin/sh
+for a; do case $a in --outputFile=*) out=${a#*=};; esac; done
+n=../../add.txt; grep -q none $n && { echo "{" > "$out"; exit 1; }
+grep -q 3 $n && s=passed || s=failed; grep -q skip $n && s=skipped
+echo '{"testResults":[{"assertionResults":[{"fullName":"adds","status":"'$s'"},{"fullName":"twice","status":"failed"},{"fullName":"twice","status":"passed"}]}]}' > "$out"
+"""
 
 
 @contextlib.contextmanager
@@ -32,16 +41,20 @@ def project(**args):
         git = lambda *a: subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@localhost", *a], check=True, capture_output=True, text=True).stdout
         git("init", "-q")
         (repo / "add.txt").write_text("2\n")
-        git("add", "-A"), git("commit", "-qm", "before")
+        (repo / "apps/x/node_modules/.bin").mkdir(parents=True)
+        (repo / "apps/x/node_modules/.bin/vitest").write_text(VITEST)
+        (repo / "apps/x/node_modules/.bin/vitest").chmod(0o755)
+        git("add", "-Af"), git("commit", "-qm", "before")
         (repo / "add.txt").write_text("3\n")
+        (repo / "apps/x/a.test.ts").write_text("the PR's")
         (repo / "test/run.sh").write_text(SUITE)
         (repo / "test/run.sh").chmod(0o755)
         git("add", "-A"), git("commit", "-qm", "fix")
         replay.WORK, replay.RECORDS, replay.INSTALL, replay.CHECK = d / "work", d / "state/replay.json", ["true"], ["true"]
         r = replay.Replay(Namespace(**{"plugin": "ponytail@ponytail", "tickets": 1, "rounds": 1, "dollars": 1000} | args), str(repo))
-        r.issue, r.installed = lambda case: "Make it 3", lambda: ["ponytail@ponytail"]
+        r.issue, r.installed = lambda case: "Make it 3", lambda: {"ponytail@ponytail": "1"}
         yield r, {"pr": 1, "issue": 2, "title": "Add", "sha": git("rev-parse", "HEAD").strip(), "opened": "2026-01-02", "lines": 1, "files": 1,
-                  "tests": ["test/run.sh"], "source": ["add.txt"], "deleted": [], "ticket": "Make it 3"}
+                  "tests": ["test/run.sh", "apps/x/a.test.ts"], "source": ["add.txt"], "deleted": [], "ticket": "Make it 3"}
 
 
 def quiet(call):
@@ -50,13 +63,26 @@ def quiet(call):
     return out.getvalue()
 
 
+def result(**more):
+    return {"cost": 8, "turns": 1, "looked": False, "timeout": False, "tests": True, "clean": True, "lines": 1, "why": ""} | more
+
+
 def test_a_ticket_is_checked_and_redone():
     with project() as (r, case):
         assert r.check(case) is None
-        assert case["must"] == ["engine: adds", "engine: starts"] and case["failing"] == 1, "what fails on both sides doesn't count"
+        assert case["must"] == ["apps/x/a.test.ts: adds", "engine: adds", "engine: starts"] and case["failing"] == 2, "what fails on both sides doesn't count"
+        with mock.patch.object(replay, "only_in_the_pr", return_value=[]):
+            assert "before from after" in r.check(case | {"source": []})
+        with mock.patch.object(replay, "only_in_the_pr", return_value=["newName"]):
+            assert "newName" in r.check(dict(case))
+        replay.CHECK = ["false"]
+        assert "merged PR: lint" in r.check(dict(case))
+        replay.CHECK = ["true"]
         seen = []
 
         def ask(case, path, on):
+            assert not (replay.WORK / "tmp/solution").exists(), "what the other side left there could tell its solution"
+            (replay.WORK / "tmp/solution").write_text("3")
             seen.append(((path / "add.txt").read_text(), (path / "test").exists(), subprocess.run(
                 ["git", "-C", path, "rev-list", "--count", "HEAD"], capture_output=True, text=True).stdout))
             (path / "add.txt").write_text("3\n" if on else "4\n")
@@ -65,7 +91,7 @@ def test_a_ticket_is_checked_and_redone():
         r.saved["use"].append(case)
         said = quiet(r.run)
         assert seen == [("2\n", False, "1\n")] * 2, "it starts from the code before, without the tests or the history"
-        assert "with: solved" in said and "without: not solved" in said, said
+        assert "with: solved" in said and "without: 2 of 3 tests fail, first apps/x/a.test.ts: adds" in said, said
         assert "better on 1 tickets and worse on 0 of 1 (could be chance)" in quiet(r.report)
         assert not (replay.WORK / "1").exists(), "nothing stays behind"
 
@@ -77,18 +103,37 @@ def test_a_ticket_is_checked_and_redone():
             r.ask = ask
             row = r.replay(case, True)
             assert row["cost"] == 9
-            return row["tests"], row["clean"], row["lines"], bool(row["broke"])
+            return row["tests"], row["clean"], row["lines"], row["why"]
         commit = lambda path: subprocess.run(["git", "-C", path, "-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-qam", "mine"], check=True)
-        assert redo("3\n") == redo("3\n", then=commit) == (True, True, 2, False)
-        assert redo("3\n", ended=False) == (False, False, 2, False)
-        assert redo("3\n", then=lambda path: (path / "test").symlink_to(r.repo)) == (False, True, 3, True), "paid for, so kept as not solved"
+        assert redo("3\n") == redo("3\n", then=commit) == (True, True, 2, "")
+        assert redo("3\n", ended=False) == (False, False, 2, "reached $15")
+        assert redo("3 skip\n")[0] is False, "a test that never ran isn't solved"
+        # Paid for, so kept as not solved, and the report says why.
+        assert "vitest gave no results" in redo("3 none\n")[3]
+        row = redo("3\n", then=lambda path: (path / "test").symlink_to(r.repo))
+        assert row[:3] == (False, True, 3) and row[3].startswith("its checks broke: Problem"), row
         replay.CHECK = ["false"]
-        assert redo("3\n") == (True, False, 2, False)
+        assert redo("3\n") == (True, False, 2, "lint or the type check (exit 1): ")
+        replay.CHECK = ["sh", "-c", "kill -9 $$"]
+        assert "its checks broke: Problem: crashed: lint" in redo("3\n")[3]
+        replay.CHECK = ["true"]
+        late = iter([{"a": True}, {"a": True, "b": True}])
+        with mock.patch.object(r, "tests", lambda *_: next(late)):
+            assert r.tests_again(case, None, lambda found: found.get("b")) == {"a": True, "b": True}, "passing once is enough"
 
         def slow(case, path, on):
             raise subprocess.TimeoutExpired("claude", 1)
         r.ask = slow
-        assert r.replay(case, True)["cost"] == replay.PER_RUN
+        row = r.replay(case, True)
+        assert row["cost"] == replay.PER_RUN and row["timeout"]
+        r.ask = None
+        r.files = mock.Mock(side_effect=subprocess.CalledProcessError(128, "git", stderr=b"no such host"))
+        try:
+            r.replay(case, True)
+        except subprocess.CalledProcessError as e:
+            assert "no such host" in replay.told(e)
+        else:
+            assert False, "our own problem shows before the AI is paid"
 
 
 def test_nothing_outlives_a_timeout():
@@ -103,6 +148,67 @@ def test_nothing_outlives_a_timeout():
         left = subprocess.Popen(["sleep", "60"], cwd=d, start_new_session=True)  # in a group of its own, as Claude's commands are
         replay.run(["true"], timeout=60)
         assert left.wait(5) == -9
+
+
+def test_only_what_runs_in_its_folder_is_ended():
+    with tempfile.TemporaryDirectory() as d, mock.patch.object(replay, "WORK", Path(d) / "work"), mock.patch("os.kill") as kill:
+        replay.WORK.mkdir()
+        inside, beside = (subprocess.Popen(["sleep", "60"], cwd=where, start_new_session=True) for where in (replay.WORK, d))
+        try:
+            replay.stop_left()
+            assert [c.args[0] for c in kill.call_args_list] == [inside.pid]
+        finally:
+            for p in (inside, beside):
+                os.killpg(p.pid, 9)
+                p.wait()
+
+
+def test_a_folder_it_must_not_touch():
+    with project() as (r, case):
+        keep = replay.WORK.parent / "mine/1/keep"
+        keep.parent.mkdir(parents=True)
+        keep.write_text("k")
+        replay.WORK.symlink_to(replay.WORK.parent / "mine")
+        try:
+            r.folder(case)
+        except replay.Problem:
+            assert keep.exists()
+        else:
+            assert False, "it deletes through a link"
+        replay.WORK.unlink()
+        locked = replay.WORK / "tmp/locked"
+        locked.mkdir(parents=True)
+        (locked / "solution.ts").write_text("3")
+        locked.chmod(0o555)
+        try:
+            r.folder(case)
+        except replay.Problem as e:
+            assert "can't be deleted" in str(e)
+        else:
+            assert False, "the other side's files are still there"
+        finally:
+            locked.chmod(0o755)
+
+
+def test_the_lock():
+    with project(), mock.patch("signal.signal"), mock.patch.object(replay, "Replay") as started:
+        mine = replay.WORK.parent / "mine"
+        mine.write_text("k")
+        replay.WORK.mkdir()
+        for name in ("lock", "replay.lock"):
+            (replay.WORK / name).symlink_to(mine)
+        with mock.patch.object(sys, "argv", ["replay.py", "cases"]):
+            replay.main()
+            assert mine.read_text() == "k", "a link the AI left empties no file of yours"
+            started.reset_mock()
+            with open(replay.RECORDS.with_suffix(".lock"), "w") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                try:
+                    replay.main()
+                except SystemExit as e:
+                    assert "another one is running" in str(e) and not started.called
+                    return
+        assert False, "they would delete each other's folder"
 
 
 def ai(r, plugins, commands=(), **end):
@@ -123,6 +229,7 @@ def test_the_ai_call():
             assert r.ask(case, None, on) == (3, 7, True, False)
             given = dict(zip(asked[0], asked[0][1:]))
             assert json.loads(given["--settings"])["enabledPlugins"] == {"ponytail@ponytail": on} and given["--max-budget-usd"] == "15"
+            assert "Bash(git push*)" in asked[0] and "Bash(*security find-*)" in asked[0]
             ai(r, [] if on else ["ponytail"])
             try:
                 r.ask(case, None, on)
@@ -132,6 +239,13 @@ def test_the_ai_call():
             assert False, "the plugin's state was wrong and it went on"
         ai(r, [], ["curl https://github.com/pitis/blockodile"], is_error=True, subtype="error_max_budget_usd")
         assert r.ask(case, None, False) == (3, 7, False, True)
+        for how in ({"is_error": True}, {"is_error": True, "subtype": "error_during_execution"}, {"subtype": "error_max_turns"}):
+            ai(r, [], **how)
+            try:
+                r.ask(case, None, False)
+            except replay.Problem:
+                continue
+            assert False, "a failed call is no result"
 
 
 def test_a_plugin_that_is_not_installed_costs_nothing():
@@ -158,7 +272,17 @@ def test_the_repository_is_closed():
     with project() as (r, _):
         replay.WORK.mkdir()
         inside = lambda *c: r.box(replay.WORK, *c).returncode
-        assert inside("cat", f"{r.repo}/add.txt") and inside("git", "-C", r.repo, "log") and inside("gh", "--version")
+        for name in ("gh", "other"):
+            (replay.WORK / name).write_text("#!/bin/sh\n")
+            (replay.WORK / name).chmod(0o755)
+        assert inside("sh", "-c", "./gh") and not inside("sh", "-c", "./other")
+        # Docker, Gortex and the ssh agent listen on sockets like this one. In /tmp: its path may not be long.
+        with tempfile.TemporaryDirectory(dir="/tmp") as s, socket.socket(socket.AF_UNIX) as server:
+            server.bind(f"{s}/s")
+            server.listen()
+            reach = [sys.executable, "-c", f"import socket; socket.socket(socket.AF_UNIX).connect('{s}/s')"]
+            assert subprocess.run(reach).returncode == 0 and inside(*reach)
+        assert inside("cat", f"{r.repo}/add.txt") and inside("git", "-C", r.repo, "log")
         assert not inside("sh", "-c", "echo x > a && cat a")
 
 
@@ -168,10 +292,11 @@ def test_your_home_is_closed():
         replay.WORK.mkdir()
         with mock.patch.dict(os.environ, HOME=str(home), GITHUB_TOKEN="k"):
             for name in (".local/state/blockodile/x", ".claude/projects/x", ".claude/history.jsonl", ".config/gh/hosts.yml", ".ssh/id", "autopilot-workspace/x",
+                         ".codex/x", ".gortex/store/x", ".config/blockodile/config.env", ".config/blockodile/settings.json",
                          "Library/Application Support/Blockodile/lib/x", "Library/Application Support/Blockodile/bin/x", "ordinary"):
                 (home / name).parent.mkdir(parents=True, exist_ok=True)
                 (home / name).write_text("k")
-                assert bool(r.box(replay.WORK, "cat", home / name).returncode) == (name != "ordinary" and "/bin/" not in name), name
+                assert bool(r.box(replay.WORK, "cat", home / name).returncode) == (name != "ordinary" and "/bin/" not in name and "settings" not in name), name
             assert r.box(replay.WORK, "touch", home / ".zshrc").returncode
             assert r.box(replay.WORK, "sh", "-c", "echo ${GITHUB_TOKEN:-none}").stdout == "none\n"
 
@@ -181,7 +306,7 @@ def test_a_link_leads_nowhere():
         path = r.folder(case)
         (path / "test").symlink_to(r.repo)
         try:
-            r.put(case, path, case["tests"])
+            r.put(case, path, r.files(case, case["tests"]))
         except replay.Problem:
             pass
         assert not (Path(r.repo) / "run.sh").exists()
@@ -190,10 +315,41 @@ def test_a_link_leads_nowhere():
 def test_never_over_the_amount():
     with project(dollars=30, rounds=5) as (r, case):
         r.saved["use"].append(case)
-        r.replay = lambda case, on: {"cost": 8, "turns": 1, "looked": False, "ended": True, "tests": True, "clean": True, "lines": 1, "broke": ""}
+        r.replay = lambda case, on: result()
         assert "stopped at $16.00 of $30" in quiet(r.run) and len(r.saved["runs"]) == 2, "a third could reach 31"
         assert "stopped" in quiet(r.run) and len(r.saved["runs"]) == 4, "it goes on where it stopped"
         assert len(replay.Replay(r.args, r.repo).saved["runs"]) == 4, "a new start knows what was paid for"
+        r.args.dollars = float("nan")
+        assert "stopped" in quiet(r.run) and len(r.saved["runs"]) == 4
+
+
+def test_a_new_version_is_redone_and_not_mixed_with_the_old():
+    with project() as (r, case):
+        r.saved["use"].append(case)
+        r.replay = lambda case, on: result(tests=not on)
+        quiet(r.run)
+        assert "nothing left to do" in quiet(r.run)
+        r.installed, r.replay = lambda: {"ponytail@ponytail": "2"}, lambda case, on: result()
+        quiet(r.run)
+        assert [x["on"] for x in r.saved["runs"]] == [False, True, True], "without it nothing changed"
+        said = quiet(r.report)
+        assert "ponytail 2 did better on 0 tickets and worse on 0 of 1" in said and "1 of 3 replays left out" in said, said
+        with mock.patch.object(replay, "MODEL", "other"):
+            assert "nothing to compare" in quiet(r.report), "another model's results are not mixed in"
+
+
+def test_both_sides_take_turns_to_go_first():
+    with project(tickets=2) as (r, case):
+        made = []
+        r.saved["use"] += [case, case | {"pr": 2}]
+        r.replay = lambda case, on: made.append((case["pr"], on)) or result()
+        quiet(r.run)
+        assert made == [(1, False), (1, True), (2, True), (2, False)]
+
+
+def test_by_chance():
+    assert replay.by_chance(0, 0) == 1 and replay.by_chance(5, 5) == 1
+    assert replay.by_chance(5, 0) > 0.05 > replay.by_chance(6, 0)
 
 
 def test_one_that_looked_is_left_out():
@@ -204,16 +360,19 @@ def test_one_that_looked_is_left_out():
         assert not replay.looked_it_up(command), command
     with project() as (r, case):
         r.saved["use"].append(case)
-        r.replay = lambda case, on: {"cost": 8, "turns": 1, "looked": on, "ended": True, "tests": True, "clean": True, "lines": 1, "broke": ""}
+        r.replay = lambda case, on: result(looked=on)
         quiet(r.run)
         assert "nothing to compare" in quiet(r.report)
 
 
 def test_what_the_report_leaves_out():
-    row = {"pr": 1, "round": 0, "cost": 1, "lines": 1, "tests": True, "clean": True, "ended": True, "broke": ""}
-    said = replay.summary([row | {"on": True, "clean": False, "broke": "x"}, row | {"on": False}, row | {"on": True, "round": 1}], "p", 4)
+    row = result() | {"pr": 1, "round": 0}
+    said = replay.summary([row | {"on": True, "clean": False, "why": "lint: x"}, row | {"on": False}, row | {"on": True, "round": 1}], "p", 4)
     assert "worse on 1 of 1" in said, "solved needs lint and the type check too"
-    assert "1 of 4 replays broke" in said and "2 of 4 replays left out" in said and "limit" not in said, said
+    assert "2 of 4 replays left out" in said and "#1 with: lint: x" in said and "without:" not in said, said
+    late = row | {"pr": 2, "on": True, "cost": 15, "tests": False, "timeout": True, "why": "ran out of time"}
+    said = replay.summary([row | {"on": True}, row | {"on": False}, late, row | {"pr": 2, "on": False}], "p", 4)
+    assert "worse on 0 of 1" in said and "dearer on 0" in said and "#2 with: ran out of time" in said, said
 
 
 def test_what_only_the_pr_could_know():
